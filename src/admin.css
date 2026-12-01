@@ -139,7 +139,8 @@
   margin: 22px 0 18px;
   padding: 26px 30px;
   border-radius: 16px;
-  background: linear-gradient(115deg, #1e3a8a, #1d4ed8);
+  background: linear-gradient(115deg, #0f2347 0%, #173d82 62%, #2054b0 100%);
+  box-shadow: 0 8px 24px rgba(15, 35, 71, 0.14);
   color: #fff;
 }
 
@@ -1192,8 +1193,8 @@
   padding: 24px 30px;
   border: 0;
   border-radius: 17px;
-  background: linear-gradient(115deg, #153a80, #245ebf 70%, #2468ce);
-  box-shadow: 0 12px 30px #183d7e20;
+  background: linear-gradient(115deg, #0f2347 0%, #173d82 62%, #2054b0 100%);
+  box-shadow: 0 8px 24px rgba(15, 35, 71, 0.14);
 }
 
 #root .app-shell .admin-welcome .welcome-copy {

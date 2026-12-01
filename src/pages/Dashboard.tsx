@@ -1,25 +1,37 @@
 import { Icon } from "../components/Icon"
 import { getDeadlineCardModel, getPeriodState } from "../utils/workflow"
-import { extractDashboardAnnualMetrics } from "../utils/drafts"
+import { extractDashboardAnnualMetrics, formatUpdatedAtLabel } from "../utils/drafts"
 import {
   filterRecordsForSession,
   filterVisibleRecordsForSession,
   getSessionLockedOrganization,
   recordBelongsToMonitoredChild,
 } from "../utils/auth"
-import { getUnitAnnualPrerequisiteState } from "../utils/annualSources"
+import {
+  getUnitAnnualPrerequisiteState,
+  recordMatchesUnitCode,
+  syncTriwulanFromApprovedAnnual,
+} from "../utils/annualSources"
+import {
+  getOrganizationNode,
+  parseSentAtTimestamp,
+} from "../utils/organizations"
 import { collectLateTriwulanItems } from "../utils/lateMonitoring"
 import { useAuth } from "../AuthContext"
 import { useReporting } from "../ReportingContext"
 import "../dashboard.css"
-import type { ActionCardItem } from "../types"
 
 type DashboardProps = {
   onSelectMenu: (label: string) => void
   onOpenRevisions: () => void
+  onOpenDocument?: (recordId: string) => void
 }
 
-export function Dashboard({ onSelectMenu, onOpenRevisions }: DashboardProps) {
+export function Dashboard({
+  onSelectMenu,
+  onOpenRevisions,
+  onOpenDocument,
+}: DashboardProps) {
   const { data, nowMs } = useReporting()
   const { session } = useAuth()
   const isPimpinan = session?.role === "pimpinan"
@@ -74,49 +86,6 @@ export function Dashboard({ onSelectMenu, onOpenRevisions }: DashboardProps) {
     (item) => item.lateStatus === "Terlambat",
   ).length
 
-  const actions: (ActionCardItem & {
-    locked?: boolean
-    targetMenu: string
-  })[] = [
-      {
-        title: "Isi Sasaran Kinerja",
-        description:
-          prereq.status === "approved"
-            ? `Sasaran Kinerja ${year} telah disetujui (ACC) Admin PRP.`
-            : "Tahap 1 wajib: susun rencana kerja & sasaran tahunan unit.",
-        icon: "target",
-        tone: "teal",
-        targetMenu: "Isi Sasaran Kinerja",
-      },
-      {
-        title: "Isi Laporan Triwulan",
-        description: triwulanUnlocked
-          ? "Tahap 2: isi progres realisasi akumulatif, kendala, & evidence."
-          : `Terkunci otomatis hingga Sasaran Kinerja Tahun ${year} disetujui (ACC).`,
-        icon: triwulanUnlocked ? "report" : "lock",
-        tone: "blue",
-        locked: !triwulanUnlocked,
-        targetMenu: "Isi Laporan Triwulan",
-      },
-      {
-        title: "Monitoring Keterlambatan",
-        description:
-          overduePendingCount > 0
-            ? `${overduePendingCount} sasaran triwulan sebelumnya masih tertunggak (<100%).`
-            : "Pantau carry-over dan riwayat keterlambatan per periode triwulan.",
-        icon: "clock",
-        tone: "amber",
-        targetMenu: "Monitoring Keterlambatan",
-      },
-      {
-        title: "Riwayat Dokumen",
-        description: "Pantau status verifikasi, perbaiki revisi, dan unduh arsip.",
-        icon: "history",
-        tone: "violet",
-        targetMenu: "Riwayat",
-      },
-    ]
-
   const annualRecord = unitRecords.find(
     (record) =>
       record.type === "Sasaran Kinerja" &&
@@ -129,34 +98,104 @@ export function Dashboard({ onSelectMenu, onOpenRevisions }: DashboardProps) {
       record.period === `Tahun ${year}` &&
       record.status === "Draf",
   )
+  const isAnnualSubmittedLocked =
+    prereq.status === "approved" || prereq.status === "waiting"
+
+  const activeQuarterDraft = unitRecords.find(
+    (record) =>
+      record.type === "Laporan Triwulan" &&
+      record.period === `Triwulan ${quarter} · ${year}` &&
+      record.status === "Draf",
+  )
+  const activeQuarterSubmitted = unitRecords.find(
+    (record) =>
+      record.type === "Laporan Triwulan" &&
+      record.period === `Triwulan ${quarter} · ${year}` &&
+      record.status !== "Draf",
+  )
+  const activeQuarterPrograms = prereq.approvedRecord
+    ? syncTriwulanFromApprovedAnnual({
+        existingPrograms:
+          activeQuarterSubmitted?.triwulanPrograms ??
+          activeQuarterDraft?.triwulanPrograms ??
+          [],
+        approvedRecord: prereq.approvedRecord,
+        allRecords: data.records,
+        year,
+        quarter,
+        unitCode: lockedOrg.subUnit,
+      })
+    : (activeQuarterSubmitted?.triwulanPrograms ??
+      activeQuarterDraft?.triwulanPrograms ??
+      [])
+  const activeQuarterSasaran = activeQuarterPrograms.flatMap(
+    (prog) => prog.sasaranList,
+  )
+  const activeQuarterTotalRows = activeQuarterSasaran.length
+  const activeQuarterFilledRows = activeQuarterSasaran.filter(
+    (sas) =>
+      Boolean(sas.isLockedCompleted) ||
+      (Boolean(sas.stage.trim()) &&
+        Boolean(sas.realization.trim()) &&
+        sas.percentage.trim() !== ""),
+  ).length
+  const activeQuarterCompleteness =
+    activeQuarterTotalRows > 0
+      ? Math.round((activeQuarterFilledRows / activeQuarterTotalRows) * 100)
+      : 0
+
+  const annualRkaStatusLabel =
+    prereq.status === "approved"
+      ? "Status RKA: Disetujui (ACC)"
+      : prereq.status === "waiting"
+        ? "Status RKA: Menunggu Verifikasi"
+        : prereq.status === "revision"
+          ? "Status RKA: Perlu Revisi"
+          : annualDraftRecord
+            ? "Status RKA: Draf Tersimpan"
+            : "Status RKA: Belum Diajukan"
+
+  const approvedDocCount = unitRecords.filter(
+    (r) => r.status === "Disetujui",
+  ).length
+  const draftDocCount = unitRecords.filter((r) => r.status === "Draf").length
+
   const documents = [
     {
-      title: "Sasaran Kinerja Tahunan",
+      title: "Sasaran Kinerja",
       status:
         prereq.approvedRecord?.status ??
-        (annualDraftRecord
-          ? "Draf / Sedang Diisi"
-          : (annualRecord?.status ?? "Belum Dimulai")),
+        (isAnnualSubmittedLocked
+          ? (annualRecord?.status ?? "Menunggu")
+          : annualDraftRecord
+            ? "Draf / Aktif"
+            : (annualRecord?.status ?? "Belum Dimulai")),
     },
     ...quarters.map((q) => {
-      const hasDraft = unitRecords.some(
-        (record) =>
-          record.type === "Laporan Triwulan" &&
-          record.period === `Triwulan ${q} · ${year}` &&
-          record.status === "Draf",
-      )
       const submitted = unitRecords.find(
         (record) =>
           record.type === "Laporan Triwulan" &&
           record.period === `Triwulan ${q} · ${year}` &&
           record.status !== "Draf",
       )
+      const hasDraft = unitRecords.some(
+        (record) =>
+          record.type === "Laporan Triwulan" &&
+          record.period === `Triwulan ${q} · ${year}` &&
+          record.status === "Draf",
+      )
+      const isQuarterLocked =
+        submitted?.status === "Disetujui" || submitted?.status === "Menunggu"
       return {
-        title: `Laporan Triwulan ${q}`,
-        status: hasDraft
-          ? "Draf / Sedang Diisi"
-          : (submitted?.status ??
-            (prereq.canAccessTriwulan ? "Siap Diisi" : "Terkunci Prasyarat")),
+        title: `Triwulan ${q}`,
+        status: isQuarterLocked
+          ? submitted!.status
+          : hasDraft || (q === quarter && prereq.canAccessTriwulan)
+            ? hasDraft
+              ? "Draf / Aktif"
+              : submitted?.status ?? "Siap Diisi"
+            : (submitted?.status ??
+              (prereq.canAccessTriwulan ? "Siap Diisi" : "Terkunci")),
       }
     }),
   ]
@@ -273,10 +312,10 @@ export function Dashboard({ onSelectMenu, onOpenRevisions }: DashboardProps) {
             <span>
               {isPimpinan
                 ? `Pimpinan · ${lockedOrg.subUnit || lockedOrg.unitLabel}`
-                : lockedOrg.unitLabel}
+                : `${lockedOrg.unit} · ${lockedOrg.subUnit || lockedOrg.unitLabel}`}
             </span>
             <span className="welcome-meta-divider" aria-hidden="true">
-              ·
+              •
             </span>
             <span>
               Periode Aktif: Triwulan {quarter} {year}
@@ -338,6 +377,77 @@ export function Dashboard({ onSelectMenu, onOpenRevisions }: DashboardProps) {
         <div className="welcome-pattern" />
       </section>
 
+      <section className="kpi-grid unit-dash-kpis" aria-label="Ringkasan capaian unit">
+        <article className="panel kpi-card unit-kpi-card">
+          <div className="unit-kpi-head">
+            <span className="kpi-label">Program Kerja RKA</span>
+            <span className="action-icon blue">
+              <Icon name="target" size={16} />
+            </span>
+          </div>
+          <strong>{currentPrograms.length}</strong>
+          <small
+            className={
+              prereq.status === "approved" ? "kpi-note-approved" : undefined
+            }
+          >
+            {annualRkaStatusLabel}
+          </small>
+        </article>
+
+        <article className="panel kpi-card unit-kpi-card">
+          <div className="unit-kpi-head">
+            <span className="kpi-label">Kelengkapan TW {quarter}</span>
+            <span className="action-icon blue">
+              <Icon name="report" size={16} />
+            </span>
+          </div>
+          <strong className="kpi-value-blue">
+            {activeQuarterCompleteness}%
+          </strong>
+          <small>
+            {activeQuarterFilledRows} dari {activeQuarterTotalRows} baris terisi
+          </small>
+        </article>
+
+        <article className="panel kpi-card unit-kpi-card">
+          <div className="unit-kpi-head">
+            <span className="kpi-label">Pekerjaan Tertunggak</span>
+            <span
+              className={`action-icon ${overduePendingCount === 0 ? "teal" : "amber"}`}
+            >
+              <Icon
+                name={overduePendingCount === 0 ? "check" : "alert"}
+                size={16}
+              />
+            </span>
+          </div>
+          <strong>{overduePendingCount}</strong>
+          <small
+            className={
+              overduePendingCount === 0 ? "kpi-note-approved" : "kpi-note-late"
+            }
+          >
+            {overduePendingCount === 0
+              ? "Bebas tunggakan aktif"
+              : `${overduePendingCount} sasaran carry-over (<100%)`}
+          </small>
+        </article>
+
+        <article className="panel kpi-card unit-kpi-card">
+          <div className="unit-kpi-head">
+            <span className="kpi-label">Arsip Dokumen</span>
+            <span className="action-icon amber">
+              <Icon name="history" size={16} />
+            </span>
+          </div>
+          <strong>{unitRecords.length}</strong>
+          <small>
+            {approvedDocCount} disetujui · {draftDocCount} draf
+          </small>
+        </article>
+      </section>
+
       {revisionCount > 0 && (
         <section
           className="revision-reminder"
@@ -364,91 +474,63 @@ export function Dashboard({ onSelectMenu, onOpenRevisions }: DashboardProps) {
         </section>
       )}
 
-      <section className="section">
-        <div className="section-heading">
+      <section
+        className="panel unit-steps-panel"
+        aria-label={`Alur dan Status Dokumen ${year}`}
+      >
+        <div className="panel-heading">
           <div>
-            <div className="section-title">Alur Kerja & Akses Cepat</div>
-            <p>
-              Urutan hierarkis: input Sasaran Kinerja terlebih dahulu, lalu
-              monitoring Laporan Triwulan terbuka otomatis pasca ACC Admin PRP.
-            </p>
+            <div className="section-title">Alur & Status Dokumen {year}</div>
+            <p>Klik tahapan untuk langsung membuka formulir terkait.</p>
           </div>
-        </div>
-        <div className="action-grid">
-          {actions.map((action) => (
-            <button
-              type="button"
-              disabled={action.locked}
-              className={`action-card${action.locked ? " is-locked-card" : ""}`}
-              key={action.title}
-              onClick={() => {
-                if (action.locked) return
-                onSelectMenu(action.targetMenu)
-              }}
-            >
-              <div className="action-card-top">
-                <span className={`action-icon ${action.tone}`}>
-                  <Icon name={action.icon} size={22} />
-                </span>
-                <span className="action-arrow">
-                  <Icon name={action.locked ? "lock" : "arrow"} size={18} />
-                </span>
-              </div>
-              <span className="action-copy">
-                <strong>{action.title}</strong>
-                <span>{action.description}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <div className="dashboard-grid">
-        <section className="panel progress-panel">
-          <div className="panel-heading">
-            <div>
-              <div className="section-title">Alur & Status Dokumen {year}</div>
-              <p>Klik tahapan di bawah untuk langsung membuka formulir terkait.</p>
-            </div>
-            <button
-              type="button"
-              className="text-button"
-              onClick={() =>
-                onSelectMenu(
-                  triwulanUnlocked
-                    ? "Isi Laporan Triwulan"
-                    : "Isi Sasaran Kinerja",
-                )
-              }
-            >
-              {triwulanUnlocked ? "Isi laporan" : "Isi sasaran"}{" "}
-              <Icon name="arrow" size={15} />
-            </button>
-          </div>
-          <ol
-            className="document-timeline"
-            aria-label={`Status dokumen tahun ${year}`}
+          <button
+            type="button"
+            className="text-button"
+            onClick={() =>
+              onSelectMenu(
+                triwulanUnlocked
+                  ? "Isi Laporan Triwulan"
+                  : "Isi Sasaran Kinerja",
+              )
+            }
           >
-            {documents.map((document, index) => {
-              const isAnnual = index === 0
-              const stepDisabled = !isAnnual && !triwulanUnlocked
-              return (
-                <li key={document.title}>
-                  <button
-                    type="button"
-                    className="timeline-row-btn"
-                    disabled={stepDisabled}
-                    onClick={() =>
-                      onSelectMenu(
-                        isAnnual
-                          ? "Isi Sasaran Kinerja"
-                          : "Isi Laporan Triwulan",
-                      )
-                    }
-                  >
+            {triwulanUnlocked ? "Isi Laporan" : "Isi Sasaran"}{" "}
+            <Icon name="arrow" size={15} />
+          </button>
+        </div>
+
+        <ol className="unit-horizontal-steps">
+          {documents.map((document, index) => {
+            const isAnnual = index === 0
+            const stepDisabled = !isAnnual && !triwulanUnlocked
+            const statusToneClass =
+              document.status === "Disetujui"
+                ? "is-approved"
+                : document.status === "Belum Dimulai" ||
+                    document.status === "Terkunci"
+                  ? "is-not-started"
+                  : document.status === "Revisi"
+                    ? "is-revision"
+                    : document.status === "Menunggu"
+                      ? "is-waiting"
+                      : "is-ongoing"
+            return (
+              <li key={document.title}>
+                <button
+                  type="button"
+                  className={`unit-step-card ${statusToneClass}`}
+                  disabled={stepDisabled}
+                  onClick={() =>
+                    onSelectMenu(
+                      isAnnual ? "Isi Sasaran Kinerja" : "Isi Laporan Triwulan",
+                    )
+                  }
+                >
+                  <div className="unit-step-card-top">
                     <span
-                      className={`timeline-step ${document.status === "Disetujui" ? "approved" : ""
-                        }`}
+                      className={`timeline-step ${
+                        document.status === "Disetujui" ? "approved" : ""
+                      }`}
                     >
                       {document.status === "Disetujui" ? (
                         <Icon name="check" size={13} />
@@ -456,30 +538,44 @@ export function Dashboard({ onSelectMenu, onOpenRevisions }: DashboardProps) {
                         index + 1
                       )}
                     </span>
-                    <span className="document-title">{document.title}</span>
                     <span
-                      className={`document-badge ${document.status === "Disetujui"
-                        ? "approved"
-                        : document.status === "Belum Dimulai" ||
-                          document.status === "Terkunci Prasyarat"
-                          ? "not-started"
-                          : document.status === "Revisi"
-                            ? "revision"
-                            : document.status === "Menunggu"
-                              ? "waiting"
-                              : "ongoing"
-                        }`}
+                      className={`unit-step-status-text ${statusToneClass}`}
                     >
                       {document.status}
                     </span>
-                  </button>
-                </li>
-              )
-            })}
-          </ol>
-          <div className="realization-heading">
-            <h3>Realisasi Program Kerja per Triwulan</h3>
-            <p>Perbandingan target RKA terhadap program yang telah dikirim.</p>
+                  </div>
+                  <strong className="unit-step-card-title">
+                    {document.title}
+                  </strong>
+                </button>
+              </li>
+            )
+          })}
+        </ol>
+      </section>
+
+      <div className="dashboard-grid unit-analytics-grid">
+        <section className="panel realization-panel-card">
+          <div className="panel-heading">
+            <div>
+              <div className="section-title">
+                Realisasi Program Kerja per Triwulan
+              </div>
+              <p>
+                Perbandingan target RKA terhadap program kerja{" "}
+                {lockedOrg.subUnit || lockedOrg.unitLabel} yang telah dilaporkan.
+              </p>
+              <div className="chart-legend is-subhead-legend">
+                <span>
+                  <i className="target-key" />
+                  Target
+                </span>
+                <span>
+                  <i className="reported-key" />
+                  Sudah dilaporkan
+                </span>
+              </div>
+            </div>
           </div>
           <div className="realization-content">
             <div
@@ -492,16 +588,6 @@ export function Dashboard({ onSelectMenu, onOpenRevisions }: DashboardProps) {
                 )
                 .join("; ")}
             >
-              <div className="chart-legend">
-                <span>
-                  <i className="target-key" />
-                  Target
-                </span>
-                <span>
-                  <i className="reported-key" />
-                  Sudah dilaporkan
-                </span>
-              </div>
               <div className="chart-columns">
                 {chart.map((item) => (
                   <div className="quarter-column" key={item.quarter}>
@@ -511,7 +597,7 @@ export function Dashboard({ onSelectMenu, onOpenRevisions }: DashboardProps) {
                         <div
                           className="quarter-bar target-bar"
                           style={{
-                            height: `${(item.target / maximum) * 90}px`,
+                            height: `${Math.max(item.target > 0 ? 6 : 4, (item.target / maximum) * 105)}px`,
                           }}
                         />
                       </div>
@@ -520,7 +606,7 @@ export function Dashboard({ onSelectMenu, onOpenRevisions }: DashboardProps) {
                         <div
                           className="quarter-bar reported-bar"
                           style={{
-                            height: `${(item.reported / maximum) * 90}px`,
+                            height: `${Math.max(item.reported > 0 ? 6 : 4, (item.reported / maximum) * 105)}px`,
                           }}
                         />
                       </div>
@@ -539,92 +625,155 @@ export function Dashboard({ onSelectMenu, onOpenRevisions }: DashboardProps) {
               >
                 <strong>{percentage}%</strong>
               </div>
-              <strong>Realisasi tahunan</strong>
+              <strong>Realisasi Tahunan</strong>
               <span>
                 {totalReported} dari {totalTarget} target pelaporan
               </span>
             </div>
           </div>
-          <p className="chart-note">
-            Program berstatus Disetujui, Menunggu, atau Revisi dihitung sekali
-            per triwulan, tanpa draf.
-          </p>
           {totalTarget === 0 && (
-            <p className="chart-note">
-              Belum ada target program kerja terkirim untuk unit{" "}
+            <p className="chart-note is-boxed">
+              Belum ada target program kerja terkirim untuk{" "}
               {lockedOrg.subUnit || lockedOrg.unitLabel} pada tahun {year}.
             </p>
           )}
         </section>
 
-        <section className="panel activity-panel">
-          <div className="panel-heading">
-            <div>
-              <div className="section-title">Aktivitas Terbaru</div>
-              <p>Dokumen unit Anda yang baru saja dikirim</p>
-            </div>
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => onSelectMenu("Riwayat")}
+        <div className="unit-side-stack">
+          <section className="panel focus-action-panel">
+            <div className="section-title">Fokus Tindakan</div>
+            <div
+              className={`focus-callout ${revisionCount > 0 ? "is-revision" : ""}`}
             >
-              Semua riwayat <Icon name="arrow" size={15} />
-            </button>
-          </div>
-          <div className="activity-list">
-            {unitRecords
-              .filter((record) => record.status !== "Draf")
-              .slice(0, 4)
-              .map((record) => (
-                <div className="activity-item" key={record.id}>
-                  <span className="activity-icon blue">
-                    <Icon name="history" size={16} />
-                  </span>
-                  <div>
-                    <strong>{record.title}</strong>
-                    <p>
-                      {record.status} · {record.period}
-                    </p>
-                    <time>{record.sentAt}</time>
+              <strong>
+                {revisionCount > 0
+                  ? `Tindak Lanjuti ${revisionCount} Revisi`
+                  : !prereq.canAccessTriwulan
+                    ? prereq.status === "waiting"
+                      ? `Pantau Verifikasi Sasaran ${year}`
+                      : `Susun Sasaran Kinerja ${year}`
+                    : activeQuarterSubmitted &&
+                        (activeQuarterSubmitted.status === "Menunggu" ||
+                          activeQuarterSubmitted.status === "Disetujui")
+                      ? `Pantau Status Triwulan ${quarter}`
+                      : `Lengkapi Realisasi Triwulan ${quarter}`}
+              </strong>
+              <p>
+                {revisionCount > 0
+                  ? revisionSummary
+                  : !prereq.canAccessTriwulan
+                    ? prereq.status === "waiting"
+                      ? "Sasaran Kinerja telah dikirim dan menunggu persetujuan Admin PRP."
+                      : "Tambahkan program kerja dan sasaran tahunan agar Laporan Triwulan terbuka."
+                    : activeQuarterSubmitted &&
+                        (activeQuarterSubmitted.status === "Menunggu" ||
+                          activeQuarterSubmitted.status === "Disetujui")
+                      ? `Laporan Triwulan ${quarter} berstatus ${activeQuarterSubmitted.status}.`
+                      : `Masih terdapat ${Math.max(0, activeQuarterTotalRows - activeQuarterFilledRows)} baris program yang belum diisi progresnya.`}
+              </p>
+              <button
+                type="button"
+                className="focus-callout-btn"
+                onClick={() => {
+                  if (revisionCount > 0) {
+                    onOpenRevisions()
+                  } else if (!prereq.canAccessTriwulan) {
+                    onSelectMenu(
+                      prereq.status === "waiting"
+                        ? "Riwayat"
+                        : "Isi Sasaran Kinerja",
+                    )
+                  } else {
+                    onSelectMenu("Isi Laporan Triwulan")
+                  }
+                }}
+              >
+                <span>
+                  {revisionCount > 0
+                    ? "Periksa Revisi"
+                    : !prereq.canAccessTriwulan
+                      ? prereq.status === "waiting"
+                        ? "Lihat Riwayat"
+                        : "Susun Sasaran"
+                      : activeQuarterSubmitted &&
+                          (activeQuarterSubmitted.status === "Menunggu" ||
+                            activeQuarterSubmitted.status === "Disetujui")
+                        ? "Lihat Laporan"
+                        : "Lanjut Isi"}
+                </span>
+                <Icon name="arrow" size={14} />
+              </button>
+            </div>
+          </section>
+
+          <section className="panel activity-panel">
+            <div className="panel-heading">
+              <div className="section-title">Aktivitas Terbaru</div>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => onSelectMenu("Riwayat")}
+              >
+                Semua
+              </button>
+            </div>
+            <div className="activity-list">
+              {unitRecords
+                .filter((record) => record.status !== "Draf")
+                .slice(0, 4)
+                .map((record) => (
+                  <div className="activity-item" key={record.id}>
+                    <span
+                      className={`activity-icon ${
+                        record.status === "Disetujui" ? "teal" : "blue"
+                      }`}
+                    >
+                      <Icon
+                        name={
+                          record.status === "Disetujui" ? "check" : "history"
+                        }
+                        size={15}
+                      />
+                    </span>
+                    <div>
+                      <strong>{record.title}</strong>
+                      <p>
+                        {record.status} · {record.sentAt}
+                      </p>
+                    </div>
                   </div>
+                ))}
+              {!unitRecords.some((record) => record.status !== "Draf") && (
+                <div className="dashboard-empty-activity">
+                  <p>
+                    Belum ada dokumen terkirim untuk unit {lockedOrg.unitLabel}.
+                    Mulai dari menu Isi Sasaran Kinerja untuk membuka siklus
+                    pelaporan tahunan.
+                  </p>
                 </div>
-              ))}
-            {!unitRecords.some((record) => record.status !== "Draf") && (
-              <div className="dashboard-empty-activity">
-                <p>
-                  Belum ada dokumen terkirim untuk unit {lockedOrg.unitLabel}.
-                  Mulai dari menu Isi Sasaran Kinerja untuk membuka siklus
-                  pelaporan tahunan.
-                </p>
-                <div>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => onSelectMenu("Isi Sasaran Kinerja")}
-                  >
-                    <Icon name="target" size={15} /> Isi Sasaran Kinerja
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
+              )}
+            </div>
+          </section>
+        </div>
       </div>
 
       {isPimpinan && monitoredSubUnits.length > 0 && (
         <section
           className="panel leader-monitor-panel"
-          aria-label="Ringkasan pantauan unit bawahan"
+          aria-label="Ringkasan pantauan unit naungan"
         >
           <div className="panel-heading">
             <div>
-              <div className="section-title">
-                Pantauan Unit Bawahan (Hanya Lihat)
+              <div className="leader-monitor-title-row">
+                <div className="section-title">Pantauan Unit Naungan</div>
+                <span className="leader-mode-badge">
+                  <Icon name="eye" size={13} />
+                  <span>Mode Pantau</span>
+                </span>
               </div>
               <p>
-                Ringkasan pengiriman {monitoredSubUnits.length} unit di bawah{" "}
-                {session?.subUnit}. Pimpinan tetap mengisi laporan unit sendiri
-                dan memantau capaian unit bawahan secara read-only.
+                Ringkasan progres pelaporan {monitoredSubUnits.length} unit di
+                bawah naungan {session?.subUnit}.
               </p>
             </div>
             <button
@@ -632,57 +781,177 @@ export function Dashboard({ onSelectMenu, onOpenRevisions }: DashboardProps) {
               className="text-button"
               onClick={() => onSelectMenu("Riwayat")}
             >
-              Buka arsip bawahan <Icon name="arrow" size={15} />
+              Lihat Semua di Riwayat <Icon name="arrow" size={15} />
             </button>
           </div>
 
-          <div className="leader-monitor-stats">
+          <div className="leader-monitor-stats is-unified-strip">
             <div>
-              <span>Unit Bawahan Dipantau</span>
+              <span>Unit Naungan Dipantau</span>
               <strong>{monitoredSubUnits.length}</strong>
             </div>
             <div>
               <span>Sasaran Kinerja {year} Terkirim</span>
-              <strong>
-                {childAnnualSubmittedUnits}/{monitoredSubUnits.length}
-              </strong>
+              <div className="leader-stat-progress-row">
+                <strong className="is-fraction">
+                  <b className="fraction-accent">{childAnnualSubmittedUnits}</b>
+                  <span className="fraction-muted">
+                    /{monitoredSubUnits.length}
+                  </span>
+                </strong>
+                <span className="leader-stat-track" aria-hidden="true">
+                  <i
+                    style={{
+                      width: `${Math.round((childAnnualSubmittedUnits / Math.max(1, monitoredSubUnits.length)) * 100)}%`,
+                    }}
+                  />
+                </span>
+              </div>
             </div>
             <div>
               <span>Triwulan {quarter} · {year} Terkirim</span>
-              <strong>
-                {childQuarterSubmittedUnits}/{monitoredSubUnits.length}
+              <strong className="is-fraction">
+                {childQuarterSubmittedUnits}
+                <span className="fraction-muted">
+                  /{monitoredSubUnits.length}
+                </span>
               </strong>
             </div>
             <div>
-              <span>Total Dokumen Bawahan</span>
+              <span>Total Dokumen Terarsip</span>
               <strong>{monitoredChildRecords.length}</strong>
             </div>
           </div>
 
-          {monitoredChildRecords.length > 0 ? (
-            <div className="leader-monitor-list">
-              {monitoredChildRecords.slice(0, 4).map((rec) => (
-                <div className="leader-monitor-row" key={rec.id}>
-                  <div>
-                    <strong>
-                      {rec.unit} · {rec.title}
-                    </strong>
-                    <span>
-                      {rec.type} · {rec.period} · Dikirim {rec.sentAt}
-                    </span>
-                  </div>
-                  <span className={`status-chip ${rec.status.toLowerCase()}`}>
-                    {rec.status}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="leader-monitor-empty">
-              Belum ada dokumen terkirim dari unit bawahan pada periode ini.
-              Draf unit bawahan tetap bersifat privat hingga dikirim.
-            </p>
-          )}
+          <div className="leader-monitor-table-wrap" data-lenis-prevent>
+            <table className="leader-monitor-table">
+              <thead>
+                <tr>
+                  <th>UNIT NAUNGAN</th>
+                  <th>SASARAN KINERJA {year}</th>
+                  <th>LAPORAN TRIWULAN {quarter}</th>
+                  <th>TERAKHIR DIPERBARUI</th>
+                  <th style={{ textAlign: "center" }}>AKSI</th>
+                </tr>
+              </thead>
+              <tbody>
+                {monitoredSubUnits.map((unitId) => {
+                  const node = getOrganizationNode(unitId)
+                  const subtitle = node?.name
+                    ? node.name.replace(/^Program Studi\s+(?:Sarjana\s+)?/i, "")
+                    : node?.tierLabel ?? "Unit Naungan"
+                  const childDocs = monitoredChildRecords
+                    .filter((r) => recordMatchesUnitCode(r, unitId))
+                    .sort((a, b) => {
+                      const aTs =
+                        (a.updatedAt ? Date.parse(a.updatedAt) : 0) ||
+                        parseSentAtTimestamp(a.sentAt)
+                      const bTs =
+                        (b.updatedAt ? Date.parse(b.updatedAt) : 0) ||
+                        parseSentAtTimestamp(b.sentAt)
+                      return bTs - aTs
+                    })
+                  const childAnnual = getUnitAnnualPrerequisiteState(
+                    childDocs,
+                    year,
+                    unitId,
+                  )
+                  const childQuarterDoc = childDocs.find(
+                    (r) =>
+                      r.type === "Laporan Triwulan" &&
+                      r.period === `Triwulan ${quarter} · ${year}`,
+                  )
+                  const annualBadgeClass =
+                    childAnnual.status === "approved"
+                      ? "approved"
+                      : childAnnual.status === "waiting"
+                        ? "waiting"
+                        : childAnnual.status === "revision"
+                          ? "revision"
+                          : "not-started"
+                  const annualBadgeText =
+                    childAnnual.status === "approved"
+                      ? "Disetujui (ACC)"
+                      : childAnnual.status === "waiting"
+                        ? "Menunggu"
+                        : childAnnual.status === "revision"
+                          ? "Revisi"
+                          : "Belum Diajukan"
+                  const latestRecord =
+                    childQuarterDoc ??
+                    childAnnual.approvedRecord ??
+                    childAnnual.latestRecord ??
+                    childDocs[0]
+                  const lastUpdatedText = latestRecord
+                    ? formatUpdatedAtLabel(latestRecord.updatedAt) ||
+                      latestRecord.sentAt
+                    : "-"
+
+                  return (
+                    <tr key={unitId}>
+                      <td>
+                        <div className="leader-unit-cell">
+                          <strong>{unitId}</strong>
+                          <span>{subtitle}</span>
+                        </div>
+                      </td>
+                      <td>
+                        <span className={`document-badge ${annualBadgeClass}`}>
+                          {annualBadgeText}
+                        </span>
+                      </td>
+                      <td>
+                        {childAnnual.status !== "approved" ? (
+                          <span className="leader-locked-label">
+                            <Icon name="lock" size={13} />
+                            <span>Terkunci</span>
+                          </span>
+                        ) : childQuarterDoc ? (
+                          <span
+                            className={`document-badge ${
+                              childQuarterDoc.status === "Disetujui"
+                                ? "approved"
+                                : childQuarterDoc.status === "Revisi"
+                                  ? "revision"
+                                  : childQuarterDoc.status === "Menunggu"
+                                    ? "waiting"
+                                    : "not-started"
+                            }`}
+                          >
+                            {childQuarterDoc.status}
+                          </span>
+                        ) : (
+                          <span className="document-badge not-started">
+                            Belum Dikirim
+                          </span>
+                        )}
+                      </td>
+                      <td className="leader-updated-cell">{lastUpdatedText}</td>
+                      <td style={{ textAlign: "center" }}>
+                        {latestRecord ? (
+                          <button
+                            type="button"
+                            className="leader-eye-btn"
+                            title={`Lihat dokumen ${unitId}`}
+                            aria-label={`Lihat dokumen ${unitId}`}
+                            onClick={() =>
+                              onOpenDocument
+                                ? onOpenDocument(latestRecord.id)
+                                : onSelectMenu("Riwayat")
+                            }
+                          >
+                            <Icon name="eye" size={16} />
+                          </button>
+                        ) : (
+                          <span className="leader-dash-empty">-</span>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
     </>

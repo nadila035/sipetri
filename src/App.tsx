@@ -545,6 +545,16 @@ function AppWorkspace({
             <Dashboard
               onSelectMenu={selectMenu}
               onOpenRevisions={openRevisionHistory}
+              onOpenDocument={(recordId) => {
+                if (!confirmNavigation()) return
+                setTabletDrawerOpen(false)
+                setActive("Riwayat")
+                setNotice(null)
+                setStaffRecordRequest((current) => ({
+                  id: recordId,
+                  seq: (current?.seq ?? 0) + 1,
+                }))
+              }}
             />
           )}
 

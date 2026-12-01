@@ -34,6 +34,7 @@ export type IconName =
   | "plusCircle"
   | "filePlus"
   | "checkCircle"
+  | "printer"
 
 export type NavItem = {
   label: string

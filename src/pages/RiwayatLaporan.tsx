@@ -5,6 +5,7 @@ import {
 } from "../utils/useUnsavedChanges"
 import { collectReportingYears, useReporting } from "../ReportingContext"
 import { Icon } from "../components/Icon"
+import { formatUnitHierarchyDisplay } from "../components/LockedUnitIdentityCard"
 import { DetailModal } from "../components/DetailModal"
 import { PrintPreviewModal } from "../components/PrintPreviewModal"
 import {
@@ -23,6 +24,7 @@ import {
   canEditRecordForSession,
   filterRecordsForSession,
   filterVisibleRecordsForSession,
+  getSessionLockedOrganization,
   recordBelongsToMonitoredChild,
 } from "../utils/auth"
 import { useAuth } from "../AuthContext"
@@ -244,126 +246,158 @@ export function RiwayatLaporan({
     Menunggu: scopedRecords.filter((item) => item.status === "Menunggu").length,
     Disetujui: scopedRecords.filter((item) => item.status === "Disetujui").length,
     Revisi: scopedRecords.filter((item) => item.status === "Revisi").length,
+    Draf: scopedRecords.filter((item) => item.status === "Draf").length,
   }
+  const lockedOrg = getSessionLockedOrganization(session)
+  const { primaryUnit, hierarchySubtitle } = formatUnitHierarchyDisplay(
+    lockedOrg.unit,
+    lockedOrg.subUnit,
+    session,
+  )
 
   return (
     <div className="history-page">
-      <div className="report-heading">
-        <div>
-          <div className="report-title">Daftar Dokumen & Verifikasi</div>
-          <p>
-            {isPimpinan
-              ? `Kelola dokumen unit ${session?.subUnit} sekaligus pantau Sasaran Kinerja dan Laporan Triwulan ${monitoredUnits.length} unit bawahan (hanya lihat).`
-              : "Lanjutkan draf, pantau status laporan, dan tindak lanjuti catatan verifikator."}
-          </p>
-        </div>
-        <button
-          type="button"
-          className="history-help"
-          onClick={() =>
-            notify(
-              isPimpinan
-                ? "Dokumen unit bawahan tampil dalam mode hanya lihat (draf bawahan tetap privat sampai dikirim)."
-                : "Status diperbarui otomatis setelah proses verifikasi selesai.",
-            )
-          }
-        >
-          <Icon name="help" size={16} /> Panduan status
-        </button>
-      </div>
-
-      {isPimpinan && (
-        <div
-          className="leader-scope-bar"
-          role="region"
-          aria-label="Cakupan pantauan dokumen pimpinan"
-        >
-          <div className="leader-scope-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={scope === "all"}
-              className={scope === "all" ? "is-active" : ""}
-              onClick={() => setScope("all")}
-            >
-              Semua ({visibleRecords.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={scope === "own"}
-              className={scope === "own" ? "is-active" : ""}
-              onClick={() => {
-                setScope("own")
-                setChildUnitFilter("")
-              }}
-            >
-              Unit Saya · {session?.subUnit} ({ownRecords.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={scope === "children"}
-              className={scope === "children" ? "is-active" : ""}
-              onClick={() => setScope("children")}
-            >
-              Pantau Bawahan · Hanya Lihat ({childRecords.length})
-            </button>
+      <header className="unit-page-hero-card">
+        <div className="unit-page-hero-top">
+          <div className="unit-page-hero-title">
+            <h1 className="report-title">Riwayat Dokumen & Verifikasi</h1>
           </div>
-          {scope !== "own" && monitoredUnits.length > 0 && (
-            <select
-              id="riwayat-child-unit"
-              aria-label="Filter unit bawahan"
-              value={childUnitFilter}
-              onChange={(e) => setChildUnitFilter(e.target.value)}
-            >
-              <option value="">
-                Semua Unit ({monitoredUnits.length} bawahan)
-              </option>
-              {monitoredUnits.map((unitId) => (
-                <option key={unitId} value={unitId}>
-                  {unitId}
-                </option>
-              ))}
-            </select>
-          )}
+          <button
+            type="button"
+            className="history-help"
+            onClick={() =>
+              notify(
+                isPimpinan
+                  ? "Dokumen unit bawahan tampil dalam mode hanya lihat (draf bawahan tetap privat sampai dikirim)."
+                  : "Status diperbarui otomatis setelah proses verifikasi selesai.",
+              )
+            }
+          >
+            <Icon name="help" size={16} /> Panduan Status
+          </button>
         </div>
-      )}
+        <div className="unit-page-hero-meta">
+          <div className="unit-page-meta-left">
+            <span className="workflow-meta-item">
+              <Icon name="lock" size={14} />
+              <span>
+                Unit Pelapor: <strong>{primaryUnit}</strong>
+              </span>
+            </span>
+            {hierarchySubtitle && (
+              <span className="workflow-hierarchy-text">
+                {hierarchySubtitle}
+              </span>
+            )}
+          </div>
+          <span className="unit-page-meta-right">
+            {isPimpinan
+              ? `Kelola arsip ${session?.subUnit} & pantau ${monitoredUnits.length} unit naungan`
+              : "Lanjutkan draf, pantau status laporan, dan unduh arsip resmi"}
+          </span>
+        </div>
 
-      <div className="history-stats">
+        {isPimpinan && (
+          <div
+            className="unit-page-hero-scope leader-scope-bar"
+            role="region"
+            aria-label="Cakupan pantauan dokumen pimpinan"
+          >
+            <div className="leader-scope-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scope === "all"}
+                className={scope === "all" ? "is-active" : ""}
+                onClick={() => setScope("all")}
+              >
+                Semua ({visibleRecords.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scope === "own"}
+                className={scope === "own" ? "is-active" : ""}
+                onClick={() => {
+                  setScope("own")
+                  setChildUnitFilter("")
+                }}
+              >
+                Unit Sendiri · {session?.subUnit} ({ownRecords.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scope === "children"}
+                className={scope === "children" ? "is-active" : ""}
+                onClick={() => setScope("children")}
+              >
+                Unit Naungan ({childRecords.length})
+              </button>
+            </div>
+            {scope !== "own" && monitoredUnits.length > 0 && (
+              <select
+                id="riwayat-child-unit"
+                aria-label="Filter unit naungan"
+                value={childUnitFilter}
+                onChange={(e) => setChildUnitFilter(e.target.value)}
+              >
+                <option value="">
+                  Semua Unit Naungan ({monitoredUnits.length})
+                </option>
+                {monitoredUnits.map((unitId) => (
+                  <option key={unitId} value={unitId}>
+                    {unitId}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
+      </header>
+
+      <div className="history-stats is-unit-strip">
         <div>
-          <span className="stat-icon all">
-            <Icon name="history" size={19} />
-          </span>
           <p>
-            Total Dokumen<strong>{scopedRecords.length}</strong>
+            Total Dokumen
+            <strong>{scopedRecords.length}</strong>
+            <small>
+              {counts.Draf > 0
+                ? `Termasuk ${counts.Draf} draf aktif`
+                : "Seluruh dokumen periode"}
+            </small>
           </p>
         </div>
         <div>
-          <span className="stat-icon waiting">
-            <Icon name="clock" size={19} />
-          </span>
           <p>
-            Menunggu<strong>{counts.Menunggu}</strong>
+            Menunggu Verifikasi
+            <strong className="stat-num-blue">{counts.Menunggu}</strong>
+            <small>Antrean Admin PRP</small>
           </p>
         </div>
         <div>
-          <span className="stat-icon approved">
-            <Icon name="check" size={19} />
-          </span>
           <p>
-            Disetujui<strong>{counts.Disetujui}</strong>
+            Disetujui (ACC)
+            <strong className="stat-num-green">{counts.Disetujui}</strong>
+            <small className="stat-note-green">Arsip resmi terkunci</small>
           </p>
         </div>
         <div>
-          <span className="stat-icon revision">!</span>
           <p>
-            Perlu Revisi<strong>{counts.Revisi}</strong>
+            Perlu Revisi
+            <strong className="stat-num-red">{counts.Revisi}</strong>
+            <small>
+              {counts.Revisi === 0
+                ? "Tidak ada catatan revisi"
+                : `${counts.Revisi} dokumen perlu perbaikan`}
+            </small>
           </p>
         </div>
       </div>
 
-      <section className="history-panel">
+      <section
+        className={`history-panel${isPimpinan ? " is-pimpinan-history" : ""}`}
+      >
         <div className="history-toolbar">
           <div className="history-tabs">
             {(["Semua", "Laporan Triwulan", "Sasaran Kinerja"] as const).map(
@@ -384,10 +418,10 @@ export function RiwayatLaporan({
               <input
                 id="riwayat-search"
                 name="query"
-                aria-label="Cari dokumen"
+                aria-label="Cari dokumen atau kode"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Cari dokumen..."
+                placeholder="Cari dokumen atau kode..."
               />
             </label>
             <select
@@ -411,7 +445,7 @@ export function RiwayatLaporan({
               value={status}
               onChange={(e) => setStatus(e.target.value as typeof status)}
             >
-              <option value="Semua">Semua</option>
+              <option value="Semua">Semua Status</option>
               <option value="Draf">Draf</option>
               <option value="Menunggu">Menunggu</option>
               <option value="Disetujui">Disetujui</option>
@@ -421,11 +455,12 @@ export function RiwayatLaporan({
         </div>
 
         <div className="history-table-head">
-          <span>Dokumen</span>
-          <span>Periode</span>
-          <span>Dikirim</span>
-          <span>Status</span>
-          <span>Aksi</span>
+          <span>DOKUMEN</span>
+          {isPimpinan && <span>UNIT</span>}
+          <span>PERIODE</span>
+          <span>DIKIRIM</span>
+          <span>STATUS</span>
+          <span>AKSI</span>
         </div>
         <div className="history-list">
           {filtered.map((record) => {
@@ -461,24 +496,53 @@ export function RiwayatLaporan({
                   <p>
                     <strong>{record.title}</strong>
                     <span>
-                      {record.id} · {record.unit}
-                      {record.parentUnit && record.parentUnit !== record.unit
-                        ? ` (${record.parentUnit})`
-                        : ""}
-                      {updatedLabel ? ` · Diperbarui ${updatedLabel}` : ""}
+                      {isPimpinan ? (
+                        record.id
+                      ) : (
+                        <>
+                          {record.id} · {record.unit}
+                          {record.parentUnit && record.parentUnit !== record.unit
+                            ? ` (${record.parentUnit})`
+                            : ""}
+                          {updatedLabel ? ` · Diperbarui ${updatedLabel}` : ""}
+                        </>
+                      )}
                     </span>
-                    {isChildReadOnly && (
-                      <em className="history-readonly-badge">
-                        Pantau Bawahan · Hanya Lihat
-                      </em>
-                    )}
                   </p>
                 </div>
+                {isPimpinan && (
+                  <div className="history-unit-cell">
+                    {isChildReadOnly ? (
+                      <div className="history-unit-child-line">
+                        <strong>{record.subUnit || record.unit}</strong>
+                        <span
+                          className="history-unit-view-badge"
+                          title="Unit Naungan - Hanya Lihat"
+                          aria-label="Hanya lihat"
+                        >
+                          <Icon name="eye" size={12} />
+                        </span>
+                      </div>
+                    ) : (
+                      <>
+                        <strong>{record.subUnit || record.unit}</strong>
+                        <span>Unit Sendiri</span>
+                      </>
+                    )}
+                  </div>
+                )}
                 <div className="period-cell">
                   <strong>{historyPeriod(record.period).label}</strong>
                   <span>{historyPeriod(record.period).year}</span>
                 </div>
-                <div className="sent-cell">{record.sentAt}</div>
+                <div className="sent-cell">
+                  <span>{record.sentAt}</span>
+                  {isPimpinan && updatedLabel && (
+                    <small className="history-updated-sub">
+                      Diperbarui {updatedLabel}
+                    </small>
+                  )}
+                </div>
                 <div>
                   <span className={`status-chip ${record.status.toLowerCase()}`}>
                     {record.status}

@@ -1319,7 +1319,17 @@ export function InputSasaranKinerja({
             type="button"
             className="secondary-button preview-button"
             disabled={displayRows.length === 0}
-            onClick={() => setPreviewOpen(true)}
+            onClick={() =>
+              setPrintPreviewRecord(
+                isShowingApprovedView && lockedAnnualRecord
+                  ? lockedAnnualRecord
+                  : buildDraft(
+                      activeDraftId ?? "PRATINJAU-SEMENTARA",
+                      { criteria, draftYear },
+                      lastModifiedAt,
+                    ),
+              )
+            }
           >
             <Icon name="eye" size={15} /> Pratinjau
           </button>
@@ -1731,9 +1741,11 @@ export function InputSasaranKinerja({
 
       <PrintPreviewModal
         record={printPreviewRecord}
+        variant="officialModal"
         onClose={() => setPrintPreviewRecord(null)}
-        headerTitle={`Pratinjau Cetak Sasaran Kinerja (${draftYear})`}
-        headerSubtitle="Format Resmi 6 Kolom Hijau · A4 Landscape"
+        headerTitle={`Pratinjau Cetak - Sasaran Kinerja Tahun ${draftYear}`}
+        unitHierarchyLabel={`${primaryUnit} (${hierarchySubtitle})`}
+        strategicGoals={strategicGoals}
         confirmSubmitLabel="Kirim Sasaran"
         confirmSubmitDisabled={isPeriodLocked || incomplete}
         confirmSubmitTitle={isPeriodLocked ? lockReason : undefined}

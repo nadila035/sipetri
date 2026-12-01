@@ -1547,7 +1547,7 @@ export function InputLaporanTriwulan({
                                     s.monthEnd,
                                   )}
                                 </span>
-                                <small className="cell-sub-meta">
+                                <small className="cell-sub-meta cell-target-quarter">
                                   Target TW {row.targetQuarter}
                                 </small>
                               </td>
@@ -1820,7 +1820,17 @@ export function InputLaporanTriwulan({
                 type="button"
                 className="secondary-button preview-button"
                 disabled={flatRows.length === 0}
-                onClick={() => setPreviewOpen(true)}
+                onClick={() =>
+                  setPrintPreviewRecord(
+                    isPeriodSubmittedReadonly && latestSubmittedPeriodRecord
+                      ? latestSubmittedPeriodRecord
+                      : buildDraft(
+                          activeDraftId ?? "PRATINJAU-SEMENTARA",
+                          { programs, quarter, year },
+                          lastModifiedAt,
+                        ),
+                  )
+                }
               >
                 <Icon name="eye" size={15} /> Pratinjau
               </button>
@@ -2386,7 +2396,12 @@ export function InputLaporanTriwulan({
       />
       <PrintPreviewModal
         record={printPreviewRecord}
+        variant="officialModal"
         onClose={() => setPrintPreviewRecord(null)}
+        headerTitle={`Pratinjau Cetak - Laporan Triwulan ${quarter} ${year}`}
+        annualSourceId={prereq.approvedRecord?.id}
+        unitHierarchyLabel={`${primaryUnit} (${hierarchySubtitle})`}
+        strategicGoals={strategicGoals}
         confirmSubmitLabel="Kirim Laporan"
         confirmSubmitDisabled={isPeriodLocked}
         onConfirmSubmit={requestSubmit}
