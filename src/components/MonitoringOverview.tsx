@@ -71,7 +71,7 @@ export function MonitoringOverview({ records, year, quarter, unit, periods, onRe
         </div>
         {action === "Belum Melapor" && !currentStarted && <p>Periode belum berjalan.</p>}
         <ul className="monitoring-follow-up">
-          {followUp.map((row) => <li key={row.subUnit}><div><strong>{row.subUnit}</strong><span>{row.parentUnit}{row.record ? ` · ${row.record.sentAt}` : ""}</span></div>{row.record ? <button type="button" onClick={() => onReview(row.record!)}>{row.record.status === "Menunggu" ? "Periksa" : "Lihat detail"}</button> : <span className={`monitoring-status monitoring-${overdue ? "revision" : "missing"}`}>{overdue ? "Lewat tenggat" : "Belum mengirim"}</span>}</li>)}
+          {followUp.map((row) => <li key={row.subUnit}><div><strong>{row.subUnit}</strong><span>{row.parentUnit}{row.record ? ` · ${row.record.sentAt}` : ""}</span></div>{row.record ? <button type="button" onClick={() => onReview(row.record!)}>{row.record.status === "Menunggu" ? "Periksa" : "Lihat Detail"}</button> : <span className={`monitoring-status monitoring-${overdue ? "revision" : "missing"}`}>{overdue ? "Lewat tenggat" : "Belum mengirim"}</span>}</li>)}
         </ul>
         {!followUp.length && <p>Tidak ada pelapor dengan status ini pada pilihan periode dan unit.</p>}
       </section>
@@ -80,7 +80,7 @@ export function MonitoringOverview({ records, year, quarter, unit, periods, onRe
       <h2 className="admin-card-title">Status Pelaporan Sepanjang Tahun</h2>
       <p className="admin-card-subtitle">Tahun {year}</p>
       <div className="admin-table-wrap" tabIndex={0} aria-label="Matriks status pelapor, dapat digulir">
-        <table><thead><tr><th>UNIT UTAMA</th><th>PELAPOR</th>{quarters.map((q) => <th key={q}>TW {q}</th>)}</tr></thead>
+        <table><thead><tr><th>Unit Utama</th><th>Pelapor</th>{quarters.map((q) => <th key={q}>TW {q}</th>)}</tr></thead>
           <tbody>{coverage.rows.map((row) => <tr key={row.subUnit}><td>{row.parentUnit}</td><th scope="row">{row.subUnit}</th>{matrix.map((result, index) => {
             const record = result.rows.find((item) => item.subUnit === row.subUnit)?.record
             const status = record?.status ?? (started(index) ? "Belum Melapor" : "Belum berjalan")

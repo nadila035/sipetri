@@ -169,6 +169,24 @@ const iconPaths: Record<IconName, ReactNode> = {
       <path d="m2 17 10 5 10-5" />
     </>
   ),
+  plusCircle: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 8v8M8 12h8" />
+    </>
+  ),
+  filePlus: (
+    <>
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+      <path d="M14 2v6h6M12 11v6M9 14h6" />
+    </>
+  ),
+  checkCircle: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m9 12 2 2 4-4" />
+    </>
+  ),
 }
 
 export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {

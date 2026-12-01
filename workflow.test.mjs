@@ -77,6 +77,14 @@ import {
   buildUnitPackageZipBytes,
 } from "./src/utils/exportExcel.ts"
 
+import {
+  authenticateCredentials,
+  canEditRecordForSession,
+  filterVisibleRecordsForSession,
+  listLeaderAccounts,
+  listStaffUnitAccounts,
+} from "./src/utils/auth.ts"
+
 const annual = {
   id: "annual",
   type: "Sasaran Kinerja",
@@ -1400,6 +1408,84 @@ test("Prerequisite workflow, auto-populate after ACC, carry-over, 100% lock, and
   assert.equal(lateAfterTw2Draft100[0].program, "Sertifikasi Kompetensi Dosen")
   assert.equal(lateAfterTw2Draft100[0].percentage, 100)
   assert.equal(lateAfterTw2Draft100[0].lateStatus, "Pencapaian Terlambat")
+})
+
+test("3-role login hierarchy (Staff, Pimpinan, Admin) and subordinate read-only visibility work accurately", () => {
+  assert.ok(listLeaderAccounts().length > 0)
+  assert.ok(listStaffUnitAccounts().length > 0)
+
+  const staffAuth = authenticateCredentials("s1-ti", "sipetri2026")
+  assert.equal(staffAuth.ok, true)
+  if (!staffAuth.ok) return
+  assert.equal(staffAuth.session.role, "staff")
+  assert.equal(staffAuth.session.subUnit, "PRODI S1-TI")
+
+  const leaderAuth = authenticateCredentials("ften", "sipetri2026")
+  assert.equal(leaderAuth.ok, true)
+  if (!leaderAuth.ok) return
+  assert.equal(leaderAuth.session.role, "pimpinan")
+  assert.equal(leaderAuth.session.subUnit, "FTEN")
+  assert.ok((leaderAuth.session.monitoredSubUnits ?? []).includes("PRODI S1-TI"))
+
+  const adminAuth = authenticateCredentials("admin", "admin2026")
+  assert.equal(adminAuth.ok, true)
+  if (!adminAuth.ok) return
+  assert.equal(adminAuth.session.role, "admin")
+
+  const records = [
+    {
+      id: "SK-2026-FTEN",
+      type: "Sasaran Kinerja",
+      title: "Sasaran Kinerja FTEN",
+      period: "Tahun 2026",
+      unit: "FTEN",
+      parentUnit: "WR1",
+      subUnit: "FTEN",
+      sentAt: "10/01/2026",
+      status: "Revisi",
+      progress: 100,
+      items: [],
+    },
+    {
+      id: "SK-2026-S1-TI-SUBMITTED",
+      type: "Sasaran Kinerja",
+      title: "Sasaran Kinerja PRODI S1-TI",
+      period: "Tahun 2026",
+      unit: "PRODI S1-TI",
+      parentUnit: "FTEN",
+      subUnit: "PRODI S1-TI",
+      sentAt: "11/01/2026",
+      status: "Menunggu",
+      progress: 100,
+      items: [],
+    },
+    {
+      id: "DRAF-SK-2026-prodi-s1-ti",
+      type: "Sasaran Kinerja",
+      title: "Draf PRODI S1-TI",
+      period: "Tahun 2026",
+      unit: "PRODI S1-TI",
+      parentUnit: "FTEN",
+      subUnit: "PRODI S1-TI",
+      sentAt: "Belum dikirim",
+      status: "Draf",
+      progress: 50,
+      items: [],
+    },
+  ]
+
+  // Pimpinan sees own record + submitted subordinate record, NEVER subordinate draft
+  const visibleForLeader = filterVisibleRecordsForSession(
+    records,
+    leaderAuth.session,
+  )
+  assert.deepEqual(
+    visibleForLeader.map((r) => r.id),
+    ["SK-2026-FTEN", "SK-2026-S1-TI-SUBMITTED"],
+  )
+  // Pimpinan can edit own unit record, cannot edit subordinate record
+  assert.equal(canEditRecordForSession(records[0], leaderAuth.session), true)
+  assert.equal(canEditRecordForSession(records[1], leaderAuth.session), false)
 })
 
 test("Zero em-dashes (U+2014) exist anywhere across src/ TypeScript and TSX files", () => {

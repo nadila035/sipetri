@@ -12,7 +12,19 @@ import {
 import { collectReportingYears, useReporting } from "../ReportingContext"
 import { DetailModal } from "../components/DetailModal"
 import { Icon } from "../components/Icon"
+import { formatUnitHierarchyDisplay } from "../components/LockedUnitIdentityCard"
+import {
+  buildGoalCodeLookup,
+  resolveGoalCode,
+  WorkflowHeroCard,
+  type WorkflowStatusTone,
+  type WorkflowStepItem,
+} from "../components/WorkflowHeroCard"
 import { PrintPreviewModal } from "../components/PrintPreviewModal"
+import {
+  RowDetailModal,
+  type RowDetailStatusTone,
+} from "../components/RowDetailModal"
 import {
   SubmitConfirmModal,
   type SubmitConfirmInfo,
@@ -34,6 +46,7 @@ import {
   computeTableMergeSpans,
   formatBulanPelaksanaan,
 } from "../utils/format"
+import { getTriwulanColumnHeaders } from "../utils/tableColumns"
 import { exportRecordExcel } from "../utils/exportExcel"
 import {
   computeLateStatus,
@@ -51,6 +64,7 @@ import {
   createAppNotification,
   formatRecordUnitLabel,
 } from "../utils/notifications"
+import { parseSentAtTimestamp } from "../utils/organizations"
 import type {
   HistoryRecord,
   NotifyFn,
@@ -134,24 +148,54 @@ export function InputLaporanTriwulan({
   const unit = lockedOrg.unit
   const subUnit = lockedOrg.subUnit
 
-  const findDraftForPeriod = (targetYear: string, targetQuarter: string) =>
-    data.records.find(
+  const isPeriodLockedBySubmission = (
+    targetYear: string,
+    targetQuarter: string,
+  ) =>
+    data.records.some(
+      (record) =>
+        record.type === "Laporan Triwulan" &&
+        (record.status === "Menunggu" || record.status === "Disetujui") &&
+        record.period === `Triwulan ${targetQuarter} · ${targetYear}` &&
+        recordMatchesUnitCode(record, subUnit),
+    )
+
+  const findDraftForPeriod = (targetYear: string, targetQuarter: string) => {
+    if (isPeriodLockedBySubmission(targetYear, targetQuarter)) return undefined
+    return data.records.find(
       (record) =>
         record.type === "Laporan Triwulan" &&
         record.status === "Draf" &&
         record.period === `Triwulan ${targetQuarter} · ${targetYear}` &&
         recordMatchesUnitCode(record, subUnit),
     )
+  }
 
-  const resumeRecord = resumeDraftId
+  const requestedResumeRecord = resumeDraftId
     ? data.records.find(
-        (record) =>
-          record.id === resumeDraftId &&
-          record.type === "Laporan Triwulan" &&
-          record.status === "Draf" &&
-          recordBelongsToSession(record, session),
-      )
-    : findDraftForPeriod(data.year, data.quarter)
+      (record) =>
+        record.id === resumeDraftId &&
+        record.type === "Laporan Triwulan" &&
+        record.status === "Draf" &&
+        recordBelongsToSession(record, session),
+    )
+    : undefined
+
+  const requestedResumePeriod = requestedResumeRecord
+    ? parseResumePeriod(requestedResumeRecord.period, data.quarter, data.year)
+    : null
+
+  const resumeRecord =
+    requestedResumeRecord &&
+    (!requestedResumePeriod ||
+      !isPeriodLockedBySubmission(
+        requestedResumePeriod.year,
+        requestedResumePeriod.quarter,
+      ))
+      ? requestedResumeRecord
+      : !resumeDraftId
+        ? findDraftForPeriod(data.year, data.quarter)
+        : undefined
 
   const initialPeriod = resumeRecord
     ? parseResumePeriod(resumeRecord.period, data.quarter, data.year)
@@ -197,6 +241,7 @@ export function InputLaporanTriwulan({
   const [searchQuery, setSearchQuery] = useState("")
   const [modalState, setModalState] = useState<RowModalState | null>(null)
   const [modalError, setModalError] = useState("")
+  const [detailRow, setDetailRow] = useState<FlatTriwulanRow | null>(null)
   const [dirtyWithoutDraft, setDirtyWithoutDraft] = useState(false)
   const [attempted, setAttempted] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -211,10 +256,10 @@ export function InputLaporanTriwulan({
   }, ".triwulan-row-modal-overlay")
 
   const quarterDescriptions: Record<string, string> = {
-    I: "Januari - Maret",
-    II: "April - Juni",
-    III: "Juli - September",
-    IV: "Oktober - Desember",
+    I: "Jan - Mar",
+    II: "Apr - Jun",
+    III: "Jul - Sep",
+    IV: "Okt - Des",
   }
 
   const key = `${year}-${quarter}`
@@ -315,8 +360,8 @@ export function InputLaporanTriwulan({
         const isFuture = compareQuarters(startQ, currentQuarter) > 0
         const hasStartedEarly = Boolean(
           sas.stage.trim() ||
-            sas.realization.trim() ||
-            (sas.percentage.trim() && Number(sas.percentage) > 0),
+          sas.realization.trim() ||
+          (sas.percentage.trim() && Number(sas.percentage) > 0),
         )
         if (isFuture && !hasStartedEarly && !sas.isLockedCompleted) {
           return {
@@ -445,13 +490,13 @@ export function InputLaporanTriwulan({
       : []
     const synced = nextPrereq.approvedRecord
       ? syncTriwulanFromApprovedAnnual({
-          existingPrograms: basePrograms,
-          approvedRecord: nextPrereq.approvedRecord,
-          allRecords: data.records,
-          year: nextYear,
-          quarter: nextQuarter,
-          unitCode: subUnit,
-        })
+        existingPrograms: basePrograms,
+        approvedRecord: nextPrereq.approvedRecord,
+        allRecords: data.records,
+        year: nextYear,
+        quarter: nextQuarter,
+        unitCode: subUnit,
+      })
       : basePrograms
 
     setYearState(nextYear)
@@ -475,10 +520,56 @@ export function InputLaporanTriwulan({
     "Perubahan progres triwulan belum disimpan sebagai draf. Tetap tinggalkan halaman?",
   )
 
+  const latestSubmittedPeriodRecord = useMemo(() => {
+    const matches = data.records.filter(
+      (record) =>
+        record.type === "Laporan Triwulan" &&
+        record.status !== "Draf" &&
+        record.period === `Triwulan ${quarter} · ${year}` &&
+        recordMatchesUnitCode(record, subUnit),
+    )
+    if (matches.length <= 1) return matches[0] ?? null
+    return [...matches].sort((a, b) => {
+      const aTs =
+        (a.updatedAt ? Date.parse(a.updatedAt) : 0) ||
+        parseSentAtTimestamp(a.sentAt)
+      const bTs =
+        (b.updatedAt ? Date.parse(b.updatedAt) : 0) ||
+        parseSentAtTimestamp(b.sentAt)
+      return bTs - aTs
+    })[0]
+  }, [data.records, quarter, year, subUnit])
+
+  const isPeriodSubmittedReadonly = Boolean(
+    prereq.canAccessTriwulan &&
+      latestSubmittedPeriodRecord !== null &&
+      (latestSubmittedPeriodRecord.status === "Menunggu" ||
+        latestSubmittedPeriodRecord.status === "Disetujui"),
+  )
+
+  const hasSubmittedPeriodOnly =
+    isPeriodSubmittedReadonly ||
+    (prereq.canAccessTriwulan &&
+      activeDraftId === null &&
+      !dirtyWithoutDraft &&
+      latestSubmittedPeriodRecord !== null)
+
+  const displayPrograms = useMemo(() => {
+    if (
+      isPeriodSubmittedReadonly &&
+      latestSubmittedPeriodRecord?.triwulanPrograms?.length
+    ) {
+      return normalizeTriwulanPrograms(
+        latestSubmittedPeriodRecord.triwulanPrograms,
+      )
+    }
+    return programs
+  }, [isPeriodSubmittedReadonly, latestSubmittedPeriodRecord, programs])
+
   const flatRows = useMemo<FlatTriwulanRow[]>(() => {
     const rows: FlatTriwulanRow[] = []
     let counter = 0
-    programs.forEach((prog, pIdx) => {
+    displayPrograms.forEach((prog, pIdx) => {
       prog.sasaranList.forEach((sas, sIdx) => {
         counter += 1
         const startQ =
@@ -513,7 +604,7 @@ export function InputLaporanTriwulan({
       })
     })
     return rows
-  }, [programs, quarter])
+  }, [displayPrograms, quarter])
 
   const filteredRows = useMemo(() => {
     const qLower = searchQuery.trim().toLowerCase()
@@ -851,13 +942,22 @@ export function InputLaporanTriwulan({
     setData((current) => ({
       ...current,
       records: promoteDraftToSubmitted(
-        current.records,
+        current.records.filter(
+          (r) =>
+            !(
+              r.type === "Laporan Triwulan" &&
+              r.status === "Draf" &&
+              r.period === submittedRecord.period &&
+              recordMatchesUnitCode(r, subUnit)
+            ),
+        ),
         activeDraftId,
         submittedRecord,
       ),
       notifications: appendNotifications(current.notifications, adminNotif),
     }))
 
+    stateRef.current.activeDraftId = null
     setActiveDraftId(null)
     setLastSavedAt("")
     setLastModifiedAt("")
@@ -876,151 +976,235 @@ export function InputLaporanTriwulan({
     return true
   }
 
-  const statusClass =
-    activeDraftId === null
-      ? "report-status is-idle"
-      : storageError
-        ? "report-status is-error"
-        : "report-status"
-  const statusText =
-    activeDraftId === null
-      ? "Belum disimpan"
-      : storageError
-        ? "Draf belum tersimpan"
-        : "Draf tersimpan"
+  const { primaryUnit, hierarchySubtitle } = formatUnitHierarchyDisplay(
+    unit,
+    subUnit,
+    session,
+  )
+  const strategicGoals = data.strategicGoals ?? []
+  const goalCodeMap = useMemo(
+    () => buildGoalCodeLookup(strategicGoals),
+    [strategicGoals],
+  )
+
+  const displayCompleteness = isPeriodSubmittedReadonly
+    ? computeCompleteness(displayPrograms, quarter)
+    : completeness
+
+  const statusTone: WorkflowStatusTone = !prereq.canAccessTriwulan
+    ? prereq.status === "revision"
+      ? "revision"
+      : prereq.status === "waiting"
+        ? "waiting"
+        : "idle"
+    : isPeriodSubmittedReadonly
+      ? latestSubmittedPeriodRecord?.status === "Disetujui"
+        ? "approved"
+        : "sent"
+      : activeDraftId !== null
+        ? storageError
+          ? "error"
+          : "draft"
+        : dirtyWithoutDraft
+          ? "idle"
+          : latestSubmittedPeriodRecord?.status === "Revisi"
+            ? "revision"
+            : "idle"
+
+  const statusText = !prereq.canAccessTriwulan
+    ? prereq.status === "revision"
+      ? "Sasaran Perlu Revisi"
+      : prereq.status === "waiting"
+        ? "Menunggu ACC Sasaran"
+        : "Menunggu Sasaran ACC"
+    : isPeriodSubmittedReadonly
+      ? latestSubmittedPeriodRecord?.status === "Disetujui"
+        ? "Disetujui (ACC)"
+        : "Laporan Terkirim"
+      : activeDraftId !== null
+        ? storageError
+          ? "Draf Belum Tersimpan"
+          : "Draf Tersimpan"
+        : dirtyWithoutDraft
+          ? "Belum Disimpan"
+          : latestSubmittedPeriodRecord?.status === "Revisi"
+            ? "Perlu Revisi"
+            : "Belum Disimpan"
+
+  const workflowSteps: WorkflowStepItem[] = [
+    {
+      stepNumber: 1,
+      label: "Sasaran Kinerja ACC",
+      state: prereq.canAccessTriwulan
+        ? "done"
+        : prereq.status === "revision"
+          ? "warning"
+          : "active",
+    },
+    {
+      stepNumber: 2,
+      label: "Pengisian Realisasi",
+      state: !prereq.canAccessTriwulan
+        ? "upcoming"
+        : isPeriodSubmittedReadonly
+          ? "done"
+          : "active",
+    },
+    {
+      stepNumber: 3,
+      label: "Verifikasi PRP",
+      state: !hasSubmittedPeriodOnly
+        ? "upcoming"
+        : latestSubmittedPeriodRecord.status === "Disetujui"
+          ? "done"
+          : latestSubmittedPeriodRecord.status === "Menunggu"
+            ? "active"
+            : latestSubmittedPeriodRecord.status === "Revisi"
+              ? "warning"
+              : "upcoming",
+    },
+    {
+      stepNumber: 4,
+      label: "Laporan Disetujui",
+      state:
+        hasSubmittedPeriodOnly &&
+        latestSubmittedPeriodRecord.status === "Disetujui"
+          ? "done"
+          : "upcoming",
+    },
+  ]
+
+  const readyRowsCount = flatRows.filter((r) => r.isComplete).length
 
   const previewRecord = previewOpen
-    ? buildDraft(
-        activeDraftId ?? "PRATINJAU-SEMENTARA",
-        { programs, quarter, year },
-        lastModifiedAt,
-      )
+    ? isPeriodSubmittedReadonly && latestSubmittedPeriodRecord
+      ? latestSubmittedPeriodRecord
+      : buildDraft(
+          activeDraftId ?? "PRATINJAU-SEMENTARA",
+          { programs, quarter, year },
+          lastModifiedAt,
+        )
     : null
 
   return (
     <div className="report-page">
-      <div className="report-heading">
-        <div>
-          <div className="report-kicker">TAHAP 2 · MONITORING BERKALA 3 BULAN</div>
-          <div className="report-title">
-            Laporan Realisasi Triwulan {quarter} ({year})
-          </div>
-        </div>
-        <div className="draft-save-info">
-          <div className={statusClass}>
-            <span /> {statusText}
-          </div>
-          {activeDraftId !== null && (
-            <small className="draft-updated-at">
-              {storageError ? (
-                "Gagal menyimpan ke penyimpanan browser"
-              ) : updatedLabel ? (
-                <>
-                  Terakhir diperbarui:{" "}
-                  <time dateTime={lastSavedAt}>{updatedLabel}</time>
-                </>
-              ) : (
-                "Simpan otomatis aktif"
-              )}
-            </small>
-          )}
-        </div>
-      </div>
-
-      <div className="report-identity">
-        <div className="identity-block period-block">
-          <div className="identity-icon">
-            <Icon name="calendar" size={19} />
-          </div>
-          <div className="identity-content">
-            <div className="identity-title">Periode Laporan Triwulan</div>
-            <div className="period-controls">
-              <label className="meta-control" htmlFor="triwulan-quarter">
-                <span>Triwulan</span>
-                <select
-                  id="triwulan-quarter"
-                  name="quarter"
-                  aria-label="Triwulan"
-                  value={quarter}
-                  onChange={(e) => switchPeriod(year, e.target.value)}
-                >
-                  {(["I", "II", "III", "IV"] as const).map((q) => {
-                    const qState = getPeriodState(
-                      data.periods[`${year}-${q}`],
-                      nowMs,
-                    )
-                    const tag = formatPeriodStatusTag(qState.status)
-                    return (
-                      <option key={q} value={q}>
-                        Triwulan {q} ({quarterDescriptions[q]}) [{tag}]
-                      </option>
-                    )
-                  })}
-                </select>
-              </label>
-              <label
-                className="meta-control year-control"
-                htmlFor="triwulan-year"
+      <WorkflowHeroCard
+        title={
+          <>
+            Laporan Realisasi Triwulan {quarter}{" "}
+            <span className="report-title-year">{year}</span>
+          </>
+        }
+        statusLabel={statusText}
+        statusTone={statusTone}
+        unitLabel={primaryUnit}
+        hierarchyLabel={hierarchySubtitle}
+        stepperAriaLabel="Tahapan pelaporan realisasi triwulan"
+        steps={workflowSteps}
+        controls={
+          <div className="workflow-select-group">
+            <label
+              className="workflow-select-control"
+              htmlFor="triwulan-quarter"
+            >
+              <Icon name="calendar" size={14} />
+              <span className="sr-only">Triwulan</span>
+              <select
+                id="triwulan-quarter"
+                name="quarter"
+                aria-label="Triwulan"
+                value={quarter}
+                onChange={(e) => switchPeriod(year, e.target.value)}
               >
-                <span>Tahun</span>
-                <select
-                  id="triwulan-year"
-                  name="year"
-                  aria-label="Tahun pelaporan"
-                  value={year}
-                  onChange={(e) => switchPeriod(e.target.value, quarter)}
-                >
-                  {yearOptions.map((y) => (
-                    <option key={y} value={y}>
-                      {y}
+                {(["I", "II", "III", "IV"] as const).map((q) => {
+                  const qState = getPeriodState(
+                    data.periods[`${year}-${q}`],
+                    nowMs,
+                  )
+                  const tag = formatPeriodStatusTag(qState.status)
+                  return (
+                    <option key={q} value={q}>
+                      Triwulan {q} ({quarterDescriptions[q]}) · {tag}
                     </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="selection-hint">
-              <Icon name="calendar" size={13} />
-              <span>
-                Periode aktif:{" "}
-                <strong>
-                  Triwulan {data.quarter} · {data.year}
-                </strong>
+                  )
+                })}
+              </select>
+            </label>
+            <label
+              className="workflow-select-control is-year"
+              htmlFor="triwulan-year"
+            >
+              <span className="sr-only">Tahun pelaporan</span>
+              <select
+                id="triwulan-year"
+                name="year"
+                aria-label="Tahun pelaporan"
+                value={year}
+                onChange={(e) => switchPeriod(e.target.value, quarter)}
+              >
+                {yearOptions.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {(quarter !== data.quarter || year !== data.year) && (
+              <button
+                type="button"
+                className="selection-reset-btn"
+                onClick={() => switchPeriod(data.year, data.quarter)}
+              >
+                Gunakan periode aktif
+              </button>
+            )}
+          </div>
+        }
+        metaExtraLeft={
+          prereq.canAccessTriwulan ? (
+            <>
+              <span className="workflow-meta-sep" aria-hidden="true" />
+              <span className="workflow-meta-item is-source">
+                <Icon name="checkCircle" size={15} />
+                <span>
+                  Sumber RKA:{" "}
+                  <strong className="workflow-source-text">
+                    {prereq.approvedRecord?.id ?? "-"}
+                  </strong>
+                </span>
               </span>
-              {(quarter !== data.quarter || year !== data.year) && (
-                <button
-                  type="button"
-                  className="selection-reset-btn"
-                  onClick={() => switchPeriod(data.year, data.quarter)}
-                >
-                  Gunakan periode aktif
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="identity-block organization-block">
-          <div className="identity-icon teal">
-            <Icon name="lock" size={18} />
-          </div>
-          <div className="identity-content">
-            <div className="identity-title">
-              Unit Organisasi{" "}
-              <span className="session-lock-pill">Terkunci Sesi Login</span>
-            </div>
-            <div className="locked-session-unit-grid">
-              <div className="locked-unit-field">
-                <span>Unit Utama</span>
-                <strong>{unit || "-"}</strong>
-              </div>
-              <div className="locked-unit-field">
-                <span>Sub Unit / Bagian</span>
-                <strong>{subUnit || unit || "-"}</strong>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+            </>
+          ) : undefined
+        }
+        metaRight={
+          <>
+            <span className="workflow-meta-item">
+              <Icon name="clock" size={14} />
+              <span>
+                Batas:{" "}
+                <strong>{formatDeadlineSummary(currentPeriod, nowMs)}</strong>
+              </span>
+            </span>
+            {prereq.canAccessTriwulan && (
+              <>
+                <span className="workflow-meta-sep" aria-hidden="true" />
+                <span className="workflow-meta-item workflow-completeness-meta">
+                  <span>Kelengkapan:</span>
+                  <span className="hero-progress-pill">
+                    <span className="hero-progress-track" aria-hidden="true">
+                      <span
+                        className="hero-progress-fill"
+                        style={{ width: `${displayCompleteness}%` }}
+                      />
+                    </span>
+                    <strong>{displayCompleteness}%</strong>
+                  </span>
+                </span>
+              </>
+            )}
+          </>
+        }
+      />
 
       {!prereq.canAccessTriwulan ? (
         <section
@@ -1070,36 +1254,6 @@ export function InputLaporanTriwulan({
         </section>
       ) : (
         <>
-          <div className="report-summary">
-            <div>
-              <span>
-                <Icon name="clock" size={15} />
-              </span>
-              <p>
-                Batas pengumpulan
-                <strong>{formatDeadlineSummary(currentPeriod, nowMs)}</strong>
-              </p>
-            </div>
-            <div>
-              <span>
-                <Icon name="chart" size={15} />
-              </span>
-              <p>
-                Kelengkapan laporan
-                <strong>{completeness}%</strong>
-              </p>
-            </div>
-            <div className="summary-unit">
-              <span>
-                <Icon name="check" size={15} />
-              </span>
-              <p>
-                Sumber RKA Disetujui
-                <strong>{prereq.approvedRecord?.id ?? "-"}</strong>
-              </p>
-            </div>
-          </div>
-
           {counts.late > 0 && (
             <div className="carryover-alert-banner" role="status">
               <Icon name="alert" size={18} />
@@ -1149,13 +1303,12 @@ export function InputLaporanTriwulan({
             <div className="matrix-grid-toolbar">
               <div className="matrix-grid-toolbar-copy">
                 <h2>
-                  Lembar Kerja Laporan Triwulan {quarter} · 13 Kolom Resmi
+                  Lembar Kerja Laporan Triwulan {quarter}{" "}
+                  <span className="toolbar-mode-note">13 Kolom Resmi</span>
                 </h2>
                 <p>
-                  Data Sasaran Strategis, Program Kerja {year}, Sasaran, dan
-                  Bulan Pelaksanaan tersinkronisasi otomatis dari Sasaran
-                  Kinerja yang telah disetujui (ACC). Klik baris untuk mengisi
-                  progres di pop-up.
+                  Klik baris atau ikon aksi pada program untuk mengisi atau
+                  memperbarui progres realisasi.
                 </p>
               </div>
               <div className="matrix-filter-bar">
@@ -1219,254 +1372,448 @@ export function InputLaporanTriwulan({
             </div>
 
             <div className="official-grid-scroll" data-lenis-prevent>
-              <table className="triwulan-grid-table">
-                <thead>
-                  <tr>
-                    <th className="th-blue col-no">No</th>
-                    <th className="th-blue col-goal">Sasaran Strategis</th>
-                    <th className="th-blue col-program">
-                      Program Kerja {year}
-                    </th>
-                    <th className="th-blue col-sasaran">Sasaran</th>
-                    <th className="th-blue col-months">
-                      BULAN PELAKSANAAN PROGRAM KERJA
-                    </th>
-                    <th className="th-blue col-stage">
-                      Tahap Pelaksanaan (Uraian)
-                    </th>
-                    <th className="th-blue col-realization">
-                      Realisasi Pelaksanaan (Uraian)
-                    </th>
-                    <th className="th-blue col-pct">
-                      Realisasi Pelaksanaan (%)
-                    </th>
-                    <th className="th-pink col-obstacle">
-                      Kendala (diisi jika program kerja belum terlaksana)
-                    </th>
-                    <th className="th-pink col-solution">
-                      Rencana Penyelesaian Kendala (diisi jika pencapaian
-                      program kerja tidak sesuai dengan rencana)
-                    </th>
-                    <th className="th-pink col-soltime">
-                      Waktu Penyelesaian kendala (diisi jika pencapaian program
-                      kerja tidak sesuai dengan rencana)
-                    </th>
-                    <th className="th-green col-notes">KETERANGAN</th>
-                    <th className="th-yellow col-evidence">Link Evidence</th>
-                    <th className="th-action col-sticky-action">
-                      Status & Aksi
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredRows.length === 0 ? (
-                    <tr>
-                      <td colSpan={14} className="matrix-empty-cell">
-                        <div className="matrix-empty-state">
-                          <Icon name="search" size={22} />
-                          <strong>Tidak ada baris yang cocok dengan filter</strong>
-                          <p>
-                            Ubah tab filter di atas atau kosongkan kata kunci
-                            pencarian untuk menampilkan seluruh program kerja.
-                          </p>
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            onClick={() => {
-                              setGridFilter("all")
-                              setSearchQuery("")
-                            }}
-                          >
-                            Tampilkan Semua Baris
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredRows.map((row, idx) => {
-                      const span = filteredMergeSpans[idx]
-                      const s = row.sasaran
-                      const isLocked = Boolean(s.isLockedCompleted)
-                      const rowInvalid = attempted && !row.isComplete
-                      const pctText = s.percentage.trim()
-                        ? `${s.percentage.replace("%", "")}%`
-                        : row.isFutureScheduled
-                          ? "0%"
-                          : "Belum diisi"
-
-                      return (
-                        <tr
-                          key={`${row.programId}-${row.sasaranId}`}
-                          className={[
-                            "matrix-clickable-row",
-                            isLocked && "is-locked-completed",
-                            s.lateStatus === "Terlambat" && "is-late-row",
-                            s.lateStatus === "Pencapaian Terlambat" &&
-                              "is-late-achieved-row",
-                            rowInvalid && "is-row-invalid",
-                          ]
-                            .filter(Boolean)
-                            .join(" ")}
-                          onClick={() => openRowModal(row)}
+              {(() => {
+                const cols = getTriwulanColumnHeaders(year)
+                return (
+                  <table className="triwulan-grid-table">
+                    <thead>
+                      <tr>
+                        <th className="th-blue col-no">{cols.no.label}</th>
+                        <th className="th-blue col-goal">{cols.goal.label}</th>
+                        <th className="th-blue col-program">
+                          {cols.program.label}
+                        </th>
+                        <th className="th-blue col-sasaran">
+                          {cols.sasaran.label}
+                        </th>
+                        <th className="th-blue col-months">
+                          {cols.months.label}
+                        </th>
+                        <th className="th-blue col-stage">
+                          {cols.stage.label}
+                        </th>
+                        <th className="th-blue col-realization">
+                          {cols.realization.label}
+                        </th>
+                        <th className="th-blue col-pct">
+                          {cols.percentage.label}
+                        </th>
+                        <th
+                          className="th-pink col-obstacle"
+                          title={cols.obstacle.title}
                         >
-                          {span.noSpan > 0 && (
-                            <td
-                              className="col-no is-merged-cell"
-                              rowSpan={span.noSpan}
-                            >
-                              {span.groupNumber}
-                            </td>
-                          )}
-                          {span.goalSpan > 0 && (
-                            <td
-                              className="col-goal is-merged-cell"
-                              rowSpan={span.goalSpan}
-                            >
-                              <strong>{row.strategicGoal}</strong>
-                            </td>
-                          )}
-                          {span.programSpan > 0 && (
-                            <td
-                              className="col-program is-merged-cell"
-                              rowSpan={span.programSpan}
-                            >
-                              <span>{row.programName}</span>
-                            </td>
-                          )}
-                          <td className="col-sasaran">
-                            <span>{s.target || "-"}</span>
-                          </td>
-                          <td className="col-months">
-                            <span>
-                              {formatBulanPelaksanaan(s.monthStart, s.monthEnd)}
-                            </span>
-                            <small className="cell-sub-meta">
-                              Target TW {row.targetQuarter}
-                            </small>
-                          </td>
-                          <td className="col-stage">
-                            <span>
-                              {s.stage || (row.isFutureScheduled ? "-" : "Klik untuk isi...")}
-                            </span>
-                            {s.stageTargetTime && (
-                              <small className="cell-sub-meta">
-                                Target: {s.stageTargetTime}
-                              </small>
-                            )}
-                          </td>
-                          <td className="col-realization">
-                            <span>{s.realization || "-"}</span>
-                          </td>
-                          <td className="col-pct">
-                            <strong
-                              className={
-                                Number(s.percentage) >= 100
-                                  ? "pct-pill is-full"
-                                  : s.percentage !== ""
-                                    ? "pct-pill is-partial"
-                                    : "pct-pill is-empty"
-                              }
-                            >
-                              {pctText}
-                            </strong>
-                            {(s.priorPercentage ?? 0) > 0 && !isLocked && (
-                              <small className="cell-sub-meta">
-                                Awal: {s.priorPercentage}%
-                              </small>
-                            )}
-                          </td>
-                          <td className="col-obstacle">
-                            <span>{s.obstacle || "-"}</span>
-                          </td>
-                          <td className="col-solution">
-                            <span>{s.solution || "-"}</span>
-                          </td>
-                          <td className="col-soltime">
-                            <span>{s.solutionTime || "-"}</span>
-                          </td>
-                          <td className="col-notes">
-                            <div className="notes-stack">
-                              {s.lateStatus === "Terlambat" && (
-                                <span className="late-badge is-overdue">
-                                  Terlambat (Target TW {row.targetQuarter})
-                                </span>
-                              )}
-                              {s.lateStatus === "Pencapaian Terlambat" && (
-                                <span className="late-badge is-late-done">
-                                  Pencapaian Terlambat
-                                </span>
-                              )}
-                              {isLocked && (
-                                <span className="late-badge is-closed-100">
-                                  Close 100% (TW {s.completedInQuarter})
-                                </span>
-                              )}
-                              <span>
-                                {s.notes ||
-                                  (row.isFutureScheduled
-                                    ? `Mulai TW ${row.startQuarter}`
-                                    : "-")}
-                              </span>
+                          {cols.obstacle.label}
+                        </th>
+                        <th
+                          className="th-pink col-solution"
+                          title={cols.solution.title}
+                        >
+                          {cols.solution.label}
+                        </th>
+                        <th
+                          className="th-pink col-soltime"
+                          title={cols.solutionTime.title}
+                        >
+                          {cols.solutionTime.label}
+                        </th>
+                        <th className="th-green col-notes">
+                          {cols.notes.label}
+                        </th>
+                        <th className="th-yellow col-evidence">
+                          {cols.evidence.label}
+                        </th>
+                        <th className="th-action col-sticky-action">
+                          {cols.action.label}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={14} className="matrix-empty-cell is-compact-empty">
+                            <div className="matrix-empty-state is-compact">
+                              <p>
+                                Tidak ada baris program kerja yang sesuai dengan
+                                filter atau pencarian Anda.
+                              </p>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                onClick={() => {
+                                  setGridFilter("all")
+                                  setSearchQuery("")
+                                }}
+                              >
+                                Tampilkan Semua Baris
+                              </button>
                             </div>
                           </td>
-                          <td
-                            className="col-evidence"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {s.evidence && /^https?:\/\/\S+$/i.test(s.evidence.trim()) ? (
-                              <a
-                                href={s.evidence.trim()}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="grid-evidence-link"
-                              >
-                                Buka Dokumen
-                              </a>
-                            ) : (
-                              <span>{s.evidence || "-"}</span>
-                            )}
-                          </td>
-                          <td
-                            className="col-sticky-action"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {isLocked ? (
-                              <button
-                                type="button"
-                                className="matrix-btn-locked"
-                                onClick={() => openRowModal(row)}
-                              >
-                                <Icon name="lock" size={13} />
-                                <span>Close 100%</span>
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className={
-                                  row.isComplete
-                                    ? "matrix-btn-edit"
-                                    : "matrix-btn-fill"
-                                }
-                                disabled={isLockedForNewInput}
-                                onClick={() => openRowModal(row)}
-                              >
-                                {row.isComplete ? "Perbarui" : "Isi Progres"}
-                              </button>
-                            )}
-                          </td>
                         </tr>
-                      )
-                    })
-                  )}
-                </tbody>
-              </table>
+                      ) : (
+                        filteredRows.map((row, idx) => {
+                          const span = filteredMergeSpans[idx]
+                          const s = row.sasaran
+                          const isLocked = Boolean(s.isLockedCompleted)
+                          const isRowReadonly =
+                            isLocked || isPeriodSubmittedReadonly
+                          const rowInvalid =
+                            !isPeriodSubmittedReadonly &&
+                            attempted &&
+                            !row.isComplete
+                          const goalCode = resolveGoalCode(
+                            goalCodeMap,
+                            s.strategicGoalId,
+                            row.strategicGoal,
+                          )
+                          const hasPartialInput = Boolean(
+                            s.stage.trim() ||
+                              s.realization.trim() ||
+                              (s.percentage.trim() && Number(s.percentage) > 0),
+                          )
+                          const hasPctValue =
+                            s.percentage.trim() !== "" || row.isFutureScheduled
+                          const numericPct = Math.max(
+                            0,
+                            Math.min(
+                              100,
+                              Number(
+                                s.percentage.trim()
+                                  ? s.percentage.replace("%", "")
+                                  : "0",
+                              ) || 0,
+                            ),
+                          )
+                          const pctText = s.percentage.trim()
+                            ? `${numericPct}%`
+                            : row.isFutureScheduled
+                              ? "0%"
+                              : "Belum diisi"
+
+                          return (
+                            <tr
+                              key={`${row.programId}-${row.sasaranId}`}
+                              className={[
+                                "matrix-clickable-row",
+                                isLocked && "is-locked-completed",
+                                s.lateStatus === "Terlambat" && "is-late-row",
+                                s.lateStatus === "Pencapaian Terlambat" &&
+                                  "is-late-achieved-row",
+                                rowInvalid && "is-row-invalid",
+                              ]
+                                .filter(Boolean)
+                                .join(" ")}
+                              onClick={() =>
+                                isRowReadonly
+                                  ? setDetailRow(row)
+                                  : openRowModal(row)
+                              }
+                            >
+                              {span.noSpan > 0 && (
+                                <td
+                                  className="col-no is-merged-cell"
+                                  rowSpan={span.noSpan}
+                                >
+                                  {span.groupNumber}
+                                </td>
+                              )}
+                              {span.goalSpan > 0 && (
+                                <td
+                                  className="col-goal is-merged-cell"
+                                  rowSpan={span.goalSpan}
+                                >
+                                  {goalCode && (
+                                    <span className="cell-goal-code">
+                                      {goalCode}
+                                    </span>
+                                  )}
+                                  <strong>{row.strategicGoal}</strong>
+                                </td>
+                              )}
+                              {span.programSpan > 0 && (
+                                <td
+                                  className="col-program is-merged-cell"
+                                  rowSpan={span.programSpan}
+                                >
+                                  <strong>{row.programName}</strong>
+                                </td>
+                              )}
+                              <td className="col-sasaran">
+                                <span>{s.target || "-"}</span>
+                              </td>
+                              <td className="col-months">
+                                <span className="month-range-text">
+                                  {formatBulanPelaksanaan(
+                                    s.monthStart,
+                                    s.monthEnd,
+                                  )}
+                                </span>
+                                <small className="cell-sub-meta">
+                                  Target TW {row.targetQuarter}
+                                </small>
+                              </td>
+                              <td className="col-stage">
+                                <span
+                                  className={
+                                    !s.stage && !row.isFutureScheduled
+                                      ? "cell-placeholder-text"
+                                      : undefined
+                                  }
+                                >
+                                  {s.stage ||
+                                    (row.isFutureScheduled
+                                      ? "-"
+                                      : "Klik untuk isi...")}
+                                </span>
+                                {s.stageTargetTime && (
+                                  <small className="cell-sub-meta">
+                                    Target: {s.stageTargetTime}
+                                  </small>
+                                )}
+                              </td>
+                              <td className="col-realization">
+                                <span>{s.realization || "-"}</span>
+                              </td>
+                              <td className="col-pct">
+                                {hasPctValue ? (
+                                  <div className="cell-pct-meter">
+                                    <strong
+                                      className={
+                                        numericPct >= 100
+                                          ? "pct-status-text is-full"
+                                          : "pct-status-text is-progress"
+                                      }
+                                    >
+                                      {pctText}
+                                    </strong>
+                                    <div
+                                      className="cell-pct-bar"
+                                      aria-hidden="true"
+                                    >
+                                      <span
+                                        className={
+                                          numericPct >= 100
+                                            ? "is-full"
+                                            : "is-progress"
+                                        }
+                                        style={{ width: `${numericPct}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="pct-status-text is-empty">
+                                    Belum diisi
+                                  </span>
+                                )}
+                                {(s.priorPercentage ?? 0) > 0 && !isLocked && (
+                                  <small className="cell-sub-meta">
+                                    Awal: {s.priorPercentage}%
+                                  </small>
+                                )}
+                              </td>
+                              <td className="col-obstacle">
+                                <span>{s.obstacle || "-"}</span>
+                              </td>
+                              <td className="col-solution">
+                                <span>{s.solution || "-"}</span>
+                              </td>
+                              <td className="col-soltime">
+                                <span>{s.solutionTime || "-"}</span>
+                              </td>
+                              <td className="col-notes">
+                                <div className="notes-stack">
+                                  {s.lateStatus === "Terlambat" && (
+                                    <span className="late-status-text is-overdue">
+                                      Terlambat (Target TW {row.targetQuarter})
+                                    </span>
+                                  )}
+                                  {s.lateStatus === "Pencapaian Terlambat" && (
+                                    <span className="late-status-text is-late-done">
+                                      Pencapaian Terlambat
+                                    </span>
+                                  )}
+                                  {isLocked && (
+                                    <span className="late-status-text is-closed-100">
+                                      Close 100% (TW {s.completedInQuarter})
+                                    </span>
+                                  )}
+                                  <span>
+                                    {s.notes ||
+                                      (row.isFutureScheduled
+                                        ? `Mulai TW ${row.startQuarter}`
+                                        : "-")}
+                                  </span>
+                                </div>
+                              </td>
+                              <td
+                                className="col-evidence"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {s.evidence &&
+                                /^https?:\/\/\S+$/i.test(s.evidence.trim()) ? (
+                                  <a
+                                    href={s.evidence.trim()}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="grid-evidence-link"
+                                  >
+                                    <span>Lihat Bukti</span>
+                                    <span aria-hidden="true">↗</span>
+                                  </a>
+                                ) : (
+                                  <span className="cell-placeholder-text">
+                                    {s.evidence || "Belum diunggah"}
+                                  </span>
+                                )}
+                              </td>
+                              <td
+                                className="col-sticky-action"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="sticky-action-stack">
+                                  {isRowReadonly ? (
+                                    <>
+                                      <span
+                                        className={`row-status-text ${
+                                          isLocked || numericPct >= 100
+                                            ? "is-closed"
+                                            : "is-ready"
+                                        }`}
+                                      >
+                                        <span
+                                          className="row-status-dot"
+                                          aria-hidden="true"
+                                        />
+                                          <span>
+                                            {isLocked || numericPct >= 100
+                                              ? "Close 100%"
+                                              : latestSubmittedPeriodRecord?.status ===
+                                                  "Disetujui"
+                                                ? "Disetujui"
+                                                : "Terkirim"}
+                                          </span>
+                                        </span>
+                                        <div className="sticky-action-buttons">
+                                          <button
+                                            type="button"
+                                            className="matrix-icon-btn is-locked"
+                                            title="Lihat Detail Baris"
+                                            aria-label={`Lihat detail baris ${row.rowNumber} (${row.programName})`}
+                                            onClick={() => setDetailRow(row)}
+                                          >
+                                            <Icon name="eye" size={15} />
+                                          </button>
+                                          <span
+                                            className="row-lock-glyph"
+                                            title={
+                                              latestSubmittedPeriodRecord?.status ===
+                                              "Disetujui"
+                                                ? "Laporan Disetujui (ACC) · Terkunci"
+                                                : isPeriodSubmittedReadonly
+                                                  ? "Laporan Terkirim · Terkunci"
+                                                  : "Close 100% · Terkunci"
+                                            }
+                                            aria-label="Terkunci dan tidak dapat diedit"
+                                          >
+                                            <Icon name="lock" size={14} />
+                                          </span>
+                                        </div>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span
+                                        className={`row-status-text ${
+                                          row.isComplete
+                                            ? "is-ready"
+                                            : hasPartialInput
+                                              ? "is-progress"
+                                              : "is-empty"
+                                        }`}
+                                      >
+                                        <span
+                                          className="row-status-dot"
+                                          aria-hidden="true"
+                                        />
+                                        <span>
+                                          {row.isComplete
+                                            ? numericPct >= 100
+                                              ? "Close 100%"
+                                              : "Terisi"
+                                            : hasPartialInput
+                                              ? "Progres"
+                                              : "Belum Diisi"}
+                                        </span>
+                                      </span>
+                                      <div className="sticky-action-buttons">
+                                        <button
+                                          type="button"
+                                          className="matrix-icon-btn"
+                                          title={
+                                            row.isComplete
+                                              ? `Perbarui progres baris ${row.rowNumber}`
+                                              : `Isi progres baris ${row.rowNumber}`
+                                          }
+                                          aria-label={
+                                            row.isComplete
+                                              ? `Perbarui progres baris ${row.rowNumber} (${row.programName})`
+                                              : `Isi progres baris ${row.rowNumber} (${row.programName})`
+                                          }
+                                          disabled={isLockedForNewInput}
+                                          onClick={() => openRowModal(row)}
+                                        >
+                                          <Icon name="note" size={15} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="matrix-icon-btn"
+                                          title="Lihat Detail Baris"
+                                          aria-label={`Lihat detail baris ${row.rowNumber} (${row.programName})`}
+                                          onClick={() => setDetailRow(row)}
+                                        >
+                                          <Icon name="eye" size={15} />
+                                        </button>
+                                      </div>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          )
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                )
+              })()}
             </div>
           </section>
 
           <div className="report-actions">
-            <span>
-              {flatRows.filter((r) => r.isComplete).length}/{flatRows.length}{" "}
-              baris siap · Kelengkapan <strong>{completeness}%</strong>
+            <span className="report-actions-status">
+              <span className="actions-progress-track" aria-hidden="true">
+                <span
+                  className="actions-progress-fill"
+                  style={{ width: `${displayCompleteness}%` }}
+                />
+              </span>
+              <span>
+                {readyRowsCount}/{flatRows.length} baris siap · Kelengkapan{" "}
+                <strong>{displayCompleteness}%</strong>
+                {activeDraftId !== null && !isPeriodSubmittedReadonly && (
+                  <>
+                    {" "}
+                    ·{" "}
+                    {storageError ? (
+                      <span className="workflow-error-text">
+                        Gagal menyimpan draf
+                      </span>
+                    ) : updatedLabel ? (
+                      `Diperbarui ${updatedLabel}`
+                    ) : (
+                      "Simpan otomatis aktif"
+                    )}
+                  </>
+                )}
+              </span>
             </span>
             <div>
               <button
@@ -1477,22 +1824,26 @@ export function InputLaporanTriwulan({
               >
                 <Icon name="eye" size={15} /> Pratinjau
               </button>
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={isLockedForNewInput || flatRows.length === 0}
-                onClick={saveDraft}
-              >
-                Simpan Draf
-              </button>
-              <button
-                type="button"
-                className="primary-button"
-                disabled={isPeriodLocked || flatRows.length === 0}
-                onClick={requestSubmit}
-              >
-                Kirim Laporan <Icon name="send" size={14} />
-              </button>
+              {!isPeriodSubmittedReadonly && (
+                <>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={isLockedForNewInput || flatRows.length === 0}
+                    onClick={saveDraft}
+                  >
+                    Simpan Draf
+                  </button>
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={isPeriodLocked || flatRows.length === 0}
+                    onClick={requestSubmit}
+                  >
+                    Kirim Laporan <Icon name="send" size={14} />
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </>
@@ -1543,358 +1894,358 @@ export function InputLaporanTriwulan({
               </header>
 
               <div className="triwulan-row-modal-body" data-lenis-prevent>
-              <div className="inherited-rka-summary">
-                <div>
-                  <span>Sasaran Strategis</span>
-                  <strong>{modalState.strategicGoal}</strong>
-                </div>
-                <div>
-                  <span>Program Kerja {year}</span>
-                  <strong>{modalState.programName}</strong>
-                </div>
-                <div>
-                  <span>Sasaran Kinerja</span>
-                  <strong>{modalState.target}</strong>
-                </div>
-                <div>
-                  <span>Jadwal Pelaksanaan</span>
-                  <strong>
-                    {formatBulanPelaksanaan(
-                      modalState.monthStart,
-                      modalState.monthEnd,
-                    )}{" "}
-                    (Target TW {modalState.targetQuarter})
-                  </strong>
-                </div>
-              </div>
-
-              {modalState.isLockedCompleted && (
-                <div className="locked-100-callout" role="status">
-                  <Icon name="lock" size={18} />
+                <div className="inherited-rka-summary">
                   <div>
+                    <span>Sasaran Strategis</span>
+                    <strong>{modalState.strategicGoal}</strong>
+                  </div>
+                  <div>
+                    <span>Program Kerja {year}</span>
+                    <strong>{modalState.programName}</strong>
+                  </div>
+                  <div>
+                    <span>Sasaran Kinerja</span>
+                    <strong>{modalState.target}</strong>
+                  </div>
+                  <div>
+                    <span>Jadwal Pelaksanaan</span>
                     <strong>
-                      Status Close / Terkunci Otomatis (Tervalidasi 100% di
-                      Triwulan {modalState.completedInQuarter})
+                      {formatBulanPelaksanaan(
+                        modalState.monthStart,
+                        modalState.monthEnd,
+                      )}{" "}
+                      (Target TW {modalState.targetQuarter})
                     </strong>
-                    <span>
-                      Program ini sudah mencapai realisasi 100% dan disetujui
-                      Admin PRP pada triwulan sebelumnya sehingga bersifat
-                      read-only pada periode berikutnya.
-                    </span>
                   </div>
                 </div>
-              )}
 
-              {!modalState.isLockedCompleted &&
-                modalState.carryOverFromQuarter && (
-                  <div className="carryover-modal-callout" role="status">
-                    <Icon name="alert" size={17} />
+                {modalState.isLockedCompleted && (
+                  <div className="locked-100-callout" role="status">
+                    <Icon name="lock" size={18} />
                     <div>
                       <strong>
-                        Carry-Over Akumulatif dari Triwulan{" "}
-                        {modalState.carryOverFromQuarter} (Capaian Terakhir:{" "}
-                        {modalState.priorPercentage}%)
+                        Status Close / Terkunci Otomatis (Tervalidasi 100% di
+                        Triwulan {modalState.completedInQuarter})
                       </strong>
                       <span>
-                        Lanjutkan pengisian progres mulai dari{" "}
-                        {modalState.priorPercentage}% hingga mencapai 100%.
-                        {compareQuarters(quarter, modalState.targetQuarter) >
-                          0 &&
-                          " Karena melewati periode target awal, sistem menandai catatan keterlambatan secara otomatis."}
+                        Program ini sudah mencapai realisasi 100% dan disetujui
+                        Admin PRP pada triwulan sebelumnya sehingga bersifat
+                        read-only pada periode berikutnya.
                       </span>
                     </div>
                   </div>
                 )}
 
-              {modalError && (
-                <div className="login-error" role="alert">
-                  <span aria-hidden="true">!</span>
-                  <span>{modalError}</span>
-                </div>
-              )}
+                {!modalState.isLockedCompleted &&
+                  modalState.carryOverFromQuarter && (
+                    <div className="carryover-modal-callout" role="status">
+                      <Icon name="alert" size={17} />
+                      <div>
+                        <strong>
+                          Carry-Over Akumulatif dari Triwulan{" "}
+                          {modalState.carryOverFromQuarter} (Capaian Terakhir:{" "}
+                          {modalState.priorPercentage}%)
+                        </strong>
+                        <span>
+                          Lanjutkan pengisian progres mulai dari{" "}
+                          {modalState.priorPercentage}% hingga mencapai 100%.
+                          {compareQuarters(quarter, modalState.targetQuarter) >
+                            0 &&
+                            " Karena melewati periode target awal, sistem menandai catatan keterlambatan secara otomatis."}
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
-              <div className="modal-form-two-col">
-                <label className="modal-form-field" htmlFor="tw-modal-stage">
-                  <span>
-                    Tahap Pelaksanaan (Uraian) <b>*</b>
-                  </span>
-                  <textarea
-                    id="tw-modal-stage"
-                    name="stage"
-                    rows={3}
-                    readOnly={modalState.isLockedCompleted}
-                    placeholder="Uraikan tahapan pelaksanaan kegiatan pada triwulan ini..."
-                    value={modalState.stage}
-                    onChange={(e) =>
-                      setModalState((prev) =>
-                        prev ? { ...prev, stage: e.target.value } : prev,
-                      )
-                    }
-                  />
-                </label>
+                {modalError && (
+                  <div className="login-error" role="alert">
+                    <span aria-hidden="true">!</span>
+                    <span>{modalError}</span>
+                  </div>
+                )}
 
-                <label
-                  className="modal-form-field"
-                  htmlFor="tw-modal-realization"
-                >
-                  <span>
-                    Realisasi Pelaksanaan (Uraian) <b>*</b>
-                  </span>
-                  <textarea
-                    id="tw-modal-realization"
-                    name="realization"
-                    rows={3}
-                    readOnly={modalState.isLockedCompleted}
-                    placeholder="Uraikan hasil capaian konkret yang telah terealisasi..."
-                    value={modalState.realization}
-                    onChange={(e) =>
-                      setModalState((prev) =>
-                        prev ? { ...prev, realization: e.target.value } : prev,
-                      )
-                    }
-                  />
-                </label>
-              </div>
-
-              <div className="modal-form-two-col">
-                <div className="modal-form-field">
-                  <label htmlFor="tw-modal-percentage">
+                <div className="modal-form-two-col">
+                  <label className="modal-form-field" htmlFor="tw-modal-stage">
                     <span>
-                      Realisasi Pelaksanaan (%) Akumulatif <b>*</b>{" "}
-                      {modalState.priorPercentage > 0 && (
-                        <small>(Min. {modalState.priorPercentage}%)</small>
-                      )}
+                      Tahap Pelaksanaan (Uraian) <b>*</b>
                     </span>
-                  </label>
-                  <div className="pct-input-row">
-                    <input
-                      id="tw-modal-percentage"
-                      name="percentage"
-                      type="number"
-                      min={modalState.priorPercentage}
-                      max={100}
+                    <textarea
+                      id="tw-modal-stage"
+                      name="stage"
+                      rows={3}
                       readOnly={modalState.isLockedCompleted}
-                      placeholder={`${modalState.priorPercentage} - 100`}
-                      value={modalState.percentage}
+                      placeholder="Uraikan tahapan pelaksanaan kegiatan pada triwulan ini..."
+                      value={modalState.stage}
                       onChange={(e) =>
                         setModalState((prev) =>
-                          prev ? { ...prev, percentage: e.target.value } : prev,
+                          prev ? { ...prev, stage: e.target.value } : prev,
                         )
                       }
                     />
-                    {!modalState.isLockedCompleted && (
-                      <div className="pct-quick-btns">
-                        {[
-                          Math.min(100, Math.max(25, modalState.priorPercentage + 15)),
-                          Math.min(100, Math.max(50, modalState.priorPercentage + 25)),
-                          100,
-                        ]
-                          .filter((v, i, arr) => arr.indexOf(v) === i && v >= modalState.priorPercentage)
-                          .map((preset) => (
-                            <button
-                              key={preset}
-                              type="button"
-                              onClick={() =>
-                                setModalState((prev) =>
-                                  prev
-                                    ? { ...prev, percentage: String(preset) }
-                                    : prev,
-                                )
-                              }
-                            >
-                              {preset}%
-                            </button>
-                          ))}
-                      </div>
-                    )}
-                  </div>
+                  </label>
+
+                  <label
+                    className="modal-form-field"
+                    htmlFor="tw-modal-realization"
+                  >
+                    <span>
+                      Realisasi Pelaksanaan (Uraian) <b>*</b>
+                    </span>
+                    <textarea
+                      id="tw-modal-realization"
+                      name="realization"
+                      rows={3}
+                      readOnly={modalState.isLockedCompleted}
+                      placeholder="Uraikan hasil capaian konkret yang telah terealisasi..."
+                      value={modalState.realization}
+                      onChange={(e) =>
+                        setModalState((prev) =>
+                          prev ? { ...prev, realization: e.target.value } : prev,
+                        )
+                      }
+                    />
+                  </label>
                 </div>
 
-                <label
-                  className="modal-form-field"
-                  htmlFor="tw-modal-stage-time"
-                >
-                  <span>
-                    Target Waktu Tahap <small>(Opsional)</small>
-                  </span>
-                  <input
-                    id="tw-modal-stage-time"
-                    name="stageTargetTime"
-                    type="text"
-                    readOnly={modalState.isLockedCompleted}
-                    placeholder="Contoh: Minggu ke-3 Agustus 2026"
-                    value={modalState.stageTargetTime}
-                    onChange={(e) =>
-                      setModalState((prev) =>
-                        prev
-                          ? { ...prev, stageTargetTime: e.target.value }
-                          : prev,
-                      )
-                    }
-                  />
-                </label>
+                <div className="modal-form-two-col">
+                  <div className="modal-form-field">
+                    <label htmlFor="tw-modal-percentage">
+                      <span>
+                        Realisasi Pelaksanaan (%) Akumulatif <b>*</b>{" "}
+                        {modalState.priorPercentage > 0 && (
+                          <small>(Min. {modalState.priorPercentage}%)</small>
+                        )}
+                      </span>
+                    </label>
+                    <div className="pct-input-row">
+                      <input
+                        id="tw-modal-percentage"
+                        name="percentage"
+                        type="number"
+                        min={modalState.priorPercentage}
+                        max={100}
+                        readOnly={modalState.isLockedCompleted}
+                        placeholder={`${modalState.priorPercentage} - 100`}
+                        value={modalState.percentage}
+                        onChange={(e) =>
+                          setModalState((prev) =>
+                            prev ? { ...prev, percentage: e.target.value } : prev,
+                          )
+                        }
+                      />
+                      {!modalState.isLockedCompleted && (
+                        <div className="pct-quick-btns">
+                          {[
+                            Math.min(100, Math.max(25, modalState.priorPercentage + 15)),
+                            Math.min(100, Math.max(50, modalState.priorPercentage + 25)),
+                            100,
+                          ]
+                            .filter((v, i, arr) => arr.indexOf(v) === i && v >= modalState.priorPercentage)
+                            .map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() =>
+                                  setModalState((prev) =>
+                                    prev
+                                      ? { ...prev, percentage: String(preset) }
+                                      : prev,
+                                  )
+                                }
+                              >
+                                {preset}%
+                              </button>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <label
+                    className="modal-form-field"
+                    htmlFor="tw-modal-stage-time"
+                  >
+                    <span>
+                      Target Waktu Tahap <small>(Opsional)</small>
+                    </span>
+                    <input
+                      id="tw-modal-stage-time"
+                      name="stageTargetTime"
+                      type="text"
+                      readOnly={modalState.isLockedCompleted}
+                      placeholder="Contoh: Minggu ke-3 Agustus 2026"
+                      value={modalState.stageTargetTime}
+                      onChange={(e) =>
+                        setModalState((prev) =>
+                          prev
+                            ? { ...prev, stageTargetTime: e.target.value }
+                            : prev,
+                        )
+                      }
+                    />
+                  </label>
+                </div>
+
+                {(modalState.percentage.trim() === "" ||
+                  Number(modalState.percentage) < 100) &&
+                  !modalState.isLockedCompleted && (
+                    <div className="modal-obstacle-box">
+                      <div className="modal-obstacle-head">
+                        <strong>
+                          Penanganan Kendala (Wajib diisi jika capaian di bawah
+                          100%)
+                        </strong>
+                        <span>
+                          Sesuai kolom merah muda pada tabel resmi Laporan
+                          Triwulan.
+                        </span>
+                      </div>
+                      <div className="modal-form-three-col">
+                        <label
+                          className="modal-form-field"
+                          htmlFor="tw-modal-obstacle"
+                        >
+                          <span>
+                            Kendala <b>*</b>
+                          </span>
+                          <textarea
+                            id="tw-modal-obstacle"
+                            name="obstacle"
+                            rows={2}
+                            placeholder="Jelaskan kendala penyebab program belum 100%..."
+                            value={modalState.obstacle}
+                            onChange={(e) =>
+                              setModalState((prev) =>
+                                prev
+                                  ? { ...prev, obstacle: e.target.value }
+                                  : prev,
+                              )
+                            }
+                          />
+                        </label>
+                        <label
+                          className="modal-form-field"
+                          htmlFor="tw-modal-solution"
+                        >
+                          <span>
+                            Rencana Penyelesaian Kendala <b>*</b>
+                          </span>
+                          <textarea
+                            id="tw-modal-solution"
+                            name="solution"
+                            rows={2}
+                            placeholder="Langkah tindak lanjut untuk mencapai 100%..."
+                            value={modalState.solution}
+                            onChange={(e) =>
+                              setModalState((prev) =>
+                                prev
+                                  ? { ...prev, solution: e.target.value }
+                                  : prev,
+                              )
+                            }
+                          />
+                        </label>
+                        <label
+                          className="modal-form-field"
+                          htmlFor="tw-modal-soltime"
+                        >
+                          <span>
+                            Waktu Penyelesaian Kendala <b>*</b>
+                          </span>
+                          <input
+                            id="tw-modal-soltime"
+                            name="solutionTime"
+                            type="text"
+                            placeholder="Contoh: Akhir Oktober 2026"
+                            value={modalState.solutionTime}
+                            onChange={(e) =>
+                              setModalState((prev) =>
+                                prev
+                                  ? { ...prev, solutionTime: e.target.value }
+                                  : prev,
+                              )
+                            }
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                <div className="modal-form-two-col">
+                  <label className="modal-form-field" htmlFor="tw-modal-notes">
+                    <span>Keterangan</span>
+                    <textarea
+                      id="tw-modal-notes"
+                      name="notes"
+                      rows={2}
+                      readOnly={modalState.isLockedCompleted}
+                      placeholder="Catatan tambahan pelaksanaan..."
+                      value={modalState.notes}
+                      onChange={(e) =>
+                        setModalState((prev) =>
+                          prev ? { ...prev, notes: e.target.value } : prev,
+                        )
+                      }
+                    />
+                  </label>
+
+                  <label className="modal-form-field" htmlFor="tw-modal-evidence">
+                    <span>Link Evidence (Tautan Bukti Dokumen)</span>
+                    <input
+                      id="tw-modal-evidence"
+                      name="evidence"
+                      type="url"
+                      readOnly={modalState.isLockedCompleted}
+                      placeholder="https://drive.google.com/..."
+                      value={modalState.evidence}
+                      onChange={(e) =>
+                        setModalState((prev) =>
+                          prev ? { ...prev, evidence: e.target.value } : prev,
+                        )
+                      }
+                    />
+                  </label>
+                </div>
               </div>
 
-              {(modalState.percentage.trim() === "" ||
-                Number(modalState.percentage) < 100) &&
-                !modalState.isLockedCompleted && (
-                  <div className="modal-obstacle-box">
-                    <div className="modal-obstacle-head">
-                      <strong>
-                        Penanganan Kendala (Wajib diisi jika capaian di bawah
-                        100%)
-                      </strong>
-                      <span>
-                        Sesuai kolom merah muda pada tabel resmi Laporan
-                        Triwulan.
-                      </span>
-                    </div>
-                    <div className="modal-form-three-col">
-                      <label
-                        className="modal-form-field"
-                        htmlFor="tw-modal-obstacle"
-                      >
-                        <span>
-                          Kendala <b>*</b>
-                        </span>
-                        <textarea
-                          id="tw-modal-obstacle"
-                          name="obstacle"
-                          rows={2}
-                          placeholder="Jelaskan kendala penyebab program belum 100%..."
-                          value={modalState.obstacle}
-                          onChange={(e) =>
-                            setModalState((prev) =>
-                              prev
-                                ? { ...prev, obstacle: e.target.value }
-                                : prev,
-                            )
-                          }
-                        />
-                      </label>
-                      <label
-                        className="modal-form-field"
-                        htmlFor="tw-modal-solution"
-                      >
-                        <span>
-                          Rencana Penyelesaian Kendala <b>*</b>
-                        </span>
-                        <textarea
-                          id="tw-modal-solution"
-                          name="solution"
-                          rows={2}
-                          placeholder="Langkah tindak lanjut untuk mencapai 100%..."
-                          value={modalState.solution}
-                          onChange={(e) =>
-                            setModalState((prev) =>
-                              prev
-                                ? { ...prev, solution: e.target.value }
-                                : prev,
-                            )
-                          }
-                        />
-                      </label>
-                      <label
-                        className="modal-form-field"
-                        htmlFor="tw-modal-soltime"
-                      >
-                        <span>
-                          Waktu Penyelesaian Kendala <b>*</b>
-                        </span>
-                        <input
-                          id="tw-modal-soltime"
-                          name="solutionTime"
-                          type="text"
-                          placeholder="Contoh: Akhir Oktober 2026"
-                          value={modalState.solutionTime}
-                          onChange={(e) =>
-                            setModalState((prev) =>
-                              prev
-                                ? { ...prev, solutionTime: e.target.value }
-                                : prev,
-                            )
-                          }
-                        />
-                      </label>
-                    </div>
+              <footer className="triwulan-row-modal-foot">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    setModalState(null)
+                    setModalError("")
+                  }}
+                >
+                  {modalState.isLockedCompleted ? "Tutup" : "Batal"}
+                </button>
+                {!modalState.isLockedCompleted && (
+                  <div className="triwulan-modal-foot-right">
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => applyRowModal("saveDraft")}
+                    >
+                      Simpan Draf
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => applyRowModal("nextRow")}
+                    >
+                      Simpan & Baris Berikutnya
+                    </button>
+                    <button
+                      type="button"
+                      className="primary-button"
+                      onClick={() => applyRowModal("apply")}
+                    >
+                      <Icon name="check" size={15} />
+                      <span>Simpan Baris</span>
+                    </button>
                   </div>
                 )}
-
-              <div className="modal-form-two-col">
-                <label className="modal-form-field" htmlFor="tw-modal-notes">
-                  <span>Keterangan</span>
-                  <textarea
-                    id="tw-modal-notes"
-                    name="notes"
-                    rows={2}
-                    readOnly={modalState.isLockedCompleted}
-                    placeholder="Catatan tambahan pelaksanaan..."
-                    value={modalState.notes}
-                    onChange={(e) =>
-                      setModalState((prev) =>
-                        prev ? { ...prev, notes: e.target.value } : prev,
-                      )
-                    }
-                  />
-                </label>
-
-                <label className="modal-form-field" htmlFor="tw-modal-evidence">
-                  <span>Link Evidence (Tautan Bukti Dokumen)</span>
-                  <input
-                    id="tw-modal-evidence"
-                    name="evidence"
-                    type="url"
-                    readOnly={modalState.isLockedCompleted}
-                    placeholder="https://drive.google.com/..."
-                    value={modalState.evidence}
-                    onChange={(e) =>
-                      setModalState((prev) =>
-                        prev ? { ...prev, evidence: e.target.value } : prev,
-                      )
-                    }
-                  />
-                </label>
-              </div>
-            </div>
-
-            <footer className="triwulan-row-modal-foot">
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => {
-                  setModalState(null)
-                  setModalError("")
-                }}
-              >
-                {modalState.isLockedCompleted ? "Tutup" : "Batal"}
-              </button>
-              {!modalState.isLockedCompleted && (
-                <div className="triwulan-modal-foot-right">
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => applyRowModal("saveDraft")}
-                  >
-                    Simpan Draf
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => applyRowModal("nextRow")}
-                  >
-                    Simpan & Baris Berikutnya
-                  </button>
-                  <button
-                    type="button"
-                    className="primary-button"
-                    onClick={() => applyRowModal("apply")}
-                  >
-                    <Icon name="check" size={15} />
-                    <span>Simpan Baris</span>
-                  </button>
-                </div>
-              )}
-            </footer>
+              </footer>
             </motion.div>
             <button
               type="button"
@@ -1909,9 +2260,123 @@ export function InputLaporanTriwulan({
         )}
       </AnimatePresence>
 
+      <RowDetailModal
+        open={Boolean(detailRow)}
+        title="Detail Realisasi Triwulan"
+        wide
+        {...(() => {
+          if (!detailRow) return {}
+          const s = detailRow.sasaran
+          const pct = Number(s.percentage.replace("%", "")) || 0
+          const hasPartial = Boolean(
+            s.stage.trim() || s.realization.trim() || pct > 0,
+          )
+          let label = "Belum Diisi"
+          let tone: RowDetailStatusTone = "idle"
+          if (s.isLockedCompleted || pct >= 100) {
+            label = "Close 100%"
+            tone = "approved"
+          } else if (s.lateStatus === "Terlambat") {
+            label = `Terlambat (${pct}%)`
+            tone = "late"
+          } else if (detailRow.isComplete) {
+            label = `Terisi (${pct}%)`
+            tone = "approved"
+          } else if (hasPartial) {
+            label = `Progres (${pct}%)`
+            tone = "progress"
+          }
+          return { statusText: label, statusTone: tone }
+        })()}
+        onClose={() => setDetailRow(null)}
+      >
+        {detailRow && (
+          <>
+            <div className="row-detail-field">
+              <span className="row-detail-label">Sasaran Strategis</span>
+              <div className="row-detail-goal-line">
+                {(() => {
+                  const code = resolveGoalCode(
+                    goalCodeMap,
+                    detailRow.sasaran.strategicGoalId,
+                    detailRow.strategicGoal,
+                  )
+                  return code ? (
+                    <span className="cell-goal-code is-inline">{code}</span>
+                  ) : null
+                })()}
+                <strong>{detailRow.strategicGoal}</strong>
+              </div>
+            </div>
+            <div className="row-detail-field">
+              <span className="row-detail-label">Program Kerja</span>
+              <strong>{detailRow.programName}</strong>
+            </div>
+            <div className="row-detail-field">
+              <span className="row-detail-label">Sasaran</span>
+              <p>{detailRow.sasaran.target || "-"}</p>
+            </div>
+            <div className="row-detail-divider" />
+            <div className="row-detail-grid">
+              <div className="row-detail-field">
+                <span className="row-detail-label">Tahap Pelaksanaan</span>
+                <p>{detailRow.sasaran.stage || "-"}</p>
+                {detailRow.sasaran.stageTargetTime && (
+                  <small className="row-detail-sub">
+                    Target: {detailRow.sasaran.stageTargetTime}
+                  </small>
+                )}
+              </div>
+              <div className="row-detail-field">
+                <span className="row-detail-label">Realisasi Pelaksanaan</span>
+                <p>{detailRow.sasaran.realization || "-"}</p>
+                {detailRow.sasaran.percentage.trim() && (
+                  <small className="row-detail-sub">
+                    Capaian: {detailRow.sasaran.percentage.replace("%", "")}%
+                  </small>
+                )}
+              </div>
+              <div className="row-detail-field">
+                <span className="row-detail-label">Kendala</span>
+                <p>{detailRow.sasaran.obstacle || "-"}</p>
+              </div>
+              <div className="row-detail-field">
+                <span className="row-detail-label">Rencana Tindak Lanjut</span>
+                <p>{detailRow.sasaran.solution || "-"}</p>
+                {detailRow.sasaran.solutionTime && (
+                  <small className="row-detail-sub">
+                    Waktu: {detailRow.sasaran.solutionTime}
+                  </small>
+                )}
+              </div>
+              <div className="row-detail-field">
+                <span className="row-detail-label">Bukti Pendukung</span>
+                {detailRow.sasaran.evidence &&
+                /^https?:\/\/\S+$/i.test(detailRow.sasaran.evidence.trim()) ? (
+                  <a
+                    href={detailRow.sasaran.evidence.trim()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="grid-evidence-link"
+                  >
+                    Lihat Bukti ↗
+                  </a>
+                ) : (
+                  <p>{detailRow.sasaran.evidence || "Belum diunggah"}</p>
+                )}
+              </div>
+              <div className="row-detail-field">
+                <span className="row-detail-label">Keterangan</span>
+                <p>{detailRow.sasaran.notes || "-"}</p>
+              </div>
+            </div>
+          </>
+        )}
+      </RowDetailModal>
+
       <DetailModal
         record={previewRecord}
-        isDraftPreview
+        isDraftPreview={!isPeriodSubmittedReadonly}
         onClose={() => setPreviewOpen(false)}
         onExportExcel={(rec) => notify(exportRecordExcel(rec))}
         onPrintPreview={(rec) => {

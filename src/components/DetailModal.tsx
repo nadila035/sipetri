@@ -6,6 +6,10 @@ import {
   getSasaranKinerjaDisplayRows,
   getTriwulanDisplayRows,
 } from "../utils/format"
+import {
+  getTriwulanColumnHeaders,
+  SASARAN_KINERJA_HEADERS,
+} from "../utils/tableColumns"
 import { useDialog } from "../utils/useDialog"
 import { Icon } from "./Icon"
 import type { HistoryRecord } from "../types"
@@ -38,9 +42,9 @@ export function DetailModal({
   isAdmin = false,
   canReview = true,
   onClose,
-  onCancelEditing = () => { },
-  onUpdateEdit = () => { },
-  onSaveRevision = () => { },
+  onCancelEditing = () => {},
+  onUpdateEdit = () => {},
+  onSaveRevision = () => {},
   onExportExcel,
   onPrintPreview,
   onOpenReview,
@@ -279,14 +283,19 @@ export function DetailModal({
                     </colgroup>
                     <thead>
                       <tr>
-                        <th style={{ textAlign: "center" }}>No</th>
-                        <th>SASARAN STRATEGIS</th>
-                        <th>PROGRAM KERJA</th>
-                        <th>SASARAN KINERJA</th>
-                        <th style={{ textAlign: "center" }}>
-                          BULAN PELAKSANAAN PROGRAM KERJA
-                        </th>
-                        <th>KETERANGAN</th>
+                        {SASARAN_KINERJA_HEADERS.slice(0, 6).map((col, idx) => (
+                          <th
+                            key={col.label}
+                            style={
+                              idx === 0 || idx === 4
+                                ? { textAlign: "center" }
+                                : undefined
+                            }
+                            title={col.title}
+                          >
+                            {col.label}
+                          </th>
+                        ))}
                       </tr>
                     </thead>
                     <tbody>
@@ -295,14 +304,14 @@ export function DetailModal({
                         const coveredGoalIndexes =
                           span.goalSpan > 0
                             ? displayRows
-                              .slice(idx, span.goalEndIndex + 1)
-                              .map((r) => r.stratItemIdx)
+                                .slice(idx, span.goalEndIndex + 1)
+                                .map((r) => r.stratItemIdx)
                             : []
                         const coveredProgIndexes =
                           span.programSpan > 0
                             ? displayRows
-                              .slice(idx, span.programEndIndex + 1)
-                              .map((r) => r.progItemIdx)
+                                .slice(idx, span.programEndIndex + 1)
+                                .map((r) => r.progItemIdx)
                             : []
 
                         return (
@@ -381,6 +390,7 @@ export function DetailModal({
             (() => {
               const displayRows = getTriwulanDisplayRows(record)
               const spans = computeTableMergeSpans(displayRows)
+              const cols = getTriwulanColumnHeaders(docYear)
               return (
                 <div
                   className="detail-table-wrap target-table-wrap official-grid-scroll"
@@ -393,34 +403,30 @@ export function DetailModal({
                           className="th-blue"
                           style={{ width: "44px", textAlign: "center" }}
                         >
-                          No
+                          {cols.no.label}
                         </th>
-                        <th className="th-blue">Sasaran Strategis</th>
-                        <th className="th-blue">Program Kerja {docYear}</th>
-                        <th className="th-blue">Sasaran</th>
+                        <th className="th-blue">{cols.goal.label}</th>
+                        <th className="th-blue">{cols.program.label}</th>
+                        <th className="th-blue">{cols.sasaran.label}</th>
                         <th className="th-blue" style={{ textAlign: "center" }}>
-                          BULAN PELAKSANAAN PROGRAM KERJA
+                          {cols.months.label}
                         </th>
-                        <th className="th-blue">Tahap Pelaksanaan (Uraian)</th>
-                        <th className="th-blue">
-                          Realisasi Pelaksanaan (Uraian)
-                        </th>
+                        <th className="th-blue">{cols.stage.label}</th>
+                        <th className="th-blue">{cols.realization.label}</th>
                         <th className="th-blue" style={{ textAlign: "center" }}>
-                          Realisasi Pelaksanaan (%)
+                          {cols.percentage.label}
                         </th>
-                        <th className="th-pink">
-                          Kendala (diisi jika program kerja belum terlaksana)
+                        <th className="th-pink" title={cols.obstacle.title}>
+                          {cols.obstacle.label}
                         </th>
-                        <th className="th-pink">
-                          Rencana Penyelesaian Kendala (diisi jika pencapaian
-                          program kerja tidak sesuai dengan rencana)
+                        <th className="th-pink" title={cols.solution.title}>
+                          {cols.solution.label}
                         </th>
-                        <th className="th-pink">
-                          Waktu Penyelesaian kendala (diisi jika pencapaian
-                          program kerja tidak sesuai dengan rencana)
+                        <th className="th-pink" title={cols.solutionTime.title}>
+                          {cols.solutionTime.label}
                         </th>
-                        <th className="th-green">KETERANGAN</th>
-                        <th className="th-yellow">Link Evidence</th>
+                        <th className="th-green">{cols.notes.label}</th>
+                        <th className="th-yellow">{cols.evidence.label}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -430,14 +436,14 @@ export function DetailModal({
                         const coveredGoalIndexes =
                           span.goalSpan > 0
                             ? displayRows
-                              .slice(idx, span.goalEndIndex + 1)
-                              .map((r) => r.goalItemIdx)
+                                .slice(idx, span.goalEndIndex + 1)
+                                .map((r) => r.goalItemIdx)
                             : []
                         const coveredProgIndexes =
                           span.programSpan > 0
                             ? displayRows
-                              .slice(idx, span.programEndIndex + 1)
-                              .map((r) => r.progItemIdx)
+                                .slice(idx, span.programEndIndex + 1)
+                                .map((r) => r.progItemIdx)
                             : []
 
                         return (

@@ -491,24 +491,24 @@ export function Admin({
         const nextTriwulanPrograms =
           r.type === "Laporan Triwulan" && r.triwulanPrograms
             ? r.triwulanPrograms.map((prog) => ({
-                ...prog,
-                sasaranList: prog.sasaranList.map((sas) => {
-                  const chosenLate = mergedLateNotes?.[sas.id] ?? sas.lateStatus
-                  const pctNum = Number.parseFloat(sas.percentage || "0") || 0
-                  const qCode =
-                    r.period.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ??
-                    current.quarter
-                  return {
-                    ...sas,
-                    ...(chosenLate ? { lateStatus: chosenLate } : {}),
-                    ...(action === "Disetujui" && pctNum >= 100
-                      ? {
-                          completedInQuarter: sas.completedInQuarter ?? qCode,
-                        }
-                      : {}),
-                  }
-                }),
-              }))
+              ...prog,
+              sasaranList: prog.sasaranList.map((sas) => {
+                const chosenLate = mergedLateNotes?.[sas.id] ?? sas.lateStatus
+                const pctNum = Number.parseFloat(sas.percentage || "0") || 0
+                const qCode =
+                  r.period.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ??
+                  current.quarter
+                return {
+                  ...sas,
+                  ...(chosenLate ? { lateStatus: chosenLate } : {}),
+                  ...(action === "Disetujui" && pctNum >= 100
+                    ? {
+                      completedInQuarter: sas.completedInQuarter ?? qCode,
+                    }
+                    : {}),
+                }
+              }),
+            }))
             : r.triwulanPrograms
 
         return {
@@ -1045,7 +1045,7 @@ export function Admin({
           name="query"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Judul, ID, penanggung jawab, atau unit"
+          placeholder="Cari judul, ID, atau unit..."
         />
       </label>
       <label htmlFor="admin-filter-year">
@@ -1558,7 +1558,7 @@ export function Admin({
                         ) : c.label === "Disetujui" ? (
                           <Icon name="check" size={19} />
                         ) : (
-                          <span aria-hidden="true">!</span>
+                          <Icon name="alert" size={19} />
                         )}
                       </span>
                       <div className="admin-kpi-copy">
@@ -1817,7 +1817,9 @@ export function Admin({
                     </p>
                   </div>
                   <div>
-                    <span className="stat-icon revision">!</span>
+                    <span className="stat-icon revision">
+                      <Icon name="alert" size={19} />
+                    </span>
                     <p>
                       Perlu Revisi<strong>{queueCounts.Revisi}</strong>
                     </p>
@@ -1948,10 +1950,10 @@ export function Admin({
                                           onClick={() => openReviewModal(r)}
                                         >
                                           {active === "Arsip dan Rekapitulasi"
-                                            ? "Lihat detail"
+                                            ? "Lihat Detail"
                                             : r.status === "Menunggu"
                                               ? "Periksa"
-                                              : "Lihat detail"}
+                                              : "Lihat Detail"}
                                         </button>
                                         <button
                                           type="button"
@@ -1970,10 +1972,23 @@ export function Admin({
                       </table>
                     </div>
                   ) : (
-                    <p role="status">
-                      Tidak ada dokumen sesuai filter. Ubah filter atau kirim
-                      dokumen dari menu staf.
-                    </p>
+                    <>
+                      <div className="admin-queue-empty-head">
+                        <span>Dokumen</span>
+                        <span>Unit Pelapor</span>
+                        <span>Periode &amp; Dikirim</span>
+                        <span>Status</span>
+                        <span>Aksi</span>
+                      </div>
+                      <div className="empty-history" role="status">
+                        <Icon name="history" size={25} />
+                        <strong>Belum ada dokumen sesuai filter</strong>
+                        <span>
+                          Ubah pilihan filter di atas atau kirim dokumen dari
+                          menu staf unit.
+                        </span>
+                      </div>
+                    </>
                   )}
                 </section>
               </>
@@ -2164,17 +2179,17 @@ export function Admin({
                                 const rows = prog.sasaranSlots.length
                                   ? prog.sasaranSlots
                                   : [
-                                      {
-                                        id: `${prog.id}-empty`,
-                                        sasaran: "-",
-                                        bulanMulai: "-",
-                                        bulanSelesai: "",
-                                        keterangan: "-",
-                                        sasaranItemIdx: -1,
-                                        bulanItemIdx: -1,
-                                        keteranganItemIdx: -1,
-                                      },
-                                    ]
+                                    {
+                                      id: `${prog.id}-empty`,
+                                      sasaran: "-",
+                                      bulanMulai: "-",
+                                      bulanSelesai: "",
+                                      keterangan: "-",
+                                      sasaranItemIdx: -1,
+                                      bulanItemIdx: -1,
+                                      keteranganItemIdx: -1,
+                                    },
+                                  ]
                                 const progRows = rows.length
 
                                 return rows.map((sas, sasIdx) => {

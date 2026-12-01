@@ -241,7 +241,7 @@ export function AdminMasterSasaranStrategis({
         </article>
       </div>
 
-      <section className="panel admin-panel">
+      <section className="panel admin-panel history-panel master-goals-panel">
         <div className="matrix-grid-toolbar">
           <div className="matrix-grid-toolbar-copy">
             <h2 className="admin-card-title">

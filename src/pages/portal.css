@@ -13,7 +13,7 @@
 
   min-height: 100vh;
   overflow-x: clip;
-  font-family: 'DM Sans', sans-serif;
+  font-family: var(--font-body);
   color: var(--portal-ink);
   background: #ffffff;
   line-height: 1.55;
@@ -23,7 +23,7 @@
 .portal-page h2,
 .portal-page h3,
 .portal-page h4 {
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
 }
 
 .portal-page a:focus-visible,
@@ -118,7 +118,7 @@
 }
 
 .portal-brand-sipetri-text strong {
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 15px;
   font-weight: 800;
   letter-spacing: 0.4px;
@@ -126,8 +126,8 @@
 }
 
 .portal-brand-sipetri-text small {
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--portal-muted);
 }
 
@@ -431,7 +431,7 @@
 }
 
 .portal-hero-word {
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 24px;
   font-weight: 800;
   letter-spacing: 0.4px;
@@ -441,7 +441,7 @@
 
 .portal-hero-sub {
   font-size: 11.5px;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: 1.2px;
   color: var(--portal-blue);
 }
@@ -484,9 +484,9 @@
   padding: 10px 22px;
   border: 1px solid #1e4d8c;
   border-radius: 10px;
-  font-family: 'Manrope', sans-serif;
-  font-size: 14.5px;
-  font-weight: 700;
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 600;
   color: #ffffff;
   background: linear-gradient(135deg, #2864ca 0%, #153a80 100%);
   box-shadow: 0 8px 20px rgba(21, 58, 128, 0.28);
@@ -538,9 +538,9 @@
   padding: 10px 20px;
   border: 1px solid #153a80;
   border-radius: 10px;
-  font-family: 'Manrope', sans-serif;
-  font-size: 14.5px;
-  font-weight: 700;
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 600;
   color: #ffffff;
   background: #153a80;
   box-shadow: 0 6px 16px rgba(21, 58, 128, 0.22);
@@ -578,9 +578,9 @@
   border: 0;
   border-radius: 10px;
   background: transparent;
-  font-family: 'Manrope', sans-serif;
-  font-size: 14.5px;
-  font-weight: 700;
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 600;
   color: var(--portal-navy);
   text-decoration: none;
   transition: color 0.3s ease, background-color 0.3s ease;
@@ -616,7 +616,7 @@
   margin-bottom: 6px;
   color: #1d4e9e;
   font-size: 11.5px;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: 1.2px;
   text-transform: uppercase;
 }
@@ -736,7 +736,7 @@
 }
 
 .portal-link-card--featured .portal-link-copy strong {
-  font-size: 21px;
+  font-size: 20px;
   color: #ffffff;
 }
 
@@ -753,9 +753,9 @@
   border-radius: 8px;
   background: #ffffff;
   color: var(--portal-blue-dark);
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-body);
   font-size: 13.5px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .portal-group-grid-double {
@@ -783,7 +783,7 @@
 }
 
 .portal-link-copy strong {
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 16px;
   font-weight: 700;
   color: var(--portal-navy-deep);
@@ -864,9 +864,9 @@
   border-radius: 8px;
   background: transparent;
   color: #dbeafe;
-  font-family: 'Manrope', sans-serif;
-  font-size: 14px;
-  font-weight: 700;
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  font-weight: 600;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
@@ -906,15 +906,15 @@
   place-items: center;
   background: var(--portal-pale-blue);
   color: var(--portal-blue-dark);
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .portal-step-card h3 {
   margin: 0;
   font-size: 15.5px;
-  font-weight: 800;
+  font-weight: 700;
   color: var(--portal-navy-deep);
 }
 
@@ -941,7 +941,7 @@
   margin: 0;
   font-size: 14px;
   color: var(--portal-navy);
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .portal-workflow-bar-actions {
@@ -961,7 +961,7 @@
   background: #ffffff;
   color: var(--portal-navy);
   font-size: 13.5px;
-  font-weight: 700;
+  font-weight: 600;
   text-decoration: none;
   transition: background-color 0.2s ease, border-color 0.2s ease;
 }
@@ -999,7 +999,7 @@
 .portal-faq-category-title {
   margin: 0 0 12px;
   font-size: 17px;
-  font-weight: 800;
+  font-weight: 700;
   color: var(--portal-navy);
 }
 
@@ -1030,9 +1030,9 @@
   background: #ffffff;
   text-align: left;
   color: var(--portal-navy-deep);
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-body);
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.4;
   transition: color 0.3s ease, background-color 0.25s ease;
 }
@@ -1053,7 +1053,7 @@
   background: var(--portal-pale-blue);
   color: var(--portal-blue);
   font-size: 12.5px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .portal-accordion-label {
@@ -1122,7 +1122,7 @@
 .portal-governance-copy h2 {
   margin: 0 0 12px;
   font-size: 22px;
-  font-weight: 800;
+  font-weight: 700;
   color: var(--portal-navy-deep);
 }
 
@@ -1153,14 +1153,14 @@
 
 .portal-fact-box span {
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--portal-muted);
 }
 
 .portal-fact-box strong {
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 13.5px;
-  font-weight: 800;
+  font-weight: 700;
   color: var(--portal-navy-deep);
   text-align: right;
 }
@@ -1220,8 +1220,8 @@
 }
 
 .portal-campus-kicker {
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: 1px;
   text-transform: uppercase;
   color: #dbeafe;
@@ -1230,7 +1230,7 @@
 .portal-campus-overlay h3 {
   margin: 0;
   font-size: 21px;
-  font-weight: 800;
+  font-weight: 700;
   color: #ffffff;
 }
 
@@ -1254,7 +1254,7 @@
   padding: 8px 16px;
   border-radius: 8px;
   font-size: 13.5px;
-  font-weight: 700;
+  font-weight: 600;
   text-decoration: none;
   background: #ffffff;
   color: var(--portal-navy-deep);
@@ -1297,9 +1297,9 @@
 
 .portal-contact-panel-head strong {
   display: block;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 17px;
-  font-weight: 800;
+  font-weight: 700;
   color: var(--portal-navy-deep);
 }
 
@@ -1353,8 +1353,8 @@ a.portal-contact-row:hover {
 }
 
 .portal-contact-row-copy span {
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: 0.6px;
   text-transform: uppercase;
   color: var(--portal-muted);
@@ -1362,7 +1362,7 @@ a.portal-contact-row:hover {
 
 .portal-contact-row-copy strong {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--portal-navy-deep);
   overflow-wrap: anywhere;
 }
@@ -1462,9 +1462,9 @@ a.portal-contact-row:hover {
 
 .portal-modal-head h2 {
   margin: 0;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 19px;
-  font-weight: 800;
+  font-weight: 700;
   color: var(--portal-navy-deep);
 }
 
@@ -1524,9 +1524,9 @@ a.portal-contact-row:hover {
 }
 
 .portal-unit-group-card strong {
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 14px;
-  font-weight: 800;
+  font-weight: 700;
   color: var(--portal-navy);
 }
 
@@ -1542,7 +1542,7 @@ a.portal-contact-row:hover {
   background: var(--portal-pale-blue);
   color: var(--portal-blue-dark);
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .portal-modal-foot {
@@ -1570,7 +1570,7 @@ a.portal-contact-row:hover {
   padding: 0 18px;
   border-radius: 9px;
   font-size: 13.5px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .portal-modal-sec-btn {

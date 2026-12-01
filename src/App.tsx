@@ -228,7 +228,7 @@ function AppWorkspace({
       seenNotificationIdsRef.current.add(item.id)
     }
     const latest = incoming[0]
-    const senderLabel = role === "staff" ? "Admin" : "Staf"
+    const senderLabel = role !== "admin" ? "Admin" : "Staf"
     const categoryLabel = NOTIFICATION_CATEGORY_LABELS[latest.category]
     const summary =
       latest.category === "admin_reminder"
@@ -242,7 +242,7 @@ function AppWorkspace({
       message: summary,
       tone: "info",
       targetMenu:
-        role === "staff" && incoming.length === 1 ? latest.targetMenu : undefined,
+        role !== "admin" && incoming.length === 1 ? latest.targetMenu : undefined,
       priority:
         latest.category === "admin_reminder" ? latest.priority : undefined,
     })
@@ -321,7 +321,7 @@ function AppWorkspace({
   }
 
   const handleSelectStaffNotification = (notification: AppNotification) => {
-    if (role !== "staff") return
+    if (role === "admin") return
     if (!confirmNavigation()) return
     setResumeDraftId(null)
     setFormSession((value) => value + 1)
@@ -443,17 +443,16 @@ function AppWorkspace({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
                 transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                className={`notice${
-                  notice.tone === "error"
-                    ? " is-error"
-                    : notice.priority === "urgent"
-                      ? " is-urgent"
-                      : notice.priority === "important"
-                        ? " is-important"
-                        : notice.tone === "info"
-                          ? " is-info"
-                          : ""
-                }`}
+                className={`notice${notice.tone === "error"
+                  ? " is-error"
+                  : notice.priority === "urgent"
+                    ? " is-urgent"
+                    : notice.priority === "important"
+                      ? " is-important"
+                      : notice.tone === "info"
+                        ? " is-info"
+                        : ""
+                  }`}
                 role={
                   notice.tone === "error" || notice.priority === "urgent"
                     ? "alert"
@@ -471,7 +470,7 @@ function AppWorkspace({
                 </span>
                 <p className="notice-text">{notice.message}</p>
                 <div className="notice-actions">
-                  {notice.targetMenu && role === "staff" && (
+                  {notice.targetMenu && role !== "admin" && (
                     <button
                       type="button"
                       className="notice-link-btn"
@@ -493,7 +492,7 @@ function AppWorkspace({
             )}
           </AnimatePresence>
 
-          {role === "staff" && (
+          {role !== "admin" && (
             <StaffReminderBanner
               onOpenTarget={handleSelectStaffNotification}
               onAcknowledge={handleAcknowledgeReminder}
@@ -529,7 +528,7 @@ function AppWorkspace({
             />
           ) : active === "Monitoring Keterlambatan" ? (
             <LateMonitoringPage
-              role="staff"
+              role={role}
               notify={notify}
               onOpenTriwulan={() => selectMenu("Isi Laporan Triwulan")}
             />
@@ -539,6 +538,7 @@ function AppWorkspace({
               initialStatus={historyStatusFilter}
               notify={notify}
               onContinueDraft={continueDraft}
+              onOpenMenu={selectMenu}
               openRecordRequest={staffRecordRequest}
             />
           ) : (
@@ -549,7 +549,7 @@ function AppWorkspace({
           )}
 
           <footer>
-            © 2025 Sistem Pelaporan Triwulan · Sekretariat Institusi{" "}
+            © 2026 SIPETRI · Perencanaan, Pengembangan & Pelaporan (PRP) ITPLN{" "}
             <span>Versi 2.4.0</span>
           </footer>
         </div>

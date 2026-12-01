@@ -225,7 +225,7 @@
 
 .admin-kpi-icon>span {
   font-size: 23px;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1;
 }
 
@@ -249,7 +249,7 @@
 
 .admin-kpi-copy small {
   color: #64748b;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.4;
 }
 
@@ -446,8 +446,8 @@
   flex: 0 0 auto;
   padding: 6px 9px;
   border-radius: 8px;
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .admin-trend-change.is-positive {
@@ -487,7 +487,7 @@
 .admin-trend-x-label {
   fill: #94a3b8;
   font-family: inherit;
-  font-size: 9px;
+  font-size: 10.5px;
 }
 
 .admin-trend-x-label {
@@ -534,7 +534,7 @@
 
 .admin-risk-metrics article span {
   color: #64748b;
-  font-size: 10px;
+  font-size: 11.5px;
   line-height: 1.35;
 }
 
@@ -709,8 +709,9 @@
 
 #root .app-shell .admin-page .admin-completeness .admin-section-heading h2 {
   color: #18253c;
-  font-family: Manrope, sans-serif;
-  font-size: 14.5px;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
   line-height: 1.35;
   letter-spacing: 0;
 }
@@ -718,7 +719,7 @@
 #root .app-shell .admin-page .admin-completeness .admin-section-heading p {
   margin-top: 4px;
   color: #526176;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.45;
 }
 
@@ -741,8 +742,9 @@
 #root .app-shell .admin-page .admin-completeness thead th {
   padding: 10px 8px;
   color: #475569;
-  font-size: 11px;
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
   letter-spacing: 0.3px;
 }
 
@@ -755,7 +757,7 @@
   max-width: 280px;
   padding: 9px 8px;
   color: #24344e;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
@@ -776,7 +778,7 @@
   align-items: center;
   gap: 5px;
   color: #526176;
-  font-size: 11px;
+  font-size: 11.5px;
   white-space: nowrap;
 }
 
@@ -808,8 +810,8 @@
   justify-content: center;
   padding: 7px 8px;
   border-radius: 7px;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-completeness-complete {
@@ -1068,7 +1070,7 @@
   }
 
   .admin-kpi-copy small {
-    font-size: 10px;
+    font-size: 11.5px;
   }
 
   .admin-chart-heading {
@@ -1133,7 +1135,7 @@
   }
 
   .admin-risk-metrics article span {
-    font-size: 9px;
+    font-size: 11px;
   }
 
   .admin-risk-metrics article strong {
@@ -1172,16 +1174,16 @@
 
 #root .app-shell .content .admin-page>h1 {
   color: #18253c;
-  font-family: Manrope, sans-serif;
-  font-size: 22px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 700;
   line-height: 1.25;
 }
 
 #root .app-shell .content .admin-page>p {
   color: #526176;
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 13.5px;
+  line-height: 1.55;
 }
 
 #root .app-shell .admin-page .admin-welcome {
@@ -1202,26 +1204,26 @@
 #root .app-shell .admin-page .admin-welcome .eyebrow {
   margin-bottom: 6px;
   color: #bcd3ff;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 1.2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.9px;
 }
 
 #root .app-shell .admin-page .admin-welcome .welcome-title {
   max-width: 600px;
   color: #fff;
-  font-family: Manrope, sans-serif;
-  font-size: clamp(20px, 2vw, 24px);
+  font-family: var(--font-display);
+  font-size: clamp(21px, 2.1vw, 26px);
   font-weight: 700;
   line-height: 1.25;
-  letter-spacing: -0.4px;
+  letter-spacing: -0.3px;
 }
 
 #root .app-shell .admin-page .admin-welcome .welcome-copy p {
   max-width: 560px;
   margin: 7px 0 14px;
   color: #d7e4fb;
-  font-size: 12.5px;
+  font-size: 13.5px;
   line-height: 1.55;
 }
 
@@ -1235,8 +1237,8 @@
   border-radius: 8px;
   color: #1f55ae;
   background: #fff;
-  font-size: 12.5px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 600;
   box-shadow: 0 5px 15px #0e2b6026;
 }
 
@@ -1256,7 +1258,8 @@
 
 #root .app-shell .admin-page .admin-period-card .deadline-top {
   color: #d8e7ff;
-  font-size: 10px;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 #root .app-shell .admin-period-card .deadline-icon {
@@ -1271,15 +1274,15 @@
   display: block;
   margin: 9px 0 3px;
   color: #fff;
-  font-family: Manrope, sans-serif;
-  font-size: 14px;
+  font-family: var(--font-display);
+  font-size: 16px;
   font-weight: 700;
   line-height: 1.35;
 }
 
 #root .app-shell .admin-page .admin-period-card .countdown {
   color: #c5d9fc;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 #root .app-shell .admin-page .admin-filter-card,
@@ -1327,27 +1330,27 @@
 
 #root .app-shell .admin-page .admin-kpi-card .admin-kpi-icon span {
   font-size: 15px;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1;
 }
 
 #root .app-shell .admin-page .admin-kpi-label {
   color: #526176;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-kpi-card>strong {
   color: #21304a;
-  font-family: Manrope, sans-serif;
-  font-size: 20px;
+  font-family: var(--font-display);
+  font-size: 24px;
   font-weight: 700;
   line-height: 1.2;
 }
 
 #root .app-shell .admin-page .admin-kpi-card>small {
   color: #526176;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -1365,7 +1368,7 @@
 
 #root .app-shell .admin-page .admin-filters label {
   color: #475569;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
@@ -1392,8 +1395,8 @@
 #root .app-shell .admin-page .admin-panel>h2 {
   margin: 0;
   color: #18253c;
-  font-family: Manrope, sans-serif;
-  font-size: 14.5px;
+  font-family: var(--font-display);
+  font-size: 15px;
   font-weight: 700;
   line-height: 1.35;
   letter-spacing: 0;
@@ -1403,7 +1406,7 @@
 #root .app-shell .admin-page .admin-panel>p {
   margin: 3px 0 0;
   color: #526176;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 400;
   line-height: 1.45;
 }
@@ -1463,7 +1466,7 @@
 #root .app-shell .admin-page .admin-panel .admin-activity-copy strong {
   display: block;
   color: #344057;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
 }
@@ -1471,12 +1474,12 @@
 #root .app-shell .admin-page .admin-panel .admin-activity-copy p {
   margin: 2px 0 3px;
   color: #8f98a8;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 #root .app-shell .admin-page .admin-panel .admin-activity-copy time {
   color: #929baa;
-  font-size: 10px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .admin-page .admin-panel .admin-activity-status,
@@ -1485,8 +1488,8 @@
   margin-left: auto;
   padding: 3px 7px;
   border-radius: 6px;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-activity-status.approved,
@@ -1509,36 +1512,37 @@
 
 #root .app-shell .admin-page .admin-panel .admin-trend-change {
   padding: 4px 8px;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-panel .admin-trend-empty,
 #root .app-shell .admin-page .admin-panel .admin-risk-empty {
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.45;
 }
 
 #root .app-shell .admin-page .admin-table-wrap thead th {
-  font-size: 11px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.4px;
 }
 
 #root .app-shell .admin-page .admin-table-wrap tbody th,
 #root .app-shell .admin-page .admin-table-wrap tbody td {
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.45;
 }
 
 #root .app-shell .admin-page .admin-table-wrap td strong {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-table-wrap td small {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .admin-page .admin-panel .admin-table-wrap td button {
@@ -1549,7 +1553,7 @@
 }
 
 #root .app-shell .admin-page .admin-panel form label {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
@@ -1566,7 +1570,7 @@
   min-height: 36px;
   padding: 7px 14px;
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-panel .admin-secondary-btn {
@@ -1574,7 +1578,7 @@
 }
 
 #root .app-shell .admin-page .admin-panel form p {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -1583,7 +1587,7 @@
 }
 
 #root .app-shell .admin-page .admin-panel>ul {
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.5;
 }
 
@@ -1648,26 +1652,26 @@
 
 #root .app-shell .admin-page .admin-bar-value {
   color: #475569;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.25;
 }
 
 #root .app-shell .admin-page .admin-bar-value small {
   color: #526176;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 400;
 }
 
 #root .app-shell .admin-page .admin-bar-label {
   color: #526176;
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .admin-page .admin-trend-y-label,
 #root .app-shell .admin-page .admin-trend-x-label {
   fill: #526176;
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .admin-page .admin-trend-line {
@@ -1689,7 +1693,7 @@
   border: 0;
   background: transparent;
   color: #2b65ca;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -1731,7 +1735,7 @@
 
 #root .app-shell .admin-page .admin-risk-metrics article strong {
   color: #0f172a;
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 20px;
   font-weight: 700;
   line-height: 1.1;
@@ -1739,7 +1743,7 @@
 
 #root .app-shell .admin-page .admin-risk-metrics article span {
   color: #94a3b8;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.35;
 }
 
@@ -1747,8 +1751,8 @@
   min-width: 62px;
   padding: 4px 10px;
   border-radius: 6px;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
   text-align: center;
 }
 
@@ -1859,8 +1863,8 @@
 
 .admin-review-title-row>span:first-child {
   color: #b9d0f4;
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: 0.08em;
 }
 
@@ -1876,7 +1880,8 @@
   overflow: hidden;
   margin: 0;
   color: #fff;
-  font-size: 22px;
+  font-family: var(--font-display);
+  font-size: 20px;
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1942,6 +1947,7 @@
 .admin-review-program-list-heading h3 {
   margin: 0;
   color: #435169;
+  font-family: var(--font-display);
   font-size: 14px;
   font-weight: 700;
 }
@@ -1980,8 +1986,8 @@
   border-radius: 6px;
   background: #e1e7ef;
   color: #607794;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .admin-review-program-copy {
@@ -2000,7 +2006,7 @@
 
 .admin-review-program-copy small {
   color: #9aa3b0;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 400;
 }
 
@@ -2019,8 +2025,8 @@
   border-radius: 50%;
   background: #d95560;
   color: #fff;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .admin-page .admin-review-program-list nav button.is-active {
@@ -2060,7 +2066,7 @@
 .admin-review-progress>div:first-child strong {
   color: #536075;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .admin-review-progress-track {
@@ -2108,8 +2114,8 @@
 
 .admin-review-program-heading>div:first-child>span {
   color: #8995a7;
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -2117,6 +2123,7 @@
 .admin-page .admin-review-program-heading h3 {
   margin: 3px 0 0;
   color: #354258;
+  font-family: var(--font-display);
   font-size: 16px;
   font-weight: 700;
 }
@@ -2133,6 +2140,7 @@
   border-radius: 7px;
   color: #607089;
   font-size: 12px;
+  font-weight: 600;
 }
 
 .admin-page .admin-review-program-heading button:disabled {
@@ -2182,11 +2190,12 @@
   background: #edf2fa;
   color: #5273a7;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .admin-review-indicator-value>div>strong {
   color: #445167;
+  font-family: var(--font-display);
   font-size: 14px;
   font-weight: 700;
 }
@@ -2203,14 +2212,14 @@
   min-width: 0;
   gap: 6px;
   color: #4e5b6e;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
 .admin-page label.admin-review-note>span {
   margin-bottom: 1px;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .admin-page .admin-review-note textarea {
@@ -2236,7 +2245,7 @@
   min-width: 0;
   margin: 0;
   color: #4e5b6e;
-  font-size: 12px;
+  font-size: 12.5px;
   overflow-wrap: anywhere;
 }
 
@@ -2246,13 +2255,13 @@
   border: 1px solid #e2e8f0;
   border-radius: 8px;
   color: #475569;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .admin-review-history summary {
   color: #334155;
   cursor: pointer;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .admin-review-history ol {
@@ -2284,7 +2293,7 @@
 
 .admin-review-modal-footer>p strong {
   color: #46546a;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .admin-review-modal-footer>div {
@@ -2299,8 +2308,8 @@
   min-height: 36px;
   padding: 0 14px;
   border-radius: 8px;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .admin-page .admin-review-modal-footer .admin-review-revision {
@@ -2474,7 +2483,7 @@
   .admin-page .admin-review-modal-footer button {
     min-height: 36px;
     padding: 7px 9px;
-    font-size: 11px;
+    font-size: 12px;
   }
 }
 
@@ -2534,8 +2543,8 @@
 #root .app-shell .admin-page .admin-period-panel-head h2 {
   margin: 0;
   color: #18253c;
-  font-family: Manrope, sans-serif;
-  font-size: 14px;
+  font-family: var(--font-display);
+  font-size: 15px;
   font-weight: 700;
   line-height: 1.35;
 }
@@ -2543,7 +2552,7 @@
 #root .app-shell .admin-page .admin-period-panel-head p {
   margin: 2px 0 0;
   color: #526176;
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.45;
 }
 
@@ -2554,7 +2563,7 @@
 #root .app-shell .admin-page .admin-period-stack .admin-filters label,
 #root .app-shell .admin-page .admin-period-stack .admin-year-form>label {
   color: #526176;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -2569,7 +2578,7 @@
   border-radius: 8px;
   color: #1e293b;
   background: #fff;
-  font-size: 12.5px;
+  font-size: 13px;
   transition: border-color 140ms, box-shadow 140ms;
 }
 
@@ -2587,8 +2596,8 @@
   min-height: 36px;
   padding: 7px 14px;
   border-radius: 8px;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-period-stack .admin-panel .admin-primary {
@@ -2620,7 +2629,7 @@
 #root .app-shell .admin-page .admin-period-section-head h2 {
   margin: 0;
   color: #18253c;
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 15px;
   font-weight: 700;
   line-height: 1.35;
@@ -2629,7 +2638,7 @@
 #root .app-shell .admin-page .admin-period-section-head p {
   margin: 2px 0 0;
   color: #526176;
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.45;
 }
 
@@ -2664,7 +2673,8 @@
 .admin-access-callout strong {
   display: block;
   color: #2455b8;
-  font-size: 12.5px;
+  font-family: var(--font-display);
+  font-size: 13px;
   font-weight: 700;
   line-height: 1.35;
 }
@@ -2672,7 +2682,7 @@
 .admin-access-callout p {
   margin: 2px 0 0;
   color: #4e5b6e;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -2719,8 +2729,8 @@
 
 #root .app-shell .admin-page .admin-slot-kicker {
   color: #2965d4;
-  font-size: 10px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: 0.7px;
   text-transform: uppercase;
 }
@@ -2734,7 +2744,7 @@
 
 #root .app-shell .admin-page .admin-slot-title {
   color: #18253c;
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 15px;
   font-weight: 700;
   line-height: 1.25;
@@ -2819,8 +2829,8 @@
   gap: 6px;
   padding: 4px 10px;
   border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .admin-slot-dot {
@@ -2862,8 +2872,8 @@
   border-radius: 999px;
   background: #fff2d9;
   color: #885305;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .admin-slot-dates {
@@ -2875,7 +2885,7 @@
 #root .app-shell .admin-page .admin-panel form.admin-slot-card .admin-slot-dates label {
   display: grid;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: #526176;
 }
@@ -2890,8 +2900,8 @@
 
 #root .app-shell .admin-page .admin-slot-dates label small {
   color: #5b6575;
-  font-size: 10.5px;
-  font-weight: 500;
+  font-size: 11.5px;
+  font-weight: 400;
 }
 
 #root .app-shell .admin-page .admin-period-stack form.admin-slot-card .admin-slot-dates input {
@@ -2900,7 +2910,7 @@
   padding: 0 11px;
   border: 1px solid #dfe4eb;
   border-radius: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: #1e293b;
   background: #fff;
 }
@@ -2944,7 +2954,7 @@
   background: #fff;
   border: 1px solid #dce3eb;
   color: #36598f;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .admin-page .admin-secondary-btn:hover:not(:disabled) {
@@ -2960,7 +2970,7 @@
 #root .app-shell .admin-page .admin-hint {
   margin: 2px 0 0;
   color: #526176;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   line-height: 1.45;
 }
@@ -3019,8 +3029,8 @@
 
 #root .app-shell .admin-page .report-kicker {
   color: #2965d4;
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: 0.7px;
   text-transform: uppercase;
 }
@@ -3028,7 +3038,7 @@
 #root .app-shell .admin-page .report-title {
   margin: 4px 0 0;
   color: #18253c;
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 22px;
   font-weight: 700;
   line-height: 1.25;
@@ -3037,7 +3047,7 @@
 #root .app-shell .admin-page .report-heading p {
   margin: 4px 0 0;
   color: #5b6575;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.45;
 }
 
@@ -3046,14 +3056,14 @@
 }
 
 #root .app-shell .admin-page .history-stats p {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: #526176;
 }
 
 #root .app-shell .admin-page .history-stats strong {
-  font-family: Manrope, sans-serif;
-  font-size: 20px;
+  font-family: var(--font-display);
+  font-size: 22px;
   font-weight: 700;
   color: #2e3b52;
   line-height: 1.2;
@@ -3074,7 +3084,7 @@
 
 #root .app-shell .admin-page .history-tabs button {
   min-height: 32px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
@@ -3091,7 +3101,7 @@
   margin: 0;
   padding: 28px 16px;
   color: #5b6575;
-  font-size: 12px;
+  font-size: 13px;
   text-align: center;
 }
 
@@ -3143,21 +3153,21 @@
 
 #root .app-shell .admin-page .admin-kpi-copy .admin-kpi-label {
   color: #526176;
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-kpi-copy strong {
   color: #21304a;
-  font-family: Manrope, sans-serif;
-  font-size: 20px;
+  font-family: var(--font-display);
+  font-size: 24px;
   font-weight: 700;
   line-height: 1.2;
 }
 
 #root .app-shell .admin-page .admin-kpi-copy small {
   color: #5b6575;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.4;
 }
 
@@ -3181,6 +3191,10 @@
 #root .app-shell .admin-page .admin-donut-center span,
 #root .app-shell .admin-page .monitoring-follow-up li div span {
   color: #526176;
+}
+
+#root .app-shell .admin-page .admin-risk-metrics article span {
+  font-size: 11.5px;
 }
 
 #root .app-shell .admin-page .admin-trend-y-label,
@@ -3213,19 +3227,19 @@
 
 #root .app-shell .admin-page .admin-panel .admin-activity-copy strong {
   color: #24344e;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-panel .admin-activity-copy p {
   margin: 2px 0;
   color: #526176;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 #root .app-shell .admin-page .admin-panel .admin-activity-copy time {
   color: #5b6575;
-  font-size: 10.5px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .admin-page .admin-recent-action {
@@ -3235,8 +3249,8 @@
   border-radius: 6px;
   background: #fff;
   color: #36598f;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -3259,32 +3273,32 @@
 
 #root .app-shell .admin-page .admin-table-wrap .document-cell strong {
   color: #24344e;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-table-wrap .document-cell p span {
   color: #5b6575;
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .admin-page .admin-unit-main {
   display: block;
   color: #24344e;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-unit-parent {
   display: block;
   color: #5b6575;
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .admin-page .admin-table-wrap td small {
   display: block;
   color: #5b6575;
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .admin-page .admin-table-wrap .admin-table-actions {
@@ -3302,8 +3316,8 @@
   border-radius: 6px;
   background: #fff;
   color: #36598f;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-panel .admin-table-wrap .admin-table-actions button:hover {
@@ -3387,10 +3401,10 @@
   background: #fff;
 }
 
-#root .app-shell .admin-page .admin-review-table-toolbar > p {
+#root .app-shell .admin-page .admin-review-table-toolbar>p {
   margin: 0;
   color: #4e5b6e;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.45;
 }
 
@@ -3401,14 +3415,14 @@
   gap: 6px;
 }
 
-#root .app-shell .admin-page .admin-review-table-badges > span {
+#root .app-shell .admin-page .admin-review-table-badges>span {
   padding: 3px 9px;
   border: 1px solid #d7e2f2;
   border-radius: 999px;
   background: #f4f8ff;
   color: #2455b8;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-review-table-scroll {
@@ -3438,7 +3452,7 @@
 }
 
 #root .app-shell .admin-page .admin-review-triwulan-table {
-  min-width: 1680px;
+  min-width: 1920px;
 }
 
 #root .app-shell .admin-page :is(.admin-review-target-table, .admin-review-triwulan-table) th,
@@ -3446,10 +3460,15 @@
   padding: 10px 10px;
   border-right: 1px solid #dbe2ea;
   border-bottom: 1px solid #dbe2ea;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.48;
   text-align: left;
   vertical-align: top;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+#root .app-shell .admin-page :is(.admin-review-target-table, .admin-review-triwulan-table) a {
   overflow-wrap: anywhere;
 }
 
@@ -3464,8 +3483,9 @@
   z-index: 3;
   background: #eaf0f7;
   color: #36455e;
-  font-size: 11px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: 0.03em;
   text-transform: uppercase;
   text-align: center;
@@ -3480,8 +3500,8 @@
   border-bottom: 2px solid #cbd5e1;
   background: #fff;
   color: #36455e;
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   text-align: center;
 }
 
@@ -3531,7 +3551,7 @@
 #root .app-shell .admin-page .admin-review-num-cell {
   background: #f8fafc;
   color: #4e5b6e;
-  font-weight: 700;
+  font-weight: 600;
   text-align: center !important;
   white-space: nowrap;
 }
@@ -3541,14 +3561,14 @@
   border-top: 1px solid #c5daf7 !important;
   border-bottom: 1px solid #c5daf7 !important;
   color: #103466;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-review-target-table .criteria-section-row td.criteria-num-cell {
   background: #2864ca !important;
   color: #fff !important;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
   text-align: center;
   white-space: nowrap;
 }
@@ -3582,18 +3602,24 @@
   min-width: 0;
 }
 
-#root .app-shell .admin-page .admin-review-cell-main > p,
-#root .app-shell .admin-page .admin-review-cell-main > a {
+#root .app-shell .admin-page .admin-review-cell-main>p,
+#root .app-shell .admin-page .admin-review-cell-main>a {
   flex: 1;
   min-width: 0;
   margin: 0;
   color: #27344a;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.48;
   white-space: pre-line;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
-#root .app-shell .admin-page .admin-review-cell.is-centered .admin-review-cell-main > p {
+#root .app-shell .admin-page .admin-review-cell-main>a {
+  overflow-wrap: anywhere;
+}
+
+#root .app-shell .admin-page .admin-review-cell.is-centered .admin-review-cell-main>p {
   text-align: center;
 }
 
@@ -3648,7 +3674,7 @@
   border-radius: 6px;
   background: #ffedef;
   color: #8f1d28;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.4;
   text-align: left;
   cursor: pointer;
@@ -3662,8 +3688,8 @@
 #root .app-shell .admin-page button.admin-review-cell-note strong,
 #root .app-shell .admin-page .admin-review-cell-prior strong,
 #root .app-shell .admin-page .admin-review-cell-saved strong {
-  font-size: 10px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.03em;
 }
@@ -3685,7 +3711,7 @@
   border-radius: 6px;
   background: #fff2d9;
   color: #885305;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.4;
 }
 
@@ -3695,7 +3721,7 @@
   border-radius: 6px;
   background: #ffedef;
   color: #8f1d28;
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .admin-page .admin-review-note-dock {
@@ -3722,14 +3748,14 @@
 
 #root .app-shell .admin-page .admin-review-note-dock-info strong {
   color: #173c7d;
-  font-size: 12.5px;
-  font-weight: 800;
+  font-size: 13px;
+  font-weight: 700;
 }
 
 #root .app-shell .admin-page .admin-review-note-dock-info span {
   overflow: hidden;
   color: #4e5b6e;
-  font-size: 11.5px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3744,7 +3770,7 @@
   padding: 5px 12px;
   border-radius: 7px;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -3797,8 +3823,8 @@
 
 #root .app-shell .admin-page .admin-review-kicker-row>span:first-child {
   color: #d6e4fb;
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: 0.08em;
 }
 
@@ -3814,13 +3840,13 @@
   border-radius: 6px;
   background: #fff2d9;
   color: #885305;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 #root .app-shell .admin-page .admin-review-clean-note {
   color: #5b6575;
-  font-size: 11.5px;
+  font-size: 12px;
   align-self: center;
 }
 
@@ -3839,7 +3865,7 @@
   border-radius: 8px;
   background: #fff;
   color: #344158;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
@@ -3850,18 +3876,20 @@
 
 @media (max-width: 760px) {
 
-  #root .app-shell .nav-item,
-  #root .app-shell .nav-item span {
-    font-size: 11px;
+  #root .app-shell .sidebar .nav-item,
+  #root .app-shell .sidebar .nav-item span {
+    font-size: 10px;
+    letter-spacing: -0.01em;
     line-height: 1.2;
     overflow-wrap: normal;
+    word-break: normal;
   }
 
   #root .app-shell .admin-page .report-heading .history-help {
     display: inline-flex;
     min-height: 40px;
     padding: 8px 12px;
-    font-size: 12px;
+    font-size: 12.5px;
   }
 
   #root .app-shell .admin-page .admin-review-overlay {
@@ -3920,7 +3948,7 @@
     width: 100%;
     min-height: 36px;
     padding: 6px 8px;
-    font-size: 11px;
+    font-size: 11.5px;
   }
 
   #root .app-shell .admin-page .admin-review-modal-footer .admin-review-footer-actions button:last-child:nth-child(odd) {
@@ -4014,16 +4042,16 @@
 .admin-reminder-head-kicker {
   display: block;
   color: #2864ca;
-  font-size: 10px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: 0.06em;
 }
 
 .admin-reminder-modal-head h2 {
   margin: 2px 0 0;
   color: #18253c;
-  font-family: Manrope, sans-serif;
-  font-size: 17px;
+  font-family: var(--font-display);
+  font-size: 18px;
   font-weight: 700;
   line-height: 1.3;
 }
@@ -4036,8 +4064,8 @@
   border-radius: 8px;
   background: #ffffff;
   color: #334155;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -4068,8 +4096,8 @@
 
 .admin-reminder-field-kicker {
   color: #475569;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: 0.03em;
   text-transform: uppercase;
 }
@@ -4090,7 +4118,7 @@ button.admin-reminder-template-btn {
   border-radius: 8px;
   background: #ffffff;
   color: #18253c;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -4111,8 +4139,8 @@ button.admin-reminder-template-btn.is-selected {
 .admin-reminder-template-note {
   margin: 2px 0 0;
   color: #163d7a;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .admin-reminder-form {
@@ -4176,11 +4204,11 @@ button.admin-reminder-template-btn.is-selected {
   border-radius: 9px;
   background: #fff5f5;
   color: #8f1d27;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
-.admin-reminder-error > span:first-child {
+.admin-reminder-error>span:first-child {
   width: 22px;
   height: 22px;
   display: grid;
@@ -4189,7 +4217,7 @@ button.admin-reminder-template-btn.is-selected {
   border-radius: 50%;
   background: #b4232e;
   color: #ffffff;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .admin-reminder-unit-picker {
@@ -4211,7 +4239,8 @@ button.admin-reminder-template-btn.is-selected {
 
 .admin-reminder-unit-head strong {
   color: #18253c;
-  font-size: 12.5px;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .admin-reminder-unit-actions {
@@ -4227,7 +4256,7 @@ button.admin-reminder-template-btn.is-selected {
   border-radius: 7px;
   background: #ffffff;
   color: #18253c;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -4250,8 +4279,8 @@ button.admin-reminder-template-btn.is-selected {
 
 .admin-reminder-unit-group-title {
   color: #475569;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .admin-reminder-unit-chips {
@@ -4270,8 +4299,8 @@ label.admin-reminder-unit-chip {
   border-radius: 7px;
   background: #ffffff;
   color: #18253c;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -4279,7 +4308,7 @@ label.admin-reminder-unit-chip.is-checked {
   border-color: #2864ca;
   background: #e8f0fd;
   color: #163d7a;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 label.admin-reminder-unit-chip input[type="checkbox"] {
@@ -4294,7 +4323,7 @@ label.admin-reminder-unit-chip input[type="checkbox"] {
 .admin-reminder-scope-preview {
   margin: 0;
   color: #475569;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .admin-reminder-submit-row {
@@ -4312,8 +4341,8 @@ button.admin-reminder-send {
   border-radius: 9px;
   background: #2864ca;
   color: #ffffff;
-  font-size: 12.5px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -4339,8 +4368,8 @@ button.admin-reminder-send:hover {
 .admin-reminder-history-head h3 {
   margin: 0;
   color: #18253c;
-  font-family: Manrope, sans-serif;
-  font-size: 14px;
+  font-family: var(--font-display);
+  font-size: 15px;
   font-weight: 700;
 }
 
@@ -4351,14 +4380,14 @@ button.admin-reminder-send:hover {
   border-radius: 10px;
   background: #f8fafc;
   color: #475569;
-  font-size: 12px;
+  font-size: 12.5px;
   text-align: center;
 }
 
 .admin-reminder-empty-note {
   margin: 0;
   color: #475569;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .admin-reminder-list {
@@ -4392,8 +4421,8 @@ button.admin-reminder-send:hover {
 
 .admin-reminder-item-head time {
   color: #526176;
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 11.5px;
+  font-weight: 400;
 }
 
 .admin-reminder-badges {
@@ -4407,8 +4436,8 @@ button.admin-reminder-send:hover {
   align-items: center;
   padding: 3px 8px;
   border-radius: 6px;
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .admin-reminder-badge.is-urgent {
@@ -4446,17 +4475,17 @@ button.admin-reminder-send:hover {
   color: #885305;
 }
 
-.admin-reminder-item > strong {
+.admin-reminder-item>strong {
   color: #18253c;
-  font-family: Manrope, sans-serif;
-  font-size: 13.5px;
+  font-family: var(--font-display);
+  font-size: 14px;
   font-weight: 700;
 }
 
-.admin-reminder-item > p {
+.admin-reminder-item>p {
   margin: 0;
   color: #334155;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -4466,7 +4495,7 @@ button.admin-reminder-send:hover {
   flex-wrap: wrap;
   gap: 4px 14px;
   color: #526176;
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 .admin-reminder-item-actions {
@@ -4483,7 +4512,7 @@ button.admin-reminder-send:hover {
   border-radius: 7px;
   background: #ffffff;
   color: #18253c;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -4547,40 +4576,40 @@ button.admin-reminder-delete-btn:hover {
 
 /* Unified Typography Scale Across Admin Modals, Period Stack & Donut */
 #root .app-shell .admin-page .admin-donut-center strong {
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 22px;
   font-weight: 700;
 }
 
 #root .app-shell .admin-page .admin-donut-center span {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .admin-page .admin-donut-legend li {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell .admin-page .admin-donut-legend strong {
-  font-size: 12.5px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 #root .app-shell .admin-page .admin-access-callout strong {
-  font-family: Manrope, sans-serif;
-  font-size: 13px;
+  font-family: var(--font-display);
+  font-size: 13.5px;
 }
 
 #root .app-shell .admin-page .admin-access-callout p {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell .admin-page .admin-period-panel-head h2 {
-  font-size: 14.5px;
+  font-size: 15px;
 }
 
 #root .app-shell .admin-page .admin-period-panel-head p,
 #root .app-shell .admin-page .admin-period-section-head p {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell .admin-page .admin-period-stack .admin-filters label,
@@ -4603,12 +4632,12 @@ button.admin-reminder-delete-btn:hover {
 }
 
 #root .app-shell .admin-page .report-heading p {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 #root .app-shell .admin-page .history-stats p,
 #root .app-shell .admin-page .admin-kpi-copy .admin-kpi-label {
-  font-size: 11.5px;
+  font-size: 12.5px;
 }
 
 #root .app-shell .admin-page .history-tabs button {
@@ -4621,7 +4650,7 @@ button.admin-reminder-delete-btn:hover {
 }
 
 #root .app-shell .admin-page .admin-review-title-row h2 {
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 20px;
 }
 
@@ -4643,11 +4672,11 @@ button.admin-reminder-delete-btn:hover {
 #root .app-shell .admin-reminder-overlay .admin-reminder-item-head time,
 #root .app-shell .admin-reminder-overlay .admin-reminder-badge,
 #root .app-shell .admin-reminder-overlay .admin-reminder-meta {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .admin-reminder-overlay .admin-reminder-modal-head h2 {
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 18px;
 }
 
@@ -4661,14 +4690,14 @@ button.admin-reminder-delete-btn:hover {
 #root .app-shell .admin-reminder-overlay .admin-reminder-scope-preview,
 #root .app-shell .admin-reminder-overlay .admin-reminder-empty-box,
 #root .app-shell .admin-reminder-overlay .admin-reminder-empty-note,
-#root .app-shell .admin-reminder-overlay .admin-reminder-item > p,
+#root .app-shell .admin-reminder-overlay .admin-reminder-item>p,
 #root .app-shell .admin-reminder-overlay .admin-reminder-item-actions button {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell .admin-reminder-overlay .admin-reminder-unit-head strong,
 #root .app-shell .admin-reminder-overlay button.admin-reminder-send {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 #root .app-shell .admin-reminder-overlay .admin-reminder-form input:not([type="checkbox"]),
@@ -4678,11 +4707,517 @@ button.admin-reminder-delete-btn:hover {
 }
 
 #root .app-shell .admin-reminder-overlay .admin-reminder-history-head h3 {
-  font-family: Manrope, sans-serif;
-  font-size: 14.5px;
+  font-family: var(--font-display);
+  font-size: 15px;
 }
 
-#root .app-shell .admin-reminder-overlay .admin-reminder-item > strong {
-  font-family: Manrope, sans-serif;
-  font-size: 13.5px;
+#root .app-shell .admin-reminder-overlay .admin-reminder-item>strong {
+  font-family: var(--font-display);
+  font-size: 14px;
+}
+
+/* ============================================================================
+ * Admin PRP UI, Typography, KPI Strip & Flush Table Alignment with Unit Views
+ * Strictly scoped to #root .app-shell .admin-page so Unit pages stay untouched
+ * ========================================================================== */
+
+#root .app-shell .admin-page :is(.admin-panel .admin-card-title, .admin-panel > h2, .admin-period-panel-head h2, .admin-period-section-head h2) {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.018em;
+  line-height: 1.35;
+  color: var(--sip-navy);
+}
+
+#root .app-shell .admin-page :is(.admin-panel .admin-card-subtitle, .admin-panel > p, .admin-period-panel-head p, .admin-period-section-head p) {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--sip-muted);
+}
+
+#root .app-shell .admin-page .history-tabs button {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page :is(.admin-master-export-trigger, .admin-primary, .admin-secondary-btn, .primary-button, .secondary-button),
+#root .app-shell .admin-page .admin-period-stack .admin-panel :is(.admin-primary, .admin-secondary-btn) {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 38px;
+  padding: 8px 14px;
+  border-radius: 9px;
+}
+
+#root .app-shell .admin-page :is(.admin-filters input, .admin-filters select, .admin-period-stack input:not([type='checkbox']), .admin-period-stack select) {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 400;
+  color: #1e293b;
+}
+
+#root .app-shell .admin-page :is(.admin-filters input, .admin-period-stack input)::placeholder {
+  font-weight: 400;
+  color: #64748b;
+}
+
+#root .app-shell .admin-page .admin-filters {
+  margin: 0;
+  gap: 10px 12px;
+}
+
+#root .app-shell .admin-page .admin-filters > label:first-child {
+  flex: 2 1 240px;
+  min-width: 210px;
+}
+
+#root .app-shell .admin-page .admin-filters > label:not(:first-child) {
+  flex: 1 1 135px;
+  min-width: 0;
+}
+
+#root .app-shell .admin-page .admin-filters input:focus,
+#root .app-shell .admin-page .admin-filters select:focus,
+#root .app-shell .admin-page .admin-period-stack select:focus,
+#root .app-shell .admin-page .admin-period-stack input:not([type='checkbox']):focus {
+  border-color: #2455b8;
+  box-shadow: 0 0 0 3px #e8f0fd;
+  outline: 0;
+}
+
+/* Prevent generic .admin-page select { width: 100%; min-height: 44px } from inflating Admin Monitoring Keterlambatan */
+#root .app-shell .admin-page .late-monitoring-page .overdue-year-select select {
+  width: auto;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  font-weight: 400;
+}
+
+#root .app-shell .admin-page .late-monitoring-page .late-toolbar-filters label {
+  display: flex;
+  height: 33px;
+  min-height: 33px;
+  padding: 0 9px;
+  border: 1px solid #dfe4eb;
+  border-radius: 7px;
+  background: #fafbfc;
+}
+
+#root .app-shell .admin-page .late-monitoring-page .late-toolbar-filters input {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+#root .app-shell .admin-page .late-monitoring-page .late-toolbar-selects select {
+  width: auto;
+  height: 33px;
+  min-height: 33px;
+  padding: 0 10px;
+  border: 1px solid #dfe4eb;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #344158;
+  font-weight: 400;
+}
+
+/* Unified horizontal KPI strip matching Unit Riwayat & Monitoring Keterlambatan */
+#root .app-shell .admin-page :is(.admin-kpis:not(.late-kpi-grid), .history-stats) {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  margin: 0 0 16px;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+
+#root .app-shell .admin-page .master-goals-module .admin-kpis {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+#root .app-shell .admin-page :is(.admin-kpis:not(.late-kpi-grid) > .admin-kpi-card, .history-stats > div) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 0;
+  border-right: 1px solid #e6eaf0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#root .app-shell .admin-page :is(.admin-kpis:not(.late-kpi-grid) > .admin-kpi-card:last-child, .history-stats > div:last-child) {
+  border-right: 0;
+}
+
+#root .app-shell .admin-page :is(.admin-kpis:not(.late-kpi-grid) .admin-kpi-icon, .history-stats .stat-icon) {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border-radius: 9px;
+}
+
+#root .app-shell .admin-page :is(.admin-kpis:not(.late-kpi-grid) .admin-kpi-copy strong, .history-stats strong) {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--sip-navy);
+}
+
+#root .app-shell .admin-page .master-goals-module .admin-kpis > :last-child .admin-kpi-copy strong {
+  font-size: 18px;
+  line-height: 1.25;
+}
+
+#root .app-shell .admin-page :is(.admin-kpis:not(.late-kpi-grid) .admin-kpi-label, .history-stats p) {
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #475569;
+}
+
+#root .app-shell .admin-page .admin-kpis:not(.late-kpi-grid) .admin-kpi-copy {
+  gap: 2px;
+}
+
+#root .app-shell .admin-page .admin-kpis:not(.late-kpi-grid) .admin-kpi-copy small {
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+/* Flush .history-panel table cards across Admin queues & Master Sasaran Strategis */
+#root .app-shell .admin-page :is(.admin-queue-panel, .master-goals-panel) {
+  margin: 0 0 18px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #e0e5ec;
+  border-radius: 13px;
+  background: #ffffff;
+  box-shadow: 0 4px 14px rgba(39, 58, 89, 0.03);
+}
+
+#root .app-shell .admin-page .admin-archive-toolbar {
+  padding: 14px 16px;
+  border-bottom: 1px solid #e8ecf1;
+  background: #ffffff;
+}
+
+#root .app-shell .admin-page .admin-queue-filters {
+  padding: 12px 16px;
+  border-bottom: 1px solid #e8ecf1;
+}
+
+#root .app-shell .admin-page .master-goals-panel .matrix-grid-toolbar {
+  margin: 0;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e8ecf1;
+  align-items: center;
+}
+
+#root .app-shell .admin-page .master-goals-panel .matrix-grid-toolbar-copy {
+  flex: 1 1 320px;
+}
+
+#root .app-shell .admin-page .admin-queue-empty-head {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(110px, .9fr) minmax(130px, 1fr) minmax(85px, .6fr) minmax(120px, .85fr);
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px;
+  color: #5b6575;
+  background: #fafbfd;
+  border-bottom: 1px solid #edf0f4;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+#root .app-shell .admin-page .empty-history strong {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.018em;
+  line-height: 1.35;
+  color: var(--sip-navy);
+}
+
+#root .app-shell .admin-page .empty-history span {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--sip-muted);
+  max-width: 480px;
+}
+
+/* Unified non-uppercase Unit-matching tables across Admin */
+#root .app-shell .admin-page .admin-queue-panel .admin-table-wrap table {
+  min-width: 720px;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td:first-child {
+  min-width: 240px;
+}
+
+#root .app-shell .admin-page .admin-table-wrap thead th {
+  padding: 9px 16px;
+  border-bottom: 1px solid #edf0f4;
+  background: #fafbfd;
+  color: #5b6575;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  text-align: left;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .admin-table-wrap tbody td,
+#root .app-shell .admin-page .admin-table-wrap tbody th {
+  padding: 13px 16px;
+  border-top: 1px solid #edf0f4;
+  border-bottom: 0;
+  color: #1e293b;
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 1.45;
+  vertical-align: middle;
+}
+
+#root .app-shell .admin-page .admin-table-wrap tbody tr:first-child td,
+#root .app-shell .admin-page .admin-table-wrap tbody tr:first-child th {
+  border-top: 0;
+}
+
+#root .app-shell .admin-page .admin-table-wrap tbody tr:hover td,
+#root .app-shell .admin-page .admin-table-wrap tbody tr:hover th {
+  background: #fbfcfe;
+}
+
+#root .app-shell .admin-page .admin-table-wrap td strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+#root .app-shell .admin-page .admin-table-wrap td small {
+  font-size: 12px;
+  color: #5b6575;
+}
+
+#root .app-shell .admin-page .admin-table-wrap .admin-table-actions {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+}
+
+#root .app-shell .admin-page .admin-panel .admin-table-wrap .admin-table-actions button,
+#root .app-shell .admin-page .admin-recent-action {
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 1px solid #dce3eb;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #2455b8;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .admin-panel .admin-table-wrap .admin-table-actions button:hover,
+#root .app-shell .admin-page .admin-recent-action:hover {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
+
+#root .app-shell .admin-page .admin-panel .admin-table-wrap .admin-table-actions button.admin-action-primary {
+  border-color: #2864ca;
+  background: #2864ca;
+  color: #ffffff;
+}
+
+#root .app-shell .admin-page .admin-panel .admin-table-wrap .admin-table-actions button.admin-action-primary:hover {
+  border-color: #1e4b91;
+  background: #1e4b91;
+}
+
+#root .app-shell .admin-page .admin-activity-copy strong {
+  white-space: normal;
+  line-height: 1.35;
+}
+
+#root .app-shell .admin-page .admin-slot-status {
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+@media (max-width: 1100px) {
+  #root .app-shell .admin-page :is(.admin-kpis:not(.late-kpi-grid), .history-stats) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #root .app-shell .admin-page .master-goals-module .admin-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #root .app-shell .admin-page :is(.admin-kpis:not(.late-kpi-grid) > .admin-kpi-card, .history-stats > div) {
+    border-right: 1px solid #e6eaf0;
+    border-bottom: 1px solid #e6eaf0;
+  }
+
+  #root .app-shell .admin-page :is(.admin-kpis:not(.late-kpi-grid) > .admin-kpi-card:nth-child(2n), .history-stats > div:nth-child(2n)) {
+    border-right: 0;
+  }
+
+  #root .app-shell .admin-page :is(.admin-kpis:not(.late-kpi-grid) > .admin-kpi-card:nth-last-child(-n + 2), .history-stats > div:nth-last-child(-n + 2)) {
+    border-bottom: 0;
+  }
+
+  #root .app-shell .admin-page .master-goals-module .admin-kpis > :last-child {
+    grid-column: 1 / -1;
+    border-right: 0;
+    border-bottom: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  #root .app-shell .admin-page .report-heading {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  #root .app-shell .admin-page .report-heading > .admin-master-export,
+  #root .app-shell .admin-page .report-heading .admin-master-export-trigger {
+    width: 100%;
+    justify-content: center;
+  }
+
+  #root .app-shell .admin-page .admin-queue-empty-head {
+    display: none;
+  }
+
+  /* Match Unit Riwayat responsive stacked cards on <= 760px mobile instead of squished table titles */
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap {
+    overflow: visible;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap table,
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap thead {
+    display: none;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 14px;
+    border-top: 1px solid #edf0f4;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody tr:first-child {
+    border-top: 0;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td:nth-child(1) {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap .document-cell {
+    align-items: flex-start;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap .document-cell strong,
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap .document-cell p span {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td:nth-child(4),
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td:nth-child(5) {
+    justify-self: end;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap .admin-table-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap .admin-table-actions button {
+    min-height: 32px;
+    padding: 5px 10px;
+  }
+
+  #root .app-shell .admin-page .late-monitoring-page .overdue-year-select select,
+  #root .app-shell .admin-page .late-monitoring-page .late-toolbar-selects select {
+    width: 100%;
+    min-height: 44px;
+    height: auto;
+  }
+
+  #root .app-shell .admin-page .late-monitoring-page .late-toolbar-filters label {
+    min-height: 44px;
+    height: auto;
+  }
+}
+
+@media (max-width: 600px) {
+  #root .app-shell .admin-page :is(.admin-kpis:not(.late-kpi-grid), .history-stats, .master-goals-module .admin-kpis) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #root .app-shell .admin-page .master-goals-module .admin-kpis > :last-child {
+    grid-column: auto;
+  }
+
+  #root .app-shell .admin-page :is(.admin-kpis:not(.late-kpi-grid) > .admin-kpi-card:not(:last-child), .history-stats > div:not(:last-child)) {
+    padding: 12px 14px;
+    border-right: 0;
+    border-bottom: 1px solid #e6eaf0;
+  }
+
+  #root .app-shell .admin-page :is(.admin-kpis:not(.late-kpi-grid) > .admin-kpi-card:last-child, .history-stats > div:last-child) {
+    padding: 12px 14px;
+    border-right: 0;
+    border-bottom: 0;
+  }
 }

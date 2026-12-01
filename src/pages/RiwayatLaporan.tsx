@@ -19,7 +19,12 @@ import type { HistoryRecord, HistoryStatus, HistoryType, NotifyFn } from "../typ
 import { exportRecordExcel } from "../utils/exportExcel"
 import { formatUpdatedAtLabel } from "../utils/drafts"
 import { reviseRecord } from "../utils/revision"
-import { filterRecordsForSession, recordBelongsToSession } from "../utils/auth"
+import {
+  canEditRecordForSession,
+  filterRecordsForSession,
+  filterVisibleRecordsForSession,
+  recordBelongsToMonitoredChild,
+} from "../utils/auth"
 import { useAuth } from "../AuthContext"
 import {
   appendNotifications,
@@ -37,6 +42,7 @@ export const initialHistory: HistoryRecord[] = []
 type RiwayatLaporanProps = {
   notify: NotifyFn
   onContinueDraft: (record: HistoryRecord) => void
+  onOpenMenu?: (label: string) => void
   initialStatus?: "Semua" | HistoryStatus
   openRecordRequest?: { id: string; seq: number; revise?: boolean } | null
 }
@@ -51,12 +57,23 @@ function historyPeriod(period: string) {
 export function RiwayatLaporan({
   notify,
   onContinueDraft,
+  onOpenMenu,
   initialStatus = "Semua",
   openRecordRequest,
 }: RiwayatLaporanProps) {
   const { data, setData } = useReporting()
   const { session } = useAuth()
-  const records = filterRecordsForSession(data.records, session)
+  const isPimpinan = session?.role === "pimpinan"
+  const ownRecords = filterRecordsForSession(data.records, session)
+  const visibleRecords = filterVisibleRecordsForSession(data.records, session)
+  const childRecords = isPimpinan
+    ? visibleRecords.filter((record) =>
+        recordBelongsToMonitoredChild(record, session),
+      )
+    : []
+  const monitoredUnits = session?.monitoredSubUnits ?? []
+  const [scope, setScope] = useState<"all" | "own" | "children">("all")
+  const [childUnitFilter, setChildUnitFilter] = useState("")
   const [tab, setTab] = useState<"Semua" | HistoryType>("Semua")
   const [status, setStatus] = useState<"Semua" | HistoryStatus>(initialStatus)
   const [yearFilter, setYearFilter] = useState("")
@@ -68,6 +85,15 @@ export function RiwayatLaporan({
   const [successInfo, setSuccessInfo] = useState<SubmitSuccessInfo | null>(null)
   const [editing, setEditing] = useState(false)
   const [edits, setEdits] = useState<Record<number, string>>({})
+
+  const scopedRecords = !isPimpinan
+    ? ownRecords
+    : scope === "own"
+      ? ownRecords
+      : scope === "children"
+        ? childRecords
+        : visibleRecords
+
   const selectedPeriodKey = selected ? resolveRecordPeriodKey(selected) : null
   const selectedPeriod = selectedPeriodKey
     ? data.periods[selectedPeriodKey]
@@ -83,27 +109,32 @@ export function RiwayatLaporan({
     : ""
   const hasRevisionEdits = Boolean(
     editing &&
-    !revisionLocked &&
-    selected &&
-    selected.items.some(
-      (item, index) => (edits[index] ?? item.value) !== item.value,
-    ),
+      !revisionLocked &&
+      selected &&
+      selected.items.some(
+        (item, index) => (edits[index] ?? item.value) !== item.value,
+      ),
   )
   useUnsavedChanges(hasRevisionEdits)
 
-  const filtered = records.filter(
+  const filtered = scopedRecords.filter(
     (record) =>
       (tab === "Semua" || record.type === tab) &&
       (status === "Semua" || record.status === status) &&
       (!yearFilter || record.period.includes(yearFilter)) &&
-      `${record.title} ${record.id} ${record.unit}`
+      (!childUnitFilter ||
+        scope === "own" ||
+        (record.subUnit || record.unit).toLowerCase() ===
+          childUnitFilter.toLowerCase()) &&
+      `${record.title} ${record.id} ${record.unit} ${record.parentUnit ?? ""}`
         .toLowerCase()
         .includes(query.toLowerCase()),
   )
 
   const openDetail = (record: HistoryRecord, revise = false) => {
+    const canEdit = canEditRecordForSession(record, session)
     setSelected(record)
-    setEditing(revise)
+    setEditing(Boolean(revise && canEdit))
     setEdits(
       Object.fromEntries(
         record.items.map((item, index) => [index, item.value]),
@@ -115,14 +146,18 @@ export function RiwayatLaporan({
   useEffect(() => {
     if (!openRecordRequest || openRecordRequest.seq === lastRecordSeq) return
     setLastRecordSeq(openRecordRequest.seq)
-    const target = records.find((item) => item.id === openRecordRequest.id)
+    const target = visibleRecords.find((item) => item.id === openRecordRequest.id)
     if (target) {
       openDetail(
         target,
-        Boolean(openRecordRequest.revise && target.status === "Revisi"),
+        Boolean(
+          openRecordRequest.revise &&
+            target.status === "Revisi" &&
+            canEditRecordForSession(target, session),
+        ),
       )
     }
-  }, [openRecordRequest, lastRecordSeq, records])
+  }, [openRecordRequest, lastRecordSeq, visibleRecords, session])
 
   const exportExcel = (record: HistoryRecord) => {
     notify(exportRecordExcel(record))
@@ -130,12 +165,12 @@ export function RiwayatLaporan({
 
   const requestSaveRevision = () => {
     if (!selected) return
-    if (!recordBelongsToSession(selected, session)) return
+    if (!canEditRecordForSession(selected, session)) return
     if (selected.status !== "Revisi") return
     if (revisionLocked) {
       return notify(
         revisionLockReason ||
-        "Periode pengumpulan sedang terkunci. Hubungi Admin PRP untuk perpanjangan waktu.",
+          "Periode pengumpulan sedang terkunci. Hubungi Admin PRP untuk perpanjangan waktu.",
         "error",
       )
     }
@@ -155,7 +190,7 @@ export function RiwayatLaporan({
     setConfirmInfo(null)
     if (
       !selected ||
-      !recordBelongsToSession(selected, session) ||
+      !canEditRecordForSession(selected, session) ||
       selected.status !== "Revisi" ||
       revisionLocked
     )
@@ -206,19 +241,20 @@ export function RiwayatLaporan({
   }
 
   const counts = {
-    Menunggu: records.filter((item) => item.status === "Menunggu").length,
-    Disetujui: records.filter((item) => item.status === "Disetujui").length,
-    Revisi: records.filter((item) => item.status === "Revisi").length,
+    Menunggu: scopedRecords.filter((item) => item.status === "Menunggu").length,
+    Disetujui: scopedRecords.filter((item) => item.status === "Disetujui").length,
+    Revisi: scopedRecords.filter((item) => item.status === "Revisi").length,
   }
 
   return (
     <div className="history-page">
       <div className="report-heading">
         <div>
-          <div className="report-kicker">ARSIP & MONITORING</div>
           <div className="report-title">Daftar Dokumen & Verifikasi</div>
           <p>
-            Lanjutkan draf, pantau status laporan, dan tindak lanjuti catatan verifikator.
+            {isPimpinan
+              ? `Kelola dokumen unit ${session?.subUnit} sekaligus pantau Sasaran Kinerja dan Laporan Triwulan ${monitoredUnits.length} unit bawahan (hanya lihat).`
+              : "Lanjutkan draf, pantau status laporan, dan tindak lanjuti catatan verifikator."}
           </p>
         </div>
         <button
@@ -226,7 +262,9 @@ export function RiwayatLaporan({
           className="history-help"
           onClick={() =>
             notify(
-              "Status diperbarui otomatis setelah proses verifikasi selesai.",
+              isPimpinan
+                ? "Dokumen unit bawahan tampil dalam mode hanya lihat (draf bawahan tetap privat sampai dikirim)."
+                : "Status diperbarui otomatis setelah proses verifikasi selesai.",
             )
           }
         >
@@ -234,13 +272,71 @@ export function RiwayatLaporan({
         </button>
       </div>
 
+      {isPimpinan && (
+        <div
+          className="leader-scope-bar"
+          role="region"
+          aria-label="Cakupan pantauan dokumen pimpinan"
+        >
+          <div className="leader-scope-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scope === "all"}
+              className={scope === "all" ? "is-active" : ""}
+              onClick={() => setScope("all")}
+            >
+              Semua ({visibleRecords.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scope === "own"}
+              className={scope === "own" ? "is-active" : ""}
+              onClick={() => {
+                setScope("own")
+                setChildUnitFilter("")
+              }}
+            >
+              Unit Saya · {session?.subUnit} ({ownRecords.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scope === "children"}
+              className={scope === "children" ? "is-active" : ""}
+              onClick={() => setScope("children")}
+            >
+              Pantau Bawahan · Hanya Lihat ({childRecords.length})
+            </button>
+          </div>
+          {scope !== "own" && monitoredUnits.length > 0 && (
+            <select
+              id="riwayat-child-unit"
+              aria-label="Filter unit bawahan"
+              value={childUnitFilter}
+              onChange={(e) => setChildUnitFilter(e.target.value)}
+            >
+              <option value="">
+                Semua Unit ({monitoredUnits.length} bawahan)
+              </option>
+              {monitoredUnits.map((unitId) => (
+                <option key={unitId} value={unitId}>
+                  {unitId}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
+
       <div className="history-stats">
         <div>
           <span className="stat-icon all">
             <Icon name="history" size={19} />
           </span>
           <p>
-            Total Dokumen<strong>{records.length}</strong>
+            Total Dokumen<strong>{scopedRecords.length}</strong>
           </p>
         </div>
         <div>
@@ -333,12 +429,20 @@ export function RiwayatLaporan({
         </div>
         <div className="history-list">
           {filtered.map((record) => {
+            const canEdit = canEditRecordForSession(record, session)
+            const isChildReadOnly = recordBelongsToMonitoredChild(
+              record,
+              session,
+            )
             const updatedLabel =
               record.status === "Draf"
                 ? formatUpdatedAtLabel(record.updatedAt)
                 : null
             return (
-              <div className="history-row" key={record.id}>
+              <div
+                className={`history-row${isChildReadOnly ? " is-monitored-child" : ""}`}
+                key={record.id}
+              >
                 <div className="document-cell">
                   <span
                     className={
@@ -358,8 +462,16 @@ export function RiwayatLaporan({
                     <strong>{record.title}</strong>
                     <span>
                       {record.id} · {record.unit}
+                      {record.parentUnit && record.parentUnit !== record.unit
+                        ? ` (${record.parentUnit})`
+                        : ""}
                       {updatedLabel ? ` · Diperbarui ${updatedLabel}` : ""}
                     </span>
+                    {isChildReadOnly && (
+                      <em className="history-readonly-badge">
+                        Pantau Bawahan · Hanya Lihat
+                      </em>
+                    )}
                   </p>
                 </div>
                 <div className="period-cell">
@@ -373,7 +485,7 @@ export function RiwayatLaporan({
                   </span>
                 </div>
                 <div className="history-actions">
-                  {record.status === "Draf" ? (
+                  {canEdit && record.status === "Draf" ? (
                     <button
                       aria-label={`Lanjut Isi ${record.title}`}
                       onClick={() => {
@@ -383,7 +495,7 @@ export function RiwayatLaporan({
                     >
                       Lanjut Isi
                     </button>
-                  ) : record.status === "Revisi" ? (
+                  ) : canEdit && record.status === "Revisi" ? (
                     <button
                       className="revise-button"
                       onClick={() => openDetail(record, true)}
@@ -391,7 +503,7 @@ export function RiwayatLaporan({
                       Perbaiki
                     </button>
                   ) : (
-                    <button onClick={() => openDetail(record)}>
+                    <button onClick={() => openDetail(record, false)}>
                       Lihat Detail
                     </button>
                   )}
@@ -401,9 +513,63 @@ export function RiwayatLaporan({
           })}
           {!filtered.length && (
             <div className="empty-history">
-              <Icon name="search" size={25} />
-              <strong>Dokumen tidak ditemukan</strong>
-              <span>Coba ubah kata kunci atau filter status.</span>
+              <Icon
+                name={scopedRecords.length === 0 ? "history" : "search"}
+                size={25}
+              />
+              {scopedRecords.length === 0 ? (
+                isPimpinan && scope === "children" ? (
+                  <>
+                    <strong>Belum ada dokumen terkirim dari unit bawahan</strong>
+                    <span>
+                      Draf yang masih disusun unit bawahan tetap bersifat privat
+                      sampai resmi dikirim ke Admin PRP.
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <strong>Belum ada dokumen yang dibuat</strong>
+                    <span>
+                      Mulai susun Sasaran Kinerja Tahunan sebagai acuan RKA,
+                      atau buka lembar kerja Laporan Triwulan.
+                    </span>
+                    {onOpenMenu && (
+                      <div className="history-empty-actions">
+                        <button
+                          type="button"
+                          className="primary-button"
+                          onClick={() => onOpenMenu("Isi Sasaran Kinerja")}
+                        >
+                          <Icon name="target" size={15} /> Isi Sasaran Kinerja
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )
+              ) : (
+                <>
+                  <strong>Dokumen tidak ditemukan sesuai filter</strong>
+                  <span>
+                    Tidak ada dokumen yang cocok dengan kata kunci atau filter
+                    status saat ini.
+                  </span>
+                  <div className="history-empty-actions">
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => {
+                        setTab("Semua")
+                        setStatus("Semua")
+                        setYearFilter("")
+                        setChildUnitFilter("")
+                        setQuery("")
+                      }}
+                    >
+                      Reset Semua Filter
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>

@@ -31,6 +31,9 @@ export type IconName =
   | "sidebarClose"
   | "alert"
   | "layers"
+  | "plusCircle"
+  | "filePlus"
+  | "checkCircle"
 
 export type NavItem = {
   label: string
@@ -262,7 +265,9 @@ export type AppNotification = {
   acknowledgedBy?: string
 }
 
-export type UserRole = "staff" | "admin"
+export type UserRole = "staff" | "pimpinan" | "admin"
+
+export type OrgTier = 1 | 2 | 3
 
 export type AuthAccountSummary = {
   userId: string
@@ -271,6 +276,12 @@ export type AuthAccountSummary = {
   role: UserRole
   parentUnit: string
   subUnit: string
+  unitCode?: string
+  tier?: OrgTier
+  tierLabel?: string
+  positionTitle?: string
+  hierarchyPath?: string[]
+  monitoredSubUnits?: string[]
 }
 
 export type AuthSession = AuthAccountSummary & {

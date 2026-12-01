@@ -1,8 +1,15 @@
-import { useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { useAuth } from "../AuthContext"
 import { Icon } from "../components/Icon"
-import { UNIT_ACCOUNTS } from "../utils/auth"
+import {
+  listLeaderAccounts,
+  listStaffUnitAccounts,
+  resolveAccountPreview,
+} from "../utils/auth"
+import { getOrganizationNode } from "../utils/organizations"
 import { useLoginMotion } from "../utils/useMotion"
+
+type DirectoryRoleTab = "staff" | "pimpinan" | "admin"
 
 export function LoginPage({
   onBackToPortal,
@@ -11,13 +18,86 @@ export function LoginPage({
 }) {
   const { login } = useAuth()
   const rootRef = useRef<HTMLDivElement>(null)
+  const passwordInputRef = useRef<HTMLInputElement>(null)
   const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
+  const [roleTab, setRoleTab] = useState<DirectoryRoleTab>("staff")
+  const [directoryOpen, setDirectoryOpen] = useState(false)
+  const [accountFilter, setAccountFilter] = useState("")
   const [error, setError] = useState("")
   const [submitting, setSubmitting] = useState(false)
 
   useLoginMotion(rootRef)
+
+  const leaderAccounts = useMemo(() => listLeaderAccounts(), [])
+  const staffAccounts = useMemo(() => listStaffUnitAccounts(), [])
+
+  const matchesQuery = (acc: (typeof leaderAccounts)[number], q: string) => {
+    if (!q) return true
+    const node = getOrganizationNode(acc.subUnit)
+    const haystack = [
+      acc.username,
+      acc.subUnit,
+      acc.parentUnit,
+      acc.displayName,
+      node?.name ?? "",
+      acc.positionTitle ?? "",
+      acc.unitCode ?? "",
+      ...(acc.hierarchyPath ?? []),
+    ]
+      .join(" ")
+      .toLowerCase()
+    return haystack.includes(q)
+  }
+
+  const normalizedQuery = accountFilter.trim().toLowerCase()
+  const filteredLeaders = useMemo(
+    () => leaderAccounts.filter((acc) => matchesQuery(acc, normalizedQuery)),
+    [leaderAccounts, normalizedQuery],
+  )
+  const filteredStaff = useMemo(
+    () => staffAccounts.filter((acc) => matchesQuery(acc, normalizedQuery)),
+    [staffAccounts, normalizedQuery],
+  )
+
+  const matchedPreview = useMemo(
+    () => resolveAccountPreview(username),
+    [username],
+  )
+  const matchedNode = useMemo(
+    () =>
+      matchedPreview?.subUnit
+        ? getOrganizationNode(matchedPreview.subUnit)
+        : undefined,
+    [matchedPreview],
+  )
+
+  const activeRoleHighlight: DirectoryRoleTab | null = matchedPreview
+    ? matchedPreview.role
+    : directoryOpen
+      ? roleTab
+      : null
+
+  const selectRoleCard = (nextRole: DirectoryRoleTab) => {
+    setError("")
+    setRoleTab(nextRole)
+    setAccountFilter("")
+    if (nextRole === "admin") {
+      setUsername("admin")
+      setDirectoryOpen(false)
+      window.requestAnimationFrame(() => passwordInputRef.current?.focus())
+      return
+    }
+    setDirectoryOpen((prev) => (roleTab === nextRole ? !prev : true))
+  }
+
+  const pickUsername = (value: string) => {
+    setUsername(value)
+    setError("")
+    setDirectoryOpen(false)
+    window.requestAnimationFrame(() => passwordInputRef.current?.focus())
+  }
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -63,15 +143,174 @@ export function LoginPage({
               <span>Beranda</span>
             </button>
           )}
+
           <div className="login-form-head">
-            <h2>Masuk Akun</h2>
+            <h2>Masuk Akun SIPETRI</h2>
             <p>
-              Gunakan akun <strong>admin</strong> / <strong>renbang</strong> atau
-              kode unit kerja (contoh: <strong>fket</strong>, <strong>ftik</strong>,{" "}
-              <strong>baum</strong>, <strong>bpk</strong>). Unit kerja terkunci
-              otomatis sesuai sesi login.
+              Pilih jenis akses di bawah untuk memilih unit kerja secara cepat,
+              atau ketik langsung kode akun Anda.
             </p>
           </div>
+
+          <div
+            className="login-access-picker"
+            role="group"
+            aria-label="Pilih jenis akses akun"
+          >
+            <span className="login-access-picker-label">
+              1. Pilih Jenis Akses
+            </span>
+            <div className="login-access-cards">
+              <button
+                type="button"
+                className={`login-access-card${activeRoleHighlight === "staff" ? " is-selected" : ""}`}
+                aria-pressed={activeRoleHighlight === "staff"}
+                onClick={() => selectRoleCard("staff")}
+              >
+                <div className="login-access-card-top">
+                  <strong>Unit &amp; Prodi</strong>
+                  <span className="login-access-count">{staffAccounts.length}</span>
+                </div>
+                <small>Isi laporan bagian atau prodi sendiri</small>
+              </button>
+
+              <button
+                type="button"
+                className={`login-access-card is-leader-card${activeRoleHighlight === "pimpinan" ? " is-selected" : ""}`}
+                aria-pressed={activeRoleHighlight === "pimpinan"}
+                onClick={() => selectRoleCard("pimpinan")}
+              >
+                <div className="login-access-card-top">
+                  <strong>Pimpinan</strong>
+                  <span className="login-access-count">{leaderAccounts.length}</span>
+                </div>
+                <small>Rektorat, Dekan &amp; Kepala Induk</small>
+              </button>
+
+              <button
+                type="button"
+                className={`login-access-card is-admin-card${activeRoleHighlight === "admin" ? " is-selected" : ""}`}
+                aria-pressed={activeRoleHighlight === "admin"}
+                onClick={() => selectRoleCard("admin")}
+              >
+                <div className="login-access-card-top">
+                  <strong>Admin PRP</strong>
+                  <span className="login-access-count">PRP</span>
+                </div>
+                <small>Verifikasi dokumen &amp; master data</small>
+              </button>
+            </div>
+          </div>
+
+          {directoryOpen && roleTab !== "admin" && (
+            <div
+              className="login-account-directory"
+              role="region"
+              aria-label="Daftar pilihan akun unit"
+            >
+              <div className="login-directory-bar">
+                <strong>
+                  {roleTab === "pimpinan"
+                    ? `Pilih Akun Pimpinan / Induk (${filteredLeaders.length})`
+                    : `Pilih Akun Unit Kerja / Prodi (${filteredStaff.length})`}
+                </strong>
+                <button
+                  type="button"
+                  className="login-directory-close"
+                  onClick={() => setDirectoryOpen(false)}
+                >
+                  Tutup daftar
+                </button>
+              </div>
+
+              <div className="login-account-directory-head">
+                <Icon name="search" size={15} />
+                <input
+                  id="login-directory-search"
+                  name="accountFilter"
+                  type="search"
+                  aria-label="Cari nama unit, prodi, atau kode akun"
+                  placeholder={
+                    roleTab === "pimpinan"
+                      ? "Cari jabatan atau fakultas (contoh: Rektor, WR1, FKET, PMA)..."
+                      : "Cari bagian atau prodi (contoh: S1-TI, BPK, BPTI, BAUM)..."
+                  }
+                  value={accountFilter}
+                  onChange={(e) => setAccountFilter(e.target.value)}
+                />
+              </div>
+
+              <p className="login-role-scope-note">
+                {roleTab === "pimpinan"
+                  ? "Akses Pimpinan dapat mengisi Sasaran Kinerja & Triwulan unit sendiri sekaligus memantau dokumen unit bawahan."
+                  : "Akses Unit & Prodi terkunci otomatis pada unit kerja masing-masing untuk pengisian RKA dan Laporan Triwulan."}
+              </p>
+
+              <div className="login-account-chip-list" data-lenis-prevent>
+                {roleTab === "pimpinan" ? (
+                  filteredLeaders.length > 0 ? (
+                    filteredLeaders.map((acc) => {
+                      const node = getOrganizationNode(acc.subUnit)
+                      const isPicked =
+                        username.trim().toLowerCase() === acc.username
+                      return (
+                        <button
+                          type="button"
+                          key={acc.userId}
+                          className={`login-account-chip is-leader${isPicked ? " is-picked" : ""}`}
+                          onClick={() => pickUsername(acc.username)}
+                        >
+                          <div className="login-chip-top">
+                            <strong>{acc.subUnit}</strong>
+                            <em className="login-tier-badge">
+                              @{acc.username}
+                            </em>
+                          </div>
+                          <span>
+                            {node?.name ?? acc.displayName} · Pantau{" "}
+                            {acc.monitoredSubUnits?.length ?? 0} unit
+                          </span>
+                        </button>
+                      )
+                    })
+                  ) : (
+                    <p className="login-account-empty">
+                      Tidak ditemukan akun pimpinan untuk kata kunci "{accountFilter}".
+                    </p>
+                  )
+                ) : filteredStaff.length > 0 ? (
+                  filteredStaff.map((acc) => {
+                    const node = getOrganizationNode(acc.subUnit)
+                    const isPicked =
+                      username.trim().toLowerCase() === acc.username
+                    return (
+                      <button
+                        type="button"
+                        key={acc.userId}
+                        className={`login-account-chip${isPicked ? " is-picked" : ""}`}
+                        onClick={() => pickUsername(acc.username)}
+                      >
+                        <div className="login-chip-top">
+                          <strong>{acc.subUnit}</strong>
+                          <em className="login-code-badge">@{acc.username}</em>
+                        </div>
+                        <span>
+                          {node?.name ?? acc.displayName}
+                          {acc.parentUnit && acc.parentUnit !== acc.subUnit
+                            ? ` (${acc.parentUnit})`
+                            : ""}
+                        </span>
+                      </button>
+                    )
+                  })
+                ) : (
+                  <p className="login-account-empty">
+                    Tidak ditemukan unit atau prodi untuk kata kunci "{accountFilter}".
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
 
           {error && (
             <div className="login-error" role="alert">
@@ -81,36 +320,71 @@ export function LoginPage({
           )}
 
           <form className="login-form" onSubmit={handleSubmit}>
-            <label className="login-field" htmlFor="login-username">
-              <span>Username Akun / Kode Unit</span>
+            <div className="login-field">
+              <div className="login-field-label-row">
+                <label htmlFor="login-username">
+                  2. Username / Kode Akun
+                </label>
+                <button
+                  type="button"
+                  className="login-account-helper-btn"
+                  aria-expanded={directoryOpen}
+                  onClick={() => {
+                    if (roleTab === "admin") setRoleTab("staff")
+                    setDirectoryOpen((prev) => !prev)
+                  }}
+                >
+                  {directoryOpen ? "Sembunyikan daftar unit" : "Cari dari daftar unit"}
+                </button>
+              </div>
               <input
                 id="login-username"
                 name="username"
                 type="text"
-                list="sipetri-login-accounts"
                 autoComplete="username"
-                placeholder="Contoh: admin, renbang, fket, baum, bpk"
+                placeholder="Contoh: s1-ti, bpk, fket, wr1, atau admin"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
               />
-              <datalist id="sipetri-login-accounts">
-                <option value="admin">Admin PRP (Verifikasi & Master)</option>
-                <option value="renbang">Admin Renbang (Master & Monitoring)</option>
-                {UNIT_ACCOUNTS.map((acc) => (
-                  <option key={acc.userId} value={acc.username}>
-                    {acc.parentUnit === acc.subUnit
-                      ? acc.subUnit
-                      : `${acc.parentUnit} - ${acc.subUnit}`}
-                  </option>
-                ))}
-              </datalist>
-            </label>
+            </div>
+
+            {matchedPreview && (
+              <div
+                className={`login-selected-preview is-${matchedPreview.role}`}
+                role="status"
+              >
+                <div className="login-selected-preview-badge">
+                  <Icon
+                    name={matchedPreview.role === "admin" ? "check" : "lock"}
+                    size={14}
+                  />
+                  <span>
+                    {matchedPreview.role === "admin"
+                      ? "Akses Admin PRP / Renbang"
+                      : matchedPreview.role === "pimpinan"
+                        ? "Akses Pimpinan / Induk Unit"
+                        : "Akses Staf Unit / Prodi"}
+                  </span>
+                </div>
+                <strong>
+                  {matchedNode?.name ?? matchedPreview.displayName}
+                </strong>
+                <small>
+                  {matchedPreview.role === "admin"
+                    ? "Verifikasi dokumen seluruh unit, kelola Master Sasaran Strategis, dan atur jadwal periode."
+                    : matchedPreview.role === "pimpinan"
+                      ? `Unit terkunci: ${matchedPreview.subUnit} · Dapat memantau ${matchedPreview.monitoredSubUnits?.length ?? 0} unit bawahan`
+                      : `Unit terkunci: ${matchedPreview.hierarchyPath?.join(" > ") ?? matchedPreview.subUnit}`}
+                </small>
+              </div>
+            )}
 
             <label className="login-field" htmlFor="login-password">
-              <span>Kata Sandi</span>
+              <span>3. Kata Sandi</span>
               <div className="login-password-wrap">
                 <input
+                  ref={passwordInputRef}
                   id="login-password"
                   name="password"
                   type={showPassword ? "text" : "password"}
@@ -146,7 +420,7 @@ export function LoginPage({
               className="primary-button login-submit-btn"
               disabled={submitting}
             >
-              {submitting ? "Memeriksa..." : "Masuk"}
+              {submitting ? "Memeriksa..." : "Masuk ke Ruang Kerja"}
             </button>
           </form>
         </section>

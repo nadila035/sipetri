@@ -12,7 +12,7 @@ export const navItems: NavItem[] = [
   { label: "Dashboard", icon: "grid" },
   { label: "Isi Sasaran Kinerja", icon: "target" },
   { label: "Isi Laporan Triwulan", icon: "report" },
-  { label: "Monitoring Keterlambatan", icon: "alert" },
+  { label: "Monitoring Keterlambatan", icon: "clock" },
   { label: "Riwayat", icon: "history" },
 ]
 
@@ -21,7 +21,7 @@ const ADMIN_MENU_ICONS: Record<string, IconName> = {
   "Master Sasaran Strategis": "layers",
   "Verifikasi Sasaran Kinerja": "target",
   "Verifikasi Laporan Triwulan": "report",
-  "Monitoring Keterlambatan": "alert",
+  "Monitoring Keterlambatan": "clock",
   "Arsip dan Rekapitulasi": "history",
   "Periode dan Tenggat Waktu": "calendar",
 }
@@ -54,50 +54,122 @@ export function Sidebar({
   const { data, nowMs } = useReporting()
   const lockedOrg = getSessionLockedOrganization(session)
   const unitRecords = filterRecordsForSession(data.records, session)
+  const isUnitRole = session.role !== "admin"
 
+  const lockedSasaranPeriods = new Set(
+    unitRecords
+      .filter(
+        (record) =>
+          record.type === "Sasaran Kinerja" &&
+          (record.status === "Disetujui" || record.status === "Menunggu"),
+      )
+      .map((record) => record.period),
+  )
+  const lockedTriwulanPeriods = new Set(
+    unitRecords
+      .filter(
+        (record) =>
+          record.type === "Laporan Triwulan" &&
+          (record.status === "Disetujui" || record.status === "Menunggu"),
+      )
+      .map((record) => record.period),
+  )
   const hasTriwulanDraft = unitRecords.some(
-    (record) => record.type === "Laporan Triwulan" && record.status === "Draf",
+    (record) =>
+      record.type === "Laporan Triwulan" &&
+      record.status === "Draf" &&
+      !lockedTriwulanPeriods.has(record.period),
   )
   const hasSasaranDraft = unitRecords.some(
-    (record) => record.type === "Sasaran Kinerja" && record.status === "Draf",
+    (record) =>
+      record.type === "Sasaran Kinerja" &&
+      record.status === "Draf" &&
+      !lockedSasaranPeriods.has(record.period),
   )
 
-  const prereq =
-    session.role === "staff"
-      ? getUnitAnnualPrerequisiteState(
-          data.records,
-          data.year,
-          lockedOrg.subUnit,
-        )
-      : { status: "approved" as const, canAccessTriwulan: true }
+  const prereq = isUnitRole
+    ? getUnitAnnualPrerequisiteState(
+      data.records,
+      data.year,
+      lockedOrg.subUnit,
+    )
+    : { status: "approved" as const, canAccessTriwulan: true }
 
-  const hasAnyApprovedAnnual =
-    session.role === "staff"
-      ? unitRecords.some(
-          (record) =>
-            record.type === "Sasaran Kinerja" && record.status === "Disetujui",
-        )
-      : true
+  const hasAnyApprovedAnnual = isUnitRole
+    ? unitRecords.some(
+      (record) =>
+        record.type === "Sasaran Kinerja" && record.status === "Disetujui",
+    )
+    : true
 
   const isTriwulanNavLocked =
-    session.role === "staff" && !prereq.canAccessTriwulan && !hasAnyApprovedAnnual
+    isUnitRole && !prereq.canAccessTriwulan && !hasAnyApprovedAnnual
 
   const overdueCount = collectLateTriwulanItems({
     records: data.records,
     periods: data.periods,
     year: data.year,
     activeQuarter: data.quarter,
-    sessionSubUnit: session.role === "staff" ? lockedOrg.subUnit : undefined,
+    sessionSubUnit: isUnitRole ? lockedOrg.subUnit : undefined,
     nowMs,
   }).filter((item) => item.lateStatus === "Terlambat").length
 
-  const menus: NavItem[] =
+  const menuGroups: Array<{ title: string; items: NavItem[] }> =
     session.role === "admin"
-      ? adminMenus.map((label) => ({
-          label,
-          icon: ADMIN_MENU_ICONS[label] ?? "grid",
-        }))
-      : navItems
+      ? [
+        {
+          title: "Pemantauan",
+          items: adminMenus
+            .filter((label) =>
+              ["Dashboard Monitoring", "Monitoring Keterlambatan"].includes(
+                label,
+              ),
+            )
+            .map((label) => ({
+              label,
+              icon: ADMIN_MENU_ICONS[label] ?? "grid",
+            })),
+        },
+        {
+          title: "Verifikasi & Master",
+          items: adminMenus
+            .filter((label) =>
+              [
+                "Master Sasaran Strategis",
+                "Verifikasi Sasaran Kinerja",
+                "Verifikasi Laporan Triwulan",
+              ].includes(label),
+            )
+            .map((label) => ({
+              label,
+              icon: ADMIN_MENU_ICONS[label] ?? "grid",
+            })),
+        },
+        {
+          title: "Arsip & Pengaturan",
+          items: adminMenus
+            .filter((label) =>
+              [
+                "Arsip dan Rekapitulasi",
+                "Periode dan Tenggat Waktu",
+              ].includes(label),
+            )
+            .map((label) => ({
+              label,
+              icon: ADMIN_MENU_ICONS[label] ?? "grid",
+            })),
+        },
+      ]
+      : [
+        {
+          title: "Perencanaan & Pelaporan",
+          items: navItems.slice(0, 3),
+        },
+        {
+          title: "Pemantauan & Arsip",
+          items: navItems.slice(3),
+        },
+      ]
 
   return (
     <aside id="app-sidebar" className="sidebar">
@@ -133,7 +205,7 @@ export function Sidebar({
         />
         <div className="brand-copy">
           <div className="brand-name">SIPETRI</div>
-          <div className="brand-subtitle">Sistem Pelaporan Triwulan</div>
+          <div className="brand-subtitle">Pelaporan Triwulan ITPLN</div>
         </div>
         <button
           ref={collapseBtnRef}
@@ -156,62 +228,69 @@ export function Sidebar({
 
       <div className="sidebar-body">
         <nav className="side-nav" aria-label="Menu utama">
-          {menus.map((item) => {
-            const isLockedTriwulan =
-              item.label === "Isi Laporan Triwulan" && isTriwulanNavLocked
-            const showIndicatorDot =
-              session.role === "staff" &&
-              !isLockedTriwulan &&
-              ((item.label === "Isi Laporan Triwulan" && hasTriwulanDraft) ||
-                (item.label === "Isi Sasaran Kinerja" && hasSasaranDraft))
-            const showLateBadge =
-              item.label === "Monitoring Keterlambatan" && overdueCount > 0
+          {menuGroups.map((group) => (
+            <div className="nav-section-group" key={group.title}>
+              <div className="nav-section-label">{group.title}</div>
+              {group.items.map((item) => {
+                const isLockedTriwulan =
+                  item.label === "Isi Laporan Triwulan" && isTriwulanNavLocked
+                const showIndicatorDot =
+                  isUnitRole &&
+                  !isLockedTriwulan &&
+                  ((item.label === "Isi Laporan Triwulan" && hasTriwulanDraft) ||
+                    (item.label === "Isi Sasaran Kinerja" && hasSasaranDraft))
+                const showLateBadge =
+                  item.label === "Monitoring Keterlambatan" && overdueCount > 0
 
-            const lockTooltip = `Terkunci: Selesaikan dan dapatkan persetujuan (ACC) Sasaran Kinerja Tahun ${data.year} terlebih dahulu.`
+                const lockTooltip = `Terkunci: Selesaikan dan dapatkan persetujuan (ACC) Sasaran Kinerja Tahun ${data.year} terlebih dahulu.`
 
-            return (
-              <button
-                key={item.label}
-                type="button"
-                disabled={isLockedTriwulan}
-                aria-label={
-                  isLockedTriwulan ? `${item.label} (${lockTooltip})` : item.label
-                }
-                aria-current={active === item.label ? "page" : undefined}
-                title={isLockedTriwulan ? lockTooltip : item.label}
-                className={[
-                  "nav-item",
-                  active === item.label && "active",
-                  isLockedTriwulan && "is-locked-nav",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                onClick={() => {
-                  if (isLockedTriwulan) return
-                  onSelectMenu(item.label)
-                }}
-              >
-                <Icon name={isLockedTriwulan ? "lock" : item.icon} />
-                <span className="nav-item-label">{item.label}</span>
-                {isLockedTriwulan && (
-                  <span className="nav-lock-pill" aria-hidden="true">
-                    Terkunci
-                  </span>
-                )}
-                {showLateBadge && (
-                  <span
-                    className="nav-count-badge"
-                    aria-label={`${overdueCount} item tertunggak`}
+                return (
+                  <button
+                    key={item.label}
+                    type="button"
+                    disabled={isLockedTriwulan}
+                    aria-label={
+                      isLockedTriwulan
+                        ? `${item.label} (${lockTooltip})`
+                        : item.label
+                    }
+                    aria-current={active === item.label ? "page" : undefined}
+                    title={isLockedTriwulan ? lockTooltip : item.label}
+                    className={[
+                      "nav-item",
+                      active === item.label && "active",
+                      isLockedTriwulan && "is-locked-nav",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                    onClick={() => {
+                      if (isLockedTriwulan) return
+                      onSelectMenu(item.label)
+                    }}
                   >
-                    {overdueCount}
-                  </span>
-                )}
-                {showIndicatorDot && (
-                  <span className="nav-dot" aria-hidden="true" />
-                )}
-              </button>
-            )
-          })}
+                    <Icon name={item.icon} />
+                    <span className="nav-item-label">{item.label}</span>
+                    {isLockedTriwulan && (
+                      <span className="nav-lock-tag" aria-hidden="true">
+                        <Icon name="lock" size={13} />
+                      </span>
+                    )}
+                    {showLateBadge && (
+                      <span
+                        className="nav-count-pill"
+                        aria-label={`${overdueCount} item tertunggak`}
+                      >
+                        {overdueCount}
+                      </span>
+                    )}
+                    {showIndicatorDot && (
+                      <span className="nav-draft-tag">Draf</span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          ))}
         </nav>
       </div>
 

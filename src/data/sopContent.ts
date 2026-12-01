@@ -109,6 +109,8 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
         "Simpan otomatis baru aktif setelah Anda menekan tombol Simpan Draf minimal satu kali pada sesi pengisian tersebut.",
         "Draf disimpan pada penyimpanan lokal browser (localStorage). Wajib membuka dan mengedit formulir hanya pada 1 tab browser agar draf tidak saling menimpa antar-tab.",
         "Kolom Kriteria, Strategi, Program, Uraian Sasaran, dan Bulan Mulai wajib terisi semua, serta Bulan Selesai tidak boleh lebih awal daripada Bulan Mulai.",
+        "Baris yang memiliki Sasaran Strategis atau Program Kerja yang sama digabung otomatis pada tampilan tabel, namun setiap baris tetap dapat diedit mandiri lewat jendela pop-up.",
+        "Setelah dokumen disetujui (ACC), Anda tetap dapat menyusun pengajuan tambahan melalui tombol + Tambah Program / Sasaran bila diperlukan.",
       ],
       quickFixes: [
         {
@@ -493,9 +495,9 @@ export function getSopSpec(role: SopRole): SopDocumentSpec {
 }
 
 export function getAllowedWorkspaceSopRoles(
-  sessionRole: SopRole,
+  sessionRole: SopRole | "pimpinan",
 ): SopRole[] {
-  return [sessionRole]
+  return [sessionRole === "admin" ? "admin" : "staff"]
 }
 
 export function filterSopChapters(

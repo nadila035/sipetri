@@ -405,7 +405,7 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
           aria-label="Menu Navigasi Portal"
         >
           <div className="portal-mobile-drawer-head">
-            <span style={{ fontWeight: 800, color: "#162a52", fontSize: 16 }}>
+            <span style={{ fontFamily: "var(--font-display)", fontWeight: 700, color: "#162a52", fontSize: 16 }}>
               Navigasi Portal SIPETRI
             </span>
             <button

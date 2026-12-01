@@ -25,7 +25,7 @@
   border-radius: 16px;
   background: #ffffff;
   color: #17213a;
-  font-family: 'DM Sans', sans-serif;
+  font-family: var(--font-body);
   box-shadow: 0 24px 64px rgba(16, 27, 51, 0.26);
   text-align: left;
 }
@@ -92,7 +92,7 @@
   background: #edf4ff;
   color: #163d7a;
   font-size: 11.5px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .sop-guide-role-pill.is-admin {
@@ -104,15 +104,15 @@
 .sop-guide-doc-meta {
   color: #475569;
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .sop-guide-head-copy h2 {
   margin: 0;
   color: #162a52;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 19px;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.25;
 }
 
@@ -238,7 +238,7 @@
   background: #ffffff;
   color: #17213a;
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -282,8 +282,8 @@
 .sop-toc-heading {
   padding: 0 6px;
   color: #475569;
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -321,8 +321,8 @@
 }
 
 .sop-toc-num {
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   color: #1e4b91;
 }
 
@@ -332,7 +332,7 @@
 
 .sop-toc-title {
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.35;
 }
 
@@ -374,9 +374,9 @@
   border-radius: 7px;
   background: #162a52;
   color: #ffffff;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-body);
   font-size: 11.5px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .sop-chapter-title-wrap {
@@ -389,16 +389,16 @@
 .sop-chapter-title-wrap h3 {
   margin: 0;
   color: #162a52;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 16px;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.3;
 }
 
 .sop-chapter-menu-ref {
   color: #1e4b91;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .sop-chapter-body {
@@ -415,9 +415,9 @@
 .sop-section-label {
   margin: 0;
   color: #162a52;
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 600;
   letter-spacing: 0.01em;
 }
 
@@ -462,9 +462,9 @@
   border-radius: 7px;
   background: #e8f0fd;
   color: #163d7a;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .sop-mandatory-callout {
@@ -492,16 +492,16 @@
   border-radius: 6px;
   background: #9a5b08;
   color: #ffffff;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .sop-mandatory-head h4 {
   margin: 0;
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 700;
   color: #714304;
 }
 
@@ -545,9 +545,9 @@
 .sop-ref-table th {
   background: #eef3fa;
   color: #162a52;
-  font-family: 'Manrope', sans-serif;
-  font-size: 11.5px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .sop-status-pill {
@@ -555,7 +555,7 @@
   padding: 3px 8px;
   border-radius: 6px;
   font-size: 11.5px;
-  font-weight: 800;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -589,9 +589,9 @@
   border-radius: 5px;
   background: #e8f0fd;
   color: #163d7a;
-  font-family: monospace;
-  font-size: 12px;
-  font-weight: 700;
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .sop-fixes-grid {
@@ -610,8 +610,8 @@
 
 .sop-fix-item strong {
   color: #162a52;
-  font-size: 12.5px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1.4;
 }
 
@@ -635,8 +635,9 @@
 
 .sop-empty-search strong {
   color: #162a52;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 15px;
+  font-weight: 700;
 }
 
 .sop-empty-search p {
@@ -660,7 +661,7 @@
 .sop-guide-footer-meta {
   color: #475569;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .sop-guide-footer-actions {
@@ -691,14 +692,14 @@
 
 .annual-import-copy strong {
   color: #162a52;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 13.5px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .annual-import-copy span {
   color: #334155;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.45;
 }
 
@@ -713,7 +714,7 @@
   background: #1e4b91;
   color: #ffffff;
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -744,7 +745,7 @@
   background: #1e4b91 !important;
   color: #ffffff !important;
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -797,14 +798,14 @@
   justify-content: space-between;
   gap: 8px;
   color: #162a52;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .admin-master-export-item small {
   color: #475569;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.4;
 }
 
@@ -1035,19 +1036,19 @@
 
 /* Override #root .app-shell inherited 13px cascade cleanly */
 #root .app-shell .sop-guide-dialog h2 {
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 19px;
 }
 
 #root .app-shell .sop-guide-dialog .sop-chapter-title-wrap h3 {
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 16px;
 }
 
 #root .app-shell .sop-guide-dialog .sop-section-label,
 #root .app-shell .sop-guide-dialog .sop-mandatory-head h4 {
-  font-family: 'Manrope', sans-serif;
-  font-size: 13px;
+  font-family: var(--font-display);
+  font-size: 13.5px;
 }
 
 #root .app-shell .sop-guide-dialog :is(.sop-purpose-text, .sop-steps-list li, .sop-search-box input) {

@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap');
 @import 'tailwindcss';
 
 :root {
@@ -1246,7 +1245,7 @@ button {
 .notice.is-urgent>span:first-child {
   color: #fff;
   background: #b4232e;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .staff-reminder-banner {
@@ -1283,9 +1282,9 @@ button {
   flex: none;
   place-items: center;
   border-radius: 10px;
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 16px;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1;
 }
 
@@ -1319,8 +1318,8 @@ button {
 }
 
 .staff-reminder-tag {
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: 0.02em;
 }
 
@@ -1986,6 +1985,42 @@ footer {
 .report-status.is-idle span {
   background: #94a3b8;
   box-shadow: none;
+}
+
+.report-status.is-approved {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #065f46;
+  font-weight: 600;
+}
+
+.report-status.is-approved span {
+  background: #10b981;
+  box-shadow: 0 0 0 3px #d1fae5;
+}
+
+.report-status.is-waiting {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1e40af;
+  font-weight: 600;
+}
+
+.report-status.is-waiting span {
+  background: #2563eb;
+  box-shadow: 0 0 0 3px #dbeafe;
+}
+
+.report-status.is-revision {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+  font-weight: 600;
+}
+
+.report-status.is-revision span {
+  background: #dc2626;
+  box-shadow: 0 0 0 3px #fee2e2;
 }
 
 .report-status.is-error span {
@@ -3422,7 +3457,7 @@ footer {
   display: grid;
   place-items: center;
   border-radius: 9px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .stat-icon.all {
@@ -3552,10 +3587,9 @@ footer {
   padding: 9px 16px;
   color: #5b6575;
   background: #fafbfd;
-  font-size: 7.5px;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: .6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 .history-row {
@@ -3766,15 +3800,15 @@ footer {
   border-radius: 0;
   background: transparent;
   color: #e2edff;
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: .08em;
   text-transform: uppercase;
 }
 
 .detail-head strong {
-  font-family: Manrope, sans-serif;
-  font-size: 22px;
+  font-family: var(--font-display);
+  font-size: 20px;
   font-weight: 700;
   color: #fff;
   margin: 0;
@@ -3783,7 +3817,7 @@ footer {
 .detail-head p {
   margin: 0;
   color: #e6f0ff;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .detail-close-btn {
@@ -3847,8 +3881,8 @@ footer {
 
 .detail-meta span {
   color: #5b6575;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: .04em;
   white-space: nowrap;
@@ -3859,7 +3893,7 @@ footer {
   overflow: visible;
   color: #1e293b;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.45;
@@ -3867,8 +3901,8 @@ footer {
 
 .detail-meta .status-chip {
   padding: 3px 10px;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
   border-radius: 999px;
 }
 
@@ -3893,18 +3927,19 @@ footer {
   color: #fff;
   background: #c93b47;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .revision-alert strong {
   color: #8f222c;
   font-size: 13px;
+  font-weight: 700;
 }
 
 .revision-alert p {
   margin: 3px 0 0;
   color: #7a2931;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.5;
 }
 
@@ -3916,14 +3951,15 @@ footer {
   gap: 8px;
   padding: 4px 2px 0;
   color: #36455e;
-  font-size: 13px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 600;
 }
 
 .detail-section-title b {
   color: #526176;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .detail-table-wrap {
@@ -3979,12 +4015,12 @@ footer {
   z-index: 3;
   color: #36455e;
   background: #eaf0f7;
-  font-size: 11px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 600;
   text-align: center;
   vertical-align: middle;
-  text-transform: uppercase;
-  letter-spacing: .03em;
+  letter-spacing: .01em;
 }
 
 .detail-data-table th:first-child {
@@ -4014,14 +4050,14 @@ footer {
   border-radius: 4px;
   color: #ad3d47;
   background: #ffe4e7;
-  font-size: 10px;
+  font-size: 11.5px;
   letter-spacing: .3px;
 }
 
 .detail-data-table td {
   color: #24344e;
   background: #fff;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.48;
   overflow-wrap: anywhere;
 }
@@ -4056,7 +4092,7 @@ footer {
   border-radius: 7px;
   color: #24344e;
   background: #fff;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.48;
 }
 
@@ -4082,7 +4118,7 @@ footer {
   text-align: left;
   vertical-align: top;
   color: #24344e;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.48;
   word-wrap: break-word;
   overflow-wrap: anywhere;
@@ -4092,12 +4128,12 @@ footer {
 .detail-target-table th {
   background: #eaf0f7;
   color: #36455e;
-  font-size: 11px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 600;
   text-align: center;
   vertical-align: middle;
-  text-transform: uppercase;
-  letter-spacing: .03em;
+  letter-spacing: .01em;
   line-height: 1.35;
   word-break: normal;
   overflow-wrap: break-word;
@@ -4106,8 +4142,8 @@ footer {
 .detail-target-table .subhead-number-row th {
   background: #ffffff;
   color: #36455e;
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   text-align: center;
   padding: 5px 6px;
   border-bottom: 2px solid #cbd5e1;
@@ -4135,7 +4171,7 @@ footer {
   border-radius: 7px;
   color: #24344e;
   background: #fff;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.48;
 }
 
@@ -4150,23 +4186,23 @@ footer {
   border-bottom: 1px solid #c5daf7 !important;
   padding: 9px 10px;
   color: #103466;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .detail-target-table .criteria-section-row td.criteria-num-cell {
   background: #2864ca !important;
   color: #ffffff !important;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
   text-align: center;
   width: 48px;
   white-space: nowrap;
 }
 
 .detail-target-table .criteria-section-row td.criteria-title-cell {
-  font-size: 12px;
-  font-weight: 800;
+  font-size: 12.5px;
+  font-weight: 700;
   color: #103466;
 }
 
@@ -4191,7 +4227,7 @@ footer {
   text-align: left;
   vertical-align: top;
   color: #24344e;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.48;
   word-wrap: break-word;
   overflow-wrap: anywhere;
@@ -4202,12 +4238,12 @@ footer {
   background: #eaf0f7;
   color: #36455e;
   border-right-color: #cbd5e1;
-  font-size: 11px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 600;
   text-align: center;
   vertical-align: middle;
-  text-transform: uppercase;
-  letter-spacing: .03em;
+  letter-spacing: .01em;
   line-height: 1.35;
   word-break: normal;
   overflow-wrap: break-word;
@@ -4236,8 +4272,8 @@ footer {
 .detail-triwulan-table .subhead-number-row th {
   background: #ffffff;
   color: #36455e;
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   text-align: center;
   padding: 5px 6px;
   border-bottom: 2px solid #cbd5e1;
@@ -4309,7 +4345,7 @@ footer {
   border-radius: 7px;
   color: #24344e;
   background: #fff;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.48;
 }
 
@@ -4332,8 +4368,8 @@ footer {
   color: #9e2a35;
   background: #ffe4e7;
   content: "PERLU REVISI";
-  font-size: 10px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: .3px;
 }
 
@@ -4348,7 +4384,7 @@ footer {
 
 .row-number {
   color: #768398 !important;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .cell-note {
@@ -4359,13 +4395,13 @@ footer {
   border-radius: 5px;
   color: #a64a52;
   background: #ffebed;
-  font-size: 7.5px;
+  font-size: 11.5px;
   line-height: 1.4;
 }
 
 .detail-drawer .row-number {
   color: #475569 !important;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .detail-drawer .cell-note {
@@ -4552,13 +4588,13 @@ footer {
 }
 
 .print-preview-bar strong {
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 14px;
 }
 
 .print-preview-bar span {
   color: #9facbf;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .print-preview-bar>div:last-child {
@@ -5017,7 +5053,7 @@ footer {
     align-items: center;
     gap: 3px;
     padding: 6px 4px;
-    font-size: 11px;
+    font-size: 11.5px;
     line-height: 1.2;
     text-align: center;
   }
@@ -5467,8 +5503,8 @@ footer {
 }
 
 #root .app-shell {
-  font-family: 'DM Sans', sans-serif;
-  font-size: 13px;
+  font-family: var(--font-body);
+  font-size: 14px;
 }
 
 #root .app-shell * {
@@ -5476,19 +5512,19 @@ footer {
 }
 
 #root .app-shell :is(button, input, select, textarea) {
-  font-family: 'DM Sans', sans-serif;
+  font-family: var(--font-body);
 }
 
 #root .app-shell :is(.brand-subtitle, .nav-label, .search kbd, .eyebrow, .activity-item time, .report-kicker, .month-field small, .month-range label span, .evidence-field small, .parent-card-head > b, .parent-guidance strong, .parent-guidance span, .hierarchy-path, .hierarchy-path span, .target-overview p, .target-overview .hierarchy-hint, .level-label, .program-section-label span, .program-section-label i, .numbered-input > b, .add-program small, .add-criteria small, .add-strategy small, .criteria-badge-tag, .hierarchy-num-tag, .cell-note, .detail-item-title > b, .review-note strong, .print-preview-bar span) {
-  font-size: 11px;
-}
-
-#root .app-shell :is(.user-copy span, .breadcrumb, .date-chip) {
   font-size: 11.5px;
 }
 
+#root .app-shell :is(.user-copy span, .breadcrumb, .date-chip) {
+  font-size: 12px;
+}
+
 #root .app-shell :is(.user-copy strong, .nav-item, .avatar.is-lg) {
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 #root .app-shell .avatar {
@@ -5496,29 +5532,29 @@ footer {
 }
 
 #root .app-shell :is(.support-title, .parent-card-head strong, .criteria-badge-title) {
-  font-family: Manrope, sans-serif;
-  font-size: 14.5px;
+  font-family: var(--font-display);
+  font-size: 15px;
   font-weight: 700;
 }
 
 #root .app-shell :is(.notice, .welcome-copy p, .welcome-copy button, .detail-item-title strong) {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 #root .app-shell .notice button.notice-link-btn {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell :is(.field > span, .field legend, .meta-control span, .document-title, .document-cell strong, .period-cell strong) {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell :is(.progress-row span, .progress-row b, .activity-item p, footer, .kpi-card:not(.admin-kpi-card) > small, .timeline-step, .chart-legend, .quarter-column, .bar-slot b, .chart-note, .annual-realization > span, .annual-realization > strong, .history-help, .document-cell p span, .period-cell span, .sent-cell) {
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 #root .app-shell :is(.history-tabs button, .primary-button, .secondary-button) {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 #root .app-shell .history-actions button {
@@ -5526,8 +5562,8 @@ footer {
 }
 
 #root .app-shell :is(.history-table-head, .status-chip, .document-badge, .follow-up-heading > b) {
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 #root .app-shell :is(.search input, .meta-control input, .meta-control select, .field input, .field textarea, .parent-title-input input, .parent-inputs select, .target-months input, .history-filters input, .history-filters select, .detail-item > p, .detail-item > textarea) {
@@ -5535,8 +5571,8 @@ footer {
 }
 
 #root .app-shell .brand-name {
-  font-family: Manrope, sans-serif;
-  font-size: 18px;
+  font-family: var(--font-display);
+  font-size: 17px;
 }
 
 #root .app-shell .content>.welcome:not(.admin-welcome) {
@@ -5545,29 +5581,29 @@ footer {
 }
 
 #root .app-shell .content>.welcome:not(.admin-welcome) .eyebrow {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .selection-hint,
 #root .app-shell .selection-reset-btn {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
 #root .app-shell .content>.welcome:not(.admin-welcome) .welcome-title {
-  font-family: Manrope, sans-serif;
-  font-size: clamp(20px, 2vw, 24px);
+  font-family: var(--font-display);
+  font-size: clamp(21px, 2.1vw, 26px);
 }
 
 #root .app-shell .content>.welcome:not(.admin-welcome) .welcome-copy p {
   margin: 7px 0 14px;
-  font-size: 12.5px;
+  font-size: 13.5px;
   line-height: 1.55;
 }
 
 #root .app-shell .content>.welcome:not(.admin-welcome) .welcome-copy button {
   padding: 8px 13px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 #root .app-shell .content>.welcome:not(.admin-welcome) .deadline-card {
@@ -5575,19 +5611,19 @@ footer {
 }
 
 #root .app-shell .content>.welcome:not(.admin-welcome) .deadline-top {
-  font-size: 11px;
+  font-size: 12px;
 }
 
 #root .app-shell .content>.welcome:not(.admin-welcome) .deadline-card>strong {
   margin: 11px 0 4px;
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 17px;
   font-weight: 700;
   line-height: 1.3;
 }
 
 #root .app-shell .content>.welcome:not(.admin-welcome) .deadline-card .countdown {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -5603,70 +5639,70 @@ footer {
 }
 
 #root .app-shell .content> :not(.admin-page) :is(.section-title, .identity-title, .report-card-head strong, .empty-history strong, .kpi-card.period-kpi > strong) {
-  font-family: Manrope, sans-serif;
-  font-size: 14.5px;
+  font-family: var(--font-display);
+  font-size: 15px;
   font-weight: 700;
   line-height: 1.35;
 }
 
 #root .app-shell .content> :not(.admin-page) .action-copy strong {
-  font-family: Manrope, sans-serif;
-  font-size: 13.5px;
+  font-family: var(--font-display);
+  font-size: 14px;
   font-weight: 700;
   line-height: 1.35;
 }
 
 #root .app-shell .content> :not(.admin-page) :is(.realization-heading h3, .follow-up-heading strong) {
-  font-family: Manrope, sans-serif;
-  font-size: 13.5px;
+  font-family: var(--font-display);
+  font-size: 14.5px;
   font-weight: 700;
   line-height: 1.35;
 }
 
 #root .app-shell .content> :not(.admin-page) :is(.section-heading p, .panel-heading p, .action-copy > span, .realization-heading p, .panel-heading .text-button, .follow-up-heading p, .report-card-head span, .empty-history span) {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.45;
 }
 
 #root .app-shell .content> :not(.admin-page) :is(.kpi-card .kpi-label, .history-stats p) {
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
 }
 
 #root .app-shell .content> :not(.admin-page) :is(.kpi-card > strong, .history-stats strong, .annual-ring strong) {
-  font-family: Manrope, sans-serif;
-  font-size: 20px;
+  font-family: var(--font-display);
+  font-size: 22px;
   font-weight: 700;
   line-height: 1.2;
 }
 
 #root .app-shell .content> :not(.admin-page) .kpi-card>small {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
 #root .app-shell .content> :not(.admin-page) :is(.document-badge, .follow-up-heading > b) {
   padding: 4px 8px;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 #root .app-shell .content> :not(.admin-page) .document-title {
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 500;
 }
 
 #root .app-shell .content> :not(.admin-page) :is(.progress-row strong, .activity-item strong, .document-cell strong, .period-cell strong) {
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 600;
 }
 
 #root .app-shell .content> :not(.admin-page) :is(.progress-row span, .progress-row b, .activity-item p, .activity-list > p, .annual-realization > strong, .history-help, .sent-cell) {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell .content> :not(.admin-page) :is(.history-tabs button) {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 #root .app-shell .content> :not(.admin-page) :is(.history-actions button) {
@@ -5674,11 +5710,11 @@ footer {
 }
 
 #root .app-shell .content> :not(.admin-page) .history-row .status-chip {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .content> :not(.admin-page) :is(.timeline-step, .chart-legend, .quarter-column, .bar-slot b, .chart-note, .annual-realization > span, .activity-item time, .history-table-head, .document-cell p span, .period-cell span) {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -5687,46 +5723,51 @@ footer {
 }
 
 #root .app-shell .content> :not(.admin-page) .report-title {
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 22px;
 }
 
 #root .app-shell .content> :not(.admin-page) .report-heading p {
-  font-size: 12.5px;
+  font-size: 13.5px;
   line-height: 1.5;
 }
 
 #root .app-shell .page-title {
-  font-family: Manrope, sans-serif;
-  font-size: 20px;
+  font-family: var(--font-display);
+  font-size: 19px;
 }
 
 #root .app-shell .donut strong {
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 22px;
 }
 
 #root .app-shell .donut span {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell :is(.notice .notice-close-btn, .detail-close-btn) {
-  font-size: 22px;
+  font-size: 20px;
 }
 
 #root .app-shell .staff-reminder-icon {
-  font-family: Manrope, sans-serif;
-  font-size: 16px;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+#root .app-shell .staff-reminder-tag {
+  font-weight: 600;
 }
 
 #root .app-shell .staff-reminder-tag,
 #root .app-shell .staff-reminder-top time,
 #root .app-shell .staff-reminder-meta {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .staff-reminder-title {
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 14.5px;
 }
 
@@ -5737,11 +5778,11 @@ footer {
 }
 
 #root .app-shell .period-lock-banner {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell .period-lock-banner strong {
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 13px;
 }
 
@@ -5771,19 +5812,19 @@ footer {
 }
 
 #root .app-shell .detail-head-tag {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .detail-head strong {
-  font-size: 22px;
+  font-size: 20px;
 }
 
 #root .app-shell .detail-head p {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell .detail-drawer .detail-meta span {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .detail-drawer .detail-meta strong {
@@ -5791,7 +5832,7 @@ footer {
 }
 
 #root .app-shell .detail-drawer .detail-meta .status-chip {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .detail-drawer .revision-alert>span {
@@ -5803,11 +5844,11 @@ footer {
 }
 
 #root .app-shell .detail-drawer .revision-alert p {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell .detail-drawer .detail-section-title {
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 #root .app-shell .detail-drawer .detail-section-title b {
@@ -5815,24 +5856,24 @@ footer {
 }
 
 #root .app-shell .detail-drawer :is(.detail-target-table, .detail-triwulan-table, .detail-data-table) th {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .detail-drawer :is(.detail-target-table, .detail-triwulan-table, .detail-data-table) .subhead-number-row th {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .detail-drawer :is(.detail-target-table, .detail-triwulan-table, .detail-data-table) :is(td, td p, td textarea) {
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.48;
 }
 
 #root .app-shell .detail-drawer .criteria-section-row :is(td, td.criteria-num-cell, td.criteria-title-cell) {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell .detail-drawer .detail-triwulan-table td:has(> textarea)::before {
-  font-size: 10px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .detail-drawer .cell-note {
@@ -5840,11 +5881,11 @@ footer {
 }
 
 #root .app-shell .detail-drawer .cell-note strong {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .detail-drawer .period-lock-banner {
-  font-size: 12px;
+  font-size: 12.5px;
   margin: 0;
 }
 
@@ -5853,11 +5894,11 @@ footer {
 }
 
 #root .app-shell .detail-drawer .detail-actions button {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell .staff-notifications .staff-notification-count {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell .staff-notifications .staff-notification-heading strong {
@@ -5878,7 +5919,7 @@ footer {
 }
 
 #root .app-shell :is(.staff-notifications, .notification-all-overlay) .notification-item-top time {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell :is(.staff-notifications, .notification-all-overlay) .staff-notification-item strong {
@@ -5886,7 +5927,7 @@ footer {
 }
 
 #root .app-shell :is(.staff-notifications, .notification-all-overlay) .staff-notification-item .notification-item-detail {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell :is(.staff-notifications, .notification-all-overlay) .staff-notification-item small {
@@ -5900,7 +5941,7 @@ footer {
 #root .app-shell .notification-all-overlay .notification-all-head p,
 #root .app-shell .notification-all-overlay .notification-all-mark-btn,
 #root .app-shell .notification-all-overlay .notification-all-tabs button {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell .notification-all-overlay .notification-all-close {
@@ -5950,9 +5991,10 @@ footer {
 
 @media (max-width: 760px) {
 
-  #root .app-shell .nav-item,
-  #root .app-shell .nav-item span {
-    font-size: 11px;
+  #root .app-shell .sidebar .nav-item,
+  #root .app-shell .sidebar .nav-item span {
+    font-size: 10px;
+    letter-spacing: -0.01em;
     line-height: 1.2;
   }
 
@@ -5988,11 +6030,11 @@ footer {
 }
 
 #root .app-shell :is(.report-page, .target-page) .report-kicker {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell :is(.report-page, .target-page) .report-heading p {
-  font-size: 12.5px;
+  font-size: 13.5px;
 }
 
 #root .app-shell :is(.report-page, .target-page) :is(.report-status, .draft-updated-at) {
@@ -6009,13 +6051,13 @@ footer {
 }
 
 #root .app-shell :is(.report-page, .target-page) .identity-title {
-  font-family: Manrope, sans-serif;
-  font-size: 14.5px;
+  font-family: var(--font-display);
+  font-size: 15px;
   font-weight: 700;
 }
 
 #root .app-shell :is(.report-page, .target-page) .meta-control>span {
-  font-family: 'DM Sans', sans-serif;
+  font-family: var(--font-body);
   font-size: 12px;
   font-weight: 600;
   color: #475569;
@@ -6023,7 +6065,7 @@ footer {
 
 #root .app-shell :is(.report-page, .target-page) .meta-control select,
 #root .app-shell :is(.report-page, .target-page) .meta-control input {
-  font-family: 'DM Sans', sans-serif;
+  font-family: var(--font-body);
   font-size: 13px;
   font-weight: 400;
   color: #1e293b;
@@ -6040,27 +6082,27 @@ footer {
 #root .app-shell :is(.report-page, .target-page) .number-box {
   width: 28px;
   height: 28px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 #root .app-shell :is(.report-page, .target-page) .report-card-head strong {
-  font-family: Manrope, sans-serif;
-  font-size: 14.5px;
+  font-family: var(--font-display);
+  font-size: 15px;
   font-weight: 700;
 }
 
 #root .app-shell :is(.report-page, .target-page) :is(.report-card-head span, .follow-up-heading p) {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell :is(.report-page, .target-page) .sasaran-item-header>strong {
-  font-family: Manrope, sans-serif;
-  font-size: 13px;
+  font-family: var(--font-display);
+  font-size: 13.5px;
   font-weight: 700;
 }
 
 #root .app-shell :is(.report-page, .target-page) .sasaran-item-block>p {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell :is(.report-page, .target-page) :is(.parent-step, .strategy-number) {
@@ -6068,7 +6110,7 @@ footer {
 }
 
 #root .app-shell :is(.report-page, .target-page) :is(.field > span, .field legend, .parent-title-input > span) {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell :is(.report-page, .target-page) :is(.field input, .field textarea, .parent-title-input input, .parent-inputs select, .target-months input) {
@@ -6076,11 +6118,11 @@ footer {
 }
 
 #root .app-shell :is(.report-page, .target-page) :is(.program-head > span, .remove-row, .remove-criteria, .remove-strategy, .remove-program-btn, .remove-sasaran-btn) {
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 #root .app-shell :is(.report-page, .target-page) :is(.sasaran-item-badge, .program-section-label span, .program-section-label i, .target-table-head, .numbered-input > b, .field-hint, .month-field small, .evidence-field small, .month-range label span, .range-arrow, .add-program small, .add-strategy small, .add-criteria small) {
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 #root .app-shell :is(.report-page, .target-page, .detail-drawer) :is(.secondary-button, .primary-button, .add-row, .add-sasaran-btn, .add-target-btn, .add-program, .add-strategy, .add-criteria) {
@@ -6397,7 +6439,7 @@ footer {
   display: inline-block;
   margin-top: 2px;
   color: #64748b;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 400;
   line-height: 1.45;
 }
@@ -6452,7 +6494,7 @@ footer {
 .submit-success-dialog h2 {
   margin: 0;
   color: #18253c;
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 18px;
   font-weight: 700;
   line-height: 1.3;
@@ -6461,7 +6503,7 @@ footer {
 .submit-success-dialog>p {
   margin: 6px 0 16px;
   color: #526176;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.55;
 }
 
@@ -6484,15 +6526,15 @@ footer {
 
 .submit-success-meta dt {
   color: #526176;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   flex-shrink: 0;
 }
 
 .submit-success-meta dd {
   margin: 0;
   color: #1e293b;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   text-align: right;
   overflow-wrap: anywhere;
@@ -6510,18 +6552,18 @@ footer {
 
 #root .app-shell .submit-success-overlay h2,
 #root .app-shell .submit-confirm-overlay h2 {
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 18px;
 }
 
 #root .app-shell .submit-success-overlay .submit-success-dialog>p,
 #root .app-shell .submit-confirm-overlay .submit-success-dialog>p {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 #root .app-shell .submit-success-overlay .submit-success-meta dt,
 #root .app-shell .submit-confirm-overlay .submit-success-meta dt {
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 #root .app-shell .submit-success-overlay .submit-success-meta dd,
@@ -6534,7 +6576,7 @@ footer {
   padding: 8px 15px;
   border-radius: 9px;
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -6542,15 +6584,15 @@ footer {
 }
 
 #root .app-shell .account-popover-identity strong {
-  font-size: 13px;
+  font-size: 13.5px;
 }
 
 #root .app-shell .account-profile-link {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell .account-menu-item {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .account-modal-dialog {
@@ -6568,14 +6610,14 @@ footer {
 .account-modal-header h2 {
   margin: 0;
   color: #17213a;
-  font-family: Manrope, sans-serif;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-weight: 700;
 }
 
 .account-modal-header p {
   margin: 2px 0 0;
   color: #475569;
-  font-weight: 600;
+  font-weight: 400;
 }
 
 #root .app-shell .account-modal-header h2 {
@@ -6583,11 +6625,11 @@ footer {
 }
 
 #root .app-shell .account-modal-header p {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 #root .app-shell .account-info-overlay .submit-success-meta dt {
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 #root .app-shell .account-info-overlay .submit-success-meta dd {
@@ -6598,7 +6640,7 @@ footer {
   padding: 8px 16px;
   border-radius: 9px;
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -6640,8 +6682,8 @@ footer {
 .help-modal-head h2 {
   margin: 0 0 4px;
   color: #17213a;
-  font-family: Manrope, sans-serif;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-weight: 700;
 }
 
 .help-modal-head p {
@@ -6737,7 +6779,7 @@ footer {
   display: block;
   margin-bottom: 4px;
   color: #163d7a;
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-weight: 700;
 }
 
@@ -6763,8 +6805,8 @@ footer {
 
 .help-contact-box strong {
   color: #163d7a;
-  font-family: Manrope, sans-serif;
-  font-size: 13px;
+  font-family: var(--font-display);
+  font-size: 13.5px;
   font-weight: 700;
 }
 
@@ -6772,7 +6814,7 @@ footer {
   margin: 0;
   color: #1e293b;
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .help-contact-links {
@@ -6780,7 +6822,7 @@ footer {
   flex-wrap: wrap;
   gap: 4px 16px;
   color: #334155;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .help-guide-footer {
@@ -6796,16 +6838,16 @@ footer {
 
 .help-guide-footer span {
   color: #526176;
-  font-weight: 600;
+  font-weight: 400;
 }
 
 #root .app-shell .help-modal-head h2 {
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 18px;
 }
 
 #root .app-shell .help-modal-head p {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 #root .app-shell .help-modal-close {
@@ -6817,16 +6859,16 @@ footer {
 }
 
 #root .app-shell .help-guide-list strong {
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 13.5px;
 }
 
 #root .app-shell .help-guide-list p {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 #root .app-shell .help-contact-box strong {
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 13.5px;
 }
 
@@ -6835,18 +6877,18 @@ footer {
 }
 
 #root .app-shell .help-contact-links {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 #root .app-shell .help-guide-footer span {
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 #root .app-shell .help-guide-footer button {
   padding: 8px 18px;
   border-radius: 9px;
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 600;
   min-height: 40px;
 }
 
@@ -6909,7 +6951,7 @@ footer {
   display: grid;
   place-items: center;
   padding: 24px;
-  font-family: 'DM Sans', sans-serif;
+  font-family: var(--font-body);
   color: #17213a;
   background: #f5f7fb;
 }
@@ -6972,7 +7014,7 @@ footer {
 .login-portal-title {
   margin: 0;
   color: #ffffff;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: clamp(20px, 2.1vw, 24px);
   font-weight: 800;
   letter-spacing: -0.3px;
@@ -6983,9 +7025,9 @@ footer {
 .login-campus-caption {
   margin: 0;
   color: #dbeafe;
-  font-family: 'DM Sans', sans-serif;
+  font-family: var(--font-body);
   font-size: 11.5px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.75px;
   line-height: 1.45;
 }
@@ -7011,9 +7053,9 @@ footer {
   border-radius: 8px;
   background: #f8fafd;
   color: #1e4d8c;
-  font-family: 'DM Sans', sans-serif;
+  font-family: var(--font-body);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
@@ -7025,17 +7067,17 @@ footer {
 .login-form-head h2 {
   margin: 0 0 6px;
   color: #18253d;
-  font-family: 'Manrope', sans-serif;
+  font-family: var(--font-display);
   font-size: 22px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.3px;
 }
 
 .login-form-head p {
   margin: 0;
   color: #5b6575;
-  font-family: 'DM Sans', sans-serif;
-  font-size: 12.5px;
+  font-family: var(--font-body);
+  font-size: 13.5px;
   line-height: 1.5;
 }
 
@@ -7064,7 +7106,7 @@ footer {
   background: #b91c1c;
   color: #ffffff;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .login-form {
@@ -7079,9 +7121,9 @@ footer {
 
 .login-field>span {
   color: #445168;
-  font-family: 'DM Sans', sans-serif;
-  font-size: 12px;
-  font-weight: 700;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .login-field input {
@@ -7093,8 +7135,8 @@ footer {
   border-radius: 8px;
   color: #1e293b;
   background: #ffffff;
-  font-family: 'DM Sans', sans-serif;
-  font-size: 13px;
+  font-family: var(--font-body);
+  font-size: 13.5px;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
@@ -7152,9 +7194,9 @@ footer {
   border-radius: 8px;
   background: #2864ca;
   color: #ffffff;
-  font-family: 'DM Sans', sans-serif;
-  font-size: 13px;
-  font-weight: 700;
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 600;
   box-shadow: 0 5px 12px #2864ca27;
   transition: background-color 0.18s ease, transform 0.15s ease, box-shadow 0.18s ease;
 }
@@ -7230,7 +7272,7 @@ footer {
   }
 
   .login-campus-caption {
-    font-size: 10.5px;
+    font-size: 11.5px;
   }
 
   .login-form-panel {
@@ -7341,8 +7383,8 @@ footer {
   background: #f1f5f9;
   border: 1px solid #cbd5e1;
   color: #475569;
-  font-size: 9.5px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .nav-count-badge {
@@ -7356,8 +7398,8 @@ footer {
   background: #fef2f2;
   border: 1px solid #fecaca;
   color: #991b1b;
-  font-size: 10.5px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .app-shell.is-sidebar-collapsed :is(.nav-lock-pill, .nav-count-badge) {
@@ -7384,8 +7426,8 @@ footer {
   border: 1px solid #cbd5e1;
   color: #334155;
   font-style: normal;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .session-lock-pill {
@@ -7397,8 +7439,8 @@ footer {
   background: #ecfdf5;
   border: 1px solid #a7f3d0;
   color: #065f46;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .locked-session-unit-grid {
@@ -7419,8 +7461,8 @@ footer {
 
 .locked-unit-field span {
   color: #526176;
-  font-size: 10.5px;
-  font-weight: 600;
+  font-size: 11.5px;
+  font-weight: 500;
 }
 
 .locked-unit-field strong {
@@ -7452,9 +7494,9 @@ footer {
 
 .prerequisite-locked-panel h2 {
   margin: 0;
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 18px;
-  font-weight: 800;
+  font-weight: 700;
   color: #17213a;
 }
 
@@ -7514,13 +7556,13 @@ footer {
 
 .prerequisite-banner-copy strong,
 .carryover-alert-copy strong {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 700;
 }
 
 .prerequisite-banner-copy span,
 .carryover-alert-copy span {
-  font-size: 12px;
+  font-size: 12.5px;
   color: #334155;
 }
 
@@ -7553,16 +7595,16 @@ footer {
 
 .matrix-grid-toolbar-copy h2 {
   margin: 0;
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 15.5px;
-  font-weight: 800;
+  font-weight: 700;
   color: #17213a;
 }
 
 .matrix-grid-toolbar-copy p {
   margin: 4px 0 0;
   color: #475569;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.45;
 }
 
@@ -7590,8 +7632,8 @@ footer {
   border-radius: 7px;
   background: transparent;
   color: #475569;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .matrix-filter-pills button.is-active {
@@ -7600,7 +7642,9 @@ footer {
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 
-.matrix-search-input {
+#root .app-shell .matrix-search-input,
+.matrix-search-input,
+#root .app-shell .admin-page label.matrix-search-input {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -7610,13 +7654,28 @@ footer {
   border-radius: 8px;
   background: #ffffff;
   color: #475569;
+  min-width: 300px;
 }
 
-.matrix-search-input input {
+#root .app-shell .matrix-search-input svg,
+.matrix-search-input svg,
+#root .app-shell .admin-page label.matrix-search-input svg {
+  flex: none;
+}
+
+#root .app-shell .matrix-search-input input,
+.matrix-search-input input,
+#root .app-shell .admin-page label.matrix-search-input input {
+  flex: 1 1 auto;
   border: 0;
   outline: 0;
-  min-width: 190px;
-  font-size: 12.5px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 255px;
+  padding: 0;
+  font-family: var(--font-body);
+  font-size: 13px;
   color: #17213a;
   background: transparent;
 }
@@ -7643,12 +7702,17 @@ table.sasaran-green-print-table thead th {
   background: #4ed64e !important;
   color: #0b190e !important;
   border: 1px solid #1e293b !important;
-  font-family: Manrope, sans-serif;
+  font-family: var(--font-display);
   font-size: 11.5px;
-  font-weight: 800;
+  font-weight: 600;
   line-height: 1.3;
   text-align: center;
   vertical-align: middle;
+}
+
+table.sasaran-green-print-table thead th {
+  font-family: Arial, sans-serif;
+  font-weight: 700;
 }
 
 table.sasaran-green-table tbody td,
@@ -7664,7 +7728,7 @@ table.sasaran-green-print-table tbody td {
 table.sasaran-green-table tbody td.col-no {
   width: 48px;
   text-align: center;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 table.sasaran-green-table tbody td.col-months {
@@ -7690,12 +7754,17 @@ table.triwulan-grid-table thead th,
 table.triwulan-color-print-table thead th {
   padding: 10px 8px;
   border: 1px solid #1e293b !important;
-  font-family: Manrope, sans-serif;
-  font-size: 11px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 600;
   line-height: 1.3;
   text-align: center;
   vertical-align: middle;
+}
+
+table.triwulan-color-print-table thead th {
+  font-family: Arial, sans-serif;
+  font-weight: 700;
 }
 
 table.triwulan-grid-table thead th.th-blue,
@@ -7735,7 +7804,7 @@ table.triwulan-grid-table tbody td {
   padding: 9px 9px;
   border: 1px solid #cbd5e1;
   color: #17213a;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.45;
   vertical-align: top;
 }
@@ -7743,7 +7812,7 @@ table.triwulan-grid-table tbody td {
 table.triwulan-grid-table tbody td.col-no {
   width: 44px;
   text-align: center;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 table.triwulan-grid-table tbody td.col-pct,
@@ -7797,8 +7866,8 @@ tr.matrix-clickable-row.is-row-invalid td {
   min-height: 32px;
   padding: 0 10px;
   border-radius: 7px;
-  font-size: 11.5px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -7841,7 +7910,7 @@ tr.matrix-clickable-row.is-row-invalid td {
   padding: 2px 8px;
   border-radius: 6px;
   font-size: 11.5px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .pct-pill.is-full {
@@ -7863,8 +7932,8 @@ tr.matrix-clickable-row.is-row-invalid td {
   display: inline-block;
   padding: 2px 7px;
   border-radius: 5px;
-  font-size: 10.5px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   margin-bottom: 4px;
 }
 
@@ -7896,15 +7965,15 @@ tr.matrix-clickable-row.is-row-invalid td {
   display: block;
   margin-top: 3px;
   color: #526176;
-  font-size: 10.5px;
+  font-size: 11.5px;
 }
 
 .cell-goal-tag {
   display: block;
   margin-bottom: 2px;
   color: #1d4ed8;
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .grid-evidence-link {
@@ -7914,8 +7983,8 @@ tr.matrix-clickable-row.is-row-invalid td {
   background: #eff6ff;
   border: 1px solid #bfdbfe;
   color: #1d4ed8;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
   text-decoration: none;
 }
 
@@ -7933,13 +8002,13 @@ tr.matrix-clickable-row.is-row-invalid td {
 
 .matrix-empty-state strong {
   color: #17213a;
-  font-size: 14px;
+  font-size: 14.5px;
 }
 
 .matrix-empty-state p {
   max-width: 520px;
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -7973,17 +8042,17 @@ tr.matrix-clickable-row.is-row-invalid td {
 
 .triwulan-modal-kicker {
   display: block;
-  font-size: 10.5px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
   letter-spacing: 0.06em;
   color: #bfdbfe;
 }
 
 .triwulan-row-modal-head h2 {
   margin: 3px 0 0;
-  font-family: Manrope, sans-serif;
-  font-size: 17px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
   color: #ffffff;
 }
 
@@ -8018,13 +8087,13 @@ tr.matrix-clickable-row.is-row-invalid td {
 
 .inherited-rka-summary span {
   display: block;
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
   color: #475569;
 }
 
 .inherited-rka-summary strong {
-  font-size: 12.5px;
+  font-size: 13px;
   color: #17213a;
 }
 
@@ -8035,7 +8104,7 @@ tr.matrix-clickable-row.is-row-invalid td {
   gap: 10px;
   padding: 11px 13px;
   border-radius: 9px;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .locked-100-callout {
@@ -8062,8 +8131,8 @@ tr.matrix-clickable-row.is-row-invalid td {
 }
 
 .modal-form-field span {
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 600;
   color: #1e293b;
 }
 
@@ -8072,7 +8141,7 @@ tr.matrix-clickable-row.is-row-invalid td {
 }
 
 .modal-form-field span small {
-  font-weight: 500;
+  font-weight: 400;
   color: #526176;
 }
 
@@ -8132,8 +8201,8 @@ a:focus-visible {
   border-radius: 7px;
   background: #f8fafc;
   color: #1e293b;
-  font-size: 11.5px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .modal-obstacle-box {
@@ -8147,12 +8216,12 @@ a:focus-visible {
 
 .modal-obstacle-head strong {
   display: block;
-  font-size: 12.5px;
+  font-size: 13px;
   color: #281120;
 }
 
 .modal-obstacle-head span {
-  font-size: 11.5px;
+  font-size: 12px;
   color: #581c45;
 }
 
@@ -8188,7 +8257,7 @@ a:focus-visible {
   border: 1px solid #bfdbfe;
   color: #1e40af;
   font-size: 11.5px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .goal-usage-pill {
@@ -8213,9 +8282,9 @@ a:focus-visible {
 }
 
 .overdue-period-bar {
-  padding: 16px 18px;
+  padding: 14px 18px;
   display: grid;
-  gap: 14px;
+  gap: 12px;
 }
 
 .overdue-period-head {
@@ -8223,27 +8292,37 @@ a:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 16px;
+}
+
+.overdue-period-head > div {
+  flex: 1 1 320px;
+  min-width: 0;
 }
 
 .overdue-period-head strong {
   display: block;
-  font-family: Manrope, sans-serif;
+  margin-bottom: 2px;
+  font-family: var(--font-display);
   font-size: 15px;
+  font-weight: 700;
   color: #17213a;
 }
 
 .overdue-period-head span {
   font-size: 12.5px;
   color: #475569;
+  line-height: 1.45;
 }
 
 .overdue-year-select {
   display: inline-flex;
   align-items: center;
+  flex: 0 0 auto;
   gap: 8px;
+  margin-left: auto;
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 600;
   color: #334155;
 }
 
@@ -8272,7 +8351,7 @@ a:focus-visible {
   background: #ffffff;
   color: #334155;
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .overdue-quarter-tabs button b {
@@ -8280,7 +8359,7 @@ a:focus-visible {
   border-radius: 99px;
   background: #f1f5f9;
   color: #1e293b;
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 .overdue-quarter-tabs button.is-active {
@@ -8301,8 +8380,8 @@ a:focus-visible {
   background: #fef2f2;
   border: 1px solid #fecaca;
   color: #991b1b;
-  font-size: 11px;
-  font-weight: 800;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .admin-late-status-select {
@@ -8314,11 +8393,12 @@ a:focus-visible {
   border-radius: 6px;
   background: #ffffff;
   color: #17213a;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 @media (max-width: 760px) {
+
   .locked-session-unit-grid,
   .inherited-rka-summary,
   .modal-form-two-col,
@@ -8332,12 +8412,17 @@ a:focus-visible {
     align-items: flex-start;
   }
 
-  .matrix-search-input {
+  #root .app-shell .matrix-search-input,
+  .matrix-search-input,
+  #root .app-shell .admin-page label.matrix-search-input {
     width: 100%;
+    min-width: 0;
     min-height: 44px;
   }
 
-  .matrix-search-input input {
+  #root .app-shell .matrix-search-input input,
+  .matrix-search-input input,
+  #root .app-shell .admin-page label.matrix-search-input input {
     min-width: 0;
     width: 100%;
   }
@@ -8380,6 +8465,7 @@ a:focus-visible {
 /* Containment rules so wide official tables scroll inside their own wrapper instead of expanding the viewport. */
 
 @media screen {
+
   html,
   body {
     max-width: 100%;
@@ -8471,8 +8557,8 @@ a:focus-visible {
 }
 
 .late-extra-filters label span {
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 600;
   color: #334155;
 }
 
@@ -8485,7 +8571,7 @@ a:focus-visible {
   border-radius: 8px;
   background: #ffffff;
   color: #17213a;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .late-extra-filters input:focus-visible,
@@ -8507,9 +8593,9 @@ a:focus-visible {
   border-bottom: 1px solid #cbd5e1;
   background: #f8fafc;
   color: #334155;
-  font-family: Manrope, sans-serif;
-  font-size: 11.5px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
   text-align: left;
   vertical-align: middle;
 }
@@ -8533,13 +8619,13 @@ a:focus-visible {
   }
 
   #root .app-shell .page-title {
-    font-size: 16.5px;
+    font-size: 17px;
     line-height: 1.25;
     overflow-wrap: anywhere;
   }
 
   #root .app-shell .breadcrumb {
-    font-size: 10.5px;
+    font-size: 11.5px;
     line-height: 1.35;
     overflow-wrap: anywhere;
   }
@@ -8548,7 +8634,7 @@ a:focus-visible {
     padding: 14px;
   }
 
-  #root .app-shell .content > .welcome:not(.admin-welcome) {
+  #root .app-shell .content>.welcome:not(.admin-welcome) {
     padding: 18px 16px;
     min-height: 0;
     overflow: hidden;
@@ -8567,7 +8653,7 @@ a:focus-visible {
     gap: 10px;
   }
 
-  #root .app-shell .report-heading > .primary-button {
+  #root .app-shell .report-heading>.primary-button {
     width: 100%;
     justify-content: center;
   }
@@ -8585,19 +8671,20 @@ a:focus-visible {
     overflow-x: hidden;
   }
 
-  #root .app-shell .side-nav:has(> button:nth-child(6)) {
+  #root .app-shell .side-nav:has(> button:nth-child(6), > .nav-section-group:nth-child(3)) {
     display: flex;
     overflow-x: auto;
     gap: 4px;
   }
 
-  #root .app-shell .side-nav:has(> button:nth-child(6)) > .nav-item {
-    flex: 0 0 76px;
+  #root .app-shell .side-nav:has(> button:nth-child(6), > .nav-section-group:nth-child(3)) .nav-item {
+    flex: 0 0 84px;
   }
 
-  #root .app-shell .nav-item,
-  #root .app-shell .nav-item span.nav-item-label {
-    font-size: 9.5px;
+  #root .app-shell .sidebar .nav-item,
+  #root .app-shell .sidebar .nav-item span.nav-item-label {
+    font-size: 10px;
+    letter-spacing: -0.01em;
     line-height: 1.15;
     padding-inline: 2px;
     overflow: hidden;
@@ -8615,7 +8702,7 @@ a:focus-visible {
     min-width: 16px;
     height: 16px;
     padding: 0 4px;
-    font-size: 9px;
+    font-size: 10.5px;
   }
 }
 
@@ -8657,7 +8744,8 @@ html.lenis body {
   opacity: 0.85;
 }
 
-@media (prefers-reduced-motion: reduce), print {
+@media (prefers-reduced-motion: reduce),
+print {
   .topbar::after {
     display: none;
   }
@@ -8672,7 +8760,7 @@ html.lenis body {
   border-radius: 8px;
   background: #eff6ff;
   color: #1e3a8a;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.45;
 }
 
@@ -8704,7 +8792,7 @@ html.lenis body {
   border: 1px solid #a7f3d0;
   color: #065f46;
   font-size: 11.5px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .switch-new-row-btn {
@@ -8713,8 +8801,8 @@ html.lenis body {
   border: 1px solid #bfdbfe;
   background: #eff6ff;
   color: #1d4ed8;
-  font-size: 11.5px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 table.sasaran-green-table,

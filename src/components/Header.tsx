@@ -1,5 +1,4 @@
 import type { AppNotification, AuthSession } from "../types"
-import { getSessionLockedOrganization } from "../utils/auth"
 import { AccountMenu } from "./AccountMenu"
 import { AdminNotifications } from "./AdminNotifications"
 import { Icon } from "./Icon"
@@ -29,46 +28,43 @@ export function Header({
   onLogout,
 }: HeaderProps) {
   const role = session.role
-  const title = role === "staff" && active === "Riwayat" ? "Riwayat Dokumen" : active
-  const lockedOrg = getSessionLockedOrganization(session)
-  const unitTag =
-    role === "admin"
-      ? `${session.displayName} (Semua Unit)`
-      : `Unit Terkunci: ${lockedOrg.unitLabel}`
+  const isUnitRole = role !== "admin"
+  const title = isUnitRole && active === "Riwayat" ? "Riwayat Dokumen" : active
+  const rolePrefix = role === "pimpinan" ? "Pimpinan · Pantauan Induk & Unit" : ""
   const staffBreadcrumb =
     active === "Dashboard"
-      ? `Ringkasan kinerja · ${unitTag}`
+      ? rolePrefix || "Ringkasan Kinerja & Progres Tahunan"
       : active === "Isi Laporan Triwulan"
-        ? `Beranda / Pelaporan Triwulan · ${unitTag}`
+        ? "Pelaporan Realisasi Berkala 3 Bulan"
         : active === "Isi Sasaran Kinerja"
-          ? `Beranda / Perencanaan Tahunan · ${unitTag}`
+          ? "Perencanaan Tahunan · RKA Unit"
           : active === "Monitoring Keterlambatan"
-            ? `Beranda / Riwayat Keterlambatan · ${unitTag}`
+            ? "Pemantauan Carry-Over & Tunggakan"
             : active === "Riwayat"
-              ? `Beranda / Arsip Unit · ${unitTag}`
+              ? "Arsip & Status Verifikasi Dokumen"
               : `Beranda / ${title}`
   const adminBreadcrumb =
     active === "Dashboard Monitoring"
       ? "Ringkasan pemantauan institusi"
       : active === "Master Sasaran Strategis"
-        ? "Beranda / Master Data Renbang & PRP"
+        ? "Master Data Renbang & PRP"
         : active === "Verifikasi Laporan Triwulan"
-          ? "Beranda / Laporan Triwulan"
+          ? "Antrean Laporan Triwulan"
           : active === "Verifikasi Sasaran Kinerja"
-            ? "Beranda / Sasaran Kinerja"
+            ? "Antrean Sasaran Kinerja Tahunan"
             : active === "Monitoring Keterlambatan"
-              ? "Beranda / Rekap Triwulan Tertunggak"
+              ? "Rekap Pekerjaan Triwulan Terlambat"
               : active === "Arsip dan Rekapitulasi"
-                ? "Beranda / Arsip"
+                ? "Arsip & Ekspor Rekapitulasi"
                 : active === "Periode dan Tenggat Waktu"
-                  ? "Beranda / Pengaturan Periode"
+                  ? "Pengaturan Periode Pelaporan"
                   : `Beranda / ${title}`
   return (
     <header className="topbar">
       <div className="topbar-heading">
         <div className="page-title">{title}</div>
         <div className="breadcrumb">
-          {role === "staff" ? staffBreadcrumb : adminBreadcrumb}
+          {isUnitRole ? staffBreadcrumb : adminBreadcrumb}
         </div>
       </div>
       <div className="topbar-actions">

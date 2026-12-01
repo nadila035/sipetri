@@ -6,9 +6,12 @@ import type {
   LoginResult,
 } from "../types/index.ts"
 import {
-  reportingUnits,
+  getDescendantUnitIds,
+  getHierarchyPath,
+  getOrganizationNode,
+  isLeaderUnit,
+  ORGANIZATION_NODES,
   resolveOrganization,
-  unitOptions,
 } from "./organizations.ts"
 
 export const AUTH_STORAGE_KEY = "sipetri-auth-session-v1"
@@ -17,10 +20,16 @@ const ADMIN_ACCOUNTS: Record<string, AuthAccountSummary> = {
   admin: {
     userId: "admin",
     username: "admin",
-    displayName: "Admin PRP",
+    displayName: "Admin PRP / Renbang",
     role: "admin",
     parentUnit: "PRP",
     subUnit: "",
+    unitCode: "A05",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Administrator PRP / Renbang",
+    hierarchyPath: ["Rektor", "PRP"],
+    monitoredSubUnits: ORGANIZATION_NODES.map((n) => n.id),
   },
   renbang: {
     userId: "renbang",
@@ -29,33 +38,98 @@ const ADMIN_ACCOUNTS: Record<string, AuthAccountSummary> = {
     role: "admin",
     parentUnit: "PRP",
     subUnit: "",
+    unitCode: "A05",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Administrator Renbang",
+    hierarchyPath: ["Rektor", "PRP"],
+    monitoredSubUnits: ORGANIZATION_NODES.map((n) => n.id),
+  },
+  "admin.prp": {
+    userId: "admin",
+    username: "admin",
+    displayName: "Admin PRP / Renbang",
+    role: "admin",
+    parentUnit: "PRP",
+    subUnit: "",
+    unitCode: "A05",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Administrator PRP / Renbang",
+    hierarchyPath: ["Rektor", "PRP"],
+    monitoredSubUnits: ORGANIZATION_NODES.map((n) => n.id),
   },
 }
 
-export const UNIT_ACCOUNTS: AuthAccountSummary[] = reportingUnits.map(
-  ({ parentUnit, subUnit }) => ({
-    userId: `unit-${subUnit.toLowerCase()}`,
-    username: subUnit.toLowerCase(),
-    displayName: `Unit ${subUnit}`,
-    role: "staff",
-    parentUnit,
-    subUnit,
-  }),
+export const UNIT_ACCOUNTS: AuthAccountSummary[] = ORGANIZATION_NODES.map(
+  (node) => {
+    const monitoredSubUnits = getDescendantUnitIds(node.id)
+    const isLeader = isLeaderUnit(node.id)
+    const parentUnit = node.parentId ?? node.id
+    return {
+      userId: `${isLeader ? "pimpinan" : "unit"}-${node.username}`,
+      username: node.username,
+      displayName: isLeader
+        ? `${node.positionTitle} ${node.id}`
+        : node.parentId
+          ? `${node.id} (${node.parentId})`
+          : `Unit ${node.id}`,
+      role: isLeader ? "pimpinan" : "staff",
+      parentUnit,
+      subUnit: node.id,
+      unitCode: node.officialCode,
+      tier: node.tier,
+      tierLabel: node.tierLabel,
+      positionTitle: node.positionTitle,
+      hierarchyPath: getHierarchyPath(node.id),
+      monitoredSubUnits,
+    }
+  },
 )
 
 const UNIT_ACCOUNT_BY_USERNAME = new Map<string, AuthAccountSummary>()
-for (const account of UNIT_ACCOUNTS) {
-  UNIT_ACCOUNT_BY_USERNAME.set(account.username, account)
-  UNIT_ACCOUNT_BY_USERNAME.set(`unit.${account.username}`, account)
-  UNIT_ACCOUNT_BY_USERNAME.set(`unit-${account.username}`, account)
-  UNIT_ACCOUNT_BY_USERNAME.set(`staf.${account.username}`, account)
+for (const acc of UNIT_ACCOUNTS) {
+  const node = getOrganizationNode(acc.subUnit)
+  const keys = new Set<string>([
+    acc.username,
+    acc.subUnit.toLowerCase(),
+    `unit.${acc.username}`,
+    `staf.${acc.username}`,
+    `unit-${acc.username}`,
+    `pimpinan.${acc.username}`,
+    `pimpinan-${acc.username}`,
+    ...(node?.aliases ?? []).flatMap((a) => [
+      a.toLowerCase(),
+      `unit.${a.toLowerCase()}`,
+      `pimpinan.${a.toLowerCase()}`,
+    ]),
+  ])
+  for (const key of keys) {
+    if (!UNIT_ACCOUNT_BY_USERNAME.has(key)) {
+      UNIT_ACCOUNT_BY_USERNAME.set(key, acc)
+    }
+  }
 }
 
-export interface AuthAdapter {
-  login(username: string, password: string): Promise<LoginResult> | LoginResult
-  getSession(): AuthSession | null
-  saveSession(session: AuthSession): boolean
-  clearSession(): void
+export function listUnitAccounts(): AuthAccountSummary[] {
+  return UNIT_ACCOUNTS
+}
+
+export function listLeaderAccounts(): AuthAccountSummary[] {
+  return UNIT_ACCOUNTS.filter((acc) => acc.role === "pimpinan")
+}
+
+export function listStaffUnitAccounts(): AuthAccountSummary[] {
+  return UNIT_ACCOUNTS.filter((acc) => acc.role === "staff")
+}
+
+export function resolveAccountPreview(
+  rawUsername: string,
+): AuthAccountSummary | null {
+  const cleaned = rawUsername.trim().toLowerCase()
+  if (!cleaned) return null
+  if (ADMIN_ACCOUNTS[cleaned]) return ADMIN_ACCOUNTS[cleaned]
+  return UNIT_ACCOUNT_BY_USERNAME.get(cleaned) ?? null
 }
 
 export function resolveUnitAccountByCode(
@@ -64,6 +138,33 @@ export function resolveUnitAccountByCode(
   const cleaned = rawUsername.trim().toLowerCase()
   if (!cleaned) return null
   return UNIT_ACCOUNT_BY_USERNAME.get(cleaned) ?? null
+}
+
+export function getRoleDisplayLabel(role: AuthSession["role"]): string {
+  if (role === "admin") return "Admin PRP / Renbang"
+  if (role === "pimpinan") return "Pimpinan / Induk Unit (Isi & Pantau Bawahan)"
+  return "Unit Kerja / Pelaksana"
+}
+
+export function formatSessionUnitLabel(session: AuthSession | null): string {
+  if (!session) return "Belum masuk"
+  if (session.role === "admin") return "Admin PRP / Renbang (Semua Unit)"
+  if (session.hierarchyPath && session.hierarchyPath.length > 1) {
+    return session.hierarchyPath.join(" > ")
+  }
+  if (session.parentUnit && session.subUnit) {
+    return session.parentUnit === session.subUnit
+      ? session.subUnit
+      : `${session.parentUnit} · ${session.subUnit}`
+  }
+  return session.subUnit || session.parentUnit || session.displayName
+}
+
+export interface AuthAdapter {
+  login(username: string, password: string): Promise<LoginResult> | LoginResult
+  getSession(): AuthSession | null
+  saveSession(session: AuthSession): boolean
+  clearSession(): void
 }
 
 export function authenticateCredentials(
@@ -79,53 +180,45 @@ export function authenticateCredentials(
     }
   }
 
-  const adminAccount = ADMIN_ACCOUNTS[normalizedUser]
-  if (adminAccount) {
+  const adminMatch = ADMIN_ACCOUNTS[normalizedUser]
+  if (adminMatch) {
     return {
       ok: true,
       session: {
-        ...adminAccount,
+        ...adminMatch,
         loggedInAt: nowIso,
       },
     }
   }
 
-  const unitAccount = resolveUnitAccountByCode(normalizedUser)
-  if (unitAccount) {
-    return {
-      ok: true,
-      session: {
-        ...unitAccount,
-        loggedInAt: nowIso,
-      },
-    }
-  }
-
-  if (normalizedUser === "unit" || normalizedUser === "staff" || normalizedUser === "staf") {
+  if (
+    normalizedUser === "unit" ||
+    normalizedUser === "staff" ||
+    normalizedUser === "staf" ||
+    normalizedUser === "pimpinan"
+  ) {
     return {
       ok: false,
       error:
-        'Sesi unit kini dikunci otomatis per unit kerja. Masuk menggunakan kode unit Anda (contoh: "fket", "ftik", "baum", "bpk", "pjm").',
+        "Pilih atau ketik kode akun spesifik sesuai unit atau jabatan Anda (contoh Pimpinan: rektor, wr1, pma, fket; Unit & Prodi: bpk, baum, bpti, s1-ti).",
     }
   }
 
-  const matchedParent = Object.keys(unitOptions).find(
-    (parent) => parent.toLowerCase() === normalizedUser,
-  )
-  if (matchedParent && unitOptions[matchedParent]?.length > 0) {
-    const sampleChildren = unitOptions[matchedParent]
-      .map((sub) => sub.toLowerCase())
-      .join(", ")
+  const matchedUnit = UNIT_ACCOUNT_BY_USERNAME.get(normalizedUser)
+  if (matchedUnit) {
     return {
-      ok: false,
-      error: `Gunakan kode sub-unit di bawah ${matchedParent}: ${sampleChildren}.`,
+      ok: true,
+      session: {
+        ...matchedUnit,
+        loggedInAt: nowIso,
+      },
     }
   }
 
   return {
     ok: false,
     error:
-      'Username tidak dikenali. Gunakan "admin" / "renbang" atau kode unit kerja (contoh: "fket", "baum", "bpk").',
+      'Username tidak dikenali. Pilih salah satu jenis akses di atas atau gunakan "admin", kode pimpinan (rektor, wr1, fket), maupun kode unit/prodi (bpk, bpti, s1-ti).',
   }
 }
 
@@ -153,32 +246,16 @@ export function parseStoredSession(raw: string | null): AuthSession | null {
     if (adminMatch) {
       if (parsed.role !== "admin") return null
       return {
-        userId: adminMatch.userId,
-        username: adminMatch.username,
-        displayName: parsed.displayName,
-        role: "admin",
-        parentUnit: adminMatch.parentUnit,
-        subUnit: adminMatch.subUnit,
+        ...adminMatch,
+        displayName: parsed.displayName || adminMatch.displayName,
         loggedInAt: parsed.loggedInAt,
       }
     }
 
-    const unitMatch = resolveUnitAccountByCode(uname)
+    const unitMatch = UNIT_ACCOUNT_BY_USERNAME.get(uname)
     if (unitMatch) {
-      if (
-        parsed.role !== "staff" ||
-        parsed.parentUnit !== unitMatch.parentUnit ||
-        parsed.subUnit !== unitMatch.subUnit
-      ) {
-        return null
-      }
       return {
-        userId: unitMatch.userId,
-        username: unitMatch.username,
-        displayName: parsed.displayName,
-        role: "staff",
-        parentUnit: unitMatch.parentUnit,
-        subUnit: unitMatch.subUnit,
+        ...unitMatch,
         loggedInAt: parsed.loggedInAt,
       }
     }
@@ -211,7 +288,7 @@ export const browserAuthAdapter: AuthAdapter = {
         if (tabSession) return tabSession
       }
     } catch {
-      // Ignore if sessionStorage is unavailable.
+      // Abaikan jika sessionStorage tidak tersedia.
     }
     try {
       const localSession = parseStoredSession(
@@ -221,7 +298,7 @@ export const browserAuthAdapter: AuthAdapter = {
         try {
           sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(localSession))
         } catch {
-          // Ignore if sessionStorage is restricted.
+          // Abaikan jika sessionStorage dibatasi.
         }
       }
       return localSession
@@ -238,13 +315,13 @@ export const browserAuthAdapter: AuthAdapter = {
         savedAny = true
       }
     } catch {
-      // Ignore if sessionStorage is unavailable.
+      // Abaikan jika sessionStorage tidak tersedia.
     }
     try {
       localStorage.setItem(AUTH_STORAGE_KEY, serialized)
       savedAny = true
     } catch {
-      // Ignore if localStorage is unavailable.
+      // Abaikan jika localStorage tidak tersedia.
     }
     return savedAny
   },
@@ -254,12 +331,12 @@ export const browserAuthAdapter: AuthAdapter = {
         sessionStorage.removeItem(AUTH_STORAGE_KEY)
       }
     } catch {
-      // Ignore if sessionStorage is disabled.
+      // Abaikan jika sessionStorage dinonaktifkan.
     }
     try {
       localStorage.removeItem(AUTH_STORAGE_KEY)
     } catch {
-      // Ignore if localStorage is disabled.
+      // Abaikan jika localStorage dinonaktifkan.
     }
   },
 }
@@ -269,7 +346,7 @@ export function getSessionLockedOrganization(session: AuthSession | null): {
   subUnit: string
   unitLabel: string
 } {
-  if (!session || session.role !== "staff") {
+  if (!session || session.role === "admin") {
     return { unit: "", subUnit: "", unitLabel: "Administrator PRP" }
   }
   const unit = session.parentUnit
@@ -279,16 +356,55 @@ export function getSessionLockedOrganization(session: AuthSession | null): {
   return { unit, subUnit, unitLabel }
 }
 
+function resolveCanonicalRecordSubUnit(
+  record: Pick<HistoryRecord, "unit" | "parentUnit" | "subUnit">,
+): string {
+  const resolved = resolveOrganization(record)
+  if (resolved) return resolved.subUnit.toLowerCase()
+  return (record.subUnit || record.unit || "").trim().toLowerCase()
+}
+
 export function recordBelongsToSession(
   record: Pick<HistoryRecord, "unit" | "parentUnit" | "subUnit">,
   session: AuthSession | null,
 ): boolean {
   if (!session) return false
   if (session.role === "admin") return true
-  if (!session.subUnit.trim()) return false
-  const org = resolveOrganization(record)
-  const recordSubUnit = (org?.subUnit ?? record.subUnit ?? record.unit ?? "").trim()
-  return recordSubUnit.toLowerCase() === session.subUnit.trim().toLowerCase()
+  if (!session.subUnit?.trim()) return false
+  const canonicalSession =
+    getOrganizationNode(session.subUnit)?.id.toLowerCase() ??
+    session.subUnit.trim().toLowerCase()
+  return resolveCanonicalRecordSubUnit(record) === canonicalSession
+}
+
+export function recordBelongsToMonitoredChild(
+  record: Pick<HistoryRecord, "unit" | "parentUnit" | "subUnit" | "status">,
+  session: AuthSession | null,
+): boolean {
+  if (!session || session.role !== "pimpinan") return false
+  if (record.status === "Draf") return false
+  const monitored =
+    session.monitoredSubUnits ?? getDescendantUnitIds(session.subUnit)
+  if (monitored.length === 0) return false
+  const recSub = resolveCanonicalRecordSubUnit(record)
+  return monitored.some((childId) => childId.toLowerCase() === recSub)
+}
+
+export function canEditRecordForSession(
+  record: Pick<HistoryRecord, "unit" | "parentUnit" | "subUnit">,
+  session: AuthSession | null,
+): boolean {
+  return recordBelongsToSession(record, session)
+}
+
+export function canViewRecordForSession(
+  record: Pick<HistoryRecord, "unit" | "parentUnit" | "subUnit" | "status">,
+  session: AuthSession | null,
+): boolean {
+  if (!session) return false
+  if (session.role === "admin") return true
+  if (recordBelongsToSession(record, session)) return true
+  return recordBelongsToMonitoredChild(record, session)
 }
 
 export function filterRecordsForSession(
@@ -300,19 +416,39 @@ export function filterRecordsForSession(
   return records.filter((record) => recordBelongsToSession(record, session))
 }
 
+export function filterVisibleRecordsForSession(
+  records: HistoryRecord[],
+  session: AuthSession | null,
+): HistoryRecord[] {
+  if (!session) return []
+  if (session.role === "admin") return records
+  return records.filter((record) => canViewRecordForSession(record, session))
+}
+
 export function canNotificationReachSession(
   notification: AppNotification,
   session: AuthSession | null,
 ): boolean {
   if (!session) return false
-  if (notification.recipient !== session.role) return false
+  const effectiveChannel = session.role === "admin" ? "admin" : "staff"
+  if (notification.recipient !== effectiveChannel) return false
   if (session.role === "admin") return true
 
-  const sessionSub = session.subUnit.trim().toLowerCase()
-  if (!sessionSub) return false
+  const subUnitUpper = (
+    getOrganizationNode(session.subUnit)?.id || session.subUnit
+  )
+    .trim()
+    .toUpperCase()
+  if (!subUnitUpper) return false
 
   if (notification.targetUnit?.trim()) {
-    return notification.targetUnit.trim().toLowerCase() === sessionSub
+    const targetCanonical = (
+      getOrganizationNode(notification.targetUnit)?.id ||
+      notification.targetUnit
+    )
+      .trim()
+      .toUpperCase()
+    return targetCanonical === subUnitUpper
   }
 
   if (
@@ -321,9 +457,14 @@ export function canNotificationReachSession(
     Array.isArray(notification.targetUnits)
   ) {
     if (notification.targetUnits.length === 0) return false
-    return notification.targetUnits.some(
-      (unitCode) => unitCode.trim().toLowerCase() === sessionSub,
-    )
+    return notification.targetUnits.some((unitCode) => {
+      const targetCanonical = (
+        getOrganizationNode(unitCode)?.id || unitCode
+      )
+        .trim()
+        .toUpperCase()
+      return targetCanonical === subUnitUpper
+    })
   }
 
   return true
@@ -336,8 +477,17 @@ export function getUserReadStorageKey(session: AuthSession | null): string {
 }
 
 export function getUserInitials(displayName: string): string {
-  const words = displayName.trim().split(/\s+/).filter(Boolean)
-  if (words.length === 0) return "US"
+  const words = displayName
+    .replace(/[()]/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(
+      (w) =>
+        !["unit", "direktur", "dekan", "kepala", "manajer"].includes(
+          w.toLowerCase(),
+        ),
+    )
+  if (words.length === 0) return "UN"
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase()
   return `${words[0][0]}${words[1][0]}`.toUpperCase()
 }

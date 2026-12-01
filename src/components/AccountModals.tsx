@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useDialog } from "../utils/useDialog"
 import type { AuthSession } from "../types"
-import { getUserInitials } from "../utils/auth"
+import {
+  formatSessionUnitLabel,
+  getRoleDisplayLabel,
+  getUserInitials,
+} from "../utils/auth"
 import { PORTAL_INSTITUTION } from "../pages/portalContent"
 import {
   filterSopChapters,
@@ -25,10 +29,13 @@ export function AccountInfoModal({
   useDialog(open, onClose, ".account-info-overlay")
   if (!open) return null
 
+  const monitoredList = session.monitoredSubUnits ?? []
   const unitScopeText =
     session.role === "admin"
-      ? "Seluruh bagian dan unit kerja (Administrator PRP / Renbang)"
-      : `Terkunci otomatis pada unit ${session.subUnit || session.parentUnit} sesuai sesi login aktif`
+      ? "Seluruh bagian, prodi, dan unit kerja (Verifikasi & Master Data)"
+      : session.role === "pimpinan"
+        ? `Isi dan kelola dokumen unit ${session.subUnit}, serta pantau (hanya lihat) ${monitoredList.length} unit bawahan`
+        : `Terkunci otomatis pada unit ${session.subUnit || session.parentUnit} sesuai sesi login aktif`
 
   return (
     <div
@@ -51,28 +58,52 @@ export function AccountInfoModal({
         <dl className="submit-success-meta">
           <div>
             <dt>Peran Akun</dt>
-            <dd>
-              {session.role === "admin"
-                ? session.displayName
-                : "Staf Bagian / Unit Pelapor"}
-            </dd>
+            <dd>{getRoleDisplayLabel(session.role)}</dd>
+          </div>
+          {session.tier && (
+            <div>
+              <dt>Jenjang & Jabatan</dt>
+              <dd>
+                Tingkat {session.tier} · {session.tierLabel}
+                {session.positionTitle ? ` (${session.positionTitle})` : ""}
+              </dd>
+            </div>
+          )}
+          <div>
+            <dt>Jalur Hierarki</dt>
+            <dd>{formatSessionUnitLabel(session)}</dd>
           </div>
           <div>
-            <dt>Unit Utama</dt>
-            <dd>{session.parentUnit || "-"}</dd>
-          </div>
-          <div>
-            <dt>Sub Unit / Bagian</dt>
+            <dt>Kode Unit (TNDK)</dt>
             <dd>
-              {session.role === "admin"
-                ? "Semua Unit (Admin)"
-                : `${session.subUnit || session.parentUnit} (Terkunci Sesi)`}
+              {session.unitCode && session.unitCode !== "-"
+                ? session.unitCode
+                : "Mengikuti kode atasan langsung (masa transisi)"}
             </dd>
           </div>
           <div>
             <dt>Cakupan Akses</dt>
             <dd>{unitScopeText}</dd>
           </div>
+          {session.role === "pimpinan" && monitoredList.length > 0 && (
+            <div>
+              <dt>Unit Bawahan Dipantau ({monitoredList.length})</dt>
+              <dd>
+                <div className="account-monitored-chips">
+                  {monitoredList.slice(0, 14).map((childId) => (
+                    <span className="account-monitored-chip" key={childId}>
+                      {childId}
+                    </span>
+                  ))}
+                  {monitoredList.length > 14 && (
+                    <span className="account-monitored-chip is-more">
+                      +{monitoredList.length - 14} unit lainnya
+                    </span>
+                  )}
+                </div>
+              </dd>
+            </div>
+          )}
           <div>
             <dt>Mode Autentikasi</dt>
             <dd>Sesi browser lokal (siap integrasi backend API)</dd>

@@ -1,0 +1,3648 @@
+/* ============================================================================
+ * SIPETRI ITPLN - Official Institutional Design & Typography System
+ * Headings: Manrope (clear Indonesian institutional tone)
+ * Body & Data Tables: DM Sans (tabular numerals, high legibility)
+ * ========================================================================== */
+
+:root {
+  --font-display: "Manrope", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: "DM Sans", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --sip-navy: #0f2347;
+  --sip-navy-mid: #162f5c;
+  --sip-blue: #1b4b99;
+  --sip-blue-bright: #245ec0;
+  --sip-blue-soft: #eef4fd;
+  --sip-blue-border: #c3d7f7;
+  --sip-surface: #ffffff;
+  --sip-canvas: #f4f6fa;
+  --sip-subtle: #f8fafc;
+  --sip-border: #dde5f0;
+  --sip-border-strong: #94a3b8;
+  --sip-ink: #0f2347;
+  --sip-text: #1e293b;
+  --sip-muted: #475569;
+  --sip-radius-sm: 8px;
+  --sip-radius-md: 12px;
+  --sip-radius-lg: 16px;
+  font-family: var(--font-body);
+}
+
+/* --------------------------------------------------------------------------
+ * 1. Global Typography, Rendering & Shell Foundation
+ * ------------------------------------------------------------------------ */
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body,
+#root .app-shell {
+  font-family: var(--font-body);
+  background: var(--sip-canvas);
+  color: var(--sip-text);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.55;
+}
+
+button,
+input,
+select,
+textarea,
+#root .app-shell :is(button, input, select, textarea, .meta-control > span, .meta-control select, .meta-control input) {
+  font-family: var(--font-body);
+}
+
+h1,
+h2,
+h3,
+.page-title,
+.brand-name,
+.welcome-title,
+.section-title,
+.report-title,
+.admin-card-title,
+.login-portal-title,
+.login-form-head h2,
+#root .app-shell :is(h1, h2, h3, .page-title, .brand-name, .welcome-title, .section-title, .report-title, .admin-card-title, .realization-heading h3, .follow-up-heading strong, .action-copy strong, .identity-title, .deadline-card > strong, .history-stats strong, .staff-reminder-title, .period-lock-banner strong),
+#root .app-shell .content>.welcome:not(.admin-welcome) .welcome-title,
+#root .app-shell .content> :not(.admin-page) :is(.report-title, .section-title, .identity-title, .report-card-head strong, .empty-history strong, .kpi-card.period-kpi > strong, .action-copy strong, .realization-heading h3, .follow-up-heading strong, .kpi-card > strong, .history-stats strong, .annual-ring strong) {
+  font-family: var(--font-display);
+  letter-spacing: -0.018em;
+}
+
+.print-sheet,
+.print-sheet *,
+.print-sheet :is(h1, h2, h3, h4),
+#root .app-shell .print-sheet,
+#root .app-shell .print-sheet *,
+#root .app-shell .print-sheet :is(h1, h2, h3, h4),
+.sop-print-sheet,
+.sop-print-sheet *,
+.sop-print-sheet :is(h1, h2, h3, h4),
+#root .app-shell .sop-print-sheet,
+#root .app-shell .sop-print-sheet *,
+#root .app-shell .sop-print-sheet :is(h1, h2, h3, h4) {
+  font-family: Arial, sans-serif;
+  letter-spacing: normal;
+}
+
+.history-stats strong,
+.admin-kpi-copy strong,
+.leader-monitor-stats strong,
+.annual-ring strong,
+.deadline-card strong,
+.timeline-step {
+  font-variant-numeric: tabular-nums;
+}
+
+.app-shell {
+  background: var(--sip-canvas);
+}
+
+/* --------------------------------------------------------------------------
+ * 1B. Login & Role Access Picker (Clean 3-Role Selection)
+ * ------------------------------------------------------------------------ */
+
+.login-page {
+  font-family: var(--font-body);
+  color: var(--sip-ink);
+  background: var(--sip-canvas);
+}
+
+.login-shell {
+  width: min(1040px, 100%);
+  border-color: var(--sip-border);
+}
+
+.login-form-panel {
+  gap: 16px;
+  padding: 34px 34px;
+}
+
+.login-back-portal,
+.login-campus-caption,
+.login-form-head p,
+.login-field>span,
+.login-field input,
+.login-submit-btn {
+  font-family: var(--font-body);
+}
+
+.login-form-head h2 {
+  color: var(--sip-navy);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.login-form-head p {
+  color: var(--sip-muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.login-access-picker {
+  display: grid;
+  gap: 8px;
+}
+
+.login-access-picker-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--sip-navy);
+}
+
+.login-access-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.login-access-card {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-height: 68px;
+  padding: 10px 11px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--sip-navy);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.login-access-card:hover {
+  border-color: var(--sip-blue-bright);
+  background: #f5f9ff;
+}
+
+.login-access-card:focus-visible {
+  outline: 2px solid var(--sip-blue);
+  outline-offset: 2px;
+}
+
+.login-access-card.is-selected {
+  border-color: var(--sip-blue-bright);
+  background: #eef4fd;
+  box-shadow: inset 0 0 0 1px var(--sip-blue-bright);
+}
+
+.login-access-card.is-leader-card.is-selected {
+  border-color: #0f766e;
+  background: #f0fdfa;
+  box-shadow: inset 0 0 0 1px #0f766e;
+}
+
+.login-access-card.is-admin-card.is-selected {
+  border-color: var(--sip-navy);
+  background: #eef2ff;
+  box-shadow: inset 0 0 0 1px var(--sip-navy);
+}
+
+.login-access-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.login-access-card-top strong {
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--sip-navy);
+  line-height: 1.25;
+}
+
+.login-access-count {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #1e293b;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.login-access-card.is-selected .login-access-count {
+  background: var(--sip-blue);
+  color: #ffffff;
+}
+
+.login-access-card.is-leader-card.is-selected .login-access-count {
+  background: #0f766e;
+  color: #ffffff;
+}
+
+.login-access-card.is-admin-card.is-selected .login-access-count {
+  background: var(--sip-navy);
+  color: #ffffff;
+}
+
+.login-access-card small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--sip-muted);
+  line-height: 1.35;
+}
+
+.login-account-directory {
+  display: grid;
+  gap: 9px;
+  padding: 12px 13px;
+  border: 1px solid #cbd5e1;
+  border-radius: 11px;
+  background: #f8fafc;
+}
+
+.login-directory-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.login-directory-bar strong {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--sip-navy);
+}
+
+.login-directory-close {
+  min-height: 36px;
+  padding: 5px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.login-directory-close:hover {
+  border-color: var(--sip-blue);
+  color: var(--sip-blue);
+}
+
+.login-directory-close:focus-visible {
+  outline: 2px solid var(--sip-blue);
+  outline-offset: 2px;
+}
+
+.login-account-directory-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 11px;
+  border: 1px solid #94a3b8;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #475569;
+}
+
+.login-account-directory-head:focus-within {
+  border-color: var(--sip-blue-bright);
+  box-shadow: 0 0 0 3px #e8f0fd;
+}
+
+.login-account-directory-head input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 42px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--sip-navy);
+  font-size: 13px;
+}
+
+.login-role-scope-note {
+  margin: 0;
+  font-size: 12px;
+  color: #334155;
+  line-height: 1.45;
+}
+
+.login-account-chip-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  grid-auto-rows: max-content;
+  align-items: start;
+  gap: 7px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.login-account-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  height: auto;
+  min-height: 58px;
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--sip-navy);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.login-account-chip:hover {
+  border-color: var(--sip-blue-bright);
+  background: #eff6ff;
+}
+
+.login-account-chip:focus-visible {
+  outline: 2px solid var(--sip-blue);
+  outline-offset: 2px;
+}
+
+.login-account-chip.is-leader {
+  border-color: #99f6e4;
+  background: #f8fffe;
+}
+
+.login-account-chip.is-leader:hover {
+  border-color: #0f766e;
+  background: #f0fdfa;
+}
+
+.login-account-chip.is-picked {
+  border-color: var(--sip-blue-bright);
+  background: #eef4fd;
+  box-shadow: inset 0 0 0 1px var(--sip-blue-bright);
+}
+
+.login-chip-top {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 6px;
+}
+
+.login-chip-top strong {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--sip-navy);
+  overflow-wrap: anywhere;
+}
+
+.login-tier-badge,
+.login-code-badge {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.login-tier-badge {
+  background: #ccfbf1;
+  color: #115e59;
+}
+
+.login-code-badge {
+  background: #e2e8f0;
+  color: #1e293b;
+}
+
+.login-account-chip span {
+  font-size: 11.5px;
+  color: var(--sip-muted);
+  line-height: 1.35;
+}
+
+.login-account-empty {
+  grid-column: 1 / -1;
+  margin: 4px 0;
+  font-size: 12.5px;
+  color: var(--sip-muted);
+}
+
+.login-field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.login-field-label-row label,
+.login-field>span {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--sip-navy);
+}
+
+.login-account-helper-btn {
+  min-height: 36px;
+  padding: 5px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #f8fafc;
+  color: var(--sip-blue);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.login-account-helper-btn:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+
+.login-account-helper-btn:focus-visible {
+  outline: 2px solid var(--sip-blue);
+  outline-offset: 2px;
+}
+
+.login-field input {
+  min-height: 44px;
+  height: 44px;
+  border-color: #cbd5e1;
+  font-size: 13.5px;
+  color: var(--sip-navy);
+}
+
+.login-password-toggle {
+  width: 38px;
+  height: 38px;
+}
+
+.login-password-toggle:focus-visible {
+  outline: 2px solid var(--sip-blue);
+  outline-offset: 2px;
+}
+
+.login-selected-preview {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid #bfdbfe;
+  border-radius: 9px;
+  background: #f0f6ff;
+  color: var(--sip-navy);
+}
+
+.login-selected-preview.is-pimpinan {
+  border-color: #99f6e4;
+  background: #f0fdfa;
+}
+
+.login-selected-preview.is-admin {
+  border-color: #c7d2fe;
+  background: #eef2ff;
+}
+
+.login-selected-preview-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--sip-blue);
+}
+
+.login-selected-preview.is-pimpinan .login-selected-preview-badge {
+  color: #0f766e;
+}
+
+.login-selected-preview.is-admin .login-selected-preview-badge {
+  color: #1e3a8a;
+}
+
+.login-selected-preview strong {
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--sip-navy);
+}
+
+.login-selected-preview small {
+  font-size: 12px;
+  color: #334155;
+  line-height: 1.4;
+}
+
+.primary-button.login-submit-btn,
+.login-submit-btn {
+  min-height: 44px;
+  height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* --------------------------------------------------------------------------
+ * 1C. Sidebar & Topbar Shell
+ * ------------------------------------------------------------------------ */
+
+.sidebar {
+  width: 262px;
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 14px 14px 10px;
+  border-right: 1px solid var(--sip-border);
+  box-shadow: 1px 0 0 rgba(15, 35, 71, 0.03);
+}
+
+.main {
+  margin-left: 262px;
+}
+
+.app-shell.is-sidebar-collapsed .sidebar {
+  width: 78px;
+}
+
+.app-shell.is-sidebar-collapsed .main {
+  margin-left: 78px;
+}
+
+.brand {
+  padding: 0 4px 10px;
+  border-bottom: 1px solid #edf2f7;
+  margin-bottom: 6px;
+}
+
+.brand-name {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  color: var(--sip-navy);
+}
+
+#root .app-shell .sidebar .brand-subtitle {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--sip-muted);
+  margin-top: 2px;
+}
+
+.nav-section-group {
+  display: grid;
+  gap: 2px;
+}
+
+.nav-section-group+.nav-section-group {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #eef2f7;
+}
+
+#root .app-shell .sidebar .nav-section-label,
+.nav-section-label {
+  padding: 0 10px 4px;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.app-shell.is-sidebar-collapsed .nav-section-label,
+.app-shell.is-sidebar-collapsed .nav-draft-tag,
+.app-shell.is-sidebar-collapsed .nav-lock-tag,
+.app-shell.is-sidebar-collapsed .nav-count-pill {
+  display: none;
+}
+
+.nav-item {
+  min-height: 39px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #334155;
+  gap: 10px;
+}
+
+.nav-item:hover:not(:disabled) {
+  background: #f1f6fe;
+  color: var(--sip-blue);
+}
+
+.nav-item.active {
+  background: #eaf2ff;
+  color: var(--sip-blue);
+  font-weight: 600;
+}
+
+.nav-item.active:before {
+  left: -14px;
+  width: 3.5px;
+  height: 22px;
+  background: var(--sip-blue-bright);
+}
+
+.nav-item:focus-visible {
+  outline: 2px solid var(--sip-blue);
+  outline-offset: 2px;
+}
+
+.nav-item.is-locked-nav {
+  opacity: 0.65;
+  cursor: not-allowed;
+  background: #f8fafc;
+  color: #475569;
+}
+
+.nav-lock-tag {
+  margin-left: auto;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.nav-count-pill {
+  margin-left: auto;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #fef2f2;
+  border: 1px solid #dc2626;
+  color: #991b1b;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nav-draft-tag {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #fef9c3;
+  border: 1px solid #d4a72c;
+  color: #713f12;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.user-copy strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--sip-navy);
+}
+
+.user-copy span {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--sip-muted);
+}
+
+/* Topbar */
+.topbar {
+  height: auto;
+  min-height: 66px;
+  padding: 11px 28px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--sip-border);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.page-title {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--sip-navy);
+  line-height: 1.25;
+}
+
+.breadcrumb {
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--sip-muted);
+}
+
+.staff-notifications>summary,
+.topbar-broadcast-btn,
+.topbar-account-trigger {
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+}
+
+.topbar-account-trigger {
+  width: auto;
+  padding: 4px 8px 4px 6px;
+}
+
+/* Main Content Area */
+.content {
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: 20px 28px 34px;
+}
+
+footer {
+  margin-top: 26px;
+  padding: 16px 4px 6px;
+  border-top: 1px solid var(--sip-border);
+  color: var(--sip-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* Buttons Global Consistency */
+.secondary-button,
+.primary-button {
+  min-height: 42px;
+  height: auto;
+  padding: 9px 16px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.secondary-button {
+  border: 1px solid #cbd5e1;
+  color: var(--sip-navy);
+  background: #ffffff;
+}
+
+.secondary-button:hover:not(:disabled) {
+  background: #f1f5f9;
+  border-color: var(--sip-blue);
+  color: var(--sip-blue);
+}
+
+.primary-button,
+.admin-page button.primary-button {
+  border: 1px solid var(--sip-blue);
+  color: #ffffff;
+  background: var(--sip-blue-bright);
+  box-shadow: 0 2px 8px rgba(27, 75, 153, 0.2);
+}
+
+.primary-button:hover:not(:disabled),
+.admin-page button.primary-button:hover:not(:disabled) {
+  background: var(--sip-blue);
+  color: #ffffff;
+}
+
+.secondary-button:disabled,
+.primary-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.secondary-button:focus-visible,
+.primary-button:focus-visible {
+  outline: 2px solid var(--sip-blue);
+  outline-offset: 2px;
+}
+
+/* Form Labels & Controls Baseline */
+.field>span,
+.field legend {
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.field input,
+.field textarea,
+.field select {
+  font-size: 14px;
+  font-weight: 400;
+  color: #0f2347;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+}
+
+.field input {
+  min-height: 44px;
+  height: auto;
+  padding: 9px 12px;
+}
+
+.field textarea {
+  min-height: 78px;
+  padding: 10px 12px;
+  line-height: 1.55;
+}
+
+.field small,
+.field-hint {
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.evidence-field {
+  margin: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.evidence-field input {
+  padding-left: 48px;
+}
+
+.link-prefix {
+  left: 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--sip-blue);
+}
+
+/* Input bar matches HEAD layout with crisp neutral background */
+.report-actions {
+  border-color: #cbd5e1;
+  background: #ffffff;
+}
+
+.report-actions>div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* --------------------------------------------------------------------------
+ * 2. Dashboard Overhaul (Balanced 4-Col Quick Actions + Legible Panels)
+ * ------------------------------------------------------------------------ */
+
+.welcome {
+  min-height: 0;
+  padding: 24px 28px;
+  gap: 28px;
+  border-radius: 16px;
+  background: linear-gradient(115deg, #0f2347 0%, #173d82 62%, #2054b0 100%);
+  box-shadow: 0 8px 24px rgba(15, 35, 71, 0.14);
+}
+
+.welcome-meta-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #dbeafe;
+}
+
+.welcome-meta-divider {
+  opacity: 0.6;
+}
+
+.welcome-title {
+  font-size: clamp(21px, 2.1vw, 26px);
+  font-weight: 700;
+  line-height: 1.28;
+  max-width: 650px;
+}
+
+.welcome-copy p {
+  margin: 8px 0 18px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.6;
+  color: #e2edff;
+  max-width: 610px;
+}
+
+.welcome-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.welcome-copy button.welcome-primary-cta {
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--sip-navy);
+  background: #ffffff;
+  box-shadow: 0 4px 12px rgba(15, 35, 71, 0.2);
+}
+
+.welcome-copy button.welcome-primary-cta:hover {
+  background: #eef4ff;
+}
+
+.welcome-copy button.welcome-secondary-cta {
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.welcome-copy button.welcome-secondary-cta:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.deadline-card {
+  width: 264px;
+  padding: 16px 18px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+}
+
+.deadline-top {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.deadline-card strong {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  margin: 10px 0 4px;
+}
+
+.countdown {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.section {
+  margin-top: 22px;
+}
+
+.section-title {
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--sip-navy);
+}
+
+.section-heading p,
+.panel-heading p {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--sip-muted);
+  margin-top: 3px;
+}
+
+.text-button {
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sip-blue);
+}
+
+.text-button:hover {
+  background: var(--sip-blue-soft);
+}
+
+.text-button:focus-visible {
+  outline: 2px solid var(--sip-blue);
+  outline-offset: 2px;
+}
+
+/* Balanced 4-column Quick Access Grid */
+#root .app-shell .action-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.action-card {
+  padding: 17px;
+  border-radius: 13px;
+  border: 1px solid var(--sip-border);
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 140px;
+  box-shadow: 0 2px 8px rgba(15, 35, 71, 0.035);
+}
+
+.action-card.is-locked-card {
+  opacity: 0.78;
+  cursor: not-allowed;
+  background: #f8fafc;
+  border-style: dashed;
+}
+
+.action-card-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.action-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+}
+
+.action-copy strong {
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--sip-navy);
+  line-height: 1.3;
+}
+
+.action-copy>span {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--sip-muted);
+  line-height: 1.5;
+}
+
+.panel:not(.matrix-grid-panel) {
+  padding: 20px 22px;
+  border-radius: 13px;
+  border: 1px solid var(--sip-border);
+  box-shadow: 0 2px 8px rgba(15, 35, 71, 0.035);
+}
+
+.dashboard-grid {
+  grid-template-columns: 1.4fr 1fr;
+  gap: 16px;
+  margin-top: 18px;
+}
+
+/* Interactive Document Timeline */
+.document-timeline {
+  margin: 16px 0 18px;
+  display: grid;
+  gap: 8px;
+}
+
+.document-timeline li {
+  padding-bottom: 0;
+}
+
+.document-timeline li:not(:last-child)::before {
+  display: none;
+}
+
+.timeline-row-btn {
+  width: 100%;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 1px solid #e4ebf4;
+  border-radius: 10px;
+  background: #fcfdff;
+  text-align: left;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.timeline-row-btn:hover:not(:disabled) {
+  border-color: var(--sip-blue-border);
+  background: #f2f7ff;
+}
+
+.timeline-row-btn:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.timeline-row-btn:focus-visible {
+  outline: 2px solid var(--sip-blue);
+  outline-offset: 2px;
+}
+
+.timeline-step {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.document-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--sip-navy);
+}
+
+.document-badge {
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.realization-heading h3 {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--sip-navy);
+}
+
+.realization-heading p,
+.chart-note {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--sip-muted);
+  line-height: 1.55;
+}
+
+.chart-legend,
+.quarter-column,
+.bar-slot b {
+  font-size: 12.5px;
+  color: #334155;
+}
+
+.annual-realization {
+  width: 152px;
+}
+
+.annual-realization>strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--sip-navy);
+}
+
+.annual-realization>span {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--sip-muted);
+}
+
+.activity-item strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sip-navy);
+}
+
+.activity-item p {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--sip-muted);
+}
+
+.activity-item time {
+  font-size: 12px;
+  font-weight: 400;
+  color: #64748b;
+}
+
+.dashboard-empty-activity {
+  display: grid;
+  gap: 12px;
+  padding: 18px 16px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: var(--sip-muted);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.dashboard-empty-activity p {
+  margin: 0;
+}
+
+/* Pimpinan Subordinate Monitoring Panel & Account Chips */
+.leader-monitor-panel {
+  margin-top: 16px;
+}
+
+.leader-monitor-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.leader-monitor-stats>div {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.leader-monitor-stats span {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.leader-monitor-stats strong {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--sip-navy);
+}
+
+.leader-monitor-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.leader-monitor-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.leader-monitor-row strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--sip-navy);
+}
+
+.leader-monitor-row span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #334155;
+}
+
+.leader-monitor-empty {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border: 1px dashed #94a3b8;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 13px;
+}
+
+.account-monitored-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.account-monitored-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid #93c5fd;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.account-monitored-chip.is-more {
+  border-color: #64748b;
+  background: #f1f5f9;
+  color: #1e293b;
+}
+
+/* Clean Input Page Typography Continuity, Separated Identity Cards & Table Palette
+ * Preserves 100% of original HEAD input page layout, headings, fields, and table geometry */
+#root .app-shell :is(.report-page, .target-page) .report-identity {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 13px;
+  align-items: stretch;
+}
+
+#root .app-shell :is(.report-page, .target-page) .identity-block {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+
+#root .app-shell :is(.report-page, .target-page) .identity-inline-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: #475569;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+#root .app-shell :is(.report-page, .target-page) .identity-inline-head svg {
+  color: #64748b;
+  flex: none;
+}
+
+#root .app-shell :is(.report-page, .target-page) .period-block .period-controls {
+  grid-template-columns: 1fr 96px;
+}
+
+#root .app-shell :is(.report-page, .target-page) .period-block .period-controls.is-single {
+  grid-template-columns: 1fr;
+}
+
+#root .app-shell :is(.report-page, .target-page) .period-block .period-controls select,
+#root .app-shell :is(.report-page, .target-page) .period-block .meta-control select {
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #17213a;
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  font-weight: 400;
+}
+
+#root .app-shell :is(.report-page, .target-page) .period-block .selection-hint {
+  margin-top: 2px;
+}
+
+#root .app-shell :is(.report-page, .target-page) .locked-unit-summary {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  padding-top: 1px;
+}
+
+#root .app-shell :is(.report-page, .target-page) .locked-unit-summary strong {
+  color: #17213a;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+#root .app-shell :is(.report-page, .target-page) .locked-unit-summary span {
+  color: #64748b;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+#root .app-shell :is(.report-page, .target-page) :is(.identity-title, .matrix-grid-toolbar-copy h2) {
+  font-family: var(--font-display);
+}
+
+#root .app-shell :is(.report-page, .target-page) :is(.meta-control > span, .meta-control select, .meta-control input) {
+  font-family: var(--font-body);
+}
+
+#root .app-shell .matrix-grid-panel .official-grid-scroll {
+  border-color: #bcc9db;
+}
+
+#root .app-shell .matrix-grid-panel table.sasaran-green-table,
+#root .app-shell .matrix-grid-panel table.triwulan-grid-table {
+  border-color: #bcc9db !important;
+  color: var(--sip-text);
+  font-family: var(--font-body);
+}
+
+#root .app-shell .matrix-grid-panel table.sasaran-green-table thead th,
+#root .app-shell .matrix-grid-panel table.triwulan-grid-table thead th,
+#root .app-shell .matrix-grid-panel table.triwulan-grid-table thead th.th-blue,
+#root .app-shell .matrix-grid-panel table.triwulan-grid-table thead th.th-pink,
+#root .app-shell .matrix-grid-panel table.triwulan-grid-table thead th.th-green,
+#root .app-shell .matrix-grid-panel table.triwulan-grid-table thead th.th-yellow {
+  background: #e9f0f9 !important;
+  color: var(--sip-navy) !important;
+  border-color: #bcc9db !important;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .matrix-grid-panel table.triwulan-grid-table thead th.th-action {
+  background: #dce6f5 !important;
+  color: var(--sip-navy) !important;
+  border-color: #bcc9db !important;
+}
+
+#root .app-shell .matrix-grid-panel table.sasaran-green-table tbody td,
+#root .app-shell .matrix-grid-panel table.triwulan-grid-table tbody td {
+  border-color: #cbd5e1 !important;
+  color: var(--sip-text);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+}
+
+#root .app-shell .matrix-grid-panel table.sasaran-green-table tbody td.col-no,
+#root .app-shell .matrix-grid-panel table.triwulan-grid-table tbody td.col-no,
+#root .app-shell .matrix-grid-panel table.triwulan-grid-table tbody td.col-sticky-action {
+  background: #f8fafc;
+}
+
+#root .app-shell .matrix-grid-panel tr.matrix-clickable-row:hover td:not(.is-merged-cell):not(.col-sticky-action) {
+  background-color: #f4f8ff;
+}
+
+#root .app-shell .matrix-grid-panel tr.matrix-clickable-row.is-locked-completed td:not(.is-merged-cell) {
+  background-color: #f8fafc;
+  color: #475569;
+}
+
+#root .app-shell .matrix-grid-panel tr.matrix-clickable-row.is-late-row td:not(.is-merged-cell) {
+  background-color: #fffafa;
+}
+
+#root .app-shell .matrix-grid-panel tr.matrix-clickable-row.is-row-invalid td:not(.is-merged-cell) {
+  background-color: #fff6f6;
+}
+
+#root .app-shell .matrix-grid-panel table.sasaran-green-table tbody td.col-actions {
+  width: 186px;
+}
+
+#root .app-shell .matrix-grid-panel .matrix-row-actions button {
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+ * 5. Riwayat, Monitoring, Pimpinan Scope & Admin Typography Unification
+ * ------------------------------------------------------------------------ */
+
+.history-page {
+  display: grid;
+  gap: 14px;
+}
+
+.report-title {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--sip-navy);
+}
+
+.report-heading p {
+  font-size: 13.5px;
+  font-weight: 400;
+  color: var(--sip-muted);
+}
+
+.history-stats strong {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--sip-navy);
+}
+
+.history-stats p {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--sip-muted);
+}
+
+.history-table-head {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.history-row {
+  font-size: 13.5px;
+}
+
+.history-row.is-monitored-child {
+  background: #f8fbff;
+}
+
+.history-readonly-badge {
+  display: inline-block;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #2864ca;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 11.5px;
+  font-style: normal;
+  font-weight: 600;
+}
+
+.history-tabs button,
+.history-filters input,
+.history-filters select {
+  font-size: 13px;
+}
+
+.leader-scope-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.leader-scope-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.leader-scope-tabs button {
+  min-height: 44px;
+  padding: 8px 13px;
+  border: 1px solid #64748b;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.leader-scope-tabs button:hover {
+  border-color: #2864ca;
+  background: #eff6ff;
+}
+
+.leader-scope-tabs button.is-active {
+  background: #1e4b91;
+  border-color: #1e4b91;
+  color: #ffffff;
+}
+
+.leader-scope-tabs button:focus-visible,
+.leader-scope-bar select:focus-visible {
+  outline: 2px solid #1e4b91;
+  outline-offset: 2px;
+}
+
+.leader-scope-bar select {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #64748b;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #17213a;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.history-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.empty-history {
+  padding: 36px 20px;
+  gap: 8px;
+}
+
+.empty-history strong {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--sip-navy);
+}
+
+.empty-history span {
+  font-size: 13.5px;
+  font-weight: 400;
+  color: var(--sip-muted);
+  max-width: 480px;
+  line-height: 1.55;
+}
+
+/* Admin & Monitoring clean typography */
+.admin-page,
+.late-monitoring-page {
+  font-family: var(--font-body);
+}
+
+.admin-page h1,
+.admin-page h2,
+.admin-welcome h2 {
+  font-family: var(--font-display);
+}
+
+#root .app-shell .admin-kpi-label,
+.admin-kpi-label {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-kpi-copy strong,
+.admin-kpi-copy strong {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+}
+
+#root .app-shell .late-monitoring-page .admin-kpi-copy strong {
+  font-size: 22px;
+}
+
+/* Uniform hierarchy & filter typography across all pages (beats #root .app-shell * { font-size: inherit }) */
+#root .app-shell .matrix-grid-toolbar-copy h2,
+#root .app-shell .overdue-period-head strong,
+#root .app-shell .matrix-empty-state > strong {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.018em;
+  line-height: 1.35;
+  color: var(--sip-navy);
+}
+
+#root .app-shell .matrix-grid-toolbar-copy p,
+#root .app-shell .overdue-period-head>div>span,
+#root .app-shell .matrix-empty-state p {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--sip-muted);
+}
+
+#root .app-shell .matrix-empty-state p {
+  max-width: 480px;
+}
+
+#root .app-shell .matrix-empty-state p strong {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 600;
+  letter-spacing: normal;
+  color: inherit;
+}
+
+#root .app-shell .history-tabs button,
+#root .app-shell .admin-page .history-tabs button {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#root .app-shell .matrix-search-input input,
+#root .app-shell .overdue-year-select select,
+#root .app-shell .late-extra-filters input,
+#root .app-shell .late-extra-filters select,
+#root .app-shell .history-filters input,
+#root .app-shell .history-filters select {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 400;
+  color: #1e293b;
+}
+
+#root .app-shell .matrix-search-input input::placeholder,
+#root .app-shell .late-extra-filters input::placeholder,
+#root .app-shell .history-filters input::placeholder {
+  font-size: 13px;
+  font-weight: 400;
+  color: #64748b;
+}
+
+#root .app-shell .overdue-year-select,
+#root .app-shell .overdue-year-select>span,
+#root .app-shell .late-extra-filters label span {
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #475569;
+}
+
+#root .app-shell :is(.prerequisite-banner-copy strong, .carryover-alert-copy strong, .period-lock-banner strong) {
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+#root .app-shell :is(.prerequisite-banner-copy span, .carryover-alert-copy span, .period-lock-banner span) {
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+#root .app-shell .prerequisite-locked-panel h2,
+#root .app-shell .triwulan-row-modal-head h2,
+#root .app-shell .submit-success-dialog h2 {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+#root .app-shell .prerequisite-locked-panel p {
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+#root .app-shell .submit-success-dialog>p,
+#root .app-shell .modal-form-field :is(input, select, textarea) {
+  font-family: var(--font-body);
+  font-size: 13px;
+}
+
+#root .app-shell .modal-form-field span {
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .inherited-rka-summary span {
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .inherited-rka-summary strong {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+#root .app-shell :is(.matrix-btn-edit, .matrix-btn-fill, .matrix-btn-sub, .matrix-btn-locked, .matrix-btn-delete, .switch-new-row-btn) {
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#root .app-shell :is(.pct-pill, .late-badge, .overdue-quarter-chip, .goal-code-badge, .goal-usage-pill, .cell-sub-meta, .cell-goal-tag, .grid-evidence-link, .locked-program-badge) {
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .late-monitoring-page .late-table-panel {
+  overflow: hidden;
+  border: 1px solid #e0e5ec;
+  border-radius: 13px;
+  background: #ffffff;
+  box-shadow: 0 4px 14px rgba(39, 58, 89, 0.03);
+}
+
+#root .app-shell .late-monitoring-page .late-toolbar-filters {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#root .app-shell .late-monitoring-page .late-toolbar-filters label {
+  flex: 1 1 320px;
+  max-width: 440px;
+  min-width: 0;
+}
+
+#root .app-shell .late-monitoring-page .late-toolbar-filters input {
+  width: 100%;
+  min-width: 0;
+}
+
+#root .app-shell .late-monitoring-page .late-toolbar-selects {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  flex: 0 1 auto;
+}
+
+#root .app-shell .late-monitoring-page .late-table-head-bar {
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, .95fr) minmax(0, 1.45fr) minmax(0, .75fr) minmax(0, .45fr);
+  align-items: center;
+  gap: 12px;
+  padding: 9px 16px;
+  color: #5b6575;
+  background: #fafbfd;
+  border-bottom: 1px solid #edf0f4;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+#root .app-shell .late-monitoring-page .late-table-head-bar.is-admin {
+  grid-template-columns: minmax(0, .9fr) minmax(0, .85fr) minmax(0, 1.3fr) minmax(0, .95fr) minmax(0, .9fr) minmax(0, 1.35fr) minmax(0, .7fr) minmax(0, .65fr);
+}
+
+#root .app-shell .late-monitoring-page .late-table-head-bar > span {
+  min-width: 0;
+}
+
+#root .app-shell .history-filters label:focus-within,
+#root .app-shell .matrix-search-input:focus-within {
+  border-color: #2455b8;
+  box-shadow: 0 0 0 3px #e8f0fd;
+}
+
+#root .app-shell .history-filters label input:focus-visible,
+#root .app-shell .matrix-search-input input:focus-visible {
+  outline: 0 !important;
+  outline-offset: 0 !important;
+}
+
+#root .app-shell .late-monitoring-page .late-table-wrap {
+  border: 0;
+  border-radius: 0;
+}
+
+#root .app-shell .late-monitoring-page .late-table-wrap table {
+  width: 100%;
+  min-width: 820px;
+  border-collapse: collapse;
+}
+
+#root .app-shell .late-monitoring-page .admin-table-wrap th {
+  padding: 9px 16px;
+  border-bottom: 1px solid #edf0f4;
+  background: #fafbfd;
+  color: #5b6575;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: normal;
+  line-height: 1.35;
+}
+
+#root .app-shell .late-monitoring-page .admin-table-wrap td {
+  padding: 13px 16px;
+  border-top: 1px solid #edf0f4;
+  border-bottom: 0;
+  color: #1e293b;
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 1.45;
+  vertical-align: middle;
+}
+
+#root .app-shell .late-monitoring-page .late-table-wrap tbody tr:first-child td {
+  border-top: 0;
+}
+
+#root .app-shell .late-monitoring-page .late-table-wrap tbody tr:hover td {
+  background: #fbfcfe;
+}
+
+#root .app-shell .late-monitoring-page .late-badge {
+  margin-bottom: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+#root .app-shell .late-monitoring-page .late-badge.is-overdue {
+  color: #b4232e;
+  background: #ffedef;
+}
+
+#root .app-shell .late-monitoring-page .late-badge.is-late-done {
+  color: #885305;
+  background: #fff2d9;
+}
+
+/* Two-row toolbar on Isi Laporan Triwulan so header copy & filter bar stay balanced at 90% zoom / 1440px */
+#root .app-shell .report-page .matrix-grid-toolbar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+#root .app-shell .report-page .matrix-grid-toolbar-copy {
+  min-width: 0;
+  width: 100%;
+}
+
+#root .app-shell .report-page .matrix-filter-bar {
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+#root .app-shell .report-page .matrix-search-input {
+  flex: 1 1 260px;
+  max-width: 340px;
+  min-width: 220px;
+}
+
+#root .app-shell .report-page .matrix-search-input input {
+  min-width: 0;
+}
+
+/* Unified horizontal KPI strip on Riwayat & Monitoring Keterlambatan */
+#root .app-shell .history-page .history-stats,
+#root .app-shell .late-monitoring-page .late-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+
+#root .app-shell .history-page .history-stats>div,
+#root .app-shell .late-monitoring-page .late-kpi-grid>.admin-kpi-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 0;
+  border-right: 1px solid #e6eaf0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#root .app-shell .history-page .history-stats>div:last-child,
+#root .app-shell .late-monitoring-page .late-kpi-grid>.admin-kpi-card:last-child {
+  border-right: 0;
+}
+
+#root .app-shell .late-monitoring-page .late-kpi-grid .admin-kpi-icon {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border-radius: 9px;
+}
+
+#root .app-shell .late-monitoring-page .late-kpi-grid .admin-kpi-copy {
+  gap: 2px;
+}
+
+#root .app-shell .late-monitoring-page .late-kpi-grid .admin-kpi-copy small {
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+/* Segmented filter tabs parity across Riwayat, Triwulan & Monitoring Keterlambatan */
+#root .app-shell .matrix-filter-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: #f1f3f7;
+}
+
+#root .app-shell .matrix-filter-pills button {
+  min-height: 0;
+  height: auto;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #526176;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+#root .app-shell .matrix-filter-pills button:hover {
+  color: #1e293b;
+}
+
+#root .app-shell .matrix-filter-pills button.is-active {
+  background: #ffffff;
+  color: #2455b8;
+  box-shadow: 0 2px 7px rgba(38, 56, 81, 0.08);
+}
+
+#root .app-shell .overdue-quarter-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 8px;
+  background: #f1f3f7;
+}
+
+#root .app-shell .overdue-quarter-tabs button {
+  min-height: 34px;
+  height: auto;
+  padding: 6px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #526176;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+#root .app-shell .overdue-quarter-tabs button:hover {
+  color: #1e293b;
+}
+
+#root .app-shell .overdue-quarter-tabs button b {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #475569;
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+#root .app-shell .overdue-quarter-tabs button.is-active {
+  background: #ffffff;
+  color: #2455b8;
+  box-shadow: 0 2px 7px rgba(38, 56, 81, 0.08);
+}
+
+#root .app-shell .overdue-quarter-tabs button.is-active b {
+  background: #e8f0fe;
+  color: #2455b8;
+}
+
+/* --------------------------------------------------------------------------
+ * 6. Responsive Breakpoints (Tablet & Mobile Zero Overflow)
+ * ------------------------------------------------------------------------ */
+
+@media (max-width: 1180px) {
+  #root .app-shell .action-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1100px) {
+  #root .app-shell .late-monitoring-page .late-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #root .app-shell .late-monitoring-page .late-kpi-grid>.admin-kpi-card {
+    border-right: 1px solid #e6eaf0;
+    border-bottom: 1px solid #e6eaf0;
+  }
+
+  #root .app-shell .late-monitoring-page .late-kpi-grid>.admin-kpi-card:nth-child(2n) {
+    border-right: 0;
+  }
+
+  #root .app-shell .late-monitoring-page .late-kpi-grid>.admin-kpi-card:nth-last-child(-n + 2) {
+    border-bottom: 0;
+  }
+}
+
+@media (max-width: 1000px) {
+  .main {
+    margin-left: 78px;
+  }
+
+  .dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .leader-monitor-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .main {
+    margin-left: 0;
+  }
+
+  .login-form-panel {
+    padding: 24px 18px;
+  }
+
+  .login-access-cards {
+    grid-template-columns: 1fr;
+  }
+
+  .login-account-chip-list {
+    grid-template-columns: 1fr;
+  }
+
+  /* Keep mobile bottom navigation bar single-row and compact */
+  .sidebar,
+  .app-shell.is-sidebar-collapsed .sidebar,
+  #root .app-shell .sidebar {
+    width: 100%;
+    height: auto;
+    max-height: none;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    border-right: 0;
+    border-top: 1px solid #e3e7ed;
+    box-shadow: none;
+  }
+
+  .sidebar .nav-section-label,
+  .sidebar .nav-draft-tag,
+  .sidebar .nav-lock-tag {
+    display: none !important;
+  }
+
+  .sidebar .nav-section-group {
+    display: contents !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+  }
+
+  .sidebar .nav-item,
+  #root .app-shell .sidebar .nav-item,
+  #root .app-shell .sidebar .nav-item span,
+  #root .app-shell .sidebar .nav-item span.nav-item-label {
+    min-height: 44px;
+    min-width: 0;
+    flex: 1 1 0;
+    padding: 6px 3px;
+    font-size: 10px;
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+    text-align: center;
+    overflow: hidden;
+  }
+
+  .sidebar .nav-item>span,
+  #root .app-shell .sidebar .nav-item>span {
+    max-width: 100%;
+    min-height: auto;
+    padding: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+
+  #root .app-shell .sidebar .side-nav:has(> button:nth-child(6), > .nav-section-group:nth-child(3)) {
+    display: flex;
+    overflow-x: auto;
+    gap: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #root .app-shell .sidebar .side-nav:has(> button:nth-child(6), > .nav-section-group:nth-child(3)) .nav-item {
+    flex: 0 0 86px;
+  }
+
+  .topbar {
+    padding: 10px 14px;
+  }
+
+  .page-title {
+    font-size: 17px;
+  }
+
+  .breadcrumb {
+    font-size: 12px;
+  }
+
+  .content {
+    padding: 14px 14px 88px;
+  }
+
+  .welcome {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 18px 16px;
+    gap: 16px;
+  }
+
+  .deadline-card {
+    width: 100%;
+  }
+
+  #root .app-shell .action-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .action-card {
+    min-height: 0;
+  }
+
+  .leader-scope-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .leader-scope-tabs {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .leader-scope-bar select {
+    width: 100%;
+  }
+
+  .leader-monitor-stats {
+    grid-template-columns: 1fr;
+  }
+
+  .report-actions {
+    position: static;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .report-actions>div {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .report-actions button {
+    width: 100%;
+  }
+
+  #root .app-shell :is(.report-page, .target-page) .report-identity {
+    grid-template-columns: 1fr;
+  }
+
+  #root .app-shell .history-page .history-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #root .app-shell .history-page .history-stats>div {
+    padding: 12px 14px;
+    border-right: 1px solid #e6eaf0;
+    border-bottom: 1px solid #e6eaf0;
+  }
+
+  #root .app-shell .history-page .history-stats>div:nth-child(2n) {
+    border-right: 0;
+  }
+
+  #root .app-shell .history-page .history-stats>div:nth-last-child(-n + 2) {
+    border-bottom: 0;
+  }
+
+  #root .app-shell .matrix-filter-pills {
+    width: 100%;
+  }
+
+  #root .app-shell .report-page .matrix-search-input {
+    flex: 1 1 100%;
+    max-width: none;
+    width: 100%;
+    min-width: 0;
+  }
+
+  #root .app-shell .matrix-filter-pills button {
+    min-height: 44px;
+  }
+
+  #root .app-shell .overdue-quarter-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  #root .app-shell .overdue-quarter-tabs button {
+    width: 100%;
+    min-height: 44px;
+    justify-content: space-between;
+  }
+
+  #root .app-shell .overdue-quarter-tabs button:first-child {
+    grid-column: 1 / -1;
+    justify-content: center;
+  }
+
+  #root .app-shell .history-filters {
+    flex-wrap: wrap;
+    width: 100%;
+    gap: 8px;
+  }
+
+  #root .app-shell .history-filters label {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  #root .app-shell .late-monitoring-page .late-toolbar-filters label {
+    max-width: none;
+  }
+
+  #root .app-shell .late-monitoring-page .late-toolbar-selects {
+    width: 100%;
+  }
+
+  #root .app-shell .late-monitoring-page .late-toolbar-selects select {
+    flex: 1 1 180px;
+    width: 100%;
+  }
+
+  #root .app-shell .history-filters input,
+  #root .app-shell .late-monitoring-page .late-toolbar-filters input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  #root .app-shell .late-monitoring-page .late-table-head-bar {
+    display: none;
+  }
+
+  #root .app-shell .history-filters select {
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+  }
+
+  #root .app-shell :is(.late-monitoring-page, .matrix-grid-panel) .matrix-empty-cell {
+    padding: 20px 12px !important;
+  }
+
+  #root .app-shell :is(.late-monitoring-page, .matrix-grid-panel) .matrix-empty-state {
+    position: sticky;
+    left: 12px;
+    width: min(100%, calc(100vw - 104px));
+    max-width: calc(100vw - 104px);
+    grid-template-columns: minmax(0, 1fr);
+    box-sizing: border-box;
+  }
+
+  #root .app-shell :is(.late-monitoring-page, .matrix-grid-panel) .matrix-empty-state > strong,
+  #root .app-shell :is(.late-monitoring-page, .matrix-grid-panel) .matrix-empty-state p {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 520px) {
+
+  #root .app-shell .history-page .history-stats,
+  #root .app-shell .late-monitoring-page .late-kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #root .app-shell .history-page .history-stats>div:not(:last-child),
+  #root .app-shell .late-monitoring-page .late-kpi-grid>.admin-kpi-card:not(:last-child) {
+    padding: 12px 14px;
+    border-right: 0;
+    border-bottom: 1px solid #e6eaf0;
+  }
+
+  #root .app-shell .history-page .history-stats>div:last-child,
+  #root .app-shell .late-monitoring-page .late-kpi-grid>.admin-kpi-card:last-child {
+    padding: 12px 14px;
+    border-right: 0;
+    border-bottom: 0;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * 7. Redesigned Input Workflow Pages (Isi Sasaran Kinerja & Isi Laporan Triwulan)
+ *    Preserves calibrated SIPETRI font scale & exact input logic
+ * ------------------------------------------------------------------------ */
+
+#root .app-shell :is(.target-page, .report-page) {
+  gap: 16px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-hero-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border: 1px solid #e2e8f0;
+  border-radius: 13px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
+  overflow: hidden;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  padding: 18px 22px 14px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-hero-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 14px;
+  min-width: 0;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-hero-title-row .report-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+  color: #0f172a;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+#root .app-shell :is(.target-page, .report-page) .report-title-year {
+  color: #526176;
+  font-weight: 400;
+}
+
+/* Borderless status text per explicit guidance (no button-like border on info) */
+#root .app-shell :is(.target-page, .report-page) .workflow-status-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-status-text.is-idle {
+  color: #475569;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-status-text.is-draft {
+  color: #b45309;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-status-text.is-waiting {
+  color: #1d4ed8;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-status-text.is-sent,
+#root .app-shell :is(.target-page, .report-page) .workflow-status-text.is-approved {
+  color: #047857;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-status-text.is-revision,
+#root .app-shell :is(.target-page, .report-page) .workflow-status-text.is-error {
+  color: #b91c1c;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-hero-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-select-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-select-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid #dce4ef;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #1e293b;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-select-control:hover {
+  border-color: #94a3b8;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-select-control:focus-within {
+  border-color: var(--sip-blue-bright);
+  box-shadow: 0 0 0 3px #e8f0fd;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-select-control svg {
+  color: #64748b;
+  flex: none;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-select-control .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-select-control select {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  min-height: 36px;
+  padding: 0 2px;
+  color: #1e293b;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-select-control select:focus-visible {
+  outline: 0;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 18px;
+  padding: 10px 22px;
+  border-top: 1px solid #eef2f6;
+  border-bottom: 1px solid #eef2f6;
+  background: #f8fafc;
+  color: #526176;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-hero-meta-left,
+#root .app-shell :is(.target-page, .report-page) .workflow-hero-meta-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: #526176;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-meta-item svg {
+  color: #64748b;
+  flex: none;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-meta-item.is-source svg {
+  color: #059669;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-meta-item strong {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-meta-sep {
+  width: 1px;
+  height: 14px;
+  background: #dbe3ee;
+  flex: none;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-hierarchy-text {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 1px solid #dce4ef;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #475569;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-meta-item strong.workflow-source-text {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 1px solid #dce4ef;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #1e293b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  line-height: 1.4;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-error-text {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-completeness-meta {
+  gap: 8px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .hero-progress-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px 3px 9px;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #ffffff;
+}
+
+#root .app-shell :is(.target-page, .report-page) .hero-progress-pill strong {
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+#root .app-shell :is(.target-page, .report-page) .hero-progress-track {
+  width: 52px;
+  height: 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+  flex: none;
+}
+
+#root .app-shell :is(.target-page, .report-page) .hero-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #2563eb;
+  transition: width 220ms ease;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 13px 22px 15px;
+  list-style: none;
+  background: #ffffff;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-step:last-child {
+  flex: 0 0 auto;
+  padding-right: 0;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-step:not(:last-child)::after {
+  content: "";
+  flex: 1 1 24px;
+  height: 1.5px;
+  margin-left: 6px;
+  border-radius: 1px;
+  background: #e2e8f0;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-step.is-done:not(:last-child)::after {
+  background: #10b981;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-step-badge {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-step-label {
+  min-width: 0;
+  flex: 0 1 auto;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-step.is-done .workflow-step-badge {
+  background: #059669;
+  color: #ffffff;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-step.is-done .workflow-step-label {
+  color: #1e293b;
+  font-weight: 500;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-step.is-active .workflow-step-badge {
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 0 0 4px #eff6ff;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-step.is-active .workflow-step-label {
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-step.is-warning .workflow-step-badge {
+  background: #b91c1c;
+  color: #ffffff;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-step.is-warning .workflow-step-label {
+  color: #b91c1c;
+  font-weight: 700;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-step.is-upcoming .workflow-step-badge {
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  color: #64748b;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-step.is-upcoming .workflow-step-label {
+  color: #64748b;
+  font-weight: 400;
+}
+
+#root .app-shell .target-page .prerequisite-status-banner {
+  border-radius: 13px;
+}
+
+#root .app-shell .target-page .prerequisite-status-banner.is-approved {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+}
+
+#root .app-shell .target-page .prerequisite-status-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  background: #047857;
+  color: #ffffff;
+}
+
+#root .app-shell .target-page .prerequisite-status-banner.is-waiting .prerequisite-status-icon {
+  background: #b45309;
+}
+
+#root .app-shell .target-page .prerequisite-status-banner.is-revision .prerequisite-status-icon {
+  background: #b91c1c;
+}
+
+#root .app-shell .target-page .prerequisite-status-banner.is-approved .primary-button {
+  background: #047857;
+  border-color: #065f46;
+  color: #ffffff;
+  border-radius: 9px;
+  box-shadow: 0 2px 8px rgba(4, 120, 87, 0.2);
+}
+
+#root .app-shell .target-page .prerequisite-status-banner.is-approved .primary-button:hover:not(:disabled) {
+  background: #065f46;
+}
+
+/* Clean pill filter bar matching Triwulan reference */
+#root .app-shell .report-page .matrix-filter-pills {
+  padding: 0;
+  gap: 6px;
+  background: transparent;
+}
+
+#root .app-shell .report-page .matrix-filter-pills button {
+  padding: 7px 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#root .app-shell .report-page .matrix-filter-pills button:hover {
+  background: #f1f5f9;
+  color: var(--sip-navy);
+}
+
+#root .app-shell .report-page .matrix-filter-pills button.is-active {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  box-shadow: none;
+}
+
+/* Flush Table Card & Clean Hairline Grid inside Unit Input Pages Only */
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel {
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 13px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel .matrix-grid-toolbar {
+  padding: 16px 20px 14px;
+  margin-bottom: 0;
+  border-bottom: 1px solid #edf2f7;
+}
+
+#root .app-shell :is(.target-page, .report-page) .toolbar-mode-note {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: normal;
+  color: #1d4ed8;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel .official-grid-scroll {
+  border: 0 !important;
+  border-radius: 0 !important;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel :is(table.sasaran-green-table, table.triwulan-grid-table) {
+  border: 0 !important;
+  border-collapse: collapse !important;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel :is(table.sasaran-green-table, table.triwulan-grid-table) thead th,
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel table.triwulan-grid-table thead :is(th.th-blue, th.th-pink, th.th-green, th.th-yellow) {
+  padding: 10px 12px;
+  background: #f8fafc !important;
+  color: #475569 !important;
+  border: 0 !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  border-right: 1px solid #f1f5f9 !important;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  letter-spacing: 0.01em;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel :is(table.sasaran-green-table, table.triwulan-grid-table) thead :is(th.col-no, th.col-months, th.col-pct, th.col-actions, th.th-action) {
+  text-align: center;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel table.triwulan-grid-table thead th.th-action {
+  background: #f1f5f9 !important;
+  color: var(--sip-navy) !important;
+  border-left: 1px solid #e2e8f0 !important;
+  border-right: 0 !important;
+  box-shadow: -4px 0 10px rgba(15, 23, 42, 0.04);
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel :is(table.sasaran-green-table, table.triwulan-grid-table) tbody td {
+  padding: 13px 12px;
+  border: 0 !important;
+  border-bottom: 1px solid #eef2f6 !important;
+  border-right: 1px solid #f5f7fa !important;
+  color: var(--sip-text);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  line-height: 1.5;
+  vertical-align: top;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel :is(table.sasaran-green-table, table.triwulan-grid-table) tbody td:last-child {
+  border-right: 0 !important;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel :is(table.sasaran-green-table, table.triwulan-grid-table) tbody tr:last-child td {
+  border-bottom: 0 !important;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel :is(table.sasaran-green-table, table.triwulan-grid-table) tbody td.is-merged-cell {
+  background: #ffffff;
+  border-right: 1px solid #e2e8f0 !important;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel :is(table.sasaran-green-table, table.triwulan-grid-table) tbody td.col-no {
+  width: 48px;
+  color: #526176;
+  text-align: center;
+  font-weight: 600;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel table.sasaran-green-table tbody td.col-actions {
+  width: 116px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel table.triwulan-grid-table tbody td.col-sticky-action {
+  min-width: 118px;
+  background: #ffffff;
+  border-left: 1px solid #e2e8f0 !important;
+  text-align: center;
+  vertical-align: middle;
+  box-shadow: -4px 0 10px rgba(15, 23, 42, 0.04);
+}
+
+#root .app-shell :is(.target-page, .report-page) .cell-goal-code {
+  display: block;
+  margin-bottom: 3px;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #1d4ed8;
+  letter-spacing: 0.02em;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel :is(.col-goal, .col-program) strong {
+  color: var(--sip-navy);
+  font-weight: 600;
+}
+
+#root .app-shell :is(.target-page, .report-page) .month-range-text {
+  color: #334155;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#root .app-shell :is(.target-page, .report-page) .cell-placeholder-text {
+  color: #526176;
+  font-style: italic;
+}
+
+/* Borderless colored info indicators inside worksheet cells */
+#root .app-shell :is(.target-page, .report-page) .pct-status-text {
+  display: inline-block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+#root .app-shell :is(.target-page, .report-page) .pct-status-text.is-full {
+  color: #047857;
+}
+
+#root .app-shell :is(.target-page, .report-page) .pct-status-text.is-partial {
+  color: #b45309;
+}
+
+#root .app-shell :is(.target-page, .report-page) .pct-status-text.is-empty {
+  color: #475569;
+  font-weight: 600;
+}
+
+#root .app-shell :is(.target-page, .report-page) .late-status-text {
+  display: inline-block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 11.5px;
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .late-status-text.is-overdue {
+  color: #b91c1c;
+}
+
+#root .app-shell :is(.target-page, .report-page) .late-status-text.is-late-done {
+  color: #b45309;
+}
+
+#root .app-shell :is(.target-page, .report-page) .late-status-text.is-closed-100 {
+  color: #047857;
+}
+
+#root .app-shell :is(.target-page, .report-page) .cell-pct-meter {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  min-width: 76px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .cell-pct-bar {
+  width: 76px;
+  height: 5px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+#root .app-shell :is(.target-page, .report-page) .cell-pct-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: width 200ms ease;
+}
+
+#root .app-shell :is(.target-page, .report-page) .cell-pct-bar > span.is-full {
+  background: #059669;
+}
+
+#root .app-shell :is(.target-page, .report-page) .cell-pct-bar > span.is-progress {
+  background: var(--sip-blue-bright);
+}
+
+#root .app-shell :is(.target-page, .report-page) .pct-status-text.is-progress {
+  color: #1d4ed8;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel .grid-evidence-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #2563eb;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel .grid-evidence-link:hover {
+  color: #1d4ed8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .sticky-action-stack {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-row-actions,
+#root .app-shell :is(.target-page, .report-page) .sticky-action-buttons {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .row-status-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+#root .app-shell :is(.target-page, .report-page) .row-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+#root .app-shell :is(.target-page, .report-page) .row-status-text.is-ready,
+#root .app-shell :is(.target-page, .report-page) .row-status-text.is-closed {
+  color: #047857;
+}
+
+#root .app-shell :is(.target-page, .report-page) .row-status-text.is-progress {
+  color: #1d4ed8;
+}
+
+#root .app-shell :is(.target-page, .report-page) .row-status-text.is-partial {
+  color: #b45309;
+}
+
+#root .app-shell :is(.target-page, .report-page) .row-status-text.is-empty {
+  color: #526176;
+  font-weight: 600;
+}
+
+#root .app-shell :is(.target-page, .report-page) .row-lock-glyph {
+  width: 28px;
+  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  color: #758398;
+  cursor: not-allowed;
+  flex: none;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-icon-btn {
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-icon-btn:hover:not(:disabled) {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-icon-btn.is-danger:hover:not(:disabled) {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-icon-btn.is-locked {
+  color: #475569;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-icon-btn.is-locked:hover:not(:disabled) {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-icon-btn:focus-visible {
+  outline: 2px solid var(--sip-blue-bright);
+  outline-offset: 2px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-empty-cell.is-compact-empty {
+  padding: 28px 20px !important;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-empty-state.is-compact {
+  gap: 10px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-empty-icon {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: #eff6ff;
+  color: var(--sip-blue-bright);
+  margin-bottom: 2px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-empty-cta {
+  margin-top: 6px;
+}
+
+/* Sleek Centered Per-Row Detail Modal (Image 9, 10 & 11) */
+#root .app-shell .row-detail-overlay {
+  padding: 18px;
+}
+
+#root .app-shell .row-detail-dialog {
+  position: relative;
+  z-index: 2;
+  width: min(520px, 100%);
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.22);
+  overflow: hidden;
+}
+
+#root .app-shell .row-detail-dialog.is-wide {
+  width: min(560px, 100%);
+}
+
+#root .app-shell .row-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid #edf2f7;
+}
+
+#root .app-shell .row-detail-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+#root .app-shell .row-detail-title-group h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--sip-navy);
+  line-height: 1.3;
+}
+
+#root .app-shell .row-detail-status {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#root .app-shell .row-detail-status.is-approved {
+  color: #047857;
+}
+
+#root .app-shell .row-detail-status.is-progress {
+  color: #1d4ed8;
+}
+
+#root .app-shell .row-detail-status.is-draft {
+  color: #b45309;
+}
+
+#root .app-shell .row-detail-status.is-late {
+  color: #b91c1c;
+}
+
+#root .app-shell .row-detail-status.is-idle {
+  color: #526176;
+}
+
+#root .app-shell .row-detail-icon-close {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #526176;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+#root .app-shell .row-detail-icon-close:hover {
+  background: #f1f5f9;
+  color: var(--sip-navy);
+}
+
+#root .app-shell .row-detail-icon-close:focus-visible,
+#root .app-shell .row-detail-close-btn:focus-visible {
+  outline: 2px solid var(--sip-blue-bright);
+  outline-offset: 2px;
+}
+
+#root .app-shell .row-detail-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 18px 22px;
+  display: grid;
+  gap: 14px;
+}
+
+#root .app-shell .row-detail-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+#root .app-shell .row-detail-label {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #526176;
+}
+
+#root .app-shell .row-detail-field > strong {
+  color: var(--sip-navy);
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+#root .app-shell .row-detail-field > p {
+  margin: 0;
+  color: #334155;
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+#root .app-shell .row-detail-sub {
+  color: #526176;
+  font-size: 12px;
+}
+
+#root .app-shell .row-detail-goal-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 7px;
+  color: var(--sip-navy);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+#root .app-shell .cell-goal-code.is-inline {
+  display: inline-block;
+  margin-bottom: 0;
+}
+
+#root .app-shell .row-detail-divider {
+  height: 1px;
+  background: #edf2f7;
+}
+
+#root .app-shell .row-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+}
+
+#root .app-shell .row-detail-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 22px 18px;
+}
+
+#root .app-shell .row-detail-close-btn {
+  min-height: 38px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 9px;
+  background: #0f2347;
+  color: #ffffff;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+#root .app-shell .row-detail-close-btn:hover {
+  background: #162f5c;
+}
+
+/* Sticky bottom footer bar */
+#root .app-shell :is(.target-page, .report-page) .report-actions {
+  border: 1px solid #e2e8f0;
+  border-radius: 13px;
+  padding: 13px 20px;
+  background: #ffffff;
+  box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.055);
+  backdrop-filter: none;
+}
+
+#root .app-shell :is(.target-page, .report-page) .report-actions-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: #475569;
+  font-size: 13px;
+}
+
+#root .app-shell :is(.target-page, .report-page) .report-actions-status strong {
+  color: var(--sip-navy);
+}
+
+#root .app-shell :is(.target-page, .report-page) .actions-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+#root .app-shell :is(.target-page, .report-page) .actions-dot.is-empty {
+  background: #94a3b8;
+}
+
+#root .app-shell :is(.target-page, .report-page) .actions-dot.is-partial {
+  background: #d97706;
+}
+
+#root .app-shell :is(.target-page, .report-page) .actions-dot.is-ready {
+  background: #10b981;
+}
+
+#root .app-shell :is(.target-page, .report-page) .actions-progress-track {
+  width: 84px;
+  height: 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+  flex: none;
+}
+
+#root .app-shell :is(.target-page, .report-page) .actions-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--sip-blue-bright);
+  transition: width 220ms ease;
+}
+
+@media (max-width: 1000px) {
+  #root .app-shell :is(.target-page, .report-page) .workflow-stepper {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .workflow-step {
+    padding-right: 0;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .workflow-step:not(:last-child)::after {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  #root .app-shell :is(.target-page, .report-page) .workflow-hero-top {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 15px 16px 12px;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .workflow-hero-controls,
+  #root .app-shell :is(.target-page, .report-page) .workflow-select-group {
+    width: 100%;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .workflow-select-control {
+    flex: 1 1 180px;
+    min-height: 44px;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .workflow-select-control.is-year {
+    flex: 0 1 108px;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .workflow-select-control select {
+    width: 100%;
+    min-height: 42px;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .workflow-hero-meta {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 10px 16px;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .workflow-meta-sep {
+    display: none;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .workflow-stepper {
+    padding: 12px 16px 14px;
+    gap: 9px 10px;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .workflow-step-label {
+    white-space: normal;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .matrix-grid-panel .matrix-grid-toolbar {
+    padding: 14px 16px 12px;
+  }
+
+  #root .app-shell .report-page .matrix-filter-pills button {
+    min-height: 44px;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .matrix-icon-btn,
+  #root .app-shell .row-detail-icon-close,
+  #root .app-shell .row-detail-close-btn {
+    min-height: 44px;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .matrix-icon-btn,
+  #root .app-shell .row-detail-icon-close {
+    width: 44px;
+    height: 44px;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .report-actions {
+    position: static;
+    padding: 14px 16px;
+  }
+}
+
+@media (max-width: 520px) {
+  #root .app-shell .row-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  #root .app-shell :is(.target-page, .report-page) .workflow-hero-title-row .report-title {
+    font-size: 20px;
+  }
+
+  #root .app-shell :is(.target-page, .report-page) .workflow-stepper {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

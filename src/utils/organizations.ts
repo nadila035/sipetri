@@ -1,56 +1,1090 @@
-import type { HistoryRecord } from "../types"
+import type { HistoryRecord, OrgTier } from "../types/index.ts"
 
-export const unitOptions: Record<string, string[]> = {
-  FKET: [], FTBE: [], FTIK: [], FTEN: [], PASCASARJANA: [], VOKASI: [],
-  Rektorat: ["BAUM", "BHSE", "BHMS", "BHM"],
-  "Bidang Akademik": ["BAA", "BPAK"],
-  "Bidang Sumber Daya": ["BSDM", "BAG", "BAKT", "BKU"],
-  "Bidang Kemahasiswaan": ["BKK"],
-  "Bidang Pengembangan Usaha Strategis": ["BPKU"],
-  PRP: ["BPSR", "BPK", "BPI"], LPPM: ["BPP", "BPM", "BPUB"],
-  PKA: ["BKAN", "BKAI"], PMA: ["BPAA", "BPTI", "BPAS"],
-  PPA: ["BSAR", "BPAD"], PPK: ["BKM", "BPIK", "BPKA"],
-  LEMTERA: ["BPTT", "BOPT"], TCC: ["BPTC", "BOTC", "LDC"],
-  PJM: [], SPI: [], Perpustakaan: [],
+export type OrgNode = {
+  id: string
+  username: string
+  aliases?: string[]
+  name: string
+  officialCode: string
+  tier: OrgTier
+  tierLabel: "Pimpinan" | "Manajemen Atas" | "Unit Kerja"
+  positionTitle: string
+  parentId: string | null
+  bidangId: string
 }
 
-export const reportingUnits = Object.entries(unitOptions).flatMap(([parentUnit, children]) =>
-  (children.length ? children : [parentUnit]).map((subUnit) => ({ parentUnit, subUnit })),
+// Official 3-tier ITPLN structure per Peraturan YPK PLN No. 002.P & 003.P / 2026
+// and Nota Dinas 05 Juni 2026 (Lampiran I-III).
+export const ORGANIZATION_NODES: OrgNode[] = [
+  // Tingkat 1: Pimpinan (5 unit)
+  {
+    id: "Rektor",
+    username: "rektor",
+    name: "Rektor Institut Teknologi PLN",
+    officialCode: "A0",
+    tier: 1,
+    tierLabel: "Pimpinan",
+    positionTitle: "Rektor",
+    parentId: null,
+    bidangId: "Rektor",
+  },
+  {
+    id: "WR I",
+    username: "wr1",
+    aliases: ["wr-i", "bidang akademik", "bidang-akademik"],
+    name: "Wakil Rektor I Bidang Akademik",
+    officialCode: "B0",
+    tier: 1,
+    tierLabel: "Pimpinan",
+    positionTitle: "Wakil Rektor I",
+    parentId: "Rektor",
+    bidangId: "WR I",
+  },
+  {
+    id: "WR II",
+    username: "wr2",
+    aliases: ["wr-ii", "bidang sumber daya", "bidang-sumber-daya"],
+    name: "Wakil Rektor II Bidang Sumber Daya",
+    officialCode: "C0",
+    tier: 1,
+    tierLabel: "Pimpinan",
+    positionTitle: "Wakil Rektor II",
+    parentId: "Rektor",
+    bidangId: "WR II",
+  },
+  {
+    id: "WR III",
+    username: "wr3",
+    aliases: ["wr-iii", "bidang kemahasiswaan", "bidang-kemahasiswaan"],
+    name: "Wakil Rektor III Bidang Kemahasiswaan",
+    officialCode: "D0",
+    tier: 1,
+    tierLabel: "Pimpinan",
+    positionTitle: "Wakil Rektor III",
+    parentId: "Rektor",
+    bidangId: "WR III",
+  },
+  {
+    id: "WR IV",
+    username: "wr4",
+    aliases: [
+      "wr-iv",
+      "bidang kerjasama",
+      "bidang-kerjasama",
+      "bidang pengembangan usaha strategis",
+    ],
+    name: "Wakil Rektor IV Bidang Kerjasama",
+    officialCode: "E0",
+    tier: 1,
+    tierLabel: "Pimpinan",
+    positionTitle: "Wakil Rektor IV",
+    parentId: "Rektor",
+    bidangId: "WR IV",
+  },
+
+  // Tingkat 2: Manajemen Atas di bawah Rektor (10 unit)
+  {
+    id: "Rektorat",
+    username: "rektorat",
+    name: "Rektorat",
+    officialCode: "A01",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Direktur",
+    parentId: "Rektor",
+    bidangId: "Rektor",
+  },
+  {
+    id: "SPI",
+    username: "spi",
+    name: "Satuan Pengawasan Internal",
+    officialCode: "A02",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Kepala",
+    parentId: "Rektor",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PJM",
+    username: "pjm",
+    name: "Pusat Penjaminan Mutu",
+    officialCode: "A03",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Direktur",
+    parentId: "Rektor",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRP",
+    username: "prp",
+    name: "Pusat Perencanaan dan Pengembangan",
+    officialCode: "A05",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Direktur",
+    parentId: "Rektor",
+    bidangId: "Rektor",
+  },
+  {
+    id: "FKET",
+    username: "fket",
+    name: "Fakultas Ketenagalistrikan dan Energi Terbarukan",
+    officialCode: "A06",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Dekan",
+    parentId: "Rektor",
+    bidangId: "Rektor",
+  },
+  {
+    id: "FTBE",
+    username: "ftbe",
+    name: "Fakultas Teknologi dan Bisnis Energi",
+    officialCode: "A07",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Dekan",
+    parentId: "Rektor",
+    bidangId: "Rektor",
+  },
+  {
+    id: "FTIK",
+    username: "ftik",
+    name: "Fakultas Teknologi dan Infrastruktur Kewilayahan",
+    officialCode: "A08",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Dekan",
+    parentId: "Rektor",
+    bidangId: "Rektor",
+  },
+  {
+    id: "FTEN",
+    username: "ften",
+    name: "Fakultas Telematika Energi",
+    officialCode: "A09",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Dekan",
+    parentId: "Rektor",
+    bidangId: "Rektor",
+  },
+  {
+    id: "SPS",
+    username: "sps",
+    aliases: ["pascasarjana"],
+    name: "Sekolah Pascasarjana",
+    officialCode: "A10",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Direktur",
+    parentId: "Rektor",
+    bidangId: "Rektor",
+  },
+  {
+    id: "SVK",
+    username: "svk",
+    aliases: ["vokasi"],
+    name: "Sekolah Vokasi",
+    officialCode: "A11",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Direktur",
+    parentId: "Rektor",
+    bidangId: "Rektor",
+  },
+
+  // Tingkat 2: Manajemen Atas di bawah WR I-IV (8 unit)
+  {
+    id: "LPPM",
+    username: "lppm",
+    name: "Lembaga Penelitian dan Pengabdian kepada Masyarakat",
+    officialCode: "B08",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Direktur",
+    parentId: "WR I",
+    bidangId: "WR I",
+  },
+  {
+    id: "PKA",
+    username: "pka",
+    name: "Pusat Kerjasama Akademik",
+    officialCode: "-",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Direktur",
+    parentId: "WR I",
+    bidangId: "WR I",
+  },
+  {
+    id: "Perpustakaan",
+    username: "perpustakaan",
+    name: "Perpustakaan",
+    officialCode: "B04",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Kepala",
+    parentId: "WR I",
+    bidangId: "WR I",
+  },
+  {
+    id: "PMA",
+    username: "pma",
+    name: "Pusat Manajemen Aset",
+    officialCode: "-",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Direktur",
+    parentId: "WR II",
+    bidangId: "WR II",
+  },
+  {
+    id: "PPA",
+    username: "ppa",
+    name: "Pusat Pemasaran dan Admisi",
+    officialCode: "-",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Direktur",
+    parentId: "WR III",
+    bidangId: "WR III",
+  },
+  {
+    id: "PPK",
+    username: "ppk",
+    name: "Pusat Pengembangan Karir Mahasiswa",
+    officialCode: "-",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Direktur",
+    parentId: "WR III",
+    bidangId: "WR III",
+  },
+  {
+    id: "LEMTERA",
+    username: "lemtera",
+    name: "Lembaga Terapan",
+    officialCode: "E03",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Direktur",
+    parentId: "WR IV",
+    bidangId: "WR IV",
+  },
+  {
+    id: "TCC",
+    username: "tcc",
+    name: "Pusat Pelatihan dan Konsultasi (Training and Consulting Center)",
+    officialCode: "E05",
+    tier: 2,
+    tierLabel: "Manajemen Atas",
+    positionTitle: "Direktur",
+    parentId: "WR IV",
+    bidangId: "WR IV",
+  },
+
+  // Tingkat 3: Unit Kerja - Bagian di bawah Rektorat (4)
+  {
+    id: "BAUM",
+    username: "baum",
+    name: "Bagian Administrasi dan Umum",
+    officialCode: "A011",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "Rektorat",
+    bidangId: "Rektor",
+  },
+  {
+    id: "BHSE",
+    username: "bhse",
+    name: "Bagian Health, Safety, Security and Environment",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "Rektorat",
+    bidangId: "Rektor",
+  },
+  {
+    id: "BHMS",
+    username: "bhms",
+    name: "Bagian Hubungan Masyarakat dan Stakeholders",
+    officialCode: "A012",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "Rektorat",
+    bidangId: "Rektor",
+  },
+  {
+    id: "BHM",
+    username: "bhm",
+    name: "Bagian Hukum dan Manajemen",
+    officialCode: "A013",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "Rektorat",
+    bidangId: "Rektor",
+  },
+
+  // Tingkat 3: Unit Kerja - Bagian di bawah PRP (3)
+  {
+    id: "BPSR",
+    username: "bpsr",
+    name: "Bagian Perencanaan Strategis dan Manajemen Risiko",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "PRP",
+    bidangId: "Rektor",
+  },
+  {
+    id: "BPK",
+    username: "bpk",
+    name: "Bagian Pengendalian Kinerja",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "PRP",
+    bidangId: "Rektor",
+  },
+  {
+    id: "BPI",
+    username: "bpi",
+    name: "Bagian Pengembangan Institusi",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "PRP",
+    bidangId: "Rektor",
+  },
+
+  // Tingkat 3: Unit Kerja di bawah WR I, LPPM, PKA (7)
+  {
+    id: "BAA",
+    username: "baa",
+    name: "Bagian Administrasi Akademik",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "WR I",
+    bidangId: "WR I",
+  },
+  {
+    id: "BPAK",
+    username: "bpak",
+    name: "Bagian Pengembangan Akademik",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "WR I",
+    bidangId: "WR I",
+  },
+  {
+    id: "BPP",
+    username: "bpp",
+    name: "Bagian Pengembangan Penelitian",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "LPPM",
+    bidangId: "WR I",
+  },
+  {
+    id: "BPM",
+    username: "bpm",
+    name: "Bagian Pengembangan PM, HKI, Inkubasi",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "LPPM",
+    bidangId: "WR I",
+  },
+  {
+    id: "BPUB",
+    username: "bpub",
+    name: "Bagian Pengembangan Publikasi dan Penerbitan",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "LPPM",
+    bidangId: "WR I",
+  },
+  {
+    id: "BKAN",
+    username: "bkan",
+    name: "Bagian Kerjasama Akademik Nasional",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "PKA",
+    bidangId: "WR I",
+  },
+  {
+    id: "BKAI",
+    username: "bkai",
+    name: "Bagian Kerjasama Akademik Internasional",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "PKA",
+    bidangId: "WR I",
+  },
+
+  // Tingkat 3: Unit Kerja di bawah WR II dan PMA (7)
+  {
+    id: "BSDM",
+    username: "bsdm",
+    name: "Bagian Manajemen Sumber Daya Manusia",
+    officialCode: "C03",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "WR II",
+    bidangId: "WR II",
+  },
+  {
+    id: "BANG",
+    username: "bang",
+    aliases: ["bag"],
+    name: "Bagian Anggaran",
+    officialCode: "C02",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "WR II",
+    bidangId: "WR II",
+  },
+  {
+    id: "BKU",
+    username: "bku",
+    name: "Bagian Keuangan",
+    officialCode: "C01",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "WR II",
+    bidangId: "WR II",
+  },
+  {
+    id: "BAKT",
+    username: "bakt",
+    name: "Bagian Akuntansi",
+    officialCode: "C04",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "WR II",
+    bidangId: "WR II",
+  },
+  {
+    id: "BPAA",
+    username: "bpaa",
+    name: "Bagian Perencanaan dan Administrasi Aset",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "PMA",
+    bidangId: "WR II",
+  },
+  {
+    id: "BPTI",
+    username: "bpti",
+    name: "Bagian Pengembangan Teknologi Informasi",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "PMA",
+    bidangId: "WR II",
+  },
+  {
+    id: "BPAS",
+    username: "bpas",
+    name: "Bagian Pengelolaan dan Pendayagunaan Aset",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "PMA",
+    bidangId: "WR II",
+  },
+
+  // Tingkat 3: Unit Kerja di bawah WR III, PPA, PPK (6)
+  {
+    id: "BKK",
+    username: "bkk",
+    name: "Bagian Kemahasiswaan dan Konseling",
+    officialCode: "D01",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "WR III",
+    bidangId: "WR III",
+  },
+  {
+    id: "BSAR",
+    username: "bsar",
+    name: "Bagian Pemasaran",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "PPA",
+    bidangId: "WR III",
+  },
+  {
+    id: "BPAD",
+    username: "bpad",
+    name: "Bagian Pelayanan Admisi",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "PPA",
+    bidangId: "WR III",
+  },
+  {
+    id: "BKM",
+    username: "bkm",
+    name: "Bagian Pengembangan Kemitraan",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "PPK",
+    bidangId: "WR III",
+  },
+  {
+    id: "BPIK",
+    username: "bpik",
+    name: "Bagian Pengelolaan Ikatan Kerja",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "PPK",
+    bidangId: "WR III",
+  },
+  {
+    id: "BPKA",
+    username: "bpka",
+    name: "Bagian Pengembangan Karir dan Alumni",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "PPK",
+    bidangId: "WR III",
+  },
+
+  // Tingkat 3: Unit Kerja di bawah WR IV, LEMTERA, TCC (6)
+  {
+    id: "BPKL",
+    username: "bpkl",
+    aliases: ["bpku"],
+    name: "Bagian Pengembangan Kerjasama Kelembagaan",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "WR IV",
+    bidangId: "WR IV",
+  },
+  {
+    id: "BPTT",
+    username: "bptt",
+    name: "Bagian Pengembangan Kerjasama Teknologi Terapan",
+    officialCode: "E031",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "LEMTERA",
+    bidangId: "WR IV",
+  },
+  {
+    id: "BOPT",
+    username: "bopt",
+    name: "Bagian Operasi Teknologi Terapan",
+    officialCode: "E032",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "LEMTERA",
+    bidangId: "WR IV",
+  },
+  {
+    id: "BPTC",
+    username: "bptc",
+    name: "Bagian Perencanaan dan Pemasaran Training and Consulting",
+    officialCode: "E051",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "TCC",
+    bidangId: "WR IV",
+  },
+  {
+    id: "BOTC",
+    username: "botc",
+    name: "Bagian Operasi Training and Consulting",
+    officialCode: "E052",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer Bagian",
+    parentId: "TCC",
+    bidangId: "WR IV",
+  },
+  {
+    id: "LDC",
+    username: "ldc",
+    name: "Language Development Center",
+    officialCode: "E053",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Manajer",
+    parentId: "TCC",
+    bidangId: "WR IV",
+  },
+
+  // Tingkat 3: Program Studi di bawah Fakultas & Sekolah (19)
+  {
+    id: "PRODI S1-TE",
+    username: "s1-te",
+    aliases: ["prodi-s1-te", "prodi s1-te"],
+    name: "Program Studi Sarjana Teknik Elektro",
+    officialCode: "A062",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "FKET",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S1-TTL",
+    username: "s1-ttl",
+    aliases: ["prodi-s1-ttl", "prodi s1-ttl"],
+    name: "Program Studi Sarjana Teknik Tenaga Listrik",
+    officialCode: "A064",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "FKET",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S1-TSE",
+    username: "s1-tse",
+    aliases: ["prodi-s1-tse", "prodi s1-tse"],
+    name: "Program Studi Sarjana Teknik Sistem Energi",
+    officialCode: "A065",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "FKET",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S1-TM",
+    username: "s1-tm",
+    aliases: ["prodi-s1-tm", "prodi s1-tm"],
+    name: "Program Studi Sarjana Teknik Mesin",
+    officialCode: "A071",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "FTBE",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S1-TIN",
+    username: "s1-tin",
+    aliases: ["prodi-s1-tin", "prodi s1-tin"],
+    name: "Program Studi Sarjana Teknik Industri",
+    officialCode: "A074",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "FTBE",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S1-KWU",
+    username: "s1-kwu",
+    aliases: ["prodi-s1-kwu", "prodi s1-kwu"],
+    name: "Program Studi Sarjana Kewirausahaan",
+    officialCode: "A073",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "FTBE",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S1-TS",
+    username: "s1-ts",
+    aliases: ["prodi-s1-ts", "prodi s1-ts"],
+    name: "Program Studi Sarjana Teknik Sipil",
+    officialCode: "A081",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "FTIK",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S1-TG",
+    username: "s1-tg",
+    aliases: ["prodi-s1-tg", "prodi s1-tg"],
+    name: "Program Studi Sarjana Teknik Geografi",
+    officialCode: "A082",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "FTIK",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S1-TL",
+    username: "s1-tl",
+    aliases: ["prodi-s1-tl", "prodi s1-tl"],
+    name: "Program Studi Sarjana Teknik Lingkungan",
+    officialCode: "A083",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "FTIK",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S1-TI",
+    username: "s1-ti",
+    aliases: ["prodi-s1-ti", "prodi s1-ti"],
+    name: "Program Studi Sarjana Teknik Informatika",
+    officialCode: "A091",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "FTEN",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S1-SI",
+    username: "s1-si",
+    aliases: ["prodi-s1-si", "prodi s1-si"],
+    name: "Program Studi Sarjana Sistem Informasi",
+    officialCode: "A092",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "FTEN",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S1-SD",
+    username: "s1-sd",
+    aliases: ["prodi-s1-sd", "prodi s1-sd"],
+    name: "Program Studi Sarjana Sains Data",
+    officialCode: "A094",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "FTEN",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S2-TE",
+    username: "s2-te",
+    aliases: ["prodi-s2-te", "prodi s2-te"],
+    name: "Program Studi Magister Teknik Elektro",
+    officialCode: "A101",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "SPS",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S2-ILKOM",
+    username: "s2-ilkom",
+    aliases: ["prodi-s2-ilkom", "prodi s2-ilkom"],
+    name: "Program Studi Magister Ilmu Komputer",
+    officialCode: "A102",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "SPS",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S2-TS",
+    username: "s2-ts",
+    aliases: ["prodi-s2-ts", "prodi s2-ts"],
+    name: "Program Studi Magister Teknik Sipil",
+    officialCode: "A103",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "SPS",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI S2-TM",
+    username: "s2-tm",
+    aliases: ["prodi-s2-tm", "prodi s2-tm"],
+    name: "Program Studi Magister Teknik Mesin",
+    officialCode: "A104",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "SPS",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PSPPI",
+    username: "psppi",
+    name: "Program Profesi Insinyur",
+    officialCode: "A015",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "SPS",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI D3-TL",
+    username: "d3-tl",
+    aliases: ["prodi-d3-tl", "prodi d3-tl"],
+    name: "Program Studi Diploma Teknologi Listrik",
+    officialCode: "A111",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "SVK",
+    bidangId: "Rektor",
+  },
+  {
+    id: "PRODI D3-TM",
+    username: "d3-tm",
+    aliases: ["prodi-d3-tm", "prodi d3-tm"],
+    name: "Program Studi Diploma Teknik Mesin",
+    officialCode: "A112",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Program Studi",
+    parentId: "SVK",
+    bidangId: "Rektor",
+  },
+]
+
+const NODE_BY_ID = new Map<string, OrgNode>()
+const NODE_BY_LOOKUP = new Map<string, OrgNode>()
+const CHILDREN_BY_PARENT = new Map<string, OrgNode[]>()
+
+for (const node of ORGANIZATION_NODES) {
+  NODE_BY_ID.set(node.id, node)
+  NODE_BY_LOOKUP.set(node.id.toLowerCase(), node)
+  NODE_BY_LOOKUP.set(node.username.toLowerCase(), node)
+  for (const alias of node.aliases ?? []) {
+    NODE_BY_LOOKUP.set(alias.toLowerCase(), node)
+  }
+  if (node.parentId) {
+    const list = CHILDREN_BY_PARENT.get(node.parentId) ?? []
+    list.push(node)
+    CHILDREN_BY_PARENT.set(node.parentId, list)
+  }
+}
+
+export function getOrganizationNode(idOrAlias?: string | null): OrgNode | undefined {
+  if (!idOrAlias) return undefined
+  return NODE_BY_LOOKUP.get(idOrAlias.trim().toLowerCase())
+}
+
+export function getDirectChildUnitIds(unitId: string): string[] {
+  const node = getOrganizationNode(unitId)
+  if (!node) return []
+  return (CHILDREN_BY_PARENT.get(node.id) ?? []).map((child) => child.id)
+}
+
+export function getDescendantUnitIds(unitId: string): string[] {
+  const root = getOrganizationNode(unitId)
+  if (!root) return []
+  const result: string[] = []
+  const visited = new Set<string>([root.id])
+  const queue: string[] = [root.id]
+
+  while (queue.length > 0) {
+    const currentId = queue.shift()!
+    for (const child of CHILDREN_BY_PARENT.get(currentId) ?? []) {
+      if (visited.has(child.id)) continue
+      visited.add(child.id)
+      result.push(child.id)
+      queue.push(child.id)
+    }
+  }
+  return result
+}
+
+export function getHierarchyPath(unitId: string): string[] {
+  const node = getOrganizationNode(unitId)
+  if (!node) return []
+  const path: string[] = []
+  let current: OrgNode | undefined = node
+  const seen = new Set<string>()
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id)
+    path.unshift(current.id)
+    current = current.parentId ? NODE_BY_ID.get(current.parentId) : undefined
+  }
+  return path
+}
+
+export function isLeaderUnit(unitId: string): boolean {
+  return getDirectChildUnitIds(unitId).length > 0
+}
+
+export const unitOptions: Record<string, string[]> = Object.fromEntries(
+  ORGANIZATION_NODES.filter(
+    (node) =>
+      node.tier <= 2 &&
+      (node.id !== "Rektor" || getDirectChildUnitIds(node.id).length > 0),
+  ).map((node) => [
+    node.id,
+    getDirectChildUnitIds(node.id),
+  ]),
 )
 
-export function resolveOrganization(record: Pick<HistoryRecord, "unit" | "parentUnit" | "subUnit">) {
+export type OrgBidangGroup = {
+  bidangId: string
+  label: string
+  units: OrgNode[]
+}
+
+const BIDANG_GROUP_META: Array<{ bidangId: string; label: string }> = [
+  { bidangId: "Rektor", label: "Rektor, Fakultas, Sekolah & Organ Langsung" },
+  { bidangId: "WR I", label: "WR I · Bidang Akademik" },
+  { bidangId: "WR II", label: "WR II · Bidang Sumber Daya" },
+  { bidangId: "WR III", label: "WR III · Bidang Kemahasiswaan" },
+  { bidangId: "WR IV", label: "WR IV · Bidang Kerjasama" },
+]
+
+export function getBidangSelectGroups(): OrgBidangGroup[] {
+  return BIDANG_GROUP_META.map(({ bidangId, label }) => {
+    const root = NODE_BY_ID.get(bidangId)
+    const ordered: OrgNode[] = []
+    const visited = new Set<string>()
+
+    const visit = (node: OrgNode) => {
+      if (visited.has(node.id)) return
+      if (node.bidangId !== bidangId) return
+      visited.add(node.id)
+      ordered.push(node)
+      for (const child of CHILDREN_BY_PARENT.get(node.id) ?? []) {
+        if (child.bidangId === bidangId) {
+          visit(child)
+        }
+      }
+    }
+
+    if (root) visit(root)
+    return { bidangId, label, units: ordered }
+  })
+}
+
+export type ReportingUnitEntry = {
+  parentUnit: string
+  subUnit: string
+  tier: OrgTier
+  tierLabel: OrgNode["tierLabel"]
+  name: string
+  officialCode: string
+  bidangId: string
+  isLeader: boolean
+}
+
+export const reportingUnits: ReportingUnitEntry[] = ORGANIZATION_NODES.map(
+  (node) => ({
+    parentUnit: node.parentId ?? node.id,
+    subUnit: node.id,
+    tier: node.tier,
+    tierLabel: node.tierLabel,
+    name: node.name,
+    officialCode: node.officialCode,
+    bidangId: node.bidangId,
+    isLeader: isLeaderUnit(node.id),
+  }),
+)
+
+const REPORTING_BY_SUBUNIT = new Map<string, ReportingUnitEntry>(
+  reportingUnits.map((entry) => [entry.subUnit, entry]),
+)
+
+export function resolveOrganization(
+  record: Pick<HistoryRecord, "unit" | "parentUnit" | "subUnit">,
+): ReportingUnitEntry | undefined {
   if (record.parentUnit || record.subUnit) {
-    return reportingUnits.find((unit) => unit.parentUnit === record.parentUnit && unit.subUnit === record.subUnit)
+    const subNode = getOrganizationNode(record.subUnit || record.unit)
+    if (!subNode) return undefined
+    const baseEntry = REPORTING_BY_SUBUNIT.get(subNode.id)
+    if (!baseEntry) return undefined
+    if (record.parentUnit) {
+      const parentNode = getOrganizationNode(record.parentUnit)
+      if (!parentNode) return undefined
+      const ancestors = getHierarchyPath(subNode.id)
+      const isDirectOrSame =
+        parentNode.id === subNode.id ||
+        parentNode.id === subNode.parentId ||
+        ancestors.includes(parentNode.id)
+      if (!isDirectOrSame) return undefined
+      if (parentNode.id === subNode.id) {
+        return { ...baseEntry, parentUnit: subNode.id }
+      }
+    }
+    return baseEntry
   }
-  return reportingUnits.find((unit) => unit.subUnit === record.unit)
+
+  const node = getOrganizationNode(record.unit)
+  return node ? REPORTING_BY_SUBUNIT.get(node.id) : undefined
 }
 
 export function resolveInitialUnit(
   record?: Pick<HistoryRecord, "unit" | "parentUnit" | "subUnit">,
 ): { unit: string; subUnit: string } {
   if (!record) return { unit: "", subUnit: "" }
-  const parent =
-    record.parentUnit && Object.hasOwn(unitOptions, record.parentUnit)
-      ? record.parentUnit
-      : record.unit && Object.hasOwn(unitOptions, record.unit)
-        ? record.unit
-        : resolveOrganization(record)?.parentUnit ?? ""
-  if (!parent) return { unit: "", subUnit: "" }
-  const subList = unitOptions[parent]
-  if (!subList || subList.length === 0) return { unit: parent, subUnit: parent }
-  const candidate = record.subUnit || record.unit
+  const resolved = resolveOrganization(record)
+  if (!resolved) return { unit: "", subUnit: "" }
   return {
-    unit: parent,
-    subUnit: subList.includes(candidate) ? candidate : "",
+    unit: resolved.parentUnit,
+    subUnit: resolved.subUnit,
   }
 }
 
 export function matchesOrganization(record: HistoryRecord, selection: string) {
   if (!selection) return true
   const organization = resolveOrganization(record)
-  return organization
-    ? organization.parentUnit === selection || organization.subUnit === selection
-    : record.unit === selection
+  const selectedNode = getOrganizationNode(selection)
+  if (!organization || !selectedNode) {
+    return record.unit === selection
+  }
+  if (organization.subUnit === selectedNode.id) return true
+  const descendants = getDescendantUnitIds(selectedNode.id)
+  return descendants.includes(organization.subUnit)
 }
 
 const monthNumbers: Record<string, number> = {
@@ -112,23 +1146,60 @@ export function parseSentAtTimestamp(value: string): number {
   return 0
 }
 
-export function reportingCoverage(records: HistoryRecord[], year: string, quarter: string, selection = "") {
-  const expected = reportingUnits.filter((unit) => !selection || unit.parentUnit === selection || unit.subUnit === selection)
-  const periodRecords = records.filter((record) => record.type === "Laporan Triwulan" && record.period === `Triwulan ${quarter} · ${year}` && record.status !== "Draf")
+export function reportingCoverage(
+  records: HistoryRecord[],
+  year: string,
+  quarter: string,
+  selection = "",
+) {
+  let expected: ReportingUnitEntry[]
+  if (!selection) {
+    expected = reportingUnits
+  } else {
+    const selectedNode = getOrganizationNode(selection)
+    if (!selectedNode) {
+      expected = []
+    } else {
+      const scoped = new Set<string>([
+        selectedNode.id,
+        ...getDescendantUnitIds(selectedNode.id),
+      ])
+      expected = reportingUnits.filter((u) => scoped.has(u.subUnit))
+    }
+  }
+
+  const periodRecords = records.filter(
+    (record) =>
+      record.type === "Laporan Triwulan" &&
+      record.period === `Triwulan ${quarter} · ${year}` &&
+      record.status !== "Draf",
+  )
   const latest = new Map<string, HistoryRecord>()
   // Equal or unparseable timestamps retain the newest-first storage order.
   for (const record of periodRecords) {
     const organization = resolveOrganization(record)
     if (!organization) continue
     const previous = latest.get(organization.subUnit)
-    if (!previous || parseSentAtTimestamp(record.sentAt) > parseSentAtTimestamp(previous.sentAt)) latest.set(organization.subUnit, record)
+    if (
+      !previous ||
+      parseSentAtTimestamp(record.sentAt) > parseSentAtTimestamp(previous.sentAt)
+    ) {
+      latest.set(organization.subUnit, record)
+    }
   }
-  const rows = expected.map((unit) => ({ ...unit, record: latest.get(unit.subUnit) }))
+  const rows = expected.map((unit) => ({
+    ...unit,
+    record: latest.get(unit.subUnit),
+  }))
   const submitted = rows.filter((row) => row.record).length
   return {
-    rows, expected: rows.length, submitted, missing: rows.length - submitted,
+    rows,
+    expected: rows.length,
+    submitted,
+    missing: rows.length - submitted,
     approved: rows.filter((row) => row.record?.status === "Disetujui").length,
-    percent: rows.length ? submitted / rows.length * 100 : 0,
-    unmapped: periodRecords.filter((record) => !resolveOrganization(record)).length,
+    percent: rows.length ? (submitted / rows.length) * 100 : 0,
+    unmapped: periodRecords.filter((record) => !resolveOrganization(record))
+      .length,
   }
 }

@@ -10,7 +10,16 @@ import {
 import { collectReportingYears, useReporting } from "../ReportingContext"
 import { DetailModal } from "../components/DetailModal"
 import { Icon } from "../components/Icon"
+import { formatUnitHierarchyDisplay } from "../components/LockedUnitIdentityCard"
+import {
+  buildGoalCodeLookup,
+  resolveGoalCode,
+  WorkflowHeroCard,
+  type WorkflowStatusTone,
+  type WorkflowStepItem,
+} from "../components/WorkflowHeroCard"
 import { PrintPreviewModal } from "../components/PrintPreviewModal"
+import { RowDetailModal } from "../components/RowDetailModal"
 import {
   SubmitConfirmModal,
   type SubmitConfirmInfo,
@@ -39,7 +48,9 @@ import {
 import {
   computeTableMergeSpans,
   formatBulanPelaksanaan,
+  getSasaranKinerjaDisplayRows,
 } from "../utils/format"
+import { SASARAN_KINERJA_HEADERS } from "../utils/tableColumns"
 import { exportRecordExcel } from "../utils/exportExcel"
 import {
   getUnitAnnualPrerequisiteState,
@@ -96,24 +107,46 @@ export function InputSasaranKinerja({
   const unit = lockedOrg.unit
   const subUnit = lockedOrg.subUnit
 
-  const findDraftForYear = (targetYear: string) =>
-    data.records.find(
+  const isYearSubmittedOrApproved = (targetYear: string) => {
+    const state = getUnitAnnualPrerequisiteState(
+      data.records,
+      targetYear,
+      subUnit,
+    )
+    return state.status === "approved" || state.status === "waiting"
+  }
+
+  const findDraftForYear = (targetYear: string) => {
+    if (isYearSubmittedOrApproved(targetYear)) return undefined
+    return data.records.find(
       (record) =>
         record.type === "Sasaran Kinerja" &&
         record.status === "Draf" &&
         record.period === `Tahun ${targetYear}` &&
         recordMatchesUnitCode(record, subUnit),
     )
+  }
 
-  const initialResumeRecord = resumeDraftId
+  const requestedResumeRecord = resumeDraftId
     ? data.records.find(
-        (record) =>
-          record.id === resumeDraftId &&
-          record.type === "Sasaran Kinerja" &&
-          record.status === "Draf" &&
-          recordBelongsToSession(record, session),
-      )
-    : findDraftForYear(data.year)
+      (record) =>
+        record.id === resumeDraftId &&
+        record.type === "Sasaran Kinerja" &&
+        record.status === "Draf" &&
+        recordBelongsToSession(record, session),
+    )
+    : undefined
+
+  const requestedResumeYear =
+    requestedResumeRecord?.period.match(/\b\d{4}\b/)?.[0] ?? null
+
+  const initialResumeRecord =
+    requestedResumeRecord &&
+    (!requestedResumeYear || !isYearSubmittedOrApproved(requestedResumeYear))
+      ? requestedResumeRecord
+      : !resumeDraftId
+        ? findDraftForYear(data.year)
+        : undefined
 
   const [draftYear, setDraftYearState] = useState<string>(
     () => initialResumeRecord?.period.match(/\b\d{4}\b/)?.[0] ?? data.year,
@@ -135,6 +168,7 @@ export function InputSasaranKinerja({
 
   const [modalState, setModalState] = useState<ModalEditorState | null>(null)
   const [modalError, setModalError] = useState("")
+  const [detailRow, setDetailRow] = useState<FlatSasaranRow | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [printPreviewRecord, setPrintPreviewRecord] =
     useState<HistoryRecord | null>(null)
@@ -294,8 +328,8 @@ export function InputSasaranKinerja({
 
   useConfirmableUnsavedChanges(
     activeDraftId === null &&
-      criteria.length > 0 &&
-      hasCriteriaContent(criteria, "", ""),
+    criteria.length > 0 &&
+    hasCriteriaContent(criteria, "", ""),
     "Isian sasaran kinerja belum disimpan sebagai draf. Tetap tinggalkan halaman?",
   )
 
@@ -311,9 +345,9 @@ export function InputSasaranKinerja({
         rowNumber: idx + 1,
         isComplete: Boolean(
           entry.strategicGoal.trim() &&
-            entry.programName.trim() &&
-            entry.sasaranText.trim() &&
-            validDates,
+          entry.programName.trim() &&
+          entry.sasaranText.trim() &&
+          validDates,
         ),
       }
     })
@@ -574,8 +608,8 @@ export function InputSasaranKinerja({
   const completeness =
     flatRows.length > 0
       ? Math.round(
-          (flatRows.filter((r) => r.isComplete).length / flatRows.length) * 100,
-        )
+        (flatRows.filter((r) => r.isComplete).length / flatRows.length) * 100,
+      )
       : 0
 
   const incomplete =
@@ -686,7 +720,15 @@ export function InputSasaranKinerja({
       ...current,
       targetDraft: false,
       records: promoteDraftToSubmitted(
-        current.records,
+        current.records.filter(
+          (r) =>
+            !(
+              r.type === "Sasaran Kinerja" &&
+              r.status === "Draf" &&
+              r.period === submittedRecord.period &&
+              recordMatchesUnitCode(r, subUnit)
+            ),
+        ),
         activeDraftId,
         submittedRecord,
       ),
@@ -712,155 +754,247 @@ export function InputSasaranKinerja({
   }
 
   const updatedLabel = formatUpdatedAtLabel(lastSavedAt)
-  const statusClass =
-    activeDraftId === null
-      ? "report-status is-idle"
-      : storageError
-        ? "report-status is-error"
-        : "report-status"
-  const statusText =
-    activeDraftId === null
-      ? "Belum disimpan"
-      : storageError
-        ? "Draf belum tersimpan"
-        : "Draf tersimpan"
+  const { primaryUnit, hierarchySubtitle } = formatUnitHierarchyDisplay(
+    unit,
+    subUnit,
+    session,
+  )
+  const hasMeaningfulDraft = useMemo(
+    () =>
+      flatRows.some(
+        (row) =>
+          Boolean(row.strategicGoal.trim()) ||
+          Boolean(row.programName.trim()) ||
+          Boolean(row.sasaranText.trim()) ||
+          Boolean(row.bulanMulai) ||
+          Boolean(row.keterangan.trim()),
+      ),
+    [flatRows],
+  )
+
+  const isAnnualLockedByStatus =
+    annualPrereq.status === "approved" || annualPrereq.status === "waiting"
+
+  const statusTone: WorkflowStatusTone = isAnnualLockedByStatus
+    ? annualPrereq.status === "approved"
+      ? "approved"
+      : "waiting"
+    : activeDraftId !== null
+      ? storageError
+        ? "error"
+        : "draft"
+      : hasMeaningfulDraft
+        ? "idle"
+        : annualPrereq.status === "revision"
+          ? "revision"
+          : "idle"
+  const statusText = isAnnualLockedByStatus
+    ? annualPrereq.status === "approved"
+      ? "Disetujui (ACC)"
+      : "Menunggu Verifikasi"
+    : activeDraftId !== null
+      ? storageError
+        ? "Draf Belum Tersimpan"
+        : "Draf Tersimpan"
+      : hasMeaningfulDraft
+        ? "Belum Disimpan"
+        : annualPrereq.status === "revision"
+          ? "Perlu Revisi"
+          : "Belum Diisi"
+
+  const workflowSteps: WorkflowStepItem[] = [
+    {
+      stepNumber: 1,
+      label: "Penyusunan Draf",
+      state:
+        annualPrereq.status === "approved" || annualPrereq.status === "waiting"
+          ? "done"
+          : annualPrereq.status === "revision"
+            ? "warning"
+            : "active",
+    },
+    {
+      stepNumber: 2,
+      label: "Verifikasi PRP",
+      state:
+        annualPrereq.status === "approved"
+          ? "done"
+          : annualPrereq.status === "waiting"
+            ? "active"
+            : annualPrereq.status === "revision"
+              ? "warning"
+              : "upcoming",
+    },
+    {
+      stepNumber: 3,
+      label: "Disetujui (ACC)",
+      state: annualPrereq.status === "approved" ? "done" : "upcoming",
+    },
+    {
+      stepNumber: 4,
+      label: "Laporan Triwulan",
+      state: annualPrereq.status === "approved" ? "active" : "upcoming",
+    },
+  ]
+
+  const goalCodeMap = useMemo(
+    () => buildGoalCodeLookup(strategicGoals),
+    [strategicGoals],
+  )
+
+  const lockedAnnualRecord =
+    annualPrereq.status === "approved"
+      ? annualPrereq.approvedRecord
+      : annualPrereq.status === "waiting"
+        ? annualPrereq.latestRecord
+        : undefined
+
+  const lockedAnnualRows = useMemo<FlatSasaranRow[]>(() => {
+    if (!lockedAnnualRecord) return []
+    if (lockedAnnualRecord.criteriaData?.length) {
+      return extractFlatSasaranRows(
+        normalizeCriteriaList(lockedAnnualRecord.criteriaData),
+      ).map((entry, idx) => ({
+        ...entry,
+        rowIndex: idx,
+        rowNumber: idx + 1,
+        isComplete: true,
+      }))
+    }
+    if (lockedAnnualRecord.items?.length) {
+      return getSasaranKinerjaDisplayRows(lockedAnnualRecord).map(
+        (entry, idx) => ({
+          criteriaId: `fallback-c-${idx}`,
+          strategyId: `fallback-s-${idx}`,
+          strategicGoalId: "",
+          strategicGoal: entry.strategicGoal,
+          programId: `fallback-p-${idx}`,
+          programName: entry.programName,
+          sasaranId: `fallback-t-${idx}`,
+          sasaranText: entry.sasaran,
+          bulanMulai: entry.bulanMulai,
+          bulanSelesai: entry.bulanSelesai,
+          keterangan: entry.keterangan === "-" ? "" : entry.keterangan,
+          rowIndex: idx,
+          rowNumber: entry.rowNumber,
+          isComplete: true,
+        }),
+      )
+    }
+    return []
+  }, [lockedAnnualRecord])
+
+  const lockedAnnualMergeSpans = useMemo(
+    () => computeTableMergeSpans(lockedAnnualRows),
+    [lockedAnnualRows],
+  )
+
+  const isShowingApprovedView = Boolean(
+    isAnnualLockedByStatus &&
+      lockedAnnualRecord &&
+      lockedAnnualRows.length > 0,
+  )
+
+  const displayRows = isShowingApprovedView ? lockedAnnualRows : flatRows
+  const displayMergeSpans = isShowingApprovedView
+    ? lockedAnnualMergeSpans
+    : mergeSpans
+  const displayCompleteness = isShowingApprovedView ? 100 : completeness
+
+  const approvedUpdatedLabel =
+    formatUpdatedAtLabel(lockedAnnualRecord?.updatedAt) ||
+    lockedAnnualRecord?.sentAt ||
+    ""
 
   const previewRecord = previewOpen
-    ? buildDraft(
-        activeDraftId ?? "PRATINJAU-SEMENTARA",
-        { criteria, draftYear },
-        lastModifiedAt,
-      )
+    ? isShowingApprovedView && lockedAnnualRecord
+      ? lockedAnnualRecord
+      : buildDraft(
+          activeDraftId ?? "PRATINJAU-SEMENTARA",
+          { criteria, draftYear },
+          lastModifiedAt,
+        )
     : null
 
   return (
     <div className="target-page">
-      <div className="report-heading">
-        <div>
-          <div className="report-kicker">TAHAP 1 WAJIB · PERENCANAAN TAHUNAN</div>
-          <div className="report-title">Sasaran Kinerja Tahun {draftYear}</div>
-        </div>
-        <div className="draft-save-info">
-          <div className={statusClass}>
-            <span /> {statusText}
-          </div>
-          {activeDraftId !== null && (
-            <small className="draft-updated-at">
-              {storageError ? (
-                "Gagal menyimpan ke penyimpanan browser"
-              ) : updatedLabel ? (
-                <>
-                  Terakhir diperbarui:{" "}
-                  <time dateTime={lastSavedAt}>{updatedLabel}</time>
-                </>
-              ) : (
-                "Simpan otomatis aktif"
-              )}
-            </small>
-          )}
-        </div>
-      </div>
-
-      <div className="report-identity">
-        <div className="identity-block period-block">
-          <div className="identity-icon">
-            <Icon name="calendar" size={19} />
-          </div>
-          <div className="identity-content">
-            <div className="identity-title">Periode Sasaran Tahunan</div>
-            <div className="period-controls is-single">
-              <label
-                className="meta-control year-control"
-                htmlFor="sasaran-draft-year"
+      <WorkflowHeroCard
+        title={`Sasaran Kinerja Tahun ${draftYear}`}
+        statusLabel={statusText}
+        statusTone={statusTone}
+        unitLabel={primaryUnit}
+        hierarchyLabel={hierarchySubtitle}
+        stepperAriaLabel="Tahapan penyusunan sasaran kinerja"
+        steps={workflowSteps}
+        controls={
+          <div className="workflow-select-group">
+            <label
+              className="workflow-select-control"
+              htmlFor="sasaran-draft-year"
+            >
+              <Icon name="calendar" size={14} />
+              <span className="sr-only">Tahun sasaran kinerja</span>
+              <select
+                id="sasaran-draft-year"
+                name="draftYear"
+                aria-label="Tahun sasaran kinerja"
+                value={draftYear}
+                onChange={(e) => handleChangeYear(e.target.value)}
               >
-                <span>Tahun RKA / Sasaran</span>
-                <select
-                  id="sasaran-draft-year"
-                  name="draftYear"
-                  aria-label="Tahun sasaran kinerja"
-                  value={draftYear}
-                  onChange={(e) => handleChangeYear(e.target.value)}
-                >
-                  {yearOptions.map((y) => {
-                    const yState = getPeriodState(
-                      data.periods[`${y}-annual`],
-                      nowMs,
-                    )
-                    const tag = formatPeriodStatusTag(yState.status)
-                    return (
-                      <option key={y} value={y}>
-                        Tahun {y} [{tag}]
-                      </option>
-                    )
-                  })}
-                </select>
-              </label>
-            </div>
+                {yearOptions.map((y) => {
+                  const yState = getPeriodState(
+                    data.periods[`${y}-annual`],
+                    nowMs,
+                  )
+                  const tag = formatPeriodStatusTag(yState.status)
+                  return (
+                    <option key={y} value={y}>
+                      Tahun {y} · {tag}
+                    </option>
+                  )
+                })}
+              </select>
+            </label>
           </div>
-        </div>
-
-        <div className="identity-block organization-block">
-          <div className="identity-icon teal">
-            <Icon name="lock" size={18} />
-          </div>
-          <div className="identity-content">
-            <div className="identity-title">
-              Unit Organisasi{" "}
-              <span className="session-lock-pill">Terkunci Sesi Login</span>
-            </div>
-            <div className="locked-session-unit-grid">
-              <div className="locked-unit-field">
-                <span>Unit Utama</span>
-                <strong>{unit || "-"}</strong>
-              </div>
-              <div className="locked-unit-field">
-                <span>Sub Unit / Bagian</span>
-                <strong>{subUnit || unit || "-"}</strong>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="report-summary">
-        <div>
-          <span>
-            <Icon name="clock" size={15} />
+        }
+        metaRight={
+          <span className="workflow-meta-item">
+            <Icon name="clock" size={14} />
+            <span>
+              Terakhir diperbarui:{" "}
+              {isShowingApprovedView ? (
+                <strong>{approvedUpdatedLabel || "Disahkan Admin PRP"}</strong>
+              ) : activeDraftId !== null ? (
+                storageError ? (
+                  <strong className="workflow-error-text">
+                    Gagal menyimpan ke penyimpanan browser
+                  </strong>
+                ) : updatedLabel ? (
+                  <strong>
+                    <time dateTime={lastSavedAt}>{updatedLabel}</time>
+                  </strong>
+                ) : (
+                  <strong>Simpan otomatis aktif</strong>
+                )
+              ) : (
+                <strong>Belum ada pembaruan</strong>
+              )}
+            </span>
           </span>
-          <p>
-            Batas pengumpulan
-            <strong>{formatDeadlineSummary(annualPeriod, nowMs)}</strong>
-          </p>
-        </div>
-        <div>
-          <span>
-            <Icon name="chart" size={15} />
-          </span>
-          <p>
-            Kelengkapan tabel
-            <strong>{completeness}%</strong>
-          </p>
-        </div>
-        <div className="summary-unit">
-          <span>
-            <Icon name="layers" size={15} />
-          </span>
-          <p>
-            Master Sasaran Strategis
-            <strong>{strategicGoals.length} Pilihan Aktif</strong>
-          </p>
-        </div>
-      </div>
+        }
+      />
 
       {hasSubmittedAnnual && annualPrereq.latestRecord && (
         <div
           className={`prerequisite-status-banner is-${annualPrereq.status}`}
           role="status"
         >
-          <Icon
-            name={annualPrereq.status === "approved" ? "check" : "clock"}
-            size={18}
-          />
+          <span className="prerequisite-status-icon" aria-hidden="true">
+            <Icon
+              name={annualPrereq.status === "approved" ? "check" : "clock"}
+              size={16}
+            />
+          </span>
           <div className="prerequisite-banner-copy">
             <strong>
               {annualPrereq.status === "approved"
@@ -884,10 +1018,11 @@ export function InputSasaranKinerja({
                 className="primary-button"
                 onClick={onOpenTriwulan}
               >
-                Buka Laporan Triwulan <Icon name="arrow" size={15} />
+                <span>Buka Laporan Triwulan</span>
+                <Icon name="arrow" size={15} />
               </button>
             )}
-            {onViewHistory && (
+            {annualPrereq.status !== "approved" && onViewHistory && (
               <button
                 type="button"
                 className="secondary-button"
@@ -922,71 +1057,116 @@ export function InputSasaranKinerja({
       <section className="panel matrix-grid-panel">
         <div className="matrix-grid-toolbar">
           <div className="matrix-grid-toolbar-copy">
-            <h2>Tabel Sasaran Kinerja Unit (6 Kolom Resmi)</h2>
+            <h2>
+              Tabel Sasaran Kinerja Unit{" "}
+              {!isShowingApprovedView && (
+                <span className="toolbar-mode-note">6 Kolom Resmi</span>
+              )}
+            </h2>
             <p>
-              Pilihan <strong>Sasaran Strategis</strong> dikelola terpusat oleh
-              Admin/Renbang. Sel yang memiliki Sasaran Strategis atau Program
-              Kerja sama digabung otomatis, namun setiap baris tetap dapat
-              diubah mandiri.
+              Susun program kerja dan sasaran kinerja tahunan unit sebelum masuk
+              ke Laporan Triwulan.
             </p>
           </div>
-          <div className="matrix-grid-toolbar-actions">
-            <button
-              type="button"
-              className="primary-button"
-              disabled={isLockedForNewInput}
-              onClick={openCreateModal}
-            >
-              <Icon name="plus" size={15} />
-              <span>Tambah Program / Sasaran</span>
-            </button>
-          </div>
+          {!isShowingApprovedView && (
+            <div className="matrix-grid-toolbar-actions">
+              <button
+                type="button"
+                className="primary-button"
+                disabled={isLockedForNewInput}
+                onClick={openCreateModal}
+              >
+                <Icon name="plus" size={15} />
+                <span>Tambah Program / Sasaran</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="official-grid-scroll" data-lenis-prevent>
           <table className="sasaran-green-table">
             <thead>
               <tr>
-                <th className="col-no">No</th>
-                <th className="col-goal">SASARAN STRATEGIS</th>
-                <th className="col-program">PROGRAM KERJA</th>
-                <th className="col-sasaran">SASARAN KINERJA</th>
-                <th className="col-months">BULAN PELAKSANAAN PROGRAM KERJA</th>
-                <th className="col-notes">KETERANGAN</th>
-                <th className="col-actions">AKSI</th>
+                {SASARAN_KINERJA_HEADERS.map((col, idx) => (
+                  <th
+                    key={col.label}
+                    className={
+                      [
+                        "col-no",
+                        "col-goal",
+                        "col-program",
+                        "col-sasaran",
+                        "col-months",
+                        "col-notes",
+                        "col-actions",
+                      ][idx]
+                    }
+                    title={col.title}
+                  >
+                    {col.label}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {flatRows.length === 0 ? (
+              {displayRows.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="matrix-empty-cell">
                     <div className="matrix-empty-state">
-                      <Icon name="target" size={24} />
+                      <div className="matrix-empty-icon" aria-hidden="true">
+                        <Icon
+                          name={
+                            annualPrereq.status === "approved"
+                              ? "check"
+                              : "filePlus"
+                          }
+                          size={22}
+                        />
+                      </div>
                       <strong>
-                        Belum ada baris Sasaran Kinerja untuk Tahun {draftYear}
+                        {annualPrereq.status === "approved"
+                          ? `Belum Ada Pengajuan Tambahan untuk Tahun ${draftYear}`
+                          : `Belum Ada Sasaran Kinerja Tahun ${draftYear}`}
                       </strong>
                       <p>
-                        Klik tombol <strong>Tambah Program / Sasaran</strong>{" "}
-                        untuk memilih Sasaran Strategis dari master Admin/Renbang
-                        dan mengisi rencana program kerja tahunan unit{" "}
-                        {lockedOrg.unitLabel}.
+                        {annualPrereq.status === "approved" ? (
+                          <>
+                            Gunakan <strong>+ Tambah Program / Sasaran</strong> di
+                            kanan atas hanya jika perlu menambah target baru.
+                          </>
+                        ) : (
+                          <>
+                            Unit <strong>{primaryUnit}</strong> belum menyusun
+                            program kerja untuk periode ini. Tambahkan program
+                            kerja dan sasaran kinerja agar dapat diverifikasi
+                            PRP serta disinkronkan ke Laporan Triwulan.
+                          </>
+                        )}
                       </p>
-                      <button
-                        type="button"
-                        className="primary-button"
-                        disabled={isLockedForNewInput}
-                        onClick={openCreateModal}
-                      >
-                        <Icon name="plus" size={15} />
-                        <span>Tambah Baris Pertama</span>
-                      </button>
+                      {annualPrereq.status !== "approved" && (
+                        <button
+                          type="button"
+                          className="primary-button matrix-empty-cta"
+                          disabled={isLockedForNewInput}
+                          onClick={openCreateModal}
+                        >
+                          <Icon name="plus" size={15} />
+                          <span>Tambah Program / Sasaran Pertama</span>
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
               ) : (
-                flatRows.map((row, idx) => {
-                  const span = mergeSpans[idx]
-                  const rowInvalid = attempted && !row.isComplete
+                displayRows.map((row, idx) => {
+                  const span = displayMergeSpans[idx]
+                  const rowInvalid =
+                    !isShowingApprovedView && attempted && !row.isComplete
+                  const goalCode = resolveGoalCode(
+                    goalCodeMap,
+                    row.strategicGoalId,
+                    row.strategicGoal,
+                  )
                   return (
                     <tr
                       key={`${row.sasaranId}-${row.rowNumber}`}
@@ -996,7 +1176,11 @@ export function InputSasaranKinerja({
                       ]
                         .filter(Boolean)
                         .join(" ")}
-                      onClick={() => openEditRowModal(row, span.groupNumber)}
+                      onClick={() =>
+                        isShowingApprovedView
+                          ? setDetailRow(row)
+                          : openEditRowModal(row, span.groupNumber)
+                      }
                     >
                       {span.noSpan > 0 && (
                         <td
@@ -1011,6 +1195,9 @@ export function InputSasaranKinerja({
                           className="col-goal is-merged-cell"
                           rowSpan={span.goalSpan}
                         >
+                          {goalCode && (
+                            <span className="cell-goal-code">{goalCode}</span>
+                          )}
                           <strong>{row.strategicGoal || "-"}</strong>
                         </td>
                       )}
@@ -1019,14 +1206,14 @@ export function InputSasaranKinerja({
                           className="col-program is-merged-cell"
                           rowSpan={span.programSpan}
                         >
-                          <span>{row.programName || "-"}</span>
+                          <strong>{row.programName || "-"}</strong>
                         </td>
                       )}
                       <td className="col-sasaran">
                         <span>{row.sasaranText || "-"}</span>
                       </td>
                       <td className="col-months">
-                        <span>
+                        <span className="month-range-text">
                           {formatBulanPelaksanaan(
                             row.bulanMulai,
                             row.bulanSelesai,
@@ -1041,33 +1228,64 @@ export function InputSasaranKinerja({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="matrix-row-actions">
-                          <button
-                            type="button"
-                            className="matrix-btn-edit"
-                            onClick={() =>
-                              openEditRowModal(row, span.groupNumber)
-                            }
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            className="matrix-btn-sub"
-                            title={`Tambah sasaran kinerja pada Program Kerja No. ${span.groupNumber}`}
-                            onClick={() =>
-                              openAddSasaranToProgram(row, span.groupNumber)
-                            }
-                          >
-                            + Sasaran
-                          </button>
-                          <button
-                            type="button"
-                            className="matrix-btn-delete"
-                            aria-label={`Hapus sasaran pada nomor ${span.groupNumber}`}
-                            onClick={() => removeFlatRow(row)}
-                          >
-                            <Icon name="trash" size={14} />
-                          </button>
+                          {isShowingApprovedView ? (
+                            <>
+                              <button
+                                type="button"
+                                className="matrix-icon-btn is-locked"
+                                title="Lihat Detail"
+                                aria-label={`Lihat detail sasaran nomor ${span.groupNumber}`}
+                                onClick={() => setDetailRow(row)}
+                              >
+                                <Icon name="eye" size={15} />
+                              </button>
+                              <span
+                                className="row-lock-glyph"
+                                title={
+                                  annualPrereq.status === "approved"
+                                    ? "Disetujui (ACC) · Terkunci"
+                                    : "Terkirim · Terkunci"
+                                }
+                                aria-label="Terkunci dan tidak dapat diedit"
+                              >
+                                <Icon name="lock" size={14} />
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="matrix-icon-btn"
+                                title={`Edit sasaran pada Program Kerja No. ${span.groupNumber}`}
+                                aria-label={`Edit sasaran pada nomor ${span.groupNumber}`}
+                                onClick={() =>
+                                  openEditRowModal(row, span.groupNumber)
+                                }
+                              >
+                                <Icon name="note" size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                className="matrix-icon-btn is-add"
+                                title={`Tambah sasaran kinerja pada Program Kerja No. ${span.groupNumber}`}
+                                aria-label={`Tambah sasaran kinerja pada nomor ${span.groupNumber}`}
+                                onClick={() =>
+                                  openAddSasaranToProgram(row, span.groupNumber)
+                                }
+                              >
+                                <Icon name="plusCircle" size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                className="matrix-icon-btn is-danger"
+                                title={`Hapus sasaran pada nomor ${span.groupNumber}`}
+                                aria-label={`Hapus sasaran pada nomor ${span.groupNumber}`}
+                                onClick={() => removeFlatRow(row)}
+                              >
+                                <Icon name="trash" size={15} />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1080,35 +1298,51 @@ export function InputSasaranKinerja({
       </section>
 
       <div className="report-actions">
-        <span>
-          {flatRows.length} baris sasaran · Kelengkapan{" "}
-          <strong>{completeness}%</strong>
+        <span className="report-actions-status">
+          <span
+            className={`actions-dot ${
+              displayRows.length === 0
+                ? "is-empty"
+                : displayCompleteness === 100
+                  ? "is-ready"
+                  : "is-partial"
+            }`}
+            aria-hidden="true"
+          />
+          <span>
+            {displayRows.length} baris sasaran · Kelengkapan{" "}
+            <strong>{displayCompleteness}%</strong>
+          </span>
         </span>
         <div>
           <button
             type="button"
             className="secondary-button preview-button"
-            disabled={flatRows.length === 0}
+            disabled={displayRows.length === 0}
             onClick={() => setPreviewOpen(true)}
           >
             <Icon name="eye" size={15} /> Pratinjau
           </button>
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={isLockedForNewInput || flatRows.length === 0}
-            onClick={saveDraft}
-          >
-            Simpan Draf
-          </button>
-          <button
-            type="button"
-            className="primary-button"
-            disabled={isPeriodLocked || flatRows.length === 0}
-            onClick={requestSubmit}
-          >
-            Kirim Sasaran <Icon name="send" size={14} />
-          </button>
+          {!isShowingApprovedView && (
+            <>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={isLockedForNewInput || flatRows.length === 0}
+                onClick={saveDraft}
+              >
+                Simpan Draf
+              </button>
+              <button
+                type="button"
+                className="primary-button"
+                disabled={isPeriodLocked || flatRows.length === 0}
+                onClick={requestSubmit}
+              >
+                Kirim Sasaran <Icon name="send" size={14} />
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -1182,11 +1416,11 @@ export function InputSasaranKinerja({
                           setModalState((prev) =>
                             prev
                               ? {
-                                  ...prev,
-                                  mode: "create",
-                                  groupNumber: undefined,
-                                  rowIndex: undefined,
-                                }
+                                ...prev,
+                                mode: "create",
+                                groupNumber: undefined,
+                                rowIndex: undefined,
+                              }
                               : prev,
                           )
                         }
@@ -1244,10 +1478,10 @@ export function InputSasaranKinerja({
                           setModalState((prev) =>
                             prev
                               ? {
-                                  ...prev,
-                                  strategicGoalId: found?.id ?? "",
-                                  strategicGoal: selectedName,
-                                }
+                                ...prev,
+                                strategicGoalId: found?.id ?? "",
+                                strategicGoal: selectedName,
+                              }
                               : prev,
                           )
                         }}
@@ -1432,9 +1666,61 @@ export function InputSasaranKinerja({
         )}
       </AnimatePresence>
 
+      <RowDetailModal
+        open={Boolean(detailRow)}
+        title="Detail Sasaran Kinerja"
+        statusText="ACC · Terkunci"
+        statusTone="approved"
+        onClose={() => setDetailRow(null)}
+      >
+        {detailRow && (
+          <>
+            <div className="row-detail-field">
+              <span className="row-detail-label">Sasaran Strategis</span>
+              <div className="row-detail-goal-line">
+                {(() => {
+                  const code = resolveGoalCode(
+                    goalCodeMap,
+                    detailRow.strategicGoalId,
+                    detailRow.strategicGoal,
+                  )
+                  return code ? (
+                    <span className="cell-goal-code is-inline">{code}</span>
+                  ) : null
+                })()}
+                <strong>{detailRow.strategicGoal || "-"}</strong>
+              </div>
+            </div>
+            <div className="row-detail-field">
+              <span className="row-detail-label">Program Kerja</span>
+              <strong>{detailRow.programName || "-"}</strong>
+            </div>
+            <div className="row-detail-field">
+              <span className="row-detail-label">Sasaran Kinerja</span>
+              <p>{detailRow.sasaranText || "-"}</p>
+            </div>
+            <div className="row-detail-grid">
+              <div className="row-detail-field">
+                <span className="row-detail-label">Bulan Pelaksanaan</span>
+                <strong>
+                  {formatBulanPelaksanaan(
+                    detailRow.bulanMulai,
+                    detailRow.bulanSelesai,
+                  )}
+                </strong>
+              </div>
+              <div className="row-detail-field">
+                <span className="row-detail-label">Keterangan</span>
+                <p>{detailRow.keterangan || "-"}</p>
+              </div>
+            </div>
+          </>
+        )}
+      </RowDetailModal>
+
       <DetailModal
         record={previewRecord}
-        isDraftPreview
+        isDraftPreview={!isShowingApprovedView}
         onClose={() => setPreviewOpen(false)}
         onExportExcel={(rec) => notify(exportRecordExcel(rec))}
         onPrintPreview={(rec) => {
@@ -1467,9 +1753,9 @@ export function InputSasaranKinerja({
         onViewHistory={
           onViewHistory
             ? () => {
-                setSuccessInfo(null)
-                onViewHistory()
-              }
+              setSuccessInfo(null)
+              onViewHistory()
+            }
             : undefined
         }
       />

@@ -50,17 +50,23 @@ export function AccountMenu({
   }, [open])
 
   const lockedOrg = getSessionLockedOrganization(session)
+  const monitoredCount = session.monitoredSubUnits?.length ?? 0
   const accountSubtitle =
     session.role === "admin"
-      ? "Administrator PRP / Renbang"
-      : lockedOrg.unitLabel
+      ? "Administrator PRP"
+      : session.role === "pimpinan"
+        ? `Pimpinan · Pantau ${monitoredCount} unit`
+        : lockedOrg.subUnit || lockedOrg.unitLabel
 
-  const accountLabel = session.displayName
+  const accountLabel =
+    session.role === "admin" ? "Admin PRP" : session.displayName
 
   const sopMenuLabel =
     session.role === "admin"
       ? "Panduan & SOP Admin"
-      : "Panduan & SOP Staf"
+      : session.role === "pimpinan"
+        ? "Panduan & SOP Pimpinan"
+        : "Panduan & SOP Unit"
 
   const closeAndRun = (action: () => void) => {
     setOpen(false)
