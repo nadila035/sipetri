@@ -193,6 +193,35 @@ const iconPaths: Record<IconName, ReactNode> = {
       <rect x="6" y="14" width="12" height="7" rx="1" />
     </>
   ),
+  users: (
+    <>
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </>
+  ),
+  archive: (
+    <>
+      <rect x="2" y="4" width="20" height="5" rx="1" />
+      <path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9M10 13h4" />
+    </>
+  ),
+  x: <path d="M18 6 6 18M6 6l12 12" />,
+  power: (
+    <>
+      <path d="M12 2v10" />
+      <path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
+    </>
+  ),
+  building: (
+    <>
+      <path d="M7.5 20V5.5A1.5 1.5 0 0 1 9 4h6a1.5 1.5 0 0 1 1.5 1.5V20" />
+      <path d="M7.5 13H5a1.5 1.5 0 0 0-1.5 1.5V20" />
+      <path d="M16.5 10H19a1.5 1.5 0 0 1 1.5 1.5V20" />
+      <path d="M3.5 20h17" />
+    </>
+  ),
 }
 
 export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {

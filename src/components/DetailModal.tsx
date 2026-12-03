@@ -12,6 +12,7 @@ import {
 } from "../utils/tableColumns"
 import { useDialog } from "../utils/useDialog"
 import { Icon } from "./Icon"
+import { buildGoalCodeLookup, resolveGoalCode } from "./WorkflowHeroCard"
 import type { HistoryRecord } from "../types"
 
 type DetailModalProps = {
@@ -42,9 +43,9 @@ export function DetailModal({
   isAdmin = false,
   canReview = true,
   onClose,
-  onCancelEditing = () => {},
-  onUpdateEdit = () => {},
-  onSaveRevision = () => {},
+  onCancelEditing = () => { },
+  onUpdateEdit = () => { },
+  onSaveRevision = () => { },
   onExportExcel,
   onPrintPreview,
   onOpenReview,
@@ -57,6 +58,7 @@ export function DetailModal({
   const updatedAtLabel = formatUpdatedAtLabel(record.updatedAt)
   const docYear = record.period.match(/\b(\d{4})\b/)?.[1] ?? data.year
   const strategicGoals = data.strategicGoals ?? []
+  const goalCodeMap = buildGoalCodeLookup(strategicGoals)
 
   const renderEditableCell = (
     itemIndexes: number | number[],
@@ -64,6 +66,7 @@ export function DetailModal({
     ariaLabel: string,
     options?: {
       isStrategicGoal?: boolean
+      goalCode?: string
       isLink?: boolean
       centerText?: boolean
       boldText?: boolean
@@ -104,14 +107,19 @@ export function DetailModal({
               value={val}
               onChange={(e) => handleMultiUpdate(e.target.value)}
             >
-              {strategicGoals.map((g) => (
-                <option key={g.id} value={g.name}>
-                  [{g.code}] {g.name}
-                </option>
-              ))}
-              {val && !strategicGoals.some((g) => g.name === val) && (
-                <option value={val}>{val}</option>
-              )}
+              {strategicGoals
+                .filter((g) => g.active !== false)
+                .map((g) => (
+                  <option key={g.id} value={g.name}>
+                    [{g.code}] {g.name}
+                  </option>
+                ))}
+              {val &&
+                !strategicGoals.some(
+                  (g) => g.active !== false && g.name === val,
+                ) && (
+                  <option value={val}>{val}</option>
+                )}
             </select>
             {noteItem?.note && (
               <div className="cell-note">
@@ -143,6 +151,11 @@ export function DetailModal({
     }
 
     const trimmed = (val || "-").trim()
+    const resolvedCode =
+      options?.goalCode ||
+      (options?.isStrategicGoal
+        ? resolveGoalCode(goalCodeMap, undefined, trimmed)
+        : "")
     return (
       <>
         {options?.isLink && /^https?:\/\/\S+$/i.test(trimmed) ? (
@@ -155,14 +168,19 @@ export function DetailModal({
             {trimmed}
           </a>
         ) : (
-          <p
-            style={{
-              ...(options?.centerText ? { textAlign: "center" } : {}),
-              ...(options?.boldText ? { fontWeight: 700 } : {}),
-            }}
-          >
-            {trimmed || "-"}
-          </p>
+          <>
+            {resolvedCode && (
+              <span className="cell-goal-code">{resolvedCode}</span>
+            )}
+            <p
+              style={{
+                ...(options?.centerText ? { textAlign: "center" } : {}),
+                ...(options?.boldText ? { fontWeight: 700 } : {}),
+              }}
+            >
+              {trimmed || "-"}
+            </p>
+          </>
         )}
         {noteItem?.note && (
           <div className="cell-note">
@@ -304,14 +322,14 @@ export function DetailModal({
                         const coveredGoalIndexes =
                           span.goalSpan > 0
                             ? displayRows
-                                .slice(idx, span.goalEndIndex + 1)
-                                .map((r) => r.stratItemIdx)
+                              .slice(idx, span.goalEndIndex + 1)
+                              .map((r) => r.stratItemIdx)
                             : []
                         const coveredProgIndexes =
                           span.programSpan > 0
                             ? displayRows
-                                .slice(idx, span.programEndIndex + 1)
-                                .map((r) => r.progItemIdx)
+                              .slice(idx, span.programEndIndex + 1)
+                              .map((r) => r.progItemIdx)
                             : []
 
                         return (
@@ -436,14 +454,14 @@ export function DetailModal({
                         const coveredGoalIndexes =
                           span.goalSpan > 0
                             ? displayRows
-                                .slice(idx, span.goalEndIndex + 1)
-                                .map((r) => r.goalItemIdx)
+                              .slice(idx, span.goalEndIndex + 1)
+                              .map((r) => r.goalItemIdx)
                             : []
                         const coveredProgIndexes =
                           span.programSpan > 0
                             ? displayRows
-                                .slice(idx, span.programEndIndex + 1)
-                                .map((r) => r.progItemIdx)
+                              .slice(idx, span.programEndIndex + 1)
+                              .map((r) => r.progItemIdx)
                             : []
 
                         return (

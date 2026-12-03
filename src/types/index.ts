@@ -35,6 +35,11 @@ export type IconName =
   | "filePlus"
   | "checkCircle"
   | "printer"
+  | "users"
+  | "archive"
+  | "x"
+  | "power"
+  | "building"
 
 export type NavItem = {
   label: string
@@ -53,6 +58,7 @@ export type MasterStrategicGoal = {
   code: string
   name: string
   description?: string
+  active?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -224,9 +230,21 @@ export type NotificationPriority = "normal" | "important" | "urgent"
 
 export type NotificationTargetScope =
   | "all"
+  | "overdue_units"
   | "missing_report"
   | "revision_only"
   | "specific_units"
+
+export type BroadcastPresetOptions = {
+  scope: NotificationTargetScope
+  targetUnit?: string
+  year?: string
+  priority?: NotificationPriority
+  targetMenu?: string
+  templateLabel?: string
+  title?: string
+  message?: string
+}
 
 export type NotificationCategory =
   | "admin_reminder"

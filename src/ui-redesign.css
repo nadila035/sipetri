@@ -671,32 +671,51 @@ h3,
   color: #475569;
 }
 
-.nav-count-pill {
+.nav-count-pill,
+#root .app-shell .sidebar .nav-item .nav-count-pill {
   margin-left: auto;
-  min-width: 22px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: #fef2f2;
-  border: 1px solid #dc2626;
-  color: #991b1b;
-  font-size: 11.5px;
-  font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  background-color: #FEF2F2;
+  border: 1px solid #FECACA;
+  color: #B91C1C;
 }
 
-.nav-draft-tag {
+.nav-count-pill.is-multi,
+#root .app-shell .sidebar .nav-item .nav-count-pill.is-multi {
+  width: auto;
+  min-width: 20px;
+  padding: 0 5px;
+}
+
+.nav-draft-tag,
+#root .app-shell .sidebar .nav-item .nav-draft-tag {
   margin-left: auto;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: #fef9c3;
-  border: 1px solid #d4a72c;
-  color: #713f12;
-  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 10px;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1;
+  background-color: #FFFBEB;
+  border: 1px solid #FDE68A;
+  color: #B45309;
+  transition: all 0.15s ease;
 }
 
 .user-copy strong {
@@ -1488,7 +1507,13 @@ footer {
 }
 
 #root .app-shell .matrix-grid-panel tr.matrix-clickable-row.is-late-row td:not(.is-merged-cell) {
-  background-color: #fffafa;
+  background-color: #fdd8dc;
+  border-bottom-color: #f5bcc3;
+}
+
+#root .app-shell .matrix-grid-panel tr.matrix-clickable-row.is-late-row:hover td:not(.is-merged-cell),
+#root .app-shell .matrix-grid-panel tr.matrix-clickable-row.is-late-row:hover td.col-sticky-action {
+  background-color: #fccbd1;
 }
 
 #root .app-shell .matrix-grid-panel tr.matrix-clickable-row.is-row-invalid td:not(.is-merged-cell) {
@@ -1557,7 +1582,7 @@ footer {
   width: fit-content;
   margin-top: 4px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 6px;
   border: 1px solid #2864ca;
   background: #eff6ff;
   color: #1e3a8a;
@@ -1691,7 +1716,7 @@ footer {
 /* Uniform hierarchy & filter typography across all pages (beats #root .app-shell * { font-size: inherit }) */
 #root .app-shell .matrix-grid-toolbar-copy h2,
 #root .app-shell .overdue-period-head strong,
-#root .app-shell .matrix-empty-state > strong {
+#root .app-shell .matrix-empty-state>strong {
   font-family: var(--font-display);
   font-size: 15px;
   font-weight: 700;
@@ -1875,7 +1900,7 @@ footer {
   grid-template-columns: minmax(0, .9fr) minmax(0, .85fr) minmax(0, 1.3fr) minmax(0, .95fr) minmax(0, .9fr) minmax(0, 1.35fr) minmax(0, .7fr) minmax(0, .65fr);
 }
 
-#root .app-shell .late-monitoring-page .late-table-head-bar > span {
+#root .app-shell .late-monitoring-page .late-table-head-bar>span {
   min-width: 0;
 }
 
@@ -1911,8 +1936,20 @@ footer {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.01em;
-  white-space: normal;
+  white-space: nowrap;
   line-height: 1.35;
+}
+
+#root .app-shell .late-monitoring-page .late-table-wrap tbody td.late-empty-cell,
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-table-wrap tbody td.late-empty-cell {
+  padding: 0;
+  border-top: 0;
+  text-align: center;
+}
+
+#root .app-shell .late-monitoring-page .late-table-wrap tbody tr.late-empty-row:hover td,
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-table-wrap tbody tr.late-empty-row:hover td {
+  background: transparent;
 }
 
 #root .app-shell .late-monitoring-page .admin-table-wrap td {
@@ -2233,6 +2270,23 @@ footer {
     word-break: normal;
   }
 
+  #root .app-shell .sidebar .nav-item .nav-count-pill {
+    flex: 0 0 auto;
+    width: 20px;
+    min-width: 20px;
+    min-height: 20px;
+    height: 20px;
+    padding: 0;
+    line-height: 1;
+    overflow: visible;
+  }
+
+  #root .app-shell .sidebar .nav-item .nav-count-pill.is-multi {
+    width: auto;
+    min-width: 20px;
+    padding: 0 5px;
+  }
+
   #root .app-shell .sidebar .side-nav:has(> button:nth-child(6), > .nav-section-group:nth-child(3)) {
     display: flex;
     overflow-x: auto;
@@ -2419,7 +2473,7 @@ footer {
     box-sizing: border-box;
   }
 
-  #root .app-shell :is(.late-monitoring-page, .matrix-grid-panel) .matrix-empty-state > strong,
+  #root .app-shell :is(.late-monitoring-page, .matrix-grid-panel) .matrix-empty-state>strong,
   #root .app-shell :is(.late-monitoring-page, .matrix-grid-panel) .matrix-empty-state p {
     width: 100%;
     max-width: 100%;
@@ -3042,6 +3096,35 @@ footer {
   box-shadow: -4px 0 10px rgba(15, 23, 42, 0.04);
 }
 
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel table.triwulan-grid-table tbody tr.matrix-clickable-row.is-late-row td:not(.is-merged-cell),
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel table.triwulan-grid-table tbody tr.matrix-clickable-row.is-late-row td.col-sticky-action {
+  background-color: #fdd8dc;
+  border-bottom-color: #f5bcc3;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel table.triwulan-grid-table tbody tr.matrix-clickable-row.is-late-row:hover td:not(.is-merged-cell),
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel table.triwulan-grid-table tbody tr.matrix-clickable-row.is-late-row:hover td.col-sticky-action {
+  background-color: #fccbd1;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel tr.matrix-clickable-row.is-late-row .cell-placeholder-text {
+  color: #475569;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel tr.matrix-clickable-row.is-late-row .grid-evidence-link {
+  color: #1d4ed8;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel tr.matrix-clickable-row.is-late-row .pct-status-text.is-partial,
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel tr.matrix-clickable-row.is-late-row .late-status-text.is-late-done {
+  color: #92400e;
+}
+
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel tr.matrix-clickable-row.is-late-row .pct-status-text.is-full,
+#root .app-shell :is(.target-page, .report-page) .matrix-grid-panel tr.matrix-clickable-row.is-late-row .late-status-text.is-closed-100 {
+  color: #065f46;
+}
+
 #root .app-shell :is(.target-page, .report-page) .cell-goal-code {
   display: block;
   margin-bottom: 3px;
@@ -3128,18 +3211,18 @@ footer {
   overflow: hidden;
 }
 
-#root .app-shell :is(.target-page, .report-page) .cell-pct-bar > span {
+#root .app-shell :is(.target-page, .report-page) .cell-pct-bar>span {
   display: block;
   height: 100%;
   border-radius: inherit;
   transition: width 200ms ease;
 }
 
-#root .app-shell :is(.target-page, .report-page) .cell-pct-bar > span.is-full {
+#root .app-shell :is(.target-page, .report-page) .cell-pct-bar>span.is-full {
   background: #059669;
 }
 
-#root .app-shell :is(.target-page, .report-page) .cell-pct-bar > span.is-progress {
+#root .app-shell :is(.target-page, .report-page) .cell-pct-bar>span.is-progress {
   background: var(--sip-blue-bright);
 }
 
@@ -3425,7 +3508,7 @@ footer {
   color: #526176;
 }
 
-#root .app-shell .row-detail-field > strong {
+#root .app-shell .row-detail-field>strong {
   color: var(--sip-navy);
   font-family: var(--font-body);
   font-size: 13.5px;
@@ -3434,7 +3517,7 @@ footer {
   overflow-wrap: anywhere;
 }
 
-#root .app-shell .row-detail-field > p {
+#root .app-shell .row-detail-field>p {
   margin: 0;
   color: #334155;
   font-family: var(--font-body);
@@ -3680,7 +3763,7 @@ footer {
 .print-preview.is-official-modal .print-modal-dialog {
   position: relative;
   z-index: 2;
-  width: min(980px, 100%);
+  width: min(1180px, calc(100vw - 32px));
   max-height: 90dvh;
   display: flex;
   flex-direction: column;
@@ -3739,20 +3822,18 @@ footer {
 .print-preview.is-official-modal .print-canvas.is-official-modal {
   flex: 1;
   overflow: auto;
-  padding: 22px 26px 28px;
+  padding: 22px 28px 28px;
   background: #ffffff;
 }
 
-.print-preview.is-official-modal .print-sheet.is-official-sheet {
+.print-preview.is-official-modal .print-sheet {
   width: 100%;
-  max-width: 900px;
+  min-width: 920px;
   min-height: 0;
   margin: 0 auto;
-  padding: 6px 6px 12px;
+  padding: 8px 6px 14px;
   box-shadow: none;
   background: #ffffff;
-  color: #0f172a;
-  font-family: Arial, Helvetica, sans-serif;
 }
 
 .official-sheet-header {
@@ -3840,7 +3921,7 @@ footer {
   color: #0f172a;
 }
 
-.official-sheet-signatures > div {
+.official-sheet-signatures>div {
   display: grid;
   gap: 3px;
   justify-items: center;
@@ -3874,6 +3955,12 @@ footer {
   .print-preview.is-official-modal .print-canvas.is-official-modal {
     padding: 0;
     overflow: visible;
+  }
+
+  .print-preview.is-official-modal .print-sheet {
+    min-width: 0;
+    width: auto;
+    padding: 0;
   }
 }
 
@@ -3915,16 +4002,16 @@ footer {
   border-radius: 9px;
 }
 
-#root .app-shell .kpi-card.unit-kpi-card > strong.kpi-value-blue {
+#root .app-shell .kpi-card.unit-kpi-card>strong.kpi-value-blue {
   color: #2866d5;
 }
 
-#root .app-shell .kpi-card.unit-kpi-card > small.kpi-note-approved {
+#root .app-shell .kpi-card.unit-kpi-card>small.kpi-note-approved {
   color: #14775f;
   font-weight: 500;
 }
 
-#root .app-shell .kpi-card.unit-kpi-card > small.kpi-note-late {
+#root .app-shell .kpi-card.unit-kpi-card>small.kpi-note-late {
   color: #b4232e;
   font-weight: 500;
 }
@@ -4223,6 +4310,70 @@ footer {
   font-size: 13px;
 }
 
+#root .app-shell :is(.target-page, .report-page, .late-monitoring-page.is-unit-view, .history-page) .unit-hierarchy-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+#root .app-shell :is(.target-page, .report-page, .late-monitoring-page.is-unit-view, .history-page) .unit-hierarchy-trail {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+#root .app-shell :is(.target-page, .report-page, .late-monitoring-page.is-unit-view, .history-page) .unit-hierarchy-icon {
+  display: inline-flex;
+  align-items: center;
+  color: #64748b;
+  flex: none;
+}
+
+#root .app-shell :is(.target-page, .report-page, .late-monitoring-page.is-unit-view, .history-page) .unit-hierarchy-ancestor-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+#root .app-shell :is(.target-page, .report-page, .late-monitoring-page.is-unit-view, .history-page) .unit-hierarchy-ancestor {
+  color: #475569;
+  font-weight: 500;
+}
+
+#root .app-shell :is(.target-page, .report-page, .late-monitoring-page.is-unit-view, .history-page) .unit-hierarchy-sep {
+  display: inline-flex;
+  align-items: center;
+  color: #94a3b8;
+  flex: none;
+}
+
+#root .app-shell :is(.late-monitoring-page.is-unit-view, .history-page) .unit-hierarchy-active,
+#root .app-shell :is(.target-page, .report-page) .unit-hierarchy-active {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #f1f5f9;
+  color: var(--sip-navy);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+#root .app-shell :is(.target-page, .report-page) .workflow-hero-meta .unit-hierarchy-active {
+  border-color: #cbd5e1;
+  background: #e8eef6;
+}
+
 #root .app-shell .late-monitoring-page.is-unit-view .late-kpi-grid.is-unit-strip .admin-kpi-card {
   padding: 15px 18px;
 }
@@ -4327,7 +4478,7 @@ footer {
   color: #1d4ed8;
 }
 
-#root .app-shell .history-page .history-stats.is-unit-strip > div {
+#root .app-shell .history-page .history-stats.is-unit-strip>div {
   padding: 15px 18px;
   align-items: start;
 }
@@ -4363,7 +4514,89 @@ footer {
   width: 195px;
 }
 
-#root .app-shell .late-monitoring-page.is-unit-view .late-table-head-bar > span:last-child,
+#root .app-shell .content :is(.late-monitoring-page.is-unit-view, .history-page):not(.admin-page) .empty-history {
+  padding: 36px 20px;
+  gap: 8px;
+  text-align: center;
+}
+
+#root .app-shell .history-page:not(.admin-page) .empty-history .history-empty-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  background: #eff6ff;
+  color: var(--sip-blue-bright);
+}
+
+#root .app-shell .content :is(.late-monitoring-page.is-unit-view, .history-page):not(.admin-page) .empty-history strong,
+#root .app-shell .content :is(.target-page, .report-page):not(.admin-page) .matrix-empty-cell .matrix-empty-state>strong,
+#root .app-shell .content .report-page:not(.admin-page) section.prerequisite-locked-panel>h2 {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: normal;
+  color: #1e293b;
+  text-align: center;
+}
+
+#root .app-shell .content :is(.late-monitoring-page.is-unit-view, .history-page):not(.admin-page) .empty-history span:not(.late-empty-check-circle):not(.history-empty-icon),
+#root .app-shell .content :is(.target-page, .report-page):not(.admin-page) .matrix-empty-cell .matrix-empty-state p {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--sip-muted);
+  max-width: 480px;
+  text-align: center;
+}
+
+#root .app-shell .content .report-page:not(.admin-page) section.prerequisite-locked-panel>p,
+#root .app-shell .content .dashboard-empty-activity p,
+#root .app-shell .content .dashboard-grid .realization-panel-card p.chart-note.is-boxed {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--sip-muted);
+}
+
+#root .app-shell .late-monitoring-page.is-unit-view .overdue-quarter-chip {
+  display: inline;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #b4232e;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#root .app-shell .late-monitoring-page.is-unit-view .cell-goal-code,
+#root .app-shell .late-monitoring-page.is-unit-view .cell-goal-tag {
+  display: block;
+  margin-bottom: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #1d4ed8;
+  letter-spacing: 0.02em;
+}
+
+#root .app-shell .late-monitoring-page.is-unit-view .late-table-wrap td.late-program-cell strong {
+  display: block;
+  color: var(--sip-navy);
+  font-weight: 600;
+}
+
+#root .app-shell .late-monitoring-page.is-unit-view .late-table-head-bar>span:last-child,
 #root .app-shell .late-monitoring-page.is-unit-view .late-table-wrap th:last-child,
 #root .app-shell .late-monitoring-page.is-unit-view .late-table-wrap td:last-child .history-actions {
   text-align: center;
@@ -4381,15 +4614,20 @@ footer {
 }
 
 @media (max-width: 760px) {
+
   #root .app-shell .focus-callout-btn,
   #root .app-shell .late-monitoring-page.is-unit-view .late-unit-row-arrow,
   #root .app-shell .late-monitoring-page.is-unit-view .late-unit-filters select,
   #root .app-shell .late-monitoring-page.is-unit-view .late-unit-search,
+  #root .app-shell .leader-monitor-filters select,
+  #root .app-shell .leader-monitor-search,
+  #root .app-shell :is(.history-page, .late-monitoring-page.is-unit-view) .unit-page-hero-scope select,
   .print-preview.is-official-modal .print-modal-print-btn {
     min-height: 44px;
   }
 
-  #root .app-shell .late-monitoring-page.is-unit-view .late-unit-row-arrow {
+  #root .app-shell .late-monitoring-page.is-unit-view .late-unit-row-arrow,
+  #root .app-shell .leader-eye-btn {
     width: 44px;
     height: 44px;
   }
@@ -4407,7 +4645,11 @@ footer {
 
   #root .app-shell .late-monitoring-page.is-unit-view .late-unit-search,
   #root .app-shell .late-monitoring-page.is-unit-view .late-unit-search input,
-  #root .app-shell .late-monitoring-page.is-unit-view .late-unit-filters select {
+  #root .app-shell .late-monitoring-page.is-unit-view .late-unit-filters select,
+  #root .app-shell .leader-monitor-filters,
+  #root .app-shell .leader-monitor-search,
+  #root .app-shell .leader-monitor-search input,
+  #root .app-shell .leader-monitor-filters select {
     width: 100%;
   }
 }
@@ -4430,7 +4672,7 @@ footer {
   gap: 5px;
   padding: 3px 9px;
   border: 1px solid var(--sip-blue-border);
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--sip-blue-soft);
   color: var(--sip-blue);
   font-size: 11.5px;
@@ -4448,7 +4690,7 @@ footer {
   overflow: hidden;
 }
 
-#root .app-shell .leader-monitor-stats.is-unified-strip > div {
+#root .app-shell .leader-monitor-stats.is-unified-strip>div {
   border: 0;
   border-right: 1px solid #e6eaf0;
   border-radius: 0;
@@ -4457,7 +4699,7 @@ footer {
   gap: 6px;
 }
 
-#root .app-shell .leader-monitor-stats.is-unified-strip > div:last-child {
+#root .app-shell .leader-monitor-stats.is-unified-strip>div:last-child {
   border-right: 0;
 }
 
@@ -4498,6 +4740,91 @@ footer {
   height: 100%;
   border-radius: inherit;
   background: #2866d5;
+}
+
+#root .app-shell .leader-monitor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-top: 14px;
+}
+
+#root .app-shell .leader-monitor-count {
+  font-size: 12.5px;
+  color: var(--sip-muted);
+}
+
+#root .app-shell .leader-monitor-count strong {
+  color: var(--sip-navy);
+  font-weight: 700;
+}
+
+#root .app-shell .leader-monitor-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#root .app-shell .leader-monitor-search {
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 11px;
+  border: 1px solid #dfe4eb;
+  border-radius: 8px;
+  background: #fafbfc;
+  color: #5b6575;
+}
+
+#root .app-shell .leader-monitor-search input {
+  width: 195px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 13px;
+  color: #1e293b;
+}
+
+#root .app-shell .leader-monitor-filters select {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #dfe4eb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 13px;
+}
+
+#root .app-shell .leader-monitor-reset-btn {
+  font-size: 12.5px;
+  padding: 4px 8px;
+}
+
+#root .app-shell .leader-monitor-table td.leader-monitor-empty-cell {
+  padding: 32px 18px;
+  text-align: center;
+}
+
+#root .app-shell .leader-monitor-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+
+#root .app-shell .leader-monitor-empty strong {
+  color: var(--sip-navy);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .leader-monitor-empty span {
+  max-width: 440px;
+  color: var(--sip-muted);
+  font-size: 13px;
 }
 
 #root .app-shell .leader-monitor-table-wrap {
@@ -4582,17 +4909,22 @@ footer {
   cursor: pointer;
 }
 
-#root .app-shell .leader-eye-btn:hover {
+#root .app-shell .leader-eye-btn:hover:not(:disabled) {
   background: var(--sip-blue-soft);
   color: var(--sip-blue);
+}
+
+#root .app-shell .leader-eye-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 #root .app-shell .leader-dash-empty {
   color: #64748b;
 }
 
-/* Riwayat Pimpinan inline scope row & dedicated UNIT column */
-#root .app-shell .history-page .unit-page-hero-scope.leader-scope-bar {
+/* Riwayat & Monitoring Keterlambatan Pimpinan scope row & dedicated UNIT column */
+#root .app-shell :is(.history-page, .late-monitoring-page.is-unit-view) .unit-page-hero-scope.leader-scope-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -4605,7 +4937,7 @@ footer {
   background: #ffffff;
 }
 
-#root .app-shell .history-page .unit-page-hero-scope .leader-scope-tabs {
+#root .app-shell :is(.history-page, .late-monitoring-page.is-unit-view) .unit-page-hero-scope .leader-scope-tabs {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
@@ -4615,7 +4947,7 @@ footer {
   background: #f1f3f7;
 }
 
-#root .app-shell .history-page .unit-page-hero-scope .leader-scope-tabs button {
+#root .app-shell :is(.history-page, .late-monitoring-page.is-unit-view) .unit-page-hero-scope .leader-scope-tabs button {
   min-height: 34px;
   padding: 6px 12px;
   border: 0;
@@ -4626,17 +4958,17 @@ footer {
   font-weight: 600;
 }
 
-#root .app-shell .history-page .unit-page-hero-scope .leader-scope-tabs button:hover {
+#root .app-shell :is(.history-page, .late-monitoring-page.is-unit-view) .unit-page-hero-scope .leader-scope-tabs button:hover {
   background: rgba(255, 255, 255, 0.65);
   color: var(--sip-navy);
 }
 
-#root .app-shell .history-page .unit-page-hero-scope .leader-scope-tabs button.is-active {
+#root .app-shell :is(.history-page, .late-monitoring-page.is-unit-view) .unit-page-hero-scope .leader-scope-tabs button.is-active {
   background: #1e4b91;
   color: #ffffff;
 }
 
-#root .app-shell .history-page .unit-page-hero-scope select {
+#root .app-shell :is(.history-page, .late-monitoring-page.is-unit-view) .unit-page-hero-scope select {
   min-height: 36px;
   height: 36px;
   padding: 0 11px;
@@ -4653,30 +4985,30 @@ footer {
   grid-template-columns: minmax(0, 1.8fr) minmax(110px, .9fr) minmax(90px, .7fr) minmax(120px, .95fr) minmax(85px, .65fr) minmax(105px, .75fr);
 }
 
-#root .app-shell .history-page .history-unit-cell {
+#root .app-shell :is(.history-page, .late-monitoring-page.is-unit-view) .history-unit-cell {
   min-width: 0;
   display: grid;
   gap: 2px;
 }
 
-#root .app-shell .history-page .history-unit-cell strong {
+#root .app-shell :is(.history-page, .late-monitoring-page.is-unit-view) .history-unit-cell strong {
   color: #344158;
   font-size: 13px;
   font-weight: 700;
 }
 
-#root .app-shell .history-page .history-unit-cell span {
+#root .app-shell :is(.history-page, .late-monitoring-page.is-unit-view) .history-unit-cell span {
   color: #5b6575;
   font-size: 11.5px;
 }
 
-#root .app-shell .history-page .history-unit-child-line {
+#root .app-shell :is(.history-page, .late-monitoring-page.is-unit-view) .history-unit-child-line {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
-#root .app-shell .history-page .history-unit-view-badge {
+#root .app-shell :is(.history-page, .late-monitoring-page.is-unit-view) .history-unit-view-badge {
   width: 20px;
   height: 20px;
   border-radius: 50%;
@@ -4685,6 +5017,12 @@ footer {
   background: #eaf2ff;
   color: #2866d5;
   flex: none;
+}
+
+@media (max-width: 640px) {
+  #root .app-shell :is(.history-page, .late-monitoring-page.is-unit-view) .unit-page-hero-scope.leader-scope-bar {
+    padding: 12px 16px 14px;
+  }
 }
 
 #root .app-shell .history-page .history-updated-sub {
@@ -4700,11 +5038,11 @@ footer {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  #root .app-shell .leader-monitor-stats.is-unified-strip > div:nth-child(2n) {
+  #root .app-shell .leader-monitor-stats.is-unified-strip>div:nth-child(2n) {
     border-right: 0;
   }
 
-  #root .app-shell .leader-monitor-stats.is-unified-strip > div:nth-child(-n + 2) {
+  #root .app-shell .leader-monitor-stats.is-unified-strip>div:nth-child(-n + 2) {
     border-bottom: 1px solid #e6eaf0;
   }
 }
@@ -4735,12 +5073,2733 @@ footer {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  #root .app-shell .leader-monitor-stats.is-unified-strip > div {
+  #root .app-shell .leader-monitor-stats.is-unified-strip>div {
     border-right: 0;
     border-bottom: 1px solid #e6eaf0;
   }
 
-  #root .app-shell .leader-monitor-stats.is-unified-strip > div:last-child {
+  #root .app-shell .leader-monitor-stats.is-unified-strip>div:last-child {
     border-bottom: 0;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * 10. Admin Dashboard Monitoring Clean Layout
+ *     Strictly preserves existing SIPETRI color palette and font families
+ * ------------------------------------------------------------------------ */
+
+#root .app-shell .admin-page .admin-welcome {
+  margin-top: 8px;
+  margin-bottom: 16px;
+  padding: 26px 30px;
+  align-items: center;
+  gap: 28px;
+}
+
+#root .app-shell .admin-page .admin-welcome .admin-welcome-pill {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  margin-bottom: 10px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(15, 35, 71, 0.32);
+  color: #ffffff;
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+#root .app-shell .admin-page .admin-welcome .welcome-copy p {
+  max-width: 580px;
+  margin: 8px 0 18px;
+  color: #e2ecfc;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+#root .app-shell .admin-page .admin-welcome .admin-welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+#root .app-shell .admin-page .admin-welcome .welcome-copy button.admin-welcome-primary-btn {
+  min-height: 40px;
+  padding: 9px 16px;
+  border: 1px solid #ffffff;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #173d82;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(15, 35, 71, 0.18);
+}
+
+#root .app-shell .admin-page .admin-welcome .welcome-copy button.admin-welcome-primary-btn:hover {
+  background: #f0f6ff;
+  border-color: #f0f6ff;
+}
+
+#root .app-shell .admin-page .admin-welcome .welcome-copy button.admin-welcome-secondary-btn {
+  min-height: 40px;
+  padding: 9px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  border-radius: 10px;
+  background: rgba(15, 35, 71, 0.24);
+  color: #ffffff;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+#root .app-shell .admin-page .admin-welcome .welcome-copy button.admin-welcome-secondary-btn:hover {
+  background: rgba(15, 35, 71, 0.38);
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+#root .app-shell .admin-page .admin-welcome .admin-period-card {
+  width: 276px;
+  padding: 16px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+#root .app-shell .admin-page .admin-period-card>strong {
+  font-size: 19px;
+  margin: 8px 0 4px;
+}
+
+#root .app-shell .admin-page .admin-period-card .countdown {
+  color: #dce9ff;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+#root .app-shell .admin-page .admin-period-card .admin-period-annual {
+  margin-top: 3px;
+  color: #dce9ff;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+#root .app-shell .admin-page .admin-period-card .admin-period-annual strong {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+/* Compact Filter & CSV Summary Row */
+#root .app-shell .admin-page .admin-monitoring-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin: 0 0 16px;
+}
+
+#root .app-shell .admin-page .admin-monitoring-selects {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+#root .app-shell .admin-page .admin-monitoring-selects select {
+  width: auto;
+  min-height: 38px;
+  height: 38px;
+  padding: 0 13px;
+  border: 1px solid #dfe4eb;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #0f2347;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+#root .app-shell .admin-page .admin-monitoring-selects select:focus-visible,
+#root .app-shell .admin-page .monitoring-matrix-filters input:focus-visible,
+#root .app-shell .admin-page .monitoring-matrix-filters select:focus-visible {
+  border-color: #2455b8;
+  box-shadow: 0 0 0 3px #e8f0fd;
+  outline: 0;
+}
+
+#root .app-shell .admin-page button.admin-csv-summary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid #dfe4eb;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #0f2347;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+#root .app-shell .admin-page button.admin-csv-summary-btn:hover {
+  border-color: #bfdbfe;
+  background: #f8fbff;
+  color: #1b4b99;
+}
+
+#root .app-shell .admin-page button.admin-csv-summary-btn svg {
+  color: #245ec0;
+}
+
+/* 4-Column Rich KPI Cards */
+#root .app-shell .admin-page .admin-dash-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin: 0 0 18px;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 9px;
+  margin: 0;
+  padding: 17px 19px;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 3px 10px rgba(40, 57, 83, 0.035);
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-head .admin-kpi-label {
+  color: #526176;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-head .admin-kpi-icon {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 9px;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-head .admin-kpi-icon-amber {
+  background: #fff3dc;
+  color: #885305;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-head .admin-kpi-icon-green {
+  background: #e3f6ef;
+  color: #14775f;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-head .admin-kpi-icon-red {
+  background: #ffedef;
+  color: #b4232e;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-value {
+  color: var(--sip-navy);
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.12;
+  font-variant-numeric: tabular-nums;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-value.is-fraction {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-value.is-fraction small {
+  color: #526176;
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-value.is-amber {
+  color: #885305;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-value.is-green {
+  color: #14775f;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-value.is-red {
+  color: #b4232e;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-progress {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: #e6eaf0;
+  overflow: hidden;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-progress i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #2866d5;
+  transition: width 220ms ease;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-note {
+  color: #526176;
+  font-family: var(--font-body);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+#root .app-shell .admin-page .admin-dash-kpi-note.is-green {
+  color: #14775f;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page button.admin-dash-kpi-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  min-height: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #526176;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page button.admin-dash-kpi-link:hover {
+  background: transparent;
+  color: #1b4b99;
+}
+
+/* Status Pelaporan per Induk Unit & Perlu Tindak Lanjut */
+#root .app-shell .admin-page .admin-charts.monitoring-overview {
+  grid-template-columns: minmax(0, 1.38fr) minmax(320px, 1fr);
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+#root .app-shell .admin-page .admin-charts.monitoring-overview>.admin-panel {
+  margin: 0;
+}
+
+#root .app-shell .admin-page .monitoring-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin-bottom: 18px;
+}
+
+#root .app-shell .admin-page .monitoring-card-head h2,
+#root .app-shell .admin-page .monitoring-followup-head h2,
+#root .app-shell .admin-page .monitoring-matrix-head h2 {
+  margin: 0;
+}
+
+#root .app-shell .admin-page .monitoring-card-head .admin-card-subtitle,
+#root .app-shell .admin-page .monitoring-followup-head .admin-card-subtitle,
+#root .app-shell .admin-page .monitoring-matrix-head .admin-card-subtitle {
+  margin: 4px 0 0;
+  color: #526176;
+  font-size: 12.5px;
+}
+
+#root .app-shell .admin-page .monitoring-card-head .monitoring-legend {
+  margin: 2px 0 0;
+  gap: 8px 14px;
+}
+
+#root .app-shell .admin-page .monitoring-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+#root .app-shell .admin-page .monitoring-legend i.monitoring-missing {
+  background: #cbd5e1;
+}
+
+#root .app-shell .admin-page .monitoring-unit-row {
+  margin-bottom: 16px;
+}
+
+#root .app-shell .admin-page .monitoring-unit-row:last-child {
+  margin-bottom: 0;
+}
+
+#root .app-shell .admin-page .monitoring-unit-heading {
+  margin-bottom: 7px;
+  align-items: baseline;
+}
+
+#root .app-shell .admin-page .monitoring-unit-heading strong {
+  color: var(--sip-navy);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+#root .app-shell .admin-page .monitoring-unit-heading span b {
+  color: var(--sip-navy);
+  font-weight: 700;
+}
+
+#root .app-shell .admin-page .monitoring-stacked-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+}
+
+#root .app-shell .admin-page .monitoring-followup-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+#root .app-shell .admin-page button.monitoring-remind-btn {
+  min-height: 34px;
+  padding: 6px 13px;
+  border: 1px solid #cfe0fc;
+  border-radius: 9px;
+  background: #f0f6ff;
+  color: #1b4b99;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page button.monitoring-remind-btn:hover {
+  border-color: #93c5fd;
+  background: #e0edff;
+}
+
+#root .app-shell .admin-page .monitoring-action-tabs.is-three-col {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
+  margin: 14px 0 8px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #f1f3f7;
+}
+
+#root .app-shell .admin-page .monitoring-action-tabs.is-three-col button {
+  width: 100%;
+  text-align: center;
+  justify-content: center;
+  padding: 7px 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+}
+
+#root .app-shell .admin-page .monitoring-followup-empty {
+  flex: 1 1 auto;
+  min-height: 180px;
+  display: grid;
+  place-items: center;
+  padding: 20px 12px;
+  text-align: center;
+}
+
+#root .app-shell .admin-page .monitoring-followup-empty p {
+  margin: 0;
+  color: #526176;
+  font-size: 13px;
+}
+
+#root .app-shell .admin-page .monitoring-follow-up li div strong {
+  color: var(--sip-navy);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+#root .app-shell .admin-page .monitoring-follow-up li div span.is-revision-sub {
+  color: #b4232e;
+  font-weight: 500;
+}
+
+#root .app-shell .admin-page .monitoring-follow-up button.monitoring-inspect-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid #d5e2f6;
+  border-radius: 8px;
+  background: #f8fbff;
+  color: #1b4b99;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page .monitoring-follow-up button.monitoring-inspect-btn:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+#root .app-shell .admin-page .monitoring-follow-up button.monitoring-row-remind-btn {
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid #f7c2c7;
+  border-radius: 8px;
+  background: #ffedef;
+  color: #b4232e;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page .monitoring-follow-up button.monitoring-row-remind-btn:hover {
+  border-color: #f09aa3;
+  background: #ffe1e5;
+}
+
+/* Matriks Kepatuhan Pelaporan Tahunan */
+#root .app-shell .admin-page .monitoring-matrix {
+  margin: 0 0 18px;
+  padding: 0;
+}
+
+#root .app-shell .admin-page .monitoring-matrix-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 18px 20px 14px;
+}
+
+#root .app-shell .admin-page .monitoring-matrix-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+#root .app-shell .admin-page .monitoring-matrix-filters input {
+  width: 210px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid #dfe4eb;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 13px;
+}
+
+#root .app-shell .admin-page .monitoring-matrix-filters input::placeholder {
+  color: #64748b;
+}
+
+#root .app-shell .admin-page .monitoring-matrix-filters select {
+  width: auto;
+  min-width: 142px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid #dfe4eb;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #0f2347;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page .monitoring-matrix .admin-table-wrap {
+  margin-top: 0;
+  max-height: 480px;
+  border-top: 1px solid #edf0f4;
+}
+
+#root .app-shell .admin-page .monitoring-matrix table {
+  width: 100%;
+  min-width: 780px;
+  border-collapse: collapse;
+}
+
+#root .app-shell .admin-page .monitoring-matrix thead th {
+  padding: 11px 16px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #5b6575;
+  background: #f8fafc;
+}
+
+#root .app-shell .admin-page .monitoring-matrix :is(th.is-status-col, td.is-status-col) {
+  text-align: center;
+}
+
+#root .app-shell .admin-page .monitoring-matrix td.matrix-parent-cell {
+  color: #526176;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .monitoring-matrix th.matrix-unit-cell {
+  color: var(--sip-navy);
+  font-weight: 700;
+  text-align: left;
+}
+
+#root .app-shell .admin-page .monitoring-matrix td.monitoring-matrix-empty {
+  padding: 28px 16px;
+  color: #526176;
+  text-align: center;
+}
+
+/* Squared-rounded Status Badges (border-radius: 6px) matching .status-chip & .late-badge across pages */
+#root .app-shell .admin-page :is(.monitoring-status, button.monitoring-status) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .monitoring-status.monitoring-approved {
+  border: 0;
+  background: #e3f6ef;
+  color: #14775f;
+}
+
+#root .app-shell .admin-page .monitoring-status.monitoring-waiting {
+  border: 0;
+  background: #fff2d9;
+  color: #885305;
+}
+
+#root .app-shell .admin-page .monitoring-status.monitoring-revision {
+  border: 0;
+  background: #ffedef;
+  color: #b4232e;
+}
+
+#root .app-shell .admin-page .monitoring-status.monitoring-missing {
+  border: 0;
+  background: #e2e8f0;
+  color: #34445a;
+}
+
+#root .app-shell .admin-page button.monitoring-status:hover {
+  filter: brightness(0.96);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+/* Bottom 2-Column Insight Grid: Trend Chart & Dokumen Terbaru Masuk */
+#root .app-shell .admin-page .admin-insight-grid {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: stretch;
+}
+
+#root .app-shell .admin-page .admin-insight-grid>.admin-panel {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+#root .app-shell .admin-page .admin-panel .admin-trend-change,
+#root .app-shell .admin-page .admin-trend-change {
+  border: 0;
+  border-radius: 0;
+  padding: 2px 0;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .admin-panel .admin-trend-change.is-positive,
+#root .app-shell .admin-page .admin-trend-change.is-positive {
+  border: 0;
+  background: transparent;
+  color: #14775f;
+}
+
+#root .app-shell .admin-page .admin-panel .admin-trend-change.is-negative,
+#root .app-shell .admin-page .admin-trend-change.is-negative {
+  border: 0;
+  background: transparent;
+  color: #b4232e;
+}
+
+#root .app-shell .admin-page .admin-trend-line {
+  stroke: #2563eb;
+  stroke-width: 2.5;
+}
+
+#root .app-shell .admin-page .admin-trend-point {
+  fill: #ffffff;
+  stroke: #2563eb;
+  stroke-width: 2.5;
+}
+
+#root .app-shell .admin-page .admin-trend-point-label {
+  fill: var(--sip-navy);
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+
+#root .app-shell .admin-page .admin-trend-y-label {
+  text-anchor: end;
+  fill: #526176;
+  font-size: 11px;
+}
+
+#root .app-shell .admin-page .admin-trend-x-label {
+  text-anchor: middle;
+  fill: #526176;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page button.admin-link-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #2455b8;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page button.admin-link-action:hover {
+  background: #eff6ff;
+  color: #173d82;
+}
+
+#root .app-shell .admin-page .admin-activity-list.is-clean-feed {
+  margin-top: 10px;
+}
+
+#root .app-shell .admin-page .admin-recent-row.is-clean-row {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 10px;
+  padding: 12px 0;
+}
+
+#root .app-shell .admin-page .admin-recent-row.is-clean-row .admin-activity-copy strong {
+  color: var(--sip-navy);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+#root .app-shell .admin-page .admin-recent-row.is-clean-row .admin-activity-copy p {
+  margin: 2px 0 0;
+  color: #526176;
+  font-size: 12px;
+}
+
+#root .app-shell .admin-page button.admin-recent-eye-btn {
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  display: inline-grid;
+  place-items: center;
+}
+
+#root .app-shell .admin-page button.admin-recent-eye-btn:hover {
+  background: #eff6ff;
+  color: #1b4b99;
+}
+
+#root .app-shell .admin-page .admin-recent-empty {
+  flex: 1 1 auto;
+  min-height: 205px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 5px;
+  padding: 20px 14px;
+  text-align: center;
+}
+
+#root .app-shell .admin-page .admin-recent-empty-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  margin-bottom: 4px;
+  background: #f1f5f9;
+  color: #526176;
+}
+
+#root .app-shell .admin-page .admin-recent-empty strong {
+  color: var(--sip-navy);
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+#root .app-shell .admin-page .admin-recent-empty p {
+  margin: 0;
+  color: #526176;
+  font-size: 12.5px;
+}
+
+/* Responsive states across tablet (<= 1060px) and mobile (<= 760px / <= 560px) */
+@media (max-width: 1060px) {
+  #root .app-shell .admin-page .admin-dash-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #root .app-shell .admin-page .admin-charts.monitoring-overview,
+  #root .app-shell .admin-page .admin-insight-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  #root .app-shell .admin-page .admin-welcome {
+    padding: 20px 18px;
+    gap: 18px;
+  }
+
+  #root .app-shell .admin-page .admin-welcome .admin-period-card {
+    width: 100%;
+  }
+
+  #root .app-shell .admin-page .admin-welcome .welcome-copy button.admin-welcome-primary-btn,
+  #root .app-shell .admin-page .admin-welcome .welcome-copy button.admin-welcome-secondary-btn,
+  #root .app-shell .admin-page .admin-monitoring-selects select,
+  #root .app-shell .admin-page button.admin-csv-summary-btn,
+  #root .app-shell .admin-page button.admin-dash-kpi-link,
+  #root .app-shell .admin-page button.monitoring-remind-btn,
+  #root .app-shell .admin-page .monitoring-action-tabs.is-three-col button,
+  #root .app-shell .admin-page .monitoring-follow-up button.monitoring-inspect-btn,
+  #root .app-shell .admin-page .monitoring-follow-up button.monitoring-row-remind-btn,
+  #root .app-shell .admin-page .monitoring-matrix-filters input,
+  #root .app-shell .admin-page .monitoring-matrix-filters select,
+  #root .app-shell .admin-page button.monitoring-status,
+  #root .app-shell .admin-page button.admin-link-action,
+  #root .app-shell .admin-page button.admin-recent-eye-btn {
+    min-height: 44px;
+    height: auto;
+  }
+
+  #root .app-shell .admin-page button.admin-recent-eye-btn {
+    width: 44px;
+  }
+
+  #root .app-shell .admin-page .admin-monitoring-selects,
+  #root .app-shell .admin-page .monitoring-matrix-filters {
+    width: 100%;
+  }
+
+  #root .app-shell .admin-page .admin-monitoring-selects select {
+    flex: 1 1 160px;
+  }
+
+  #root .app-shell .admin-page button.admin-csv-summary-btn,
+  #root .app-shell .admin-page .monitoring-matrix-filters input,
+  #root .app-shell .admin-page .monitoring-matrix-filters select {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 560px) {
+  #root .app-shell .admin-page .admin-dash-kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * 11. Admin Monitoring Keterlambatan & Siaran Pengingat Modal
+ *     Preserves system fonts, palette, 6px status chips, and filter styling
+ * ------------------------------------------------------------------------ */
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .unit-page-hero-card {
+  margin-bottom: 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
+  overflow: hidden;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .unit-page-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 18px 22px;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .unit-page-hero-title .report-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--sip-navy);
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .unit-page-hero-title .report-title-year {
+  color: #64748b;
+  font-weight: 500;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .unit-page-hero-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view select.admin-late-year-select {
+  width: auto;
+  min-height: 38px;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid #dfe4eb;
+  border-radius: 9px;
+  background: #ffffff;
+  color: var(--sip-navy);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view button.admin-late-csv-btn {
+  min-height: 38px;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid #dfe4eb;
+  border-radius: 9px;
+  background: #ffffff;
+  color: var(--sip-navy);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view button.admin-late-csv-btn:hover {
+  border-color: #bfdbfe;
+  background: #f8fbff;
+  color: #1b4b99;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view button.admin-late-remind-btn {
+  min-height: 38px;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 9px;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .unit-page-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 22px;
+  border-top: 1px solid #edf2f7;
+  background: #f8fafc;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .unit-page-meta-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .workflow-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #526176;
+  font-size: 12.5px;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .workflow-hierarchy-text {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 1px solid #dce4ef;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .workflow-hierarchy-text.is-strong-chip {
+  color: var(--sip-navy);
+  font-weight: 700;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .unit-page-meta-right {
+  color: #526176;
+  font-size: 12.5px;
+}
+
+/* Admin Late Monitoring 4-Column Horizontal KPI Strip */
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-kpi-grid.is-unit-strip .admin-kpi-card {
+  padding: 15px 18px;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .kpi-num-red {
+  color: #b4232e;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .kpi-num-amber {
+  color: #885305;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .kpi-num-green {
+  color: #14775f;
+}
+
+/* Admin Late Monitoring Toolbar & Segmented Quarter Filter */
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-unit-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  width: 100%;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .overdue-quarter-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 4px;
+  border-radius: 9px;
+  background: #f1f3f7;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .overdue-quarter-tabs button {
+  min-height: 32px;
+  padding: 6px 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #526176;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .overdue-quarter-tabs button:hover {
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--sip-navy);
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .overdue-quarter-tabs button.is-active {
+  border: 0;
+  background: #ffffff;
+  color: #2455b8;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-unit-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-unit-search {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid #dfe4eb;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-unit-search input {
+  width: 205px;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #1e293b;
+  font-size: 13px;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-unit-filters select {
+  width: auto;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid #dfe4eb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* Admin Late Monitoring Table Cells & Squared-Rounded Status Indicators (6px) */
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-table-wrap thead th {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #5b6575;
+  background: #f8fafc;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-table-wrap thead th:last-child,
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-table-head-bar.is-admin>span:last-child {
+  text-align: center;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-table-wrap tbody td {
+  vertical-align: top;
+  padding: 14px 16px;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view td.late-admin-unit-cell strong {
+  color: var(--sip-navy);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .overdue-quarter-chip {
+  display: inline;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #b4232e;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .cell-goal-code,
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .cell-goal-tag {
+  display: block;
+  margin-bottom: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #1d4ed8;
+  letter-spacing: 0.02em;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-table-wrap td:nth-child(3) strong {
+  display: block;
+  color: var(--sip-navy);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-admin-capaian {
+  display: grid;
+  gap: 6px;
+  min-width: 112px;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-admin-capaian-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-admin-capaian-top strong {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-admin-capaian-top strong.is-progress {
+  color: #1d4ed8;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-admin-capaian-top strong.is-full {
+  color: #14775f;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-admin-capaian-top span {
+  color: #526176;
+  font-size: 12px;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .cell-pct-bar {
+  width: 96px;
+  height: 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .cell-pct-bar>span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .cell-pct-bar>span.is-progress {
+  background: #2563eb;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .cell-pct-bar>span.is-full {
+  background: #059669;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-kendala-stack {
+  display: grid;
+  gap: 4px;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-kendala-stack p {
+  margin: 0;
+  color: #334155;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-kendala-stack p strong {
+  color: var(--sip-navy);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-admin-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-table-wrap td:last-child .history-actions {
+  justify-content: center;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view button.late-admin-icon-btn {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  display: inline-grid;
+  place-items: center;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view button.late-admin-icon-btn:hover:not(:disabled) {
+  background: #eff6ff;
+  color: #1b4b99;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view button.late-admin-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+#root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-empty-check-circle {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  background: #e5f7f1;
+  color: #14775f;
+}
+
+/* Siaran Pengingat Modal (AdminReminderModal) */
+#root .app-shell .admin-reminder-overlay .admin-reminder-dialog {
+  width: min(670px, 94vw);
+  min-height: 0;
+  max-height: min(88dvh, 760px);
+  border-radius: 16px;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-modal-head {
+  padding: 18px 24px;
+  border-bottom: 1px solid #edf0f5;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-close.is-icon-close {
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #64748b;
+  display: inline-grid;
+  place-items: center;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-close.is-icon-close:hover {
+  background: #f1f5f9;
+  color: var(--sip-navy);
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-top-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 24px;
+  border-bottom: 1px solid #edf0f5;
+  background: #f8fafc;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-top-tabs button {
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #526176;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-top-tabs button:hover {
+  color: var(--sip-navy);
+  background: rgba(255, 255, 255, 0.65);
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-top-tabs button.is-active {
+  background: #ffffff;
+  color: #2455b8;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-compose-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-modal-body {
+  padding: 20px 24px;
+  gap: 18px;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-templates {
+  padding: 14px 16px;
+  border: 1px solid #e6ebf2;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+#root .app-shell .admin-reminder-overlay button.admin-reminder-template-btn {
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 1px solid #dfe4eb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--sip-navy);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-reminder-overlay button.admin-reminder-template-btn.is-selected {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-form {
+  gap: 14px;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-form label>span {
+  color: var(--sip-navy);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-required-mark {
+  color: #b4232e;
+  text-decoration: none;
+  font-weight: 700;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-form input:not([type="checkbox"]),
+#root .app-shell .admin-reminder-overlay .admin-reminder-form select,
+#root .app-shell .admin-reminder-overlay .admin-reminder-form textarea {
+  border-color: #dfe4eb;
+  border-radius: 9px;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-preview-block {
+  display: grid;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-live-preview {
+  display: grid;
+  gap: 4px;
+  padding: 13px 16px;
+  border-radius: 11px;
+  border: 1px solid #f7c2c7;
+  background: #fff5f6;
+  color: #b4232e;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-live-preview.is-important {
+  border-color: #f5d491;
+  background: #fff9eb;
+  color: #885305;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-live-preview.is-normal {
+  border-color: #cfe0fc;
+  background: #f4f8ff;
+  color: #1b4b99;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-live-preview strong {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-live-preview p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-modal-foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 24px;
+  border-top: 1px solid #edf0f5;
+  background: #ffffff;
+}
+
+#root .app-shell .admin-reminder-overlay button.admin-reminder-cancel-btn {
+  min-height: 40px;
+  padding: 8px 16px;
+  border: 1px solid #dfe4eb;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #334155;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#root .app-shell .admin-reminder-overlay button.admin-reminder-cancel-btn:hover {
+  background: #f8fafc;
+  color: var(--sip-navy);
+}
+
+#root .app-shell .admin-reminder-overlay button.admin-reminder-send {
+  min-height: 40px;
+  padding: 8px 18px;
+  border: 0;
+  border-radius: 9px;
+  background: #245ec0;
+  color: #ffffff;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-reminder-overlay button.admin-reminder-send:hover {
+  background: #1b4b99;
+}
+
+/* Riwayat & Status Baca Tab inside AdminReminderModal */
+#root .app-shell .admin-reminder-overlay .admin-reminder-history {
+  border-top: 0;
+  padding-top: 0;
+  gap: 14px;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-history-head {
+  align-items: center;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-history-head h3 {
+  margin: 0;
+  color: var(--sip-navy);
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-empty-box {
+  padding: 44px 20px;
+  border: 1px dashed #d5dde8;
+  border-radius: 12px;
+  background: #fcfdff;
+  text-align: center;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-empty-box p {
+  margin: 0;
+  color: #526176;
+  font-size: 13px;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-list {
+  gap: 12px;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-item {
+  display: grid;
+  gap: 12px;
+  padding: 15px 18px;
+  border: 1px solid #e4e9f1;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-card-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-card-copy strong {
+  color: var(--sip-navy);
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-card-copy span {
+  color: #526176;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-card-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+#root .app-shell .admin-reminder-overlay button.admin-reminder-icon-btn {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #526176;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+#root .app-shell .admin-reminder-overlay button.admin-reminder-icon-btn:hover {
+  background: #eff6ff;
+  color: #1b4b99;
+}
+
+#root .app-shell .admin-reminder-overlay button.admin-reminder-icon-btn.is-danger:hover {
+  background: #ffedef;
+  color: #b4232e;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-read-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-read-track {
+  flex: 1 1 auto;
+  height: 6px;
+  border-radius: 999px;
+  background: #e6eaf0;
+  overflow: hidden;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-read-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #2563eb;
+  transition: width 220ms ease;
+}
+
+#root .app-shell .admin-reminder-overlay .admin-reminder-read-row>span {
+  flex: none;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+
+  #root .app-shell .admin-page .late-monitoring-page.is-admin-view .unit-page-hero-top,
+  #root .app-shell .admin-page .late-monitoring-page.is-admin-view .unit-page-hero-meta {
+    padding: 14px 16px;
+  }
+
+  #root .app-shell .admin-page .late-monitoring-page.is-admin-view select.admin-late-year-select,
+  #root .app-shell .admin-page .late-monitoring-page.is-admin-view button.admin-late-csv-btn,
+  #root .app-shell .admin-page .late-monitoring-page.is-admin-view button.admin-late-remind-btn,
+  #root .app-shell .admin-page .late-monitoring-page.is-admin-view .overdue-quarter-tabs button,
+  #root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-unit-search,
+  #root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-unit-filters select,
+  #root .app-shell .admin-page .late-monitoring-page.is-admin-view button.late-admin-icon-btn,
+  #root .app-shell .admin-reminder-overlay .admin-reminder-close.is-icon-close,
+  #root .app-shell .admin-reminder-overlay .admin-reminder-top-tabs button,
+  #root .app-shell .admin-reminder-overlay button.admin-reminder-cancel-btn,
+  #root .app-shell .admin-reminder-overlay button.admin-reminder-send,
+  #root .app-shell .admin-reminder-overlay button.admin-reminder-icon-btn {
+    min-height: 44px;
+    height: auto;
+  }
+
+  #root .app-shell .admin-page .late-monitoring-page.is-admin-view button.late-admin-icon-btn,
+  #root .app-shell .admin-reminder-overlay .admin-reminder-close.is-icon-close,
+  #root .app-shell .admin-reminder-overlay button.admin-reminder-icon-btn {
+    width: 44px;
+  }
+
+  #root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-unit-filters,
+  #root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-unit-search,
+  #root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-unit-search input,
+  #root .app-shell .admin-page .late-monitoring-page.is-admin-view .late-unit-filters select {
+    width: 100%;
+  }
+
+  #root .app-shell .admin-reminder-overlay .admin-reminder-modal-head,
+  #root .app-shell .admin-reminder-overlay .admin-reminder-top-tabs,
+  #root .app-shell .admin-reminder-overlay .admin-reminder-modal-body,
+  #root .app-shell .admin-reminder-overlay .admin-reminder-modal-foot {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * 12. Admin Master Sasaran Strategis Redesign
+ *     Preserves system fonts, palette, 6px status chips, and filter styling
+ * ------------------------------------------------------------------------ */
+
+#root .app-shell .admin-page .master-goals-module .unit-page-hero-card.is-admin-master-hero {
+  margin-bottom: 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
+  overflow: hidden;
+}
+
+#root .app-shell .admin-page .master-goals-module .unit-page-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 18px 22px;
+}
+
+#root .app-shell .admin-page .master-goals-module .master-hero-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+#root .app-shell .admin-page .master-goals-module .master-hero-title-row .report-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--sip-navy);
+}
+
+#root .app-shell .admin-page .master-goals-module .unit-page-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 22px;
+  border-top: 1px solid #edf2f7;
+  background: #f8fafc;
+}
+
+#root .app-shell .admin-page .master-goals-module .workflow-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #526176;
+  font-size: 12.5px;
+}
+
+#root .app-shell .admin-page .master-goals-module .workflow-hierarchy-text.is-strong-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 1px solid #dce4ef;
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--sip-navy);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+#root .app-shell .admin-page .master-goals-module .unit-page-meta-right {
+  color: #526176;
+  font-size: 12.5px;
+}
+
+/* 3-Column Unified KPI Strip */
+#root .app-shell .admin-page .master-goals-module .admin-kpis.is-unit-strip {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+#root .app-shell .admin-page .master-goals-module .admin-kpis.is-unit-strip .admin-kpi-card {
+  padding: 16px 20px;
+}
+
+#root .app-shell .admin-page .master-goals-module .admin-kpis.is-unit-strip>.admin-kpi-card .admin-kpi-copy strong {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--sip-navy);
+}
+
+#root .app-shell .admin-page .master-goals-module .admin-kpis.is-unit-strip>.admin-kpi-card .admin-kpi-copy strong.kpi-num-blue {
+  color: #245ec0;
+}
+
+#root .app-shell .admin-page .master-goals-module .admin-kpis.is-unit-strip>.admin-kpi-card .admin-kpi-copy strong.kpi-num-green,
+#root .app-shell .admin-page .master-goals-module .admin-kpis.is-unit-strip>.admin-kpi-card .admin-kpi-copy small.kpi-note-green {
+  color: #14775f;
+}
+
+/* Toolbar above table: Search on left + Status Filter & "+ Sasaran Strategis" on right */
+#root .app-shell .admin-page .master-goals-panel .matrix-grid-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 16px 20px;
+}
+
+#root .app-shell .admin-page .master-goals-panel .matrix-grid-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+#root .app-shell .admin-page .master-goals-panel .matrix-search-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid #dfe4eb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #64748b;
+}
+
+#root .app-shell .admin-page .master-goals-panel .matrix-search-input input {
+  width: 230px;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #1e293b;
+  font-size: 13px;
+}
+
+#root .app-shell .admin-page .master-goals-panel .history-tabs.master-status-tabs {
+  padding: 3px;
+  border-radius: 9px;
+  background: #f1f3f7;
+}
+
+#root .app-shell .admin-page .master-goals-panel .history-tabs.master-status-tabs button {
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page .master-goals-panel .history-tabs.master-status-tabs button.active {
+  background: #ffffff;
+  color: #2455b8;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+#root .app-shell .admin-page .master-goals-panel .matrix-grid-toolbar-actions button.primary-button {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 7-Column Master Table & Badges (border-radius: 6px) */
+#root .app-shell .admin-page .master-goals-panel .admin-table-wrap thead th {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #5b6575;
+  background: #f8fafc;
+}
+
+#root .app-shell .admin-page .master-goals-panel .admin-table-wrap tbody td {
+  vertical-align: middle;
+  padding: 15px 16px;
+}
+
+#root .app-shell .admin-page .master-goals-panel .goal-code-badge {
+  display: inline-block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #1d4ed8;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .master-goals-panel .goal-usage-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: #edf1f6;
+  color: #34445a;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .master-goals-panel .master-status-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .master-goals-panel .master-status-badge.is-active {
+  background: #e3f6ef;
+  color: #14775f;
+}
+
+#root .app-shell .admin-page .master-goals-panel .master-status-badge.is-inactive {
+  background: #edf1f6;
+  color: #475569;
+}
+
+#root .app-shell .admin-page .master-goals-panel .master-row-icon-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+}
+
+#root .app-shell .admin-page .master-goals-panel button.master-icon-btn {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  display: inline-grid;
+  place-items: center;
+}
+
+#root .app-shell .admin-page .master-goals-panel button.master-icon-btn:hover:not(:disabled) {
+  background: #eff6ff;
+  color: #1b4b99;
+}
+
+#root .app-shell .admin-page .master-goals-panel button.master-icon-btn.is-inactive-toggle {
+  color: #9a3412;
+  background: #fed7aa;
+  box-shadow: inset 0 0 0 1px #f59e0b;
+}
+
+#root .app-shell .admin-page .master-goals-panel button.master-icon-btn.is-inactive-toggle:hover:not(:disabled) {
+  color: #7c2d12;
+  background: #fdba74;
+}
+
+#root .app-shell .admin-page .master-goals-panel button.master-icon-btn.is-danger:hover:not(:disabled) {
+  background: #ffedef;
+  color: #b4232e;
+}
+
+#root .app-shell .admin-page .master-goals-panel button.master-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Create / Edit Modal (Clean White Form Popup: Unit Tambah Program & Admin Master Sasaran) */
+#root .app-shell button.overlay-close,
+#root .app-shell button.overlay-close:hover {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.triwulan-row-modal.is-master-goal-modal {
+  width: min(560px, 94vw);
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal {
+  width: min(560px, 94vw);
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.22);
+  overflow: hidden;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-row-modal-head {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 20px 24px 16px;
+  background: #ffffff;
+  color: var(--sip-navy);
+  border-bottom: 1px solid #edf0f5;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-row-modal-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.018em;
+  color: var(--sip-navy);
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .clean-modal-subtitle {
+  margin: 4px 0 0;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: #64748b;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-modal-close {
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #64748b;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-modal-close:hover {
+  background: #f1f5f9;
+  color: var(--sip-navy);
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-row-modal-body {
+  padding: 18px 24px 20px;
+  gap: 14px;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .modal-form-field {
+  display: grid;
+  gap: 6px;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .modal-form-field>span {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #1e293b;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .modal-form-field>span b {
+  color: #dc2626;
+  font-weight: 600;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .modal-form-field>span small {
+  font-weight: 400;
+  color: #64748b;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .modal-form-field :is(input, select, textarea) {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--sip-navy);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .modal-form-field :is(input, select) {
+  min-height: 40px;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .modal-form-field textarea {
+  resize: vertical;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .modal-form-field :is(input, textarea)::placeholder {
+  color: #94a3b8;
+  font-weight: 400;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .modal-form-field :is(input, select, textarea):focus {
+  outline: none;
+  border-color: #2455b8;
+  box-shadow: 0 0 0 3px #e8f0fd;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-row-modal-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 24px 18px;
+  border-top: 1px solid #edf0f5;
+  background: #ffffff;
+}
+
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-row-modal-foot :is(.secondary-button, .primary-button) {
+  min-height: 40px;
+  height: auto;
+  padding: 8px 16px;
+  border-radius: 9px;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.master-modal-row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (max-width: 960px) {
+  #root .app-shell .admin-page .master-goals-module .admin-kpis.is-unit-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #root .app-shell .admin-page .master-goals-module .admin-kpis.is-unit-strip> :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 760px) {
+
+  #root .app-shell .admin-page .master-goals-module .unit-page-hero-top,
+  #root .app-shell .admin-page .master-goals-module .unit-page-hero-meta {
+    padding: 14px 16px;
+  }
+
+  #root .app-shell .admin-page .master-goals-panel .matrix-grid-toolbar-actions,
+  #root .app-shell .admin-page .master-goals-panel .matrix-search-input,
+  #root .app-shell .admin-page .master-goals-panel .matrix-search-input input,
+  #root .app-shell .admin-page .master-goals-panel .matrix-grid-toolbar-actions button.primary-button {
+    width: 100%;
+    justify-content: center;
+  }
+
+  #root .app-shell .admin-page .master-goals-panel .matrix-search-input,
+  #root .app-shell .admin-page .master-goals-panel .history-tabs.master-status-tabs button,
+  #root .app-shell .admin-page .master-goals-panel .matrix-grid-toolbar-actions button.primary-button,
+  #root .app-shell .admin-page .master-goals-panel button.master-icon-btn {
+    min-height: 44px;
+    height: auto;
+  }
+
+  #root .app-shell .admin-page .master-goals-panel button.master-icon-btn {
+    width: 44px;
+  }
+
+  .master-modal-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal {
+    width: 100%;
+    max-height: 92dvh;
+  }
+
+  #root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-row-modal-head {
+    padding: 16px 18px 14px;
+  }
+
+  #root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-row-modal-body {
+    padding: 16px 18px;
+  }
+
+  #root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-modal-close {
+    width: 40px;
+    height: 40px;
+    min-height: 40px;
+  }
+
+  #root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-row-modal-foot {
+    padding: 12px 18px 16px;
+  }
+
+  #root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-row-modal-foot :is(.secondary-button, .primary-button) {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 560px) {
+  #root .app-shell .admin-page .master-goals-module .admin-kpis.is-unit-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * 13. Unified Admin Subpages, Queue Empty Tables, Modal Badges & Goal Codes
+ *     Preserves system fonts, palette, 6px status chips, and filter styling
+ * ------------------------------------------------------------------------ */
+
+#root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero {
+  margin-bottom: 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
+  overflow: visible;
+}
+
+#root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .unit-page-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 18px 22px;
+}
+
+#root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .report-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--sip-navy);
+}
+
+#root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .report-title-year {
+  color: #64748b;
+  font-weight: 500;
+}
+
+#root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .admin-hero-stage-label {
+  color: var(--sip-navy);
+  font-weight: 700;
+}
+
+#root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .admin-master-export-trigger {
+  min-height: 38px;
+  height: 38px;
+  padding: 0 15px;
+  border: 0;
+  border-radius: 9px;
+  background: #2455b8;
+  color: #ffffff;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  box-shadow: 0 1px 3px rgba(36, 85, 184, 0.22);
+}
+
+#root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .admin-master-export-trigger:hover:not(:disabled) {
+  background: #1b4b99;
+}
+
+#root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .admin-master-export-trigger:disabled {
+  background: #94b3ec;
+  color: #ffffff;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+#root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .unit-page-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 22px;
+  border-top: 1px solid #edf2f7;
+  border-radius: 0 0 14px 14px;
+  background: #f8fafc;
+}
+
+#root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .unit-page-meta-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+#root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .workflow-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #526176;
+  font-size: 12.5px;
+}
+
+#root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .workflow-hierarchy-text {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 1px solid #dce4ef;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .workflow-hierarchy-text.is-strong-chip {
+  color: var(--sip-navy);
+  font-weight: 700;
+}
+
+#root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .unit-page-meta-right {
+  color: #526176;
+  font-size: 12.5px;
+}
+
+/* Unified 4-Column Admin KPI Strip without bulky left icons */
+#root .app-shell .admin-page .history-stats.is-admin-strip>div {
+  padding: 15px 18px;
+  align-items: start;
+}
+
+#root .app-shell .admin-page .history-stats.is-admin-strip>div p {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  color: var(--sip-muted);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page .history-stats.is-admin-strip>div p strong {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--sip-navy);
+}
+
+#root .app-shell .admin-page .history-stats.is-admin-strip>div p strong.stat-num-amber {
+  color: #885305;
+}
+
+#root .app-shell .admin-page .history-stats.is-admin-strip>div p strong.stat-num-green {
+  color: #14775f;
+}
+
+#root .app-shell .admin-page .history-stats.is-admin-strip>div p strong.stat-num-red {
+  color: #b4232e;
+}
+
+#root .app-shell .admin-page .history-stats.is-admin-strip>div p small {
+  font-size: 12px;
+  font-weight: 400;
+  color: #526176;
+}
+
+#root .app-shell .admin-page .history-stats.is-admin-strip>div p small.stat-note-green {
+  color: #14775f;
+}
+
+/* Single-row / 2-row Admin Queue & Archive Filter Toolbars (preserving system filter shapes) */
+#root .app-shell .admin-page .admin-queue-panel .history-toolbar.admin-queue-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid #e8ecf1;
+  background: #ffffff;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-archive-toolbar-stack {
+  display: grid;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid #e8ecf1;
+  background: #ffffff;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-archive-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-archive-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+}
+
+#root .app-shell .admin-page .admin-queue-panel :is(.history-toolbar.admin-queue-toolbar, .admin-archive-top-row) .history-tabs {
+  margin: 0;
+  padding: 3px;
+  border-radius: 9px;
+  background: #f1f3f7;
+}
+
+#root .app-shell .admin-page .admin-queue-panel :is(.history-toolbar.admin-queue-toolbar, .admin-archive-top-row) .history-tabs button {
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page .admin-queue-panel :is(.history-toolbar.admin-queue-toolbar, .admin-archive-top-row) .history-tabs button.active {
+  background: #ffffff;
+  color: #2455b8;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-batch-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px 4px 12px;
+  border: 1px solid #bfdbfe;
+  border-radius: 9px;
+  background: #eff6ff;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-batch-count {
+  color: #1e40af;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .admin-queue-panel button.admin-batch-csv-btn {
+  min-height: 30px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .matrix-search-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid #dfe4eb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #64748b;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .matrix-search-input.is-wide {
+  flex: 1 1 260px;
+  min-width: 220px;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .matrix-search-input input {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #1e293b;
+  font-size: 13px;
+}
+
+#root .app-shell .admin-page .admin-queue-filters-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+}
+
+#root .app-shell .admin-page .admin-queue-filters-inline select {
+  width: auto;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid #dfe4eb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1e293b;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* Table headers, doc ID pills, checkboxes & action icons */
+#root .app-shell .admin-page .admin-queue-panel .admin-table-wrap thead th {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #5b6575;
+  background: #f8fafc;
+  vertical-align: middle;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-table-wrap thead th.col-select,
+#root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td.col-select,
+#root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td.col-select:first-child {
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  padding-left: 16px;
+  padding-right: 8px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+#root .app-shell .admin-page .admin-queue-panel input.admin-row-checkbox {
+  width: 15px;
+  min-width: 15px;
+  height: 15px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  display: inline-block;
+  vertical-align: middle;
+  accent-color: #2455b8;
+  cursor: pointer;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td:not(.col-select):first-child,
+#root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td.col-select+td {
+  min-width: 220px;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td:last-child,
+#root .app-shell .admin-page .admin-queue-panel .admin-table-wrap thead th:last-child {
+  text-align: center;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-doc-summary {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-doc-summary strong {
+  color: var(--sip-navy);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-doc-id-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #526176;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-doc-type-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-program-count {
+  color: var(--sip-navy);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td>span:not(.status-chip):not(.admin-doc-type-pill),
+#root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td>strong+small {
+  display: block;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-row-icon-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+#root .app-shell .admin-page .admin-queue-panel button.admin-row-icon-btn {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  display: inline-grid;
+  place-items: center;
+}
+
+#root .app-shell .admin-page .admin-queue-panel button.admin-row-icon-btn:hover {
+  background: #eff6ff;
+  color: #1b4b99;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .empty-history.is-archive-empty {
+  padding: 40px 20px;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td.admin-empty-cell {
+  padding: 0;
+  border-top: 0;
+  text-align: center;
+}
+
+#root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody tr.admin-empty-row:hover td {
+  background: transparent;
+}
+
+/* Unified 6px status chips & borderless SS-XX codes inside DetailModal & AdminReviewModal */
+#root .app-shell .detail-drawer .detail-meta .status-chip,
+#root .app-shell .admin-page .admin-review-table-badges>span {
+  border-radius: 6px;
+  padding: 4px 9px;
+}
+
+#root .app-shell :is(.detail-drawer, .admin-review-modal) .cell-goal-code {
+  display: block;
+  margin-bottom: 3px;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #1d4ed8;
+  letter-spacing: 0.02em;
+}
+
+#root .app-shell .admin-page .admin-review-cell-text {
+  min-width: 0;
+  flex: 1;
+}
+
+#root .app-shell .admin-page .admin-review-cell-text p {
+  margin: 0;
+  color: #27344a;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+
+  #root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .unit-page-hero-top,
+  #root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .unit-page-hero-meta {
+    padding: 14px 16px;
+  }
+
+  #root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .admin-master-export,
+  #root .app-shell .admin-page .unit-page-hero-card.is-admin-subpage-hero .admin-master-export-trigger,
+  #root .app-shell .admin-page .admin-queue-filters-inline,
+  #root .app-shell .admin-page .admin-queue-filters-inline select,
+  #root .app-shell .admin-page .admin-queue-panel .matrix-search-input,
+  #root .app-shell .admin-page .admin-queue-panel .matrix-search-input input,
+  #root .app-shell .admin-page .admin-queue-panel .admin-batch-bar {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel .matrix-search-input,
+  #root .app-shell .admin-page .admin-queue-filters-inline select,
+  #root .app-shell .admin-page .admin-queue-panel button.admin-row-icon-btn {
+    min-height: 44px;
+    height: auto;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel button.admin-row-icon-btn {
+    width: 44px;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel.is-verify-panel .admin-table-wrap tbody td:nth-child(5),
+  #root .app-shell .admin-page .admin-queue-panel.is-verify-panel .admin-table-wrap tbody td:nth-child(6),
+  #root .app-shell .admin-page .admin-queue-panel.is-archive-panel .admin-table-wrap tbody td:nth-child(5),
+  #root .app-shell .admin-page .admin-queue-panel.is-archive-panel .admin-table-wrap tbody td:nth-child(6) {
+    justify-self: end;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel.is-archive-panel .admin-table-wrap tbody td:nth-child(2) {
+    grid-column: 1 / -1;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td.col-select {
+    width: auto;
+    min-width: 0;
+    padding: 0;
+    text-align: left;
+  }
+
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody tr.admin-empty-row,
+  #root .app-shell .admin-page .admin-queue-panel .admin-table-wrap tbody td.admin-empty-cell {
+    display: block;
+    width: 100%;
+    padding: 0;
   }
 }

@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
   confirmNavigation,
   useUnsavedChanges,
 } from "../utils/useUnsavedChanges"
 import { collectReportingYears, useReporting } from "../ReportingContext"
 import { Icon } from "../components/Icon"
-import { formatUnitHierarchyDisplay } from "../components/LockedUnitIdentityCard"
+import {
+  formatUnitHierarchyDisplay,
+  UnitIdentityMeta,
+} from "../components/LockedUnitIdentityCard"
 import { DetailModal } from "../components/DetailModal"
 import { PrintPreviewModal } from "../components/PrintPreviewModal"
 import {
@@ -27,6 +30,11 @@ import {
   getSessionLockedOrganization,
   recordBelongsToMonitoredChild,
 } from "../utils/auth"
+import {
+  getGroupedMonitoredUnitOptions,
+  getOrganizationNode,
+  matchesScopedUnitFilter,
+} from "../utils/organizations"
 import { useAuth } from "../AuthContext"
 import {
   appendNotifications,
@@ -59,7 +67,7 @@ function historyPeriod(period: string) {
 export function RiwayatLaporan({
   notify,
   onContinueDraft,
-  onOpenMenu,
+  onOpenMenu: _onOpenMenu,
   initialStatus = "Semua",
   openRecordRequest,
 }: RiwayatLaporanProps) {
@@ -70,10 +78,23 @@ export function RiwayatLaporan({
   const visibleRecords = filterVisibleRecordsForSession(data.records, session)
   const childRecords = isPimpinan
     ? visibleRecords.filter((record) =>
-        recordBelongsToMonitoredChild(record, session),
-      )
+      recordBelongsToMonitoredChild(record, session),
+    )
     : []
   const monitoredUnits = session?.monitoredSubUnits ?? []
+  const canonicalOwnSubUnit =
+    getOrganizationNode(session?.subUnit ?? "")?.id ?? session?.subUnit ?? ""
+  const monitoredGroups = useMemo(
+    () =>
+      isPimpinan && monitoredUnits.length > 0
+        ? getGroupedMonitoredUnitOptions(canonicalOwnSubUnit, monitoredUnits)
+        : [],
+    [isPimpinan, canonicalOwnSubUnit, monitoredUnits],
+  )
+  const useMonitoredOptgroup =
+    monitoredGroups.length > 1 ||
+    (monitoredGroups.length === 1 &&
+      monitoredGroups[0].label !== canonicalOwnSubUnit)
   const [scope, setScope] = useState<"all" | "own" | "children">("all")
   const [childUnitFilter, setChildUnitFilter] = useState("")
   const [tab, setTab] = useState<"Semua" | HistoryType>("Semua")
@@ -111,11 +132,11 @@ export function RiwayatLaporan({
     : ""
   const hasRevisionEdits = Boolean(
     editing &&
-      !revisionLocked &&
-      selected &&
-      selected.items.some(
-        (item, index) => (edits[index] ?? item.value) !== item.value,
-      ),
+    !revisionLocked &&
+    selected &&
+    selected.items.some(
+      (item, index) => (edits[index] ?? item.value) !== item.value,
+    ),
   )
   useUnsavedChanges(hasRevisionEdits)
 
@@ -126,9 +147,12 @@ export function RiwayatLaporan({
       (!yearFilter || record.period.includes(yearFilter)) &&
       (!childUnitFilter ||
         scope === "own" ||
-        (record.subUnit || record.unit).toLowerCase() ===
-          childUnitFilter.toLowerCase()) &&
-      `${record.title} ${record.id} ${record.unit} ${record.parentUnit ?? ""}`
+        matchesScopedUnitFilter(
+          record.subUnit || record.unit,
+          childUnitFilter,
+          record.parentUnit,
+        )) &&
+      `${record.title} ${record.id} ${record.unit} ${record.subUnit ?? ""} ${record.parentUnit ?? ""}`
         .toLowerCase()
         .includes(query.toLowerCase()),
   )
@@ -154,8 +178,8 @@ export function RiwayatLaporan({
         target,
         Boolean(
           openRecordRequest.revise &&
-            target.status === "Revisi" &&
-            canEditRecordForSession(target, session),
+          target.status === "Revisi" &&
+          canEditRecordForSession(target, session),
         ),
       )
     }
@@ -172,7 +196,7 @@ export function RiwayatLaporan({
     if (revisionLocked) {
       return notify(
         revisionLockReason ||
-          "Periode pengumpulan sedang terkunci. Hubungi Admin PRP untuk perpanjangan waktu.",
+        "Periode pengumpulan sedang terkunci. Hubungi Admin PRP untuk perpanjangan waktu.",
         "error",
       )
     }
@@ -278,21 +302,19 @@ export function RiwayatLaporan({
         </div>
         <div className="unit-page-hero-meta">
           <div className="unit-page-meta-left">
-            <span className="workflow-meta-item">
-              <Icon name="lock" size={14} />
-              <span>
-                Unit Pelapor: <strong>{primaryUnit}</strong>
-              </span>
-            </span>
-            {hierarchySubtitle && (
-              <span className="workflow-hierarchy-text">
-                {hierarchySubtitle}
-              </span>
-            )}
+            <UnitIdentityMeta
+              unitLabel={primaryUnit}
+              hierarchyLabel={hierarchySubtitle}
+              session={session}
+            />
           </div>
           <span className="unit-page-meta-right">
             {isPimpinan
-              ? `Kelola arsip ${session?.subUnit} & pantau ${monitoredUnits.length} unit naungan`
+              ? scope === "own"
+                ? `Kelola draf & arsip resmi ${session?.subUnit}`
+                : scope === "children"
+                  ? `Mode hanya lihat arsip resmi ${monitoredUnits.length} unit naungan`
+                  : `Kelola arsip ${session?.subUnit} & pantau ${monitoredUnits.length} unit naungan`
               : "Lanjutkan draf, pantau status laporan, dan unduh arsip resmi"}
           </span>
         </div>
@@ -330,7 +352,12 @@ export function RiwayatLaporan({
                 role="tab"
                 aria-selected={scope === "children"}
                 className={scope === "children" ? "is-active" : ""}
-                onClick={() => setScope("children")}
+                onClick={() => {
+                  setScope("children")
+                  if (childUnitFilter === `unit:${canonicalOwnSubUnit}`) {
+                    setChildUnitFilter("")
+                  }
+                }}
               >
                 Unit Naungan ({childRecords.length})
               </button>
@@ -343,13 +370,32 @@ export function RiwayatLaporan({
                 onChange={(e) => setChildUnitFilter(e.target.value)}
               >
                 <option value="">
-                  Semua Unit Naungan ({monitoredUnits.length})
+                  {scope === "all"
+                    ? `Semua Unit (${monitoredUnits.length + 1})`
+                    : `Semua Unit Naungan (${monitoredUnits.length})`}
                 </option>
-                {monitoredUnits.map((unitId) => (
-                  <option key={unitId} value={unitId}>
-                    {unitId}
+                {scope === "all" && canonicalOwnSubUnit && (
+                  <option value={`unit:${canonicalOwnSubUnit}`}>
+                    {canonicalOwnSubUnit} (Unit Sendiri)
                   </option>
-                ))}
+                )}
+                {useMonitoredOptgroup
+                  ? monitoredGroups.map((group) => (
+                    <optgroup key={group.label} label={group.label}>
+                      {group.options.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))
+                  : monitoredGroups.flatMap((group) =>
+                    group.options.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    )),
+                  )}
               </select>
             )}
           </div>
@@ -513,16 +559,31 @@ export function RiwayatLaporan({
                 {isPimpinan && (
                   <div className="history-unit-cell">
                     {isChildReadOnly ? (
-                      <div className="history-unit-child-line">
-                        <strong>{record.subUnit || record.unit}</strong>
-                        <span
-                          className="history-unit-view-badge"
-                          title="Unit Naungan - Hanya Lihat"
-                          aria-label="Hanya lihat"
-                        >
-                          <Icon name="eye" size={12} />
-                        </span>
-                      </div>
+                      (() => {
+                        const childUnitCode = record.subUnit || record.unit
+                        const childParent =
+                          getOrganizationNode(childUnitCode)?.parentId ??
+                          record.parentUnit
+                        return (
+                          <>
+                            <div className="history-unit-child-line">
+                              <strong>{childUnitCode}</strong>
+                              <span
+                                className="history-unit-view-badge"
+                                title="Unit Naungan - Hanya Lihat"
+                                aria-label="Hanya lihat"
+                              >
+                                <Icon name="eye" size={12} />
+                              </span>
+                            </div>
+                            <span>
+                              {childParent && childParent !== childUnitCode
+                                ? `${childParent} · Hanya lihat`
+                                : "Unit Naungan · Hanya lihat"}
+                            </span>
+                          </>
+                        )
+                      })()
                     ) : (
                       <>
                         <strong>{record.subUnit || record.unit}</strong>
@@ -576,46 +637,62 @@ export function RiwayatLaporan({
             )
           })}
           {!filtered.length && (
-            <div className="empty-history">
-              <Icon
-                name={scopedRecords.length === 0 ? "history" : "search"}
-                size={25}
-              />
+            <div className="empty-history" role="status">
+              <span className="history-empty-icon" aria-hidden="true">
+                <Icon
+                  name={scopedRecords.length === 0 ? "history" : "search"}
+                  size={18}
+                />
+              </span>
               {scopedRecords.length === 0 ? (
                 isPimpinan && scope === "children" ? (
                   <>
-                    <strong>Belum ada dokumen terkirim dari unit bawahan</strong>
+                    <strong>Belum ada dokumen unit naungan masuk</strong>
                     <span>
-                      Draf yang masih disusun unit bawahan tetap bersifat privat
-                      sampai resmi dikirim ke Admin PRP.
+                      Ubah pilihan tampilan atau tunggu kiriman dokumen resmi
+                      dari unit naungan.
+                    </span>
+                  </>
+                ) : tab === "Sasaran Kinerja" ? (
+                  <>
+                    <strong>
+                      Belum ada dokumen Sasaran Kinerja tersimpan
+                    </strong>
+                    <span>
+                      Dokumen Sasaran Kinerja unit akan tampil di sini setelah
+                      dibuat atau dikirim.
+                    </span>
+                  </>
+                ) : tab === "Laporan Triwulan" ? (
+                  <>
+                    <strong>
+                      Belum ada dokumen Laporan Triwulan tersimpan
+                    </strong>
+                    <span>
+                      Dokumen Laporan Triwulan unit akan tampil di sini setelah
+                      dibuat atau dikirim.
                     </span>
                   </>
                 ) : (
                   <>
-                    <strong>Belum ada dokumen yang dibuat</strong>
+                    <strong>
+                      {isPimpinan && scope === "all"
+                        ? "Belum ada dokumen riwayat masuk"
+                        : "Belum ada dokumen riwayat tersimpan"}
+                    </strong>
                     <span>
-                      Mulai susun Sasaran Kinerja Tahunan sebagai acuan RKA,
-                      atau buka lembar kerja Laporan Triwulan.
+                      {isPimpinan && scope === "all"
+                        ? "Dokumen unit sendiri dan kiriman resmi unit naungan akan tampil di sini."
+                        : "Dokumen Sasaran Kinerja dan Laporan Triwulan yang dibuat akan tampil di sini."}
                     </span>
-                    {onOpenMenu && (
-                      <div className="history-empty-actions">
-                        <button
-                          type="button"
-                          className="primary-button"
-                          onClick={() => onOpenMenu("Isi Sasaran Kinerja")}
-                        >
-                          <Icon name="target" size={15} /> Isi Sasaran Kinerja
-                        </button>
-                      </div>
-                    )}
                   </>
                 )
               ) : (
                 <>
                   <strong>Dokumen tidak ditemukan sesuai filter</strong>
                   <span>
-                    Tidak ada dokumen yang cocok dengan kata kunci atau filter
-                    status saat ini.
+                    Ubah pilihan filter di atas atau atur ulang pencarian untuk
+                    melihat riwayat dokumen.
                   </span>
                   <div className="history-empty-actions">
                     <button

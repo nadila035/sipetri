@@ -105,12 +105,23 @@ export function Sidebar({
   const isTriwulanNavLocked =
     isUnitRole && !prereq.canAccessTriwulan && !hasAnyApprovedAnnual
 
+  const isPimpinan = session.role === "pimpinan"
+  const monitoredSubUnits = session.monitoredSubUnits ?? []
+  const hasMonitoredUnits = isPimpinan && monitoredSubUnits.length > 0
+
   const overdueCount = collectLateTriwulanItems({
     records: data.records,
     periods: data.periods,
     year: data.year,
     activeQuarter: data.quarter,
-    sessionSubUnit: isUnitRole ? lockedOrg.subUnit : undefined,
+    sessionSubUnit:
+      isUnitRole && !hasMonitoredUnits ? lockedOrg.subUnit : undefined,
+    sessionSubUnits: hasMonitoredUnits
+      ? [lockedOrg.subUnit, ...monitoredSubUnits]
+      : undefined,
+    excludeDraftForSubUnits: hasMonitoredUnits
+      ? monitoredSubUnits
+      : undefined,
     nowMs,
   }).filter((item) => item.lateStatus === "Terlambat").length
 
@@ -277,7 +288,7 @@ export function Sidebar({
                     )}
                     {showLateBadge && (
                       <span
-                        className="nav-count-pill"
+                        className={`nav-count-pill${overdueCount >= 10 ? " is-multi" : ""}`}
                         aria-label={`${overdueCount} item tertunggak`}
                       >
                         {overdueCount}

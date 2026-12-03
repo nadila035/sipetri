@@ -102,6 +102,7 @@ export function normalizeStrategicGoals(
       name,
       description:
         typeof obj.description === "string" ? obj.description.trim() : "",
+      active: typeof obj.active === "boolean" ? obj.active : true,
       createdAt:
         typeof obj.createdAt === "string" && obj.createdAt
           ? obj.createdAt
@@ -117,7 +118,7 @@ export function normalizeStrategicGoals(
 
 export function addMasterStrategicGoal(
   list: MasterStrategicGoal[],
-  input: { code?: string; name: string; description?: string },
+  input: { code?: string; name: string; description?: string; active?: boolean },
   nowIso = new Date().toISOString(),
 ):
   | { ok: true; list: MasterStrategicGoal[]; created: MasterStrategicGoal }
@@ -147,6 +148,7 @@ export function addMasterStrategicGoal(
     code,
     name,
     description,
+    active: typeof input.active === "boolean" ? input.active : true,
     createdAt: nowIso,
     updatedAt: nowIso,
   }
@@ -156,7 +158,7 @@ export function addMasterStrategicGoal(
 export function updateMasterStrategicGoal(
   list: MasterStrategicGoal[],
   id: string,
-  input: { code?: string; name: string; description?: string },
+  input: { code?: string; name: string; description?: string; active?: boolean },
   nowIso = new Date().toISOString(),
 ):
   | {
@@ -203,6 +205,10 @@ export function updateMasterStrategicGoal(
     code,
     name,
     description,
+    active:
+      typeof input.active === "boolean"
+        ? input.active
+        : (existing.active ?? true),
     updatedAt: nowIso,
   }
   return {

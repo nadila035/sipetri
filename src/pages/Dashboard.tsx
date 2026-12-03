@@ -1,6 +1,7 @@
+import { useMemo, useState } from "react"
 import { Icon } from "../components/Icon"
 import { getDeadlineCardModel, getPeriodState } from "../utils/workflow"
-import { extractDashboardAnnualMetrics, formatUpdatedAtLabel } from "../utils/drafts"
+import { extractDashboardAnnualMetrics } from "../utils/drafts"
 import {
   filterRecordsForSession,
   filterVisibleRecordsForSession,
@@ -9,13 +10,17 @@ import {
 } from "../utils/auth"
 import {
   getUnitAnnualPrerequisiteState,
-  recordMatchesUnitCode,
   syncTriwulanFromApprovedAnnual,
 } from "../utils/annualSources"
 import {
+  getGroupedMonitoredUnitOptions,
   getOrganizationNode,
-  parseSentAtTimestamp,
 } from "../utils/organizations"
+import {
+  buildLeaderMonitorRows,
+  filterLeaderMonitorRows,
+  type LeaderMonitorStatusFilter,
+} from "../utils/leaderMonitor"
 import { collectLateTriwulanItems } from "../utils/lateMonitoring"
 import { useAuth } from "../AuthContext"
 import { useReporting } from "../ReportingContext"
@@ -44,6 +49,57 @@ export function Dashboard({
     )
     : []
   const { year, quarter } = data
+  const [monitorQuery, setMonitorQuery] = useState("")
+  const [monitorStatusFilter, setMonitorStatusFilter] =
+    useState<LeaderMonitorStatusFilter>("Semua")
+  const [monitorGroupFilter, setMonitorGroupFilter] = useState("Semua")
+
+  const canonicalOwnSubUnit =
+    getOrganizationNode(lockedOrg.subUnit)?.id ?? lockedOrg.subUnit
+  const monitoredGroups = useMemo(
+    () =>
+      isPimpinan && monitoredSubUnits.length > 0
+        ? getGroupedMonitoredUnitOptions(
+          canonicalOwnSubUnit,
+          monitoredSubUnits,
+        )
+        : [],
+    [isPimpinan, canonicalOwnSubUnit, monitoredSubUnits],
+  )
+  const monitoredRows = useMemo(
+    () =>
+      isPimpinan && monitoredSubUnits.length > 0
+        ? buildLeaderMonitorRows({
+          monitoredSubUnits,
+          monitoredChildRecords,
+          year,
+          quarter,
+          ownerSubUnit: canonicalOwnSubUnit,
+        })
+        : [],
+    [
+      isPimpinan,
+      monitoredSubUnits,
+      monitoredChildRecords,
+      year,
+      quarter,
+      canonicalOwnSubUnit,
+    ],
+  )
+  const filteredMonitoredRows = useMemo(
+    () =>
+      filterLeaderMonitorRows(monitoredRows, {
+        statusFilter: monitorStatusFilter,
+        groupFilter: monitorGroupFilter,
+        query: monitorQuery,
+      }),
+    [monitoredRows, monitorStatusFilter, monitorGroupFilter, monitorQuery],
+  )
+  const hasActiveMonitorFilters = Boolean(
+    monitorQuery.trim() ||
+    monitorStatusFilter !== "Semua" ||
+    monitorGroupFilter !== "Semua",
+  )
   const childAnnualSubmittedUnits = new Set(
     monitoredChildRecords
       .filter(
@@ -115,16 +171,16 @@ export function Dashboard({
   )
   const activeQuarterPrograms = prereq.approvedRecord
     ? syncTriwulanFromApprovedAnnual({
-        existingPrograms:
-          activeQuarterSubmitted?.triwulanPrograms ??
-          activeQuarterDraft?.triwulanPrograms ??
-          [],
-        approvedRecord: prereq.approvedRecord,
-        allRecords: data.records,
-        year,
-        quarter,
-        unitCode: lockedOrg.subUnit,
-      })
+      existingPrograms:
+        activeQuarterSubmitted?.triwulanPrograms ??
+        activeQuarterDraft?.triwulanPrograms ??
+        [],
+      approvedRecord: prereq.approvedRecord,
+      allRecords: data.records,
+      year,
+      quarter,
+      unitCode: lockedOrg.subUnit,
+    })
     : (activeQuarterSubmitted?.triwulanPrograms ??
       activeQuarterDraft?.triwulanPrograms ??
       [])
@@ -507,7 +563,7 @@ export function Dashboard({
               document.status === "Disetujui"
                 ? "is-approved"
                 : document.status === "Belum Dimulai" ||
-                    document.status === "Terkunci"
+                  document.status === "Terkunci"
                   ? "is-not-started"
                   : document.status === "Revisi"
                     ? "is-revision"
@@ -528,9 +584,8 @@ export function Dashboard({
                 >
                   <div className="unit-step-card-top">
                     <span
-                      className={`timeline-step ${
-                        document.status === "Disetujui" ? "approved" : ""
-                      }`}
+                      className={`timeline-step ${document.status === "Disetujui" ? "approved" : ""
+                        }`}
                     >
                       {document.status === "Disetujui" ? (
                         <Icon name="check" size={13} />
@@ -653,8 +708,8 @@ export function Dashboard({
                       ? `Pantau Verifikasi Sasaran ${year}`
                       : `Susun Sasaran Kinerja ${year}`
                     : activeQuarterSubmitted &&
-                        (activeQuarterSubmitted.status === "Menunggu" ||
-                          activeQuarterSubmitted.status === "Disetujui")
+                      (activeQuarterSubmitted.status === "Menunggu" ||
+                        activeQuarterSubmitted.status === "Disetujui")
                       ? `Pantau Status Triwulan ${quarter}`
                       : `Lengkapi Realisasi Triwulan ${quarter}`}
               </strong>
@@ -666,8 +721,8 @@ export function Dashboard({
                       ? "Sasaran Kinerja telah dikirim dan menunggu persetujuan Admin PRP."
                       : "Tambahkan program kerja dan sasaran tahunan agar Laporan Triwulan terbuka."
                     : activeQuarterSubmitted &&
-                        (activeQuarterSubmitted.status === "Menunggu" ||
-                          activeQuarterSubmitted.status === "Disetujui")
+                      (activeQuarterSubmitted.status === "Menunggu" ||
+                        activeQuarterSubmitted.status === "Disetujui")
                       ? `Laporan Triwulan ${quarter} berstatus ${activeQuarterSubmitted.status}.`
                       : `Masih terdapat ${Math.max(0, activeQuarterTotalRows - activeQuarterFilledRows)} baris program yang belum diisi progresnya.`}
               </p>
@@ -696,8 +751,8 @@ export function Dashboard({
                         ? "Lihat Riwayat"
                         : "Susun Sasaran"
                       : activeQuarterSubmitted &&
-                          (activeQuarterSubmitted.status === "Menunggu" ||
-                            activeQuarterSubmitted.status === "Disetujui")
+                        (activeQuarterSubmitted.status === "Menunggu" ||
+                          activeQuarterSubmitted.status === "Disetujui")
                         ? "Lihat Laporan"
                         : "Lanjut Isi"}
                 </span>
@@ -724,9 +779,8 @@ export function Dashboard({
                 .map((record) => (
                   <div className="activity-item" key={record.id}>
                     <span
-                      className={`activity-icon ${
-                        record.status === "Disetujui" ? "teal" : "blue"
-                      }`}
+                      className={`activity-icon ${record.status === "Disetujui" ? "teal" : "blue"
+                        }`}
                     >
                       <Icon
                         name={
@@ -823,6 +877,78 @@ export function Dashboard({
             </div>
           </div>
 
+          <div className="leader-monitor-toolbar">
+            <span className="leader-monitor-count">
+              Menampilkan <strong>{filteredMonitoredRows.length}</strong> dari{" "}
+              {monitoredRows.length} unit
+            </span>
+            <div className="leader-monitor-filters">
+              <label
+                className="leader-monitor-search"
+                htmlFor="dashboard-leader-search"
+              >
+                <Icon name="search" size={15} />
+                <input
+                  id="dashboard-leader-search"
+                  type="search"
+                  aria-label="Cari kode atau nama unit naungan"
+                  placeholder="Cari kode atau nama unit..."
+                  value={monitorQuery}
+                  onChange={(e) => setMonitorQuery(e.target.value)}
+                />
+              </label>
+              <select
+                id="dashboard-leader-status"
+                aria-label="Filter status unit naungan"
+                value={monitorStatusFilter}
+                onChange={(e) =>
+                  setMonitorStatusFilter(
+                    e.target.value as LeaderMonitorStatusFilter,
+                  )
+                }
+              >
+                <option value="Semua">Semua Status</option>
+                <option value="not-started">Belum Diajukan</option>
+                <option value="waiting">Menunggu Verifikasi</option>
+                <option value="revision">Perlu Revisi</option>
+                <option value="approved">Sasaran ACC</option>
+                <option value="quarter-missing">
+                  Triwulan {quarter} Belum Dikirim
+                </option>
+              </select>
+              {monitoredGroups.length > 1 && (
+                <select
+                  id="dashboard-leader-group"
+                  aria-label="Filter induk unit naungan"
+                  value={monitorGroupFilter}
+                  onChange={(e) => setMonitorGroupFilter(e.target.value)}
+                >
+                  <option value="Semua">
+                    Semua Induk ({monitoredRows.length})
+                  </option>
+                  {monitoredGroups.map((group) => (
+                    <option key={group.filterValue} value={group.filterValue}>
+                      {group.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {hasActiveMonitorFilters && (
+                <button
+                  type="button"
+                  className="text-button leader-monitor-reset-btn"
+                  onClick={() => {
+                    setMonitorQuery("")
+                    setMonitorStatusFilter("Semua")
+                    setMonitorGroupFilter("Semua")
+                  }}
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </div>
+
           <div className="leader-monitor-table-wrap" data-lenis-prevent>
             <table className="leader-monitor-table">
               <thead>
@@ -835,108 +961,74 @@ export function Dashboard({
                 </tr>
               </thead>
               <tbody>
-                {monitoredSubUnits.map((unitId) => {
-                  const node = getOrganizationNode(unitId)
-                  const subtitle = node?.name
-                    ? node.name.replace(/^Program Studi\s+(?:Sarjana\s+)?/i, "")
-                    : node?.tierLabel ?? "Unit Naungan"
-                  const childDocs = monitoredChildRecords
-                    .filter((r) => recordMatchesUnitCode(r, unitId))
-                    .sort((a, b) => {
-                      const aTs =
-                        (a.updatedAt ? Date.parse(a.updatedAt) : 0) ||
-                        parseSentAtTimestamp(a.sentAt)
-                      const bTs =
-                        (b.updatedAt ? Date.parse(b.updatedAt) : 0) ||
-                        parseSentAtTimestamp(b.sentAt)
-                      return bTs - aTs
-                    })
-                  const childAnnual = getUnitAnnualPrerequisiteState(
-                    childDocs,
-                    year,
-                    unitId,
-                  )
-                  const childQuarterDoc = childDocs.find(
-                    (r) =>
-                      r.type === "Laporan Triwulan" &&
-                      r.period === `Triwulan ${quarter} · ${year}`,
-                  )
-                  const annualBadgeClass =
-                    childAnnual.status === "approved"
-                      ? "approved"
-                      : childAnnual.status === "waiting"
-                        ? "waiting"
-                        : childAnnual.status === "revision"
-                          ? "revision"
-                          : "not-started"
-                  const annualBadgeText =
-                    childAnnual.status === "approved"
-                      ? "Disetujui (ACC)"
-                      : childAnnual.status === "waiting"
-                        ? "Menunggu"
-                        : childAnnual.status === "revision"
-                          ? "Revisi"
-                          : "Belum Diajukan"
-                  const latestRecord =
-                    childQuarterDoc ??
-                    childAnnual.approvedRecord ??
-                    childAnnual.latestRecord ??
-                    childDocs[0]
-                  const lastUpdatedText = latestRecord
-                    ? formatUpdatedAtLabel(latestRecord.updatedAt) ||
-                      latestRecord.sentAt
-                    : "-"
-
-                  return (
-                    <tr key={unitId}>
+                {filteredMonitoredRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="leader-monitor-empty-cell">
+                      <div className="leader-monitor-empty">
+                        <strong>
+                          Tidak ada unit naungan yang sesuai dengan filter
+                        </strong>
+                        <span>
+                          Ubah kata kunci pencarian, status pelaporan, atau
+                          pilihan induk unit untuk melihat daftar lainnya.
+                        </span>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={() => {
+                            setMonitorQuery("")
+                            setMonitorStatusFilter("Semua")
+                            setMonitorGroupFilter("Semua")
+                          }}
+                        >
+                          Tampilkan Semua Unit ({monitoredRows.length})
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  filteredMonitoredRows.map((row) => (
+                    <tr key={row.unitId}>
                       <td>
                         <div className="leader-unit-cell">
-                          <strong>{unitId}</strong>
-                          <span>{subtitle}</span>
+                          <strong>{row.unitId}</strong>
+                          <span>{row.subtitle}</span>
                         </div>
                       </td>
                       <td>
-                        <span className={`document-badge ${annualBadgeClass}`}>
-                          {annualBadgeText}
+                        <span
+                          className={`document-badge ${row.annualBadgeClass}`}
+                        >
+                          {row.annualBadgeText}
                         </span>
                       </td>
                       <td>
-                        {childAnnual.status !== "approved" ? (
+                        {row.quarterLocked ? (
                           <span className="leader-locked-label">
                             <Icon name="lock" size={13} />
                             <span>Terkunci</span>
                           </span>
-                        ) : childQuarterDoc ? (
-                          <span
-                            className={`document-badge ${
-                              childQuarterDoc.status === "Disetujui"
-                                ? "approved"
-                                : childQuarterDoc.status === "Revisi"
-                                  ? "revision"
-                                  : childQuarterDoc.status === "Menunggu"
-                                    ? "waiting"
-                                    : "not-started"
-                            }`}
-                          >
-                            {childQuarterDoc.status}
-                          </span>
                         ) : (
-                          <span className="document-badge not-started">
-                            Belum Dikirim
+                          <span
+                            className={`document-badge ${row.quarterBadgeClass}`}
+                          >
+                            {row.quarterBadgeText}
                           </span>
                         )}
                       </td>
-                      <td className="leader-updated-cell">{lastUpdatedText}</td>
+                      <td className="leader-updated-cell">
+                        {row.lastUpdatedText}
+                      </td>
                       <td style={{ textAlign: "center" }}>
-                        {latestRecord ? (
+                        {row.latestRecordId ? (
                           <button
                             type="button"
                             className="leader-eye-btn"
-                            title={`Lihat dokumen ${unitId}`}
-                            aria-label={`Lihat dokumen ${unitId}`}
+                            title={`Lihat dokumen ${row.unitId}`}
+                            aria-label={`Lihat dokumen ${row.unitId}`}
                             onClick={() =>
                               onOpenDocument
-                                ? onOpenDocument(latestRecord.id)
+                                ? onOpenDocument(row.latestRecordId!)
                                 : onSelectMenu("Riwayat")
                             }
                           >
@@ -947,8 +1039,8 @@ export function Dashboard({
                         )}
                       </td>
                     </tr>
-                  )
-                })}
+                  ))
+                )}
               </tbody>
             </table>
           </div>

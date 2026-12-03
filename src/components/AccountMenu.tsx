@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react"
 import type { KeyboardEvent as ReactKeyboardEvent } from "react"
 import type { AuthSession } from "../types"
-import { getSessionLockedOrganization, getUserInitials } from "../utils/auth"
+import { getSessionRoleSubtitle, getUserInitials } from "../utils/auth"
 import { Icon } from "./Icon"
 
 type AccountMenuProps = {
@@ -49,14 +49,7 @@ export function AccountMenu({
     }
   }, [open])
 
-  const lockedOrg = getSessionLockedOrganization(session)
-  const monitoredCount = session.monitoredSubUnits?.length ?? 0
-  const accountSubtitle =
-    session.role === "admin"
-      ? "Administrator PRP"
-      : session.role === "pimpinan"
-        ? `Pimpinan · Pantau ${monitoredCount} unit`
-        : lockedOrg.subUnit || lockedOrg.unitLabel
+  const accountSubtitle = getSessionRoleSubtitle(session)
 
   const accountLabel =
     session.role === "admin" ? "Admin PRP" : session.displayName
@@ -116,7 +109,7 @@ export function AccountMenu({
         >
           <div className="account-popover-header">
             <div className="avatar is-lg" aria-hidden="true">
-              {getUserInitials(session.displayName)}
+              {getUserInitials(session)}
             </div>
             <div className="account-popover-identity">
               <strong>{accountLabel}</strong>
@@ -179,7 +172,7 @@ export function AccountMenu({
         onClick={() => setOpen((prev) => !prev)}
       >
         <div className="avatar" aria-hidden="true">
-          {getUserInitials(session.displayName)}
+          {getUserInitials(session)}
         </div>
         {variant === "sidebar" && (
           <div className="user-copy">

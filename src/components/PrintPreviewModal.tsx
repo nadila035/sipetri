@@ -1,13 +1,11 @@
 import { useDialog } from "../utils/useDialog"
 import { Icon } from "./Icon"
-import type { HistoryRecord, MasterStrategicGoal } from "../types"
+import type { HistoryRecord } from "../types"
 import {
   computeTableMergeSpans,
   getSasaranKinerjaDisplayRows,
   getTriwulanDisplayRows,
 } from "../utils/format"
-import { getOrganizationNode } from "../utils/organizations"
-import { buildGoalCodeLookup, resolveGoalCode } from "./WorkflowHeroCard"
 
 function formatPrintText(value?: string | null): string {
   const trimmed = value?.trim() ?? ""
@@ -18,32 +16,12 @@ function textCellAlign(value?: string | null): "left" | "center" {
   return formatPrintText(value) === "-" ? "center" : "left"
 }
 
-function formatLeaderRole(nodeId?: string | null, fallbackLabel?: string) {
-  const node = getOrganizationNode(nodeId)
-  if (!node) return fallbackLabel || "Pimpinan Unit / Fakultas"
-  const hasParen = /\([^)]+\)/.test(node.name)
-  const suffix =
-    !hasParen && node.id && node.id !== node.name && node.tier >= 2
-      ? ` (${node.id})`
-      : ""
-  if (
-    node.name.toLowerCase().startsWith(node.positionTitle.toLowerCase()) ||
-    node.positionTitle === "Rektor" && node.id === "Rektor"
-  ) {
-    return `${node.name}${suffix}`
-  }
-  return `${node.positionTitle} ${node.name}${suffix}`
-}
-
 type PrintPreviewModalProps = {
   record: HistoryRecord | null
   onClose: () => void
-  variant?: "fullscreen" | "officialModal"
+  variant?: "fullscreen" | "modal"
   headerTitle?: string
   headerSubtitle?: string
-  annualSourceId?: string
-  unitHierarchyLabel?: string
-  strategicGoals?: MasterStrategicGoal[]
   confirmSubmitLabel?: string
   confirmSubmitDisabled?: boolean
   confirmSubmitTitle?: string
@@ -56,9 +34,6 @@ export function PrintPreviewModal({
   variant = "fullscreen",
   headerTitle,
   headerSubtitle,
-  annualSourceId,
-  unitHierarchyLabel,
-  strategicGoals = [],
   confirmSubmitLabel,
   confirmSubmitDisabled = false,
   confirmSubmitTitle,
@@ -71,272 +46,18 @@ export function PrintPreviewModal({
   const quarterRoman =
     record.period.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ??
     "I"
-  const formattedToday = new Intl.DateTimeFormat("id-ID", {
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-  }).format(new Date())
+  const footerDocId =
+    record.id === "PRATINJAU-SEMENTARA"
+      ? "Draf Pratinjau (Belum Dikirim)"
+      : record.id
+  const modalHeaderTitle =
+    headerTitle ??
+    (record.type === "Sasaran Kinerja"
+      ? `Pratinjau Cetak - Sasaran Kinerja Tahun ${docYear}`
+      : `Pratinjau Cetak - Laporan Triwulan ${quarterRoman} ${docYear}`)
 
-  if (variant === "officialModal") {
-    const goalLookup = buildGoalCodeLookup(strategicGoals)
-    const unitCode = record.subUnit || record.unit
-    const unitNode = getOrganizationNode(unitCode)
-    const parentId = unitNode?.parentId || record.parentUnit
-    const parentNode = getOrganizationNode(parentId)
-    const hierarchyText =
-      unitHierarchyLabel ||
-      (parentNode && unitNode && parentNode.id !== unitNode.id
-        ? `${unitNode.id} (${parentNode.parentId || "Rektor"} > ${parentNode.id})`
-        : unitCode)
-
-    const approverTitle = formatLeaderRole(
-      parentId,
-      record.parentUnit
-        ? `Pimpinan ${record.parentUnit}`
-        : "Pimpinan Unit / Fakultas",
-    )
-    const signerTitle = formatLeaderRole(
-      unitCode,
-      record.author || `Pimpinan ${record.unit}`,
-    )
-
-    return (
-      <div
-        className="print-preview is-official-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={headerTitle ?? "Pratinjau Cetak"}
-      >
-        <div className="print-modal-dialog">
-          <div className="print-modal-header">
-            <span className="print-modal-title">
-              {headerTitle ??
-                (record.type === "Sasaran Kinerja"
-                  ? `Pratinjau Cetak - Sasaran Kinerja Tahun ${docYear}`
-                  : `Pratinjau Cetak - Laporan Triwulan ${quarterRoman} ${docYear}`)}
-            </span>
-            <div className="print-modal-actions">
-              <button
-                type="button"
-                className="print-modal-print-btn"
-                onClick={() => window.print()}
-              >
-                <Icon name="printer" size={15} />
-                <span>Cetak / PDF</span>
-              </button>
-              <button
-                type="button"
-                className="row-detail-icon-close"
-                aria-label="Tutup pratinjau cetak"
-                onClick={onClose}
-              >
-                ×
-              </button>
-            </div>
-          </div>
-
-          <div className="print-canvas is-official-modal" data-lenis-prevent>
-            <article className="print-sheet is-official-sheet">
-              <header className="official-sheet-header">
-                <div className="official-sheet-inst">INSTITUT TEKNOLOGI PLN</div>
-                <h2 className="official-sheet-title">
-                  {record.type === "Sasaran Kinerja"
-                    ? `FORMULIR SASARAN KINERJA UNIT KERJA TAHUN ${docYear}`
-                    : `LAPORAN REALISASI PROGRAM KERJA TRIWULAN ${quarterRoman} TAHUN ${docYear}`}
-                </h2>
-                <div className="official-sheet-sub">
-                  Sistem Pelaporan Triwulan (SIPETRI) · Unit Pelapor:{" "}
-                  {hierarchyText}
-                </div>
-              </header>
-              <div className="official-sheet-rule" />
-
-              {record.type === "Laporan Triwulan" && (
-                <div className="official-sheet-meta">
-                  <span>
-                    <strong>Sumber RKA:</strong>{" "}
-                    {annualSourceId || record.id}
-                  </span>
-                  <span>
-                    <strong>Tanggal Cetak:</strong> {formattedToday}
-                  </span>
-                </div>
-              )}
-
-              {record.type === "Sasaran Kinerja" ? (
-                (() => {
-                  const displayRows = getSasaranKinerjaDisplayRows(record)
-                  return (
-                    <table className="official-sheet-table is-sasaran">
-                      <thead>
-                        <tr>
-                          <th style={{ width: "4%", textAlign: "center" }}>No</th>
-                          <th style={{ width: "22%" }}>Sasaran Strategis</th>
-                          <th style={{ width: "21%" }}>Program Kerja</th>
-                          <th style={{ width: "24%" }}>Sasaran Kinerja</th>
-                          <th style={{ width: "14%", textAlign: "center" }}>
-                            Bulan Pelaksanaan Program Kerja
-                          </th>
-                          <th style={{ width: "15%" }}>Keterangan</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {displayRows.map((row) => {
-                          const code = resolveGoalCode(
-                            goalLookup,
-                            undefined,
-                            row.strategicGoal,
-                          )
-                          const goalLabel = code
-                            ? `[${code}] ${formatPrintText(row.strategicGoal)}`
-                            : formatPrintText(row.strategicGoal)
-                          return (
-                            <tr key={row.key}>
-                              <td style={{ textAlign: "center", fontWeight: 700 }}>
-                                {row.rowNumber}
-                              </td>
-                              <td>{goalLabel}</td>
-                              <td>{formatPrintText(row.programName)}</td>
-                              <td>{formatPrintText(row.sasaran)}</td>
-                              <td style={{ textAlign: "center" }}>
-                                {formatPrintText(row.bulanFormatted)}
-                              </td>
-                              <td>{formatPrintText(row.keterangan)}</td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  )
-                })()
-              ) : (
-                (() => {
-                  const displayRows = getTriwulanDisplayRows(record)
-                  return (
-                    <table className="official-sheet-table is-triwulan">
-                      <thead>
-                        <tr>
-                          <th style={{ width: "3%", textAlign: "center" }}>No</th>
-                          <th style={{ width: "14%" }}>Sasaran Strategis</th>
-                          <th style={{ width: "12%" }}>Program Kerja</th>
-                          <th style={{ width: "14%" }}>Sasaran</th>
-                          <th style={{ width: "9%" }}>Bulan Pelaksanaan</th>
-                          <th style={{ width: "11%" }}>Tahap Pelaksanaan</th>
-                          <th style={{ width: "10%" }}>Realisasi</th>
-                          <th style={{ width: "4.5%", textAlign: "center" }}>%</th>
-                          <th style={{ width: "7%" }}>Kendala</th>
-                          <th style={{ width: "6%" }}>RTL</th>
-                          <th style={{ width: "5.5%" }}>Bukti</th>
-                          <th style={{ width: "4%" }}>Ket.</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {displayRows.map((row) => {
-                          const sas = row.sasaran
-                          const code = resolveGoalCode(
-                            goalLookup,
-                            undefined,
-                            row.strategicGoal,
-                          )
-                          const goalLabel = code
-                            ? `[${code}] ${formatPrintText(row.strategicGoal)}`
-                            : formatPrintText(row.strategicGoal)
-                          const pctRaw = sas.percentage.trim()
-                            ? `${sas.percentage.replace("%", "")}%`
-                            : "0%"
-                          return (
-                            <tr key={row.key}>
-                              <td style={{ textAlign: "center", fontWeight: 700 }}>
-                                {row.rowNumber}
-                              </td>
-                              <td>{goalLabel}</td>
-                              <td>{formatPrintText(row.programName)}</td>
-                              <td>{formatPrintText(sas.target)}</td>
-                              <td>{formatPrintText(sas.month)}</td>
-                              <td>{formatPrintText(sas.stage)}</td>
-                              <td>{formatPrintText(sas.realization)}</td>
-                              <td style={{ textAlign: "center", fontWeight: 700 }}>
-                                {pctRaw}
-                              </td>
-                              <td>{formatPrintText(sas.obstacle)}</td>
-                              <td>{formatPrintText(sas.solution)}</td>
-                              <td>{formatPrintText(sas.evidence)}</td>
-                              <td>{formatPrintText(sas.notes)}</td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  )
-                })()
-              )}
-
-              <div className="official-sheet-signatures">
-                <div>
-                  <span>Mengetahui,</span>
-                  <strong>{approverTitle}</strong>
-                  <i aria-hidden="true" />
-                  <span>(........................................)</span>
-                </div>
-                <div>
-                  <span>Jakarta, {formattedToday}</span>
-                  <strong>{signerTitle}</strong>
-                  <i aria-hidden="true" />
-                  <span>(........................................)</span>
-                </div>
-              </div>
-            </article>
-          </div>
-        </div>
-        <button
-          type="button"
-          className="overlay-close"
-          aria-label="Tutup pratinjau cetak"
-          onClick={onClose}
-        />
-      </div>
-    )
-  }
-
-  return (
-    <div
-      className="print-preview"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Pratinjau cetak laporan"
-    >
-      <div className="print-preview-bar">
-        <div>
-          <strong>{headerTitle ?? "Pratinjau Cetak"}</strong>
-          <span>{headerSubtitle ?? "Dokumen A4 · Landscape"}</span>
-        </div>
-        <div>
-          <button type="button" onClick={onClose}>
-            Tutup
-          </button>
-          <button
-            type="button"
-            className={onConfirmSubmit ? undefined : "print-now"}
-            onClick={() => window.print()}
-          >
-            <Icon name="report" size={16} /> Cetak / Simpan PDF
-          </button>
-          {onConfirmSubmit && (
-            <button
-              type="button"
-              className="print-now"
-              disabled={confirmSubmitDisabled}
-              title={confirmSubmitTitle}
-              onClick={onConfirmSubmit}
-            >
-              {confirmSubmitLabel ?? "Kirim Laporan"}{" "}
-              <Icon name="arrow" size={15} />
-            </button>
-          )}
-        </div>
-      </div>
-      <div className="print-canvas" data-lenis-prevent>
-        <article className="print-sheet">
+  const sheetContent = (
+    <article className="print-sheet">
           <header className="letterhead">
             <div
               className="itpln-logo"
@@ -776,10 +497,95 @@ export function PrintPreviewModal({
             </div>
           )}
           <footer className="print-footer">
-            <span>{record.id}</span>
+            <span>{footerDocId}</span>
             <span>Dicetak melalui Sistem Pelaporan Triwulan ITPLN</span>
           </footer>
         </article>
+  )
+
+  if (variant === "modal") {
+    return (
+      <div
+        className="print-preview is-official-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={modalHeaderTitle}
+      >
+        <div className="print-modal-dialog">
+          <div className="print-modal-header">
+            <span className="print-modal-title">{modalHeaderTitle}</span>
+            <div className="print-modal-actions">
+              <button
+                type="button"
+                className="print-modal-print-btn"
+                onClick={() => window.print()}
+              >
+                <Icon name="printer" size={15} />
+                <span>Cetak / PDF</span>
+              </button>
+              <button
+                type="button"
+                className="row-detail-icon-close"
+                aria-label="Tutup pratinjau cetak"
+                onClick={onClose}
+              >
+                ×
+              </button>
+            </div>
+          </div>
+          <div className="print-canvas is-official-modal" data-lenis-prevent>
+            {sheetContent}
+          </div>
+        </div>
+        <button
+          type="button"
+          className="overlay-close"
+          aria-label="Tutup pratinjau cetak"
+          onClick={onClose}
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div
+      className="print-preview"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Pratinjau cetak laporan"
+    >
+      <div className="print-preview-bar">
+        <div>
+          <strong>{headerTitle ?? "Pratinjau Cetak"}</strong>
+          <span>{headerSubtitle ?? "Dokumen A4 · Landscape"}</span>
+        </div>
+        <div>
+          <button type="button" onClick={onClose}>
+            Tutup
+          </button>
+          <button
+            type="button"
+            className={onConfirmSubmit ? undefined : "print-now"}
+            onClick={() => window.print()}
+          >
+            <Icon name="report" size={16} /> Cetak / Simpan PDF
+          </button>
+          {onConfirmSubmit && (
+            <button
+              type="button"
+              className="print-now"
+              disabled={confirmSubmitDisabled}
+              title={confirmSubmitTitle}
+              onClick={onConfirmSubmit}
+            >
+              {confirmSubmitLabel ?? "Kirim Laporan"}{" "}
+              <Icon name="arrow" size={15} />
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="print-canvas" data-lenis-prevent>
+        {sheetContent}
       </div>
     </div>
   )

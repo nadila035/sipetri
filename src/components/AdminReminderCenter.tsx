@@ -2,10 +2,13 @@ import { useMemo, useState } from "react"
 import { useAuth } from "../AuthContext"
 import { useReporting } from "../ReportingContext"
 import type {
+  AppNotification,
+  BroadcastPresetOptions,
   NotificationPriority,
   NotificationTargetScope,
   NotifyFn,
 } from "../types"
+import { UNIT_ACCOUNTS } from "../utils/auth"
 import {
   ADMIN_REMINDER_TEMPLATES,
   appendNotifications,
@@ -17,15 +20,60 @@ import {
   setAdminReminderActive,
 } from "../utils/notifications"
 import { localNotificationTransport } from "../utils/notificationTransport"
-import { unitOptions } from "../utils/organizations"
+import { getBidangSelectGroups, reportingUnits } from "../utils/organizations"
 import { useDialog } from "../utils/useDialog"
-import { formatJakartaDate } from "../utils/workflow"
 import { Icon } from "./Icon"
 
-export type ReminderPresetRequest = {
-  scope: NotificationTargetScope
+export type ReminderPresetRequest = (BroadcastPresetOptions & {
   seq: number
-} | null
+}) | null
+
+const ACCOUNT_BY_SUBUNIT = new Map(
+  UNIT_ACCOUNTS.map((acc) => [acc.subUnit.toUpperCase(), acc]),
+)
+
+function computeReminderReadProgress(item: AppNotification): {
+  readCount: number
+  totalCount: number
+  percent: number
+} {
+  const targetUnits =
+    item.targetUnits && item.targetUnits.length > 0
+      ? item.targetUnits
+      : reportingUnits.map((u) => u.subUnit)
+  const totalCount = targetUnits.length
+  if (totalCount === 0) {
+    return { readCount: 0, totalCount: 0, percent: 0 }
+  }
+  let readCount = 0
+  if (typeof window !== "undefined") {
+    for (const unitCode of targetUnits) {
+      const account = ACCOUNT_BY_SUBUNIT.get(unitCode.trim().toUpperCase())
+      if (!account) continue
+      try {
+        const raw = window.localStorage.getItem(
+          `sipetri-user-read-notifications-v1:${account.userId}`,
+        )
+        if (!raw) continue
+        const parsed: unknown = JSON.parse(raw)
+        if (Array.isArray(parsed) && parsed.includes(item.id)) {
+          readCount++
+        }
+      } catch {
+        // Ignore storage read errors in restricted environments.
+      }
+    }
+  }
+  if (readCount === 0 && item.read) {
+    readCount = 1
+  }
+  const clamped = Math.min(totalCount, readCount)
+  return {
+    readCount: clamped,
+    totalCount,
+    percent: Math.round((clamped / totalCount) * 100),
+  }
+}
 
 export function AdminReminderModal({
   open,
@@ -41,6 +89,10 @@ export function AdminReminderModal({
   const { data, setData } = useReporting()
   const { session } = useAuth()
 
+  const [modalTab, setModalTab] = useState<"compose" | "history">("compose")
+  const [scopeYear, setScopeYear] = useState(data.year)
+  const [recipientSelectValue, setRecipientSelectValue] =
+    useState<string>("all")
   const [targetScope, setTargetScope] =
     useState<NotificationTargetScope>("all")
   const [selectedUnits, setSelectedUnits] = useState<string[]>([])
@@ -61,9 +113,34 @@ export function AdminReminderModal({
 
   if (presetRequest && presetRequest.seq !== lastPresetSeq) {
     setLastPresetSeq(presetRequest.seq)
+    setModalTab("compose")
     setFormError("")
-    if (presetRequest.scope === "missing_report") {
+    setScopeYear(presetRequest.year || data.year)
+
+    if (
+      presetRequest.scope === "specific_units" &&
+      presetRequest.targetUnit?.trim()
+    ) {
+      const targetCode = presetRequest.targetUnit.trim()
+      setRecipientSelectValue(`unit:${targetCode}`)
+      setTargetScope("specific_units")
+      setSelectedUnits([targetCode])
+      setPriority(presetRequest.priority ?? "urgent")
+      setTargetMenu(presetRequest.targetMenu ?? "Isi Laporan Triwulan")
+      setTitle(presetRequest.title ?? "")
+      setMessage(presetRequest.message ?? "")
+      setAppliedTemplateLabel(presetRequest.templateLabel ?? "")
+    } else if (presetRequest.scope === "overdue_units") {
+      setRecipientSelectValue("overdue_units")
+      setTargetScope("overdue_units")
+      setPriority(presetRequest.priority ?? "urgent")
+      setTargetMenu(presetRequest.targetMenu ?? "Isi Laporan Triwulan")
+      setTitle(presetRequest.title ?? "")
+      setMessage(presetRequest.message ?? "")
+      setAppliedTemplateLabel(presetRequest.templateLabel ?? "")
+    } else if (presetRequest.scope === "missing_report") {
       const tpl = ADMIN_REMINDER_TEMPLATES[0]
+      setRecipientSelectValue("missing_report")
       setTargetScope("missing_report")
       setPriority(tpl.priority)
       setTargetMenu(tpl.targetMenu)
@@ -72,6 +149,7 @@ export function AdminReminderModal({
       setAppliedTemplateLabel(tpl.label)
     } else if (presetRequest.scope === "revision_only") {
       const tpl = ADMIN_REMINDER_TEMPLATES[2]
+      setRecipientSelectValue("revision_only")
       setTargetScope("revision_only")
       setPriority(tpl.priority)
       setTargetMenu(tpl.targetMenu)
@@ -79,19 +157,35 @@ export function AdminReminderModal({
       setMessage(tpl.message)
       setAppliedTemplateLabel(tpl.label)
     } else {
+      setRecipientSelectValue(presetRequest.scope)
       setTargetScope(presetRequest.scope)
+      setAppliedTemplateLabel("")
     }
   }
+
+  const effectiveYear = scopeYear || data.year
+
+  const overdueUnits = useMemo(
+    () =>
+      resolveTargetUnitsForScope({
+        scope: "overdue_units",
+        records: data.records,
+        year: effectiveYear,
+        quarter: data.quarter,
+        periods: data.periods,
+      }),
+    [data.records, effectiveYear, data.quarter, data.periods],
+  )
 
   const missingUnits = useMemo(
     () =>
       resolveTargetUnitsForScope({
         scope: "missing_report",
         records: data.records,
-        year: data.year,
+        year: effectiveYear,
         quarter: data.quarter,
       }),
-    [data.records, data.year, data.quarter],
+    [data.records, effectiveYear, data.quarter],
   )
 
   const revisionUnits = useMemo(
@@ -99,10 +193,10 @@ export function AdminReminderModal({
       resolveTargetUnitsForScope({
         scope: "revision_only",
         records: data.records,
-        year: data.year,
+        year: effectiveYear,
         quarter: data.quarter,
       }),
-    [data.records, data.year, data.quarter],
+    [data.records, effectiveYear, data.quarter],
   )
 
   const resolvedUnits = useMemo(
@@ -110,26 +204,34 @@ export function AdminReminderModal({
       resolveTargetUnitsForScope({
         scope: targetScope,
         records: data.records,
-        year: data.year,
+        year: effectiveYear,
         quarter: data.quarter,
+        periods: data.periods,
         specificUnits: selectedUnits,
       }),
-    [targetScope, data.records, data.year, data.quarter, selectedUnits],
+    [
+      targetScope,
+      data.records,
+      effectiveYear,
+      data.quarter,
+      data.periods,
+      selectedUnits,
+    ],
   )
 
   const filteredUnitGroups = useMemo(() => {
     const q = unitSearch.trim().toLowerCase()
-    return Object.entries(unitOptions)
-      .map(([parent, children]) => {
-        const items = children.length ? children : [parent]
+    return getBidangSelectGroups()
+      .map((group) => {
+        const items = group.units.map((node) => node.id)
         const matchingItems = q
           ? items.filter(
-              (item) =>
-                item.toLowerCase().includes(q) ||
-                parent.toLowerCase().includes(q),
-            )
+            (item) =>
+              item.toLowerCase().includes(q) ||
+              group.label.toLowerCase().includes(q),
+          )
           : items
-        return { parent, items: matchingItems }
+        return { parent: group.label, items: matchingItems }
       })
       .filter((group) => group.items.length > 0)
   }, [unitSearch])
@@ -161,10 +263,29 @@ export function AdminReminderModal({
         ? archivedReminders
         : allReminders
 
+  const handleRecipientSelectChange = (val: string) => {
+    setRecipientSelectValue(val)
+    setFormError("")
+    if (val.startsWith("unit:")) {
+      const code = val.slice(5)
+      setTargetScope("specific_units")
+      setSelectedUnits([code])
+      return
+    }
+    setTargetScope(val as NotificationTargetScope)
+  }
+
   const applyTemplate = (templateId: string) => {
     const tpl = ADMIN_REMINDER_TEMPLATES.find((item) => item.id === templateId)
     if (!tpl) return
-    setTargetScope(tpl.targetScope)
+    // Keep single-unit or overdue-unit selection if Admin came from Late Monitoring
+    if (
+      !recipientSelectValue.startsWith("unit:") &&
+      recipientSelectValue !== "overdue_units"
+    ) {
+      setRecipientSelectValue(tpl.targetScope)
+      setTargetScope(tpl.targetScope)
+    }
     setPriority(tpl.priority)
     setTargetMenu(tpl.targetMenu)
     setTitle(tpl.title)
@@ -188,8 +309,8 @@ export function AdminReminderModal({
 
     const periodLabel =
       targetMenu === "Isi Sasaran Kinerja"
-        ? `Tahun ${data.year}`
-        : `Triwulan ${data.quarter} · ${data.year}`
+        ? `Tahun ${effectiveYear}`
+        : `Triwulan ${data.quarter} · ${effectiveYear}`
 
     const result = createAdminReminderNotification({
       title,
@@ -267,12 +388,7 @@ export function AdminReminderModal({
     notify("Pengingat dihapus.")
   }
 
-  const priorityLabel = (value?: NotificationPriority) =>
-    value === "urgent"
-      ? "Mendesak"
-      : value === "important"
-        ? "Penting"
-        : "Informasi"
+  const isMultiPickerVisible = recipientSelectValue === "specific_units"
 
   return (
     <div
@@ -298,261 +414,322 @@ export function AdminReminderModal({
           </div>
           <button
             type="button"
-            className="admin-reminder-close"
+            className="admin-reminder-close is-icon-close"
+            aria-label="Tutup siaran pengingat"
             onClick={onClose}
           >
-            × Tutup
+            <Icon name="x" size={18} />
           </button>
         </header>
 
-        <div className="admin-reminder-modal-body">
-          <div className="admin-reminder-templates">
-            <span className="admin-reminder-field-kicker">
-              Template Cepat (1-Klik)
-            </span>
-            <div className="admin-reminder-template-list">
-              {ADMIN_REMINDER_TEMPLATES.map((tpl) => (
-                <button
-                  type="button"
-                  key={tpl.id}
-                  className={`admin-reminder-template-btn${appliedTemplateLabel === tpl.label ? " is-selected" : ""}`}
-                  onClick={() => applyTemplate(tpl.id)}
-                >
-                  <Icon name="plus" size={14} />
-                  <span>{tpl.label}</span>
-                </button>
-              ))}
-            </div>
-            {appliedTemplateLabel && (
-              <p className="admin-reminder-template-note" role="status">
-                Template "{appliedTemplateLabel}" diterapkan. Sesuaikan pesan
-                sebelum mengirim.
-              </p>
-            )}
-          </div>
+        <div
+          className="admin-reminder-top-tabs"
+          role="tablist"
+          aria-label="Mode siaran pengingat"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={modalTab === "compose"}
+            className={modalTab === "compose" ? "is-active" : ""}
+            onClick={() => setModalTab("compose")}
+          >
+            Buat Pengingat Baru
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={modalTab === "history"}
+            className={modalTab === "history" ? "is-active" : ""}
+            onClick={() => setModalTab("history")}
+          >
+            Riwayat &amp; Status Baca ({allReminders.length})
+          </button>
+        </div>
 
+        {modalTab === "compose" ? (
           <form
-            className="admin-reminder-form"
+            className="admin-reminder-compose-shell"
             onSubmit={handleSubmit}
             noValidate
           >
-            {formError && (
-              <div className="admin-reminder-error" role="alert">
-                <span aria-hidden="true">!</span>
-                <span>{formError}</span>
-              </div>
-            )}
-
-            <div className="admin-reminder-row">
-              <label htmlFor="reminder-target-scope">
-                Tujuan Penerima
-                <select
-                  id="reminder-target-scope"
-                  name="targetScope"
-                  value={targetScope}
-                  onChange={(e) => {
-                    setTargetScope(e.target.value as NotificationTargetScope)
-                    setFormError("")
-                  }}
-                >
-                  <option value="all">Semua Unit (42 Unit Pelapor)</option>
-                  <option value="missing_report">
-                    Unit Belum Melapor TW {data.quarter} · {data.year} (
-                    {missingUnits.length} Unit)
-                  </option>
-                  <option value="revision_only">
-                    Unit Status Revisi ({revisionUnits.length} Unit)
-                  </option>
-                  <option value="specific_units">
-                    Pilih Unit Tertentu ({selectedUnits.length} dipilih)
-                  </option>
-                </select>
-              </label>
-
-              <label htmlFor="reminder-priority">
-                Tingkat Prioritas
-                <select
-                  id="reminder-priority"
-                  name="priority"
-                  value={priority}
-                  onChange={(e) =>
-                    setPriority(e.target.value as NotificationPriority)
-                  }
-                >
-                  <option value="urgent">
-                    Mendesak (Banner Merah + Notifikasi Instan)
-                  </option>
-                  <option value="important">
-                    Penting (Banner Pengingat + Notifikasi Instan)
-                  </option>
-                  <option value="normal">
-                    Informasi Umum (Lonceng + Notifikasi Instan)
-                  </option>
-                </select>
-              </label>
-            </div>
-
-            <div className="admin-reminder-row">
-              <label htmlFor="reminder-target-menu">
-                Pintasan Menu Tujuan
-                <select
-                  id="reminder-target-menu"
-                  name="targetMenu"
-                  value={targetMenu}
-                  onChange={(e) => setTargetMenu(e.target.value)}
-                >
-                  <option value="Isi Laporan Triwulan">
-                    Isi Laporan Triwulan
-                  </option>
-                  <option value="Isi Sasaran Kinerja">
-                    Isi Sasaran Kinerja
-                  </option>
-                  <option value="Riwayat">Riwayat Dokumen</option>
-                  <option value="Dashboard">Dashboard Beranda</option>
-                </select>
-              </label>
-
-              <label htmlFor="reminder-expires-at">
-                Berlaku Hingga (Opsional)
-                <input
-                  id="reminder-expires-at"
-                  name="expiresAt"
-                  type="date"
-                  value={expiresAt}
-                  onChange={(e) => {
-                    setExpiresAt(e.target.value)
-                    setFormError("")
-                  }}
-                />
-              </label>
-            </div>
-
-            {targetScope === "specific_units" && (
-              <div className="admin-reminder-unit-picker">
-                <div className="admin-reminder-unit-head">
-                  <strong>
-                    Unit Tujuan ({selectedUnits.length}/42 dipilih)
-                  </strong>
-                  <div className="admin-reminder-unit-actions">
+            <div className="admin-reminder-modal-body">
+              <div className="admin-reminder-templates">
+                <span className="admin-reminder-field-kicker">
+                  TEMPLATE CEPAT (1-KLIK)
+                </span>
+                <div className="admin-reminder-template-list">
+                  {ADMIN_REMINDER_TEMPLATES.map((tpl) => (
                     <button
                       type="button"
-                      className="admin-secondary-btn"
-                      onClick={() =>
-                        setSelectedUnits(
-                          Object.entries(unitOptions).flatMap(
-                            ([parent, children]) =>
-                              children.length ? children : [parent],
-                          ),
-                        )
+                      key={tpl.id}
+                      className={`admin-reminder-template-btn${appliedTemplateLabel === tpl.label ? " is-selected" : ""}`}
+                      onClick={() => applyTemplate(tpl.id)}
+                    >
+                      <Icon name="plus" size={13} />
+                      <span>{tpl.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="admin-reminder-form">
+                {formError && (
+                  <div className="admin-reminder-error" role="alert">
+                    <span aria-hidden="true">!</span>
+                    <span>{formError}</span>
+                  </div>
+                )}
+
+                <div className="admin-reminder-row">
+                  <label htmlFor="reminder-target-scope">
+                    <span>Tujuan Penerima</span>
+                    <select
+                      id="reminder-target-scope"
+                      name="targetScope"
+                      value={recipientSelectValue}
+                      onChange={(e) =>
+                        handleRecipientSelectChange(e.target.value)
                       }
                     >
-                      Pilih Semua
-                    </button>
-                    <button
-                      type="button"
-                      className="admin-secondary-btn"
-                      onClick={() => setSelectedUnits([])}
+                      <option value="all">
+                        Semua Unit ({reportingUnits.length} Unit Pelapor)
+                      </option>
+                      <option value="overdue_units">
+                        Unit Memiliki Tunggakan ({overdueUnits.length} Unit)
+                      </option>
+                      <option value="missing_report">
+                        Unit Belum Melapor TW {data.quarter} · {effectiveYear} (
+                        {missingUnits.length} Unit)
+                      </option>
+                      <option value="revision_only">
+                        Unit Status Revisi ({revisionUnits.length} Unit)
+                      </option>
+                      <option value="specific_units">
+                        Pilih Beberapa Unit ({selectedUnits.length} dipilih)
+                      </option>
+                      <optgroup label="Unit Kerja Spesifik">
+                        {reportingUnits.map((u) => (
+                          <option key={u.subUnit} value={`unit:${u.subUnit}`}>
+                            {u.subUnit}
+                          </option>
+                        ))}
+                      </optgroup>
+                    </select>
+                  </label>
+
+                  <label htmlFor="reminder-priority">
+                    <span>Tingkat Prioritas</span>
+                    <select
+                      id="reminder-priority"
+                      name="priority"
+                      value={priority}
+                      onChange={(e) =>
+                        setPriority(e.target.value as NotificationPriority)
+                      }
                     >
-                      Kosongkan
-                    </button>
-                  </div>
+                      <option value="urgent">
+                        Mendesak (Banner Merah + Notifikasi Instan)
+                      </option>
+                      <option value="important">
+                        Penting (Banner Pengingat + Notifikasi Instan)
+                      </option>
+                      <option value="normal">
+                        Informasi Umum (Lonceng + Notifikasi Instan)
+                      </option>
+                    </select>
+                  </label>
                 </div>
-                <label
-                  htmlFor="reminder-unit-search"
-                  className="admin-reminder-unit-search"
-                >
-                  Cari unit atau bagian
-                  <input
-                    id="reminder-unit-search"
-                    name="unitSearch"
-                    type="text"
-                    value={unitSearch}
-                    onChange={(e) => setUnitSearch(e.target.value)}
-                    placeholder="Ketik nama unit (mis. FKET, BPK, LPPM)"
-                  />
-                </label>
-                <div className="admin-reminder-unit-groups">
-                  {filteredUnitGroups.map((group) => (
-                    <div
-                      className="admin-reminder-unit-group"
-                      key={group.parent}
+
+                <div className="admin-reminder-row">
+                  <label htmlFor="reminder-target-menu">
+                    <span>Pintasan Menu Tujuan</span>
+                    <select
+                      id="reminder-target-menu"
+                      name="targetMenu"
+                      value={targetMenu}
+                      onChange={(e) => setTargetMenu(e.target.value)}
                     >
-                      <span className="admin-reminder-unit-group-title">
-                        {group.parent}
-                      </span>
-                      <div className="admin-reminder-unit-chips">
-                        {group.items.map((unitCode) => {
-                          const checked = selectedUnits.includes(unitCode)
-                          return (
-                            <label
-                              key={unitCode}
-                              className={`admin-reminder-unit-chip${checked ? " is-checked" : ""}`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => toggleUnitSelection(unitCode)}
-                              />
-                              <span>{unitCode}</span>
-                            </label>
-                          )
-                        })}
+                      <option value="Isi Laporan Triwulan">
+                        Isi Laporan Triwulan
+                      </option>
+                      <option value="Isi Sasaran Kinerja">
+                        Isi Sasaran Kinerja
+                      </option>
+                      <option value="Riwayat">Riwayat Dokumen</option>
+                      <option value="Dashboard">Dashboard Beranda</option>
+                    </select>
+                  </label>
+
+                  <label htmlFor="reminder-expires-at">
+                    <span>Berlaku Hingga (Opsional)</span>
+                    <input
+                      id="reminder-expires-at"
+                      name="expiresAt"
+                      type="date"
+                      value={expiresAt}
+                      onChange={(e) => {
+                        setExpiresAt(e.target.value)
+                        setFormError("")
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {isMultiPickerVisible && (
+                  <div className="admin-reminder-unit-picker">
+                    <div className="admin-reminder-unit-head">
+                      <strong>
+                        Unit Tujuan ({selectedUnits.length}/
+                        {reportingUnits.length} dipilih)
+                      </strong>
+                      <div className="admin-reminder-unit-actions">
+                        <button
+                          type="button"
+                          className="admin-secondary-btn"
+                          onClick={() =>
+                            setSelectedUnits(
+                              reportingUnits.map((u) => u.subUnit),
+                            )
+                          }
+                        >
+                          Pilih Semua
+                        </button>
+                        <button
+                          type="button"
+                          className="admin-secondary-btn"
+                          onClick={() => setSelectedUnits([])}
+                        >
+                          Kosongkan
+                        </button>
                       </div>
                     </div>
-                  ))}
-                  {filteredUnitGroups.length === 0 && (
-                    <p className="admin-reminder-empty-note">
-                      Tidak ada unit yang cocok dengan "{unitSearch}".
+                    <label
+                      htmlFor="reminder-unit-search"
+                      className="admin-reminder-unit-search"
+                    >
+                      <span>Cari unit atau bagian</span>
+                      <input
+                        id="reminder-unit-search"
+                        name="unitSearch"
+                        type="text"
+                        value={unitSearch}
+                        onChange={(e) => setUnitSearch(e.target.value)}
+                        placeholder="Ketik nama unit (mis. FKET, BPK, LPPM)"
+                      />
+                    </label>
+                    <div className="admin-reminder-unit-groups">
+                      {filteredUnitGroups.map((group) => (
+                        <div
+                          className="admin-reminder-unit-group"
+                          key={group.parent}
+                        >
+                          <span className="admin-reminder-unit-group-title">
+                            {group.parent}
+                          </span>
+                          <div className="admin-reminder-unit-chips">
+                            {group.items.map((unitCode) => {
+                              const checked = selectedUnits.includes(unitCode)
+                              return (
+                                <label
+                                  key={unitCode}
+                                  className={`admin-reminder-unit-chip${checked ? " is-checked" : ""}`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() =>
+                                      toggleUnitSelection(unitCode)
+                                    }
+                                  />
+                                  <span>{unitCode}</span>
+                                </label>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                      {filteredUnitGroups.length === 0 && (
+                        <p className="admin-reminder-empty-note">
+                          Tidak ada unit yang cocok dengan "{unitSearch}".
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <label htmlFor="reminder-title">
+                  <span>
+                    Judul Pengingat{" "}
+                    <abbr className="admin-required-mark" title="Wajib diisi">
+                      *
+                    </abbr>
+                  </span>
+                  <input
+                    id="reminder-title"
+                    name="title"
+                    type="text"
+                    maxLength={120}
+                    value={title}
+                    onChange={(e) => {
+                      setTitle(e.target.value)
+                      setFormError("")
+                    }}
+                    placeholder={`Contoh: Segera Lengkapi Laporan Triwulan ${data.quarter} ${effectiveYear}`}
+                    required
+                  />
+                </label>
+
+                <label htmlFor="reminder-message">
+                  <span>
+                    Isi Pesan Pengingat{" "}
+                    <abbr className="admin-required-mark" title="Wajib diisi">
+                      *
+                    </abbr>
+                  </span>
+                  <textarea
+                    id="reminder-message"
+                    name="message"
+                    rows={3}
+                    maxLength={600}
+                    value={message}
+                    onChange={(e) => {
+                      setMessage(e.target.value)
+                      setFormError("")
+                    }}
+                    placeholder="Tulis instruksi atau pengingat untuk unit yang dituju..."
+                    required
+                  />
+                </label>
+
+                <div className="admin-reminder-preview-block">
+                  <span className="admin-reminder-field-kicker">
+                    PRATINJAU BANNER DI LAYAR STAF UNIT
+                  </span>
+                  <div
+                    className={`admin-reminder-live-preview is-${priority}`}
+                    aria-live="polite"
+                  >
+                    <strong>
+                      {title.trim() || "Judul Pengingat Akan Tampil di Sini"}
+                    </strong>
+                    <p>
+                      {message.trim() ||
+                        "Isi pesan instruksi dari Admin PRP akan tampil sebagai banner pengingat di beranda staf unit."}
                     </p>
-                  )}
+                  </div>
                 </div>
               </div>
-            )}
+            </div>
 
-            {(targetScope === "missing_report" ||
-              targetScope === "revision_only") && (
-              <p className="admin-reminder-scope-preview">
-                {resolvedUnits.length > 0
-                  ? `Target: ${resolvedUnits.length} unit (${resolvedUnits.slice(0, 6).join(", ")}${resolvedUnits.length > 6 ? `, +${resolvedUnits.length - 6} lainnya` : ""})`
-                  : "Belum ada unit pada status ini di periode aktif."}
-              </p>
-            )}
-
-            <label htmlFor="reminder-title">
-              Judul Pengingat
-              <input
-                id="reminder-title"
-                name="title"
-                type="text"
-                maxLength={120}
-                value={title}
-                onChange={(e) => {
-                  setTitle(e.target.value)
-                  setFormError("")
-                }}
-                placeholder={`Contoh: Segera Lengkapi Laporan Triwulan ${data.quarter}`}
-                required
-              />
-            </label>
-
-            <label htmlFor="reminder-message">
-              Isi Pesan Pengingat
-              <textarea
-                id="reminder-message"
-                name="message"
-                rows={3}
-                maxLength={600}
-                value={message}
-                onChange={(e) => {
-                  setMessage(e.target.value)
-                  setFormError("")
-                }}
-                placeholder="Tulis instruksi atau pengingat untuk unit yang dituju..."
-                required
-              />
-            </label>
-
-            <div className="admin-reminder-submit-row">
+            <footer className="admin-reminder-modal-foot">
+              <button
+                type="button"
+                className="admin-reminder-cancel-btn"
+                onClick={onClose}
+              >
+                Batal
+              </button>
               <button
                 type="submit"
                 className="admin-primary admin-reminder-send"
@@ -560,135 +737,119 @@ export function AdminReminderModal({
                 <Icon name="broadcast" size={16} />
                 <span>Kirim Pengingat Realtime</span>
               </button>
-            </div>
+            </footer>
           </form>
-
-          <section className="admin-reminder-history">
-            <div className="admin-reminder-history-head">
-              <h3>Daftar Pengingat & Status Baca ({allReminders.length})</h3>
-              <div
-                className="history-tabs"
-                role="tablist"
-                aria-label="Filter riwayat pengingat"
-              >
-                {(
-                  [
-                    { key: "Semua", count: allReminders.length },
-                    { key: "Aktif", count: activeReminders.length },
-                    { key: "Diarsipkan", count: archivedReminders.length },
-                  ] as const
-                ).map((tabItem) => (
-                  <button
-                    key={tabItem.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={historyTab === tabItem.key}
-                    className={historyTab === tabItem.key ? "active" : ""}
-                    onClick={() => setHistoryTab(tabItem.key)}
-                  >
-                    {tabItem.key} ({tabItem.count})
-                  </button>
-                ))}
+        ) : (
+          <div className="admin-reminder-modal-body is-history-body">
+            <section className="admin-reminder-history">
+              <div className="admin-reminder-history-head">
+                <h3>Daftar Pengingat Terkirim</h3>
+                <div
+                  className="history-tabs"
+                  role="tablist"
+                  aria-label="Filter riwayat pengingat"
+                >
+                  {(["Semua", "Aktif", "Diarsipkan"] as const).map(
+                    (tabKey) => (
+                      <button
+                        key={tabKey}
+                        type="button"
+                        role="tab"
+                        aria-selected={historyTab === tabKey}
+                        className={historyTab === tabKey ? "active" : ""}
+                        onClick={() => setHistoryTab(tabKey)}
+                      >
+                        {tabKey}
+                      </button>
+                    ),
+                  )}
+                </div>
               </div>
-            </div>
 
-            {displayedReminders.length === 0 ? (
-              <p className="admin-reminder-empty-box">
-                {historyTab === "Semua"
-                  ? "Belum ada pengingat terkirim."
-                  : historyTab === "Aktif"
-                    ? "Tidak ada pengingat aktif."
-                    : "Belum ada pengingat yang diarsipkan."}
-              </p>
-            ) : (
-              <ul className="admin-reminder-list">
-                {displayedReminders.map((item) => {
-                  const activeNow = isAdminReminderActive(item)
-                  const expired =
-                    item.active !== false &&
-                    Boolean(item.expiresAt) &&
-                    !activeNow
-                  return (
-                    <li
-                      key={item.id}
-                      className={`admin-reminder-item${activeNow ? " is-active" : " is-archived"}`}
-                    >
-                      <div className="admin-reminder-item-head">
-                        <div className="admin-reminder-badges">
-                          <span
-                            className={`admin-reminder-badge is-${item.priority || "normal"}`}
+              {displayedReminders.length === 0 ? (
+                <div className="admin-reminder-empty-box">
+                  <p>
+                    {historyTab === "Semua"
+                      ? "Belum ada pengingat terkirim."
+                      : historyTab === "Aktif"
+                        ? "Belum ada pengingat aktif."
+                        : "Belum ada pengingat terkirim."}
+                  </p>
+                </div>
+              ) : (
+                <ul className="admin-reminder-list">
+                  {displayedReminders.map((item) => {
+                    const activeNow = isAdminReminderActive(item)
+                    const progress = computeReminderReadProgress(item)
+                    return (
+                      <li
+                        key={item.id}
+                        className={`admin-reminder-item${activeNow ? " is-active" : " is-archived"}`}
+                      >
+                        <div className="admin-reminder-card-top">
+                          <div className="admin-reminder-card-copy">
+                            <strong>{item.title}</strong>
+                            <span>
+                              {item.unitLabel || "Seluruh Unit"} ·{" "}
+                              {formatNotificationTimeLabel(item.createdAt)}
+                              {!activeNow ? " · Diarsipkan" : ""}
+                            </span>
+                          </div>
+                          <div className="admin-reminder-card-icons">
+                            <button
+                              type="button"
+                              className="admin-reminder-icon-btn"
+                              title={
+                                item.active === false
+                                  ? "Aktifkan kembali pengingat"
+                                  : "Arsipkan pengingat"
+                              }
+                              aria-label={
+                                item.active === false
+                                  ? `Aktifkan kembali ${item.title}`
+                                  : `Arsipkan ${item.title}`
+                              }
+                              onClick={() =>
+                                handleToggleActive(
+                                  item.id,
+                                  item.active === false,
+                                )
+                              }
+                            >
+                              <Icon name="archive" size={16} />
+                            </button>
+                            <button
+                              type="button"
+                              className="admin-reminder-icon-btn is-danger"
+                              title="Hapus pengingat"
+                              aria-label={`Hapus ${item.title}`}
+                              onClick={() => handleDelete(item.id, activeNow)}
+                            >
+                              <Icon name="trash" size={16} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="admin-reminder-read-row">
+                          <div
+                            className="admin-reminder-read-track"
+                            aria-hidden="true"
                           >
-                            {priorityLabel(item.priority)}
-                          </span>
-                          <span
-                            className={`admin-reminder-badge ${activeNow ? "is-active" : "is-archived"}`}
-                          >
-                            {activeNow
-                              ? "Aktif"
-                              : expired
-                                ? "Kedaluwarsa"
-                                : "Diarsipkan"}
-                          </span>
-                          <span
-                            className={`admin-reminder-badge ${item.read ? "is-read" : "is-unread"}`}
-                          >
-                            {item.read ? "Sudah dibaca" : "Belum dibaca"}
+                            <i style={{ width: `${progress.percent}%` }} />
+                          </div>
+                          <span>
+                            {progress.readCount}/{progress.totalCount} unit
+                            membaca
                           </span>
                         </div>
-                        <time>
-                          {formatNotificationTimeLabel(item.createdAt)}
-                        </time>
-                      </div>
-
-                      <strong>{item.title}</strong>
-                      <p>{item.message}</p>
-
-                      <div className="admin-reminder-meta">
-                        <span>Tujuan: {item.unitLabel || "Seluruh Unit"}</span>
-                        {item.periodLabel && (
-                          <span>Periode: {item.periodLabel}</span>
-                        )}
-                        <span>Menu: {item.targetMenu}</span>
-                        {item.expiresAt && (
-                          <span>
-                            Berlaku s.d. {formatJakartaDate(item.expiresAt)}
-                          </span>
-                        )}
-                        {item.read && item.acknowledgedAt && (
-                          <span>
-                            Dibaca{" "}
-                            {formatNotificationTimeLabel(item.acknowledgedAt)}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="admin-reminder-item-actions">
-                        <button
-                          type="button"
-                          className="admin-secondary-btn"
-                          onClick={() =>
-                            handleToggleActive(item.id, item.active === false)
-                          }
-                        >
-                          {item.active === false
-                            ? "Aktifkan Lagi"
-                            : "Arsipkan"}
-                        </button>
-                        <button
-                          type="button"
-                          className="admin-reminder-delete-btn"
-                          onClick={() => handleDelete(item.id, activeNow)}
-                        >
-                          Hapus
-                        </button>
-                      </div>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </section>
-        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </section>
+          </div>
+        )}
       </section>
       <button
         type="button"

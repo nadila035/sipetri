@@ -12,6 +12,7 @@ import {
 } from "../utils/strategicGoals"
 import { formatUpdatedAtLabel } from "../utils/drafts"
 import { appendNotifications, createAppNotification } from "../utils/notifications"
+import { reportingUnits } from "../utils/organizations"
 import { useDialog } from "../utils/useDialog"
 import { Icon } from "./Icon"
 
@@ -21,7 +22,10 @@ type GoalModalState = {
   code: string
   name: string
   description: string
+  active: boolean
 }
+
+type StatusFilter = "Semua" | "Aktif" | "Nonaktif"
 
 export function AdminMasterSasaranStrategis({
   notify,
@@ -31,20 +35,29 @@ export function AdminMasterSasaranStrategis({
   const { data, setData } = useReporting()
   const { session } = useAuth()
   const [query, setQuery] = useState("")
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("Semua")
   const [modalState, setModalState] = useState<GoalModalState | null>(null)
   const [modalError, setModalError] = useState("")
   const [deleteTarget, setDeleteTarget] = useState<MasterStrategicGoal | null>(
     null,
   )
 
-  useDialog(Boolean(modalState), () => {
-    setModalState(null)
-    setModalError("")
-  }, ".master-goal-modal-overlay")
+  useDialog(
+    Boolean(modalState),
+    () => {
+      setModalState(null)
+      setModalError("")
+    },
+    ".master-goal-modal-overlay",
+  )
 
-  useDialog(Boolean(deleteTarget), () => {
-    setDeleteTarget(null)
-  }, ".master-goal-delete-overlay")
+  useDialog(
+    Boolean(deleteTarget),
+    () => {
+      setDeleteTarget(null)
+    },
+    ".master-goal-delete-overlay",
+  )
 
   const goals = data.strategicGoals ?? []
 
@@ -56,17 +69,28 @@ export function AdminMasterSasaranStrategis({
     return map
   }, [goals, data.records])
 
+  const activeGoalsCount = useMemo(
+    () => goals.filter((g) => g.active !== false).length,
+    [goals],
+  )
+
+  const totalUsageEntries = useMemo(
+    () => Array.from(usageById.values()).reduce((sum, v) => sum + v, 0),
+    [usageById],
+  )
+
   const filteredGoals = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return goals
-    return goals.filter((g) =>
-      `${g.code} ${g.name} ${g.description ?? ""}`.toLowerCase().includes(q),
-    )
-  }, [goals, query])
-
-  const totalUsedCount = Array.from(usageById.values()).filter(
-    (v) => v > 0,
-  ).length
+    return goals.filter((g) => {
+      const isActive = g.active !== false
+      if (statusFilter === "Aktif" && !isActive) return false
+      if (statusFilter === "Nonaktif" && isActive) return false
+      if (!q) return true
+      return `${g.code} ${g.name} ${g.description ?? ""}`
+        .toLowerCase()
+        .includes(q)
+    })
+  }, [goals, query, statusFilter])
 
   const openCreateModal = () => {
     setModalError("")
@@ -75,6 +99,7 @@ export function AdminMasterSasaranStrategis({
       code: nextStrategicGoalCode(goals),
       name: "",
       description: "",
+      active: true,
     })
   }
 
@@ -86,7 +111,37 @@ export function AdminMasterSasaranStrategis({
       code: goal.code,
       name: goal.name,
       description: goal.description ?? "",
+      active: goal.active !== false,
     })
+  }
+
+  const handleToggleGoalActive = (goal: MasterStrategicGoal) => {
+    const nowIso = new Date().toISOString()
+    const nextActive = goal.active === false
+    const res = updateMasterStrategicGoal(
+      goals,
+      goal.id,
+      {
+        code: goal.code,
+        name: goal.name,
+        description: goal.description ?? "",
+        active: nextActive,
+      },
+      nowIso,
+    )
+    if (!res.ok) {
+      notify(res.error, "error")
+      return
+    }
+    setData((current) => ({
+      ...current,
+      strategicGoals: res.list,
+    }))
+    notify(
+      nextActive
+        ? `Sasaran Strategis [${goal.code}] diaktifkan kembali pada dropdown unit.`
+        : `Sasaran Strategis [${goal.code}] dinonaktifkan dari dropdown pengisian baru.`,
+    )
   }
 
   const handleSaveGoal = (e: React.FormEvent) => {
@@ -102,6 +157,7 @@ export function AdminMasterSasaranStrategis({
           code: modalState.code,
           name: modalState.name,
           description: modalState.description,
+          active: modalState.active,
         },
         nowIso,
       )
@@ -139,6 +195,7 @@ export function AdminMasterSasaranStrategis({
           code: modalState.code,
           name: modalState.name,
           description: modalState.description,
+          active: modalState.active,
         },
         nowIso,
       )
@@ -204,77 +261,100 @@ export function AdminMasterSasaranStrategis({
 
   return (
     <div className="master-goals-module">
-      <div className="admin-kpis">
-        <article className="panel kpi-card admin-kpi-card">
-          <span className="action-icon admin-kpi-icon admin-kpi-icon-blue">
-            <Icon name="layers" size={19} />
+      <header className="unit-page-hero-card is-admin-master-hero">
+        <div className="unit-page-hero-top">
+          <div className="unit-page-hero-title master-hero-title-row">
+            <h1 className="report-title">Master Sasaran Strategis</h1>
+          </div>
+        </div>
+        <div className="unit-page-hero-meta">
+          <div className="unit-page-meta-left">
+            <span className="workflow-meta-item">
+              <span>Kendali Input Unit:</span>
+              <span className="workflow-hierarchy-text is-strong-chip">
+                Pilihan Terpusat ({reportingUnits.length} Unit)
+              </span>
+            </span>
+          </div>
+          <span className="unit-page-meta-right">
+            Setiap perubahan otomatis tersinkronisasi ke formulir RKA &amp;
+            Triwulan unit.
           </span>
+        </div>
+      </header>
+
+      <div className="admin-kpis is-unit-strip">
+        <article className="panel kpi-card admin-kpi-card">
           <div className="admin-kpi-copy">
             <span className="kpi-label admin-kpi-label">
               Total Sasaran Strategis
             </span>
             <strong>{goals.length}</strong>
-            <small>Tersedia di dropdown unit</small>
+            <small>Tersedia di master Renbang</small>
           </div>
         </article>
         <article className="panel kpi-card admin-kpi-card">
-          <span className="action-icon admin-kpi-icon admin-kpi-icon-green">
-            <Icon name="check" size={19} />
-          </span>
           <div className="admin-kpi-copy">
             <span className="kpi-label admin-kpi-label">
               Digunakan Dokumen Unit
             </span>
-            <strong>{totalUsedCount}</strong>
-            <small>Terkait ke RKA & Triwulan</small>
+            <strong className="kpi-num-blue">{totalUsageEntries}</strong>
+            <small>Total entri RKA &amp; Triwulan</small>
           </div>
         </article>
         <article className="panel kpi-card admin-kpi-card">
-          <span className="action-icon admin-kpi-icon admin-kpi-icon-amber">
-            <Icon name="lock" size={19} />
-          </span>
           <div className="admin-kpi-copy">
-            <span className="kpi-label admin-kpi-label">Kendali Input Unit</span>
-            <strong>Dropdown Terkunci</strong>
-            <small>Unit tidak dapat mengetik bebas</small>
+            <span className="kpi-label admin-kpi-label">Status Aktif</span>
+            <strong className="kpi-num-green">{activeGoalsCount}</strong>
+            <small className="kpi-note-green">
+              Aktif dipilih pada dropdown unit
+            </small>
           </div>
         </article>
       </div>
 
       <section className="panel admin-panel history-panel master-goals-panel">
         <div className="matrix-grid-toolbar">
-          <div className="matrix-grid-toolbar-copy">
-            <h2 className="admin-card-title">
-              Daftar Master Data Sasaran Strategis (Admin / Renbang)
-            </h2>
-            <p className="admin-card-subtitle">
-              Kelola pilihan dropdown Sasaran Strategis secara terpusat. Setiap
-              penambahan, perubahan, atau penghapusan langsung tersinkronisasi
-              secara realtime ke formulir seluruh 42 unit kerja.
-            </p>
-          </div>
+          <label
+            className="matrix-search-input"
+            htmlFor="master-goal-search"
+          >
+            <Icon name="search" size={15} />
+            <input
+              id="master-goal-search"
+              name="masterGoalSearch"
+              type="search"
+              placeholder="Cari kode atau nama sasaran strategis..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
           <div className="matrix-grid-toolbar-actions">
-            <label
-              className="matrix-search-input"
-              htmlFor="master-goal-search"
+            <div
+              className="history-tabs master-status-tabs"
+              role="tablist"
+              aria-label="Filter status sasaran strategis"
             >
-              <Icon name="search" size={15} />
-              <input
-                id="master-goal-search"
-                name="masterGoalSearch"
-                type="search"
-                placeholder="Cari kode atau nama sasaran strategis..."
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </label>
+              {(["Semua", "Aktif", "Nonaktif"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={statusFilter === tab}
+                  className={statusFilter === tab ? "active" : ""}
+                  onClick={() => setStatusFilter(tab)}
+                >
+                  {tab}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               className="primary-button"
               onClick={openCreateModal}
             >
               <Icon name="plus" size={15} />
-              <span>Tambah Sasaran Strategis</span>
+              <span>Sasaran Strategis</span>
             </button>
           </div>
         </div>
@@ -283,29 +363,31 @@ export function AdminMasterSasaranStrategis({
           <table>
             <thead>
               <tr>
-                <th style={{ width: "90px" }}>Kode</th>
-                <th>Sasaran Strategis</th>
-                <th>Deskripsi / Ruang Lingkup</th>
-                <th style={{ width: "140px" }}>Pemakaian</th>
-                <th style={{ width: "160px" }}>Diperbarui</th>
-                <th style={{ width: "150px" }}>Aksi</th>
+                <th style={{ width: "86px" }}>KODE</th>
+                <th>SASARAN STRATEGIS</th>
+                <th>DESKRIPSI / RUANG LINGKUP</th>
+                <th style={{ width: "120px" }}>PEMAKAIAN</th>
+                <th style={{ width: "100px" }}>STATUS</th>
+                <th style={{ width: "145px" }}>DIPERBARUI</th>
+                <th style={{ width: "124px", textAlign: "center" }}>AKSI</th>
               </tr>
             </thead>
             <tbody>
               {filteredGoals.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="matrix-empty-cell">
+                  <td colSpan={7} className="matrix-empty-cell">
                     <div className="matrix-empty-state">
-                      <Icon name="layers" size={22} />
                       <strong>
                         {goals.length === 0
-                          ? "Belum ada Master Sasaran Strategis terdaftar"
-                          : `Tidak ditemukan hasil untuk "${query}"`}
+                          ? "Belum ada data Master Sasaran Strategis"
+                          : statusFilter !== "Semua" && !query.trim()
+                            ? `Tidak ada Sasaran Strategis berstatus ${statusFilter}`
+                            : `Tidak ditemukan hasil untuk "${query}"`}
                       </strong>
                       <p>
                         {goals.length === 0
-                          ? "Tambahkan pilihan Sasaran Strategis agar unit kerja dapat menyusun Sasaran Kinerja Tahunan."
-                          : "Gunakan kata kunci pencarian lain atau tampilkan semua daftar master."}
+                          ? "Tambahkan daftar sasaran strategis agar unit dapat menyusun RKA tahunan."
+                          : "Ubah pilihan filter status atau kata kunci pencarian untuk melihat daftar master."}
                       </p>
                       {goals.length === 0 ? (
                         <button
@@ -314,15 +396,18 @@ export function AdminMasterSasaranStrategis({
                           onClick={openCreateModal}
                         >
                           <Icon name="plus" size={15} />
-                          <span>Tambah Sasaran Strategis</span>
+                          <span>Tambah Sasaran Strategis Pertama</span>
                         </button>
                       ) : (
                         <button
                           type="button"
                           className="secondary-button"
-                          onClick={() => setQuery("")}
+                          onClick={() => {
+                            setQuery("")
+                            setStatusFilter("Semua")
+                          }}
                         >
-                          Reset Pencarian
+                          Tampilkan Semua
                         </button>
                       )}
                     </div>
@@ -331,6 +416,7 @@ export function AdminMasterSasaranStrategis({
               ) : (
                 filteredGoals.map((goal) => {
                   const usedCount = usageById.get(goal.id) ?? 0
+                  const isActive = goal.active !== false
                   return (
                     <tr key={goal.id}>
                       <td>
@@ -348,24 +434,58 @@ export function AdminMasterSasaranStrategis({
                         </span>
                       </td>
                       <td>
+                        <span
+                          className={`master-status-badge ${isActive ? "is-active" : "is-inactive"}`}
+                        >
+                          {isActive ? "Aktif" : "Nonaktif"}
+                        </span>
+                      </td>
+                      <td>
                         <small>
                           {formatUpdatedAtLabel(goal.updatedAt) ?? "-"}
                         </small>
                       </td>
                       <td>
-                        <div className="history-actions admin-table-actions">
+                        <div className="master-row-icon-actions">
                           <button
                             type="button"
+                            className="master-icon-btn"
+                            title="Edit"
+                            aria-label={`Edit ${goal.code}`}
                             onClick={() => openEditModal(goal)}
                           >
-                            Edit
+                            <Icon name="note" size={15} />
                           </button>
                           <button
                             type="button"
-                            className="btn-danger-outline"
+                            className={`master-icon-btn${!isActive ? " is-inactive-toggle" : ""}`}
+                            title={
+                              isActive
+                                ? "Nonaktifkan dari dropdown unit"
+                                : "Aktifkan kembali di dropdown unit"
+                            }
+                            aria-label={
+                              isActive
+                                ? `Nonaktifkan ${goal.code}`
+                                : `Aktifkan ${goal.code}`
+                            }
+                            onClick={() => handleToggleGoalActive(goal)}
+                          >
+                            <Icon name="power" size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="master-icon-btn is-danger"
+                            disabled={usedCount > 0}
+                            title={
+                              usedCount > 0
+                                ? "Tidak dapat dihapus karena sedang digunakan oleh unit"
+                                : "Hapus Sasaran Strategis"
+                            }
+                            aria-label={`Hapus ${goal.code}`}
                             onClick={() => setDeleteTarget(goal)}
                           >
-                            Hapus
+                            <Icon name="trash" size={15} />
                           </button>
                         </div>
                       </td>
@@ -385,17 +505,22 @@ export function AdminMasterSasaranStrategis({
           aria-modal="true"
           aria-labelledby="master-goal-modal-title"
         >
-          <form className="triwulan-row-modal" onSubmit={handleSaveGoal}>
+          <form
+            className="triwulan-row-modal is-clean-form-modal is-master-goal-modal"
+            onSubmit={handleSaveGoal}
+          >
             <header className="triwulan-row-modal-head">
               <div>
-                <span className="triwulan-modal-kicker">
-                  MASTER DATA ADMIN / RENBANG
-                </span>
                 <h2 id="master-goal-modal-title">
                   {modalState.mode === "create"
-                    ? "Tambah Pilihan Sasaran Strategis"
-                    : "Edit Pilihan Sasaran Strategis"}
+                    ? "Tambah Sasaran Strategis"
+                    : "Edit Sasaran Strategis"}
                 </h2>
+                <p className="clean-modal-subtitle">
+                  {modalState.mode === "create"
+                    ? "Lengkapi rincian sasaran strategis untuk pilihan dropdown unit"
+                    : `Perbarui rincian sasaran strategis ${modalState.code || ""}`}
+                </p>
               </div>
               <button
                 type="button"
@@ -406,7 +531,7 @@ export function AdminMasterSasaranStrategis({
                   setModalError("")
                 }}
               >
-                ×
+                <Icon name="x" size={18} />
               </button>
             </header>
 
@@ -418,33 +543,58 @@ export function AdminMasterSasaranStrategis({
                 </div>
               )}
 
-              <label className="modal-form-field" htmlFor="goal-code-input">
-                <span>
-                  Kode Sasaran Strategis <b>*</b>
-                </span>
-                <input
-                  id="goal-code-input"
-                  name="goalCode"
-                  type="text"
-                  placeholder="Contoh: SS-07"
-                  value={modalState.code}
-                  onChange={(e) =>
-                    setModalState((prev) =>
-                      prev ? { ...prev, code: e.target.value } : prev,
-                    )
-                  }
-                  required
-                />
-              </label>
+              <div className="master-modal-row">
+                <label className="modal-form-field" htmlFor="goal-code-input">
+                  <span>
+                    Kode <b>*</b>
+                  </span>
+                  <input
+                    id="goal-code-input"
+                    name="goalCode"
+                    type="text"
+                    placeholder="Contoh: SS-07"
+                    value={modalState.code}
+                    onChange={(e) =>
+                      setModalState((prev) =>
+                        prev ? { ...prev, code: e.target.value } : prev,
+                      )
+                    }
+                    required
+                  />
+                </label>
+
+                <label className="modal-form-field" htmlFor="goal-active-select">
+                  <span>Status Pilihan</span>
+                  <select
+                    id="goal-active-select"
+                    name="goalActive"
+                    value={modalState.active ? "active" : "inactive"}
+                    onChange={(e) =>
+                      setModalState((prev) =>
+                        prev
+                          ? { ...prev, active: e.target.value === "active" }
+                          : prev,
+                      )
+                    }
+                  >
+                    <option value="active">
+                      Aktif (Tersedia di Dropdown Unit)
+                    </option>
+                    <option value="inactive">
+                      Nonaktif (Disembunyikan dari Dropdown Baru)
+                    </option>
+                  </select>
+                </label>
+              </div>
 
               <label className="modal-form-field" htmlFor="goal-name-input">
                 <span>
                   Nama Sasaran Strategis <b>*</b>
                 </span>
-                <textarea
+                <input
                   id="goal-name-input"
                   name="goalName"
-                  rows={2}
+                  type="text"
                   placeholder="Ketik rumusan Sasaran Strategis institusi..."
                   value={modalState.name}
                   onChange={(e) =>
@@ -457,12 +607,12 @@ export function AdminMasterSasaranStrategis({
               </label>
 
               <label className="modal-form-field" htmlFor="goal-desc-input">
-                <span>Deskripsi / Cakupan Indikator (Opsional)</span>
+                <span>Deskripsi / Ruang Lingkup</span>
                 <textarea
                   id="goal-desc-input"
                   name="goalDescription"
-                  rows={2}
-                  placeholder="Penjelasan singkat ruang lingkup sasaran strategis..."
+                  rows={3}
+                  placeholder="Penjelasan singkat ruang lingkup sasaran strategis (opsional)"
                   value={modalState.description}
                   onChange={(e) =>
                     setModalState((prev) =>
@@ -485,12 +635,9 @@ export function AdminMasterSasaranStrategis({
                 Batal
               </button>
               <button type="submit" className="primary-button">
-                <Icon name="check" size={15} />
-                <span>
-                  {modalState.mode === "create"
-                    ? "Simpan Pilihan Baru"
-                    : "Simpan Perubahan"}
-                </span>
+                {modalState.mode === "create"
+                  ? "Simpan Sasaran"
+                  : "Simpan Perubahan"}
               </button>
             </footer>
           </form>

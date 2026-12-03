@@ -61,6 +61,16 @@ const ADMIN_ACCOUNTS: Record<string, AuthAccountSummary> = {
   },
 }
 
+function formatAccountDisplayName(
+  node: (typeof ORGANIZATION_NODES)[number],
+  isLeader: boolean,
+): string {
+  if (!isLeader) return node.id
+  if (node.id === "Rektor") return "Rektor"
+  if (/^WR\s+(I|II|III|IV)$/i.test(node.id)) return node.positionTitle
+  return `${node.positionTitle} ${node.id}`
+}
+
 export const UNIT_ACCOUNTS: AuthAccountSummary[] = ORGANIZATION_NODES.map(
   (node) => {
     const monitoredSubUnits = getDescendantUnitIds(node.id)
@@ -69,11 +79,7 @@ export const UNIT_ACCOUNTS: AuthAccountSummary[] = ORGANIZATION_NODES.map(
     return {
       userId: `${isLeader ? "pimpinan" : "unit"}-${node.username}`,
       username: node.username,
-      displayName: isLeader
-        ? `${node.positionTitle} ${node.id}`
-        : node.parentId
-          ? `${node.id} (${node.parentId})`
-          : `Unit ${node.id}`,
+      displayName: formatAccountDisplayName(node, isLeader),
       role: isLeader ? "pimpinan" : "staff",
       parentUnit,
       subUnit: node.id,
@@ -476,16 +482,75 @@ export function getUserReadStorageKey(session: AuthSession | null): string {
     : "sipetri-user-read-notifications-v1:guest"
 }
 
-export function getUserInitials(displayName: string): string {
-  const words = displayName
-    .replace(/[()]/g, " ")
+export function getSessionRoleSubtitle(
+  session: Pick<AuthSession, "role" | "subUnit" | "positionTitle">,
+): string {
+  if (session.role === "admin") return "Administrator PRP"
+  if (session.role === "pimpinan") {
+    const subUnit = session.subUnit.trim()
+    if (subUnit === "Rektor") return "Pimpinan Institusi"
+    if (/^WR\s+(I|II|III|IV)$/i.test(subUnit)) return "Pimpinan Bidang"
+    if (session.positionTitle === "Dekan") return "Pimpinan Fakultas"
+    return "Pimpinan Unit"
+  }
+  return "Unit Pelapor"
+}
+
+const ROMAN_WR_MAP: Record<string, string> = {
+  I: "1",
+  II: "2",
+  III: "3",
+  IV: "4",
+}
+
+export function getUserInitials(
+  input: string | Pick<AuthSession, "role" | "subUnit" | "displayName">,
+): string {
+  if (typeof input !== "string") {
+    const subUnit = input.subUnit.trim()
+    if (subUnit === "Rektor") return "RK"
+    const wrMatch = subUnit.match(/^WR\s+(I|II|III|IV)$/i)
+    if (wrMatch) {
+      return `W${ROMAN_WR_MAP[wrMatch[1].toUpperCase()] ?? "R"}`
+    }
+    const prodiMatch = subUnit.match(/^PRODI\s+(?:S[123]|D[34])-(.+)$/i)
+    if (prodiMatch) {
+      const code = prodiMatch[1].replace(/[^a-z0-9]/gi, "").slice(0, 2)
+      if (code) return code.toUpperCase()
+    }
+    if (subUnit) {
+      const code = subUnit.replace(/[^a-z0-9]/gi, "").slice(0, 2)
+      if (code) return code.toUpperCase()
+    }
+    return getUserInitials(input.displayName)
+  }
+
+  const trimmed = input.trim()
+  if (/^rektor(?:\s+rektor)?$/i.test(trimmed)) return "RK"
+  const wrNameMatch = trimmed.match(/^Wakil Rektor\s+(I|II|III|IV)\b/i)
+  if (wrNameMatch) {
+    return `W${ROMAN_WR_MAP[wrNameMatch[1].toUpperCase()] ?? "R"}`
+  }
+
+  const words = trimmed
+    .replace(/[()/.-]/g, " ")
     .trim()
     .split(/\s+/)
     .filter(
       (w) =>
-        !["unit", "direktur", "dekan", "kepala", "manajer"].includes(
-          w.toLowerCase(),
-        ),
+        ![
+          "unit",
+          "direktur",
+          "dekan",
+          "kepala",
+          "manajer",
+          "prodi",
+          "s1",
+          "s2",
+          "s3",
+          "d3",
+          "d4",
+        ].includes(w.toLowerCase()),
     )
   if (words.length === 0) return "UN"
   if (words.length === 1) return words[0].slice(0, 2).toUpperCase()

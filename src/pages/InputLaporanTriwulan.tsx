@@ -77,7 +77,6 @@ type InputLaporanTriwulanProps = {
   resumeDraftId?: string | null
   onViewHistory?: () => void
   onOpenSasaranKinerja?: () => void
-  onOpenLateMonitoring?: () => void
 }
 
 function parseResumePeriod(
@@ -140,7 +139,6 @@ export function InputLaporanTriwulan({
   resumeDraftId = null,
   onViewHistory,
   onOpenSasaranKinerja,
-  onOpenLateMonitoring,
 }: InputLaporanTriwulanProps) {
   const { data, setData, storageError, nowMs } = useReporting()
   const { session } = useAuth()
@@ -187,11 +185,11 @@ export function InputLaporanTriwulan({
 
   const resumeRecord =
     requestedResumeRecord &&
-    (!requestedResumePeriod ||
-      !isPeriodLockedBySubmission(
-        requestedResumePeriod.year,
-        requestedResumePeriod.quarter,
-      ))
+      (!requestedResumePeriod ||
+        !isPeriodLockedBySubmission(
+          requestedResumePeriod.year,
+          requestedResumePeriod.quarter,
+        ))
       ? requestedResumeRecord
       : !resumeDraftId
         ? findDraftForPeriod(data.year, data.quarter)
@@ -542,9 +540,9 @@ export function InputLaporanTriwulan({
 
   const isPeriodSubmittedReadonly = Boolean(
     prereq.canAccessTriwulan &&
-      latestSubmittedPeriodRecord !== null &&
-      (latestSubmittedPeriodRecord.status === "Menunggu" ||
-        latestSubmittedPeriodRecord.status === "Disetujui"),
+    latestSubmittedPeriodRecord !== null &&
+    (latestSubmittedPeriodRecord.status === "Menunggu" ||
+      latestSubmittedPeriodRecord.status === "Disetujui"),
   )
 
   const hasSubmittedPeriodOnly =
@@ -1068,7 +1066,7 @@ export function InputLaporanTriwulan({
       label: "Laporan Disetujui",
       state:
         hasSubmittedPeriodOnly &&
-        latestSubmittedPeriodRecord.status === "Disetujui"
+          latestSubmittedPeriodRecord.status === "Disetujui"
           ? "done"
           : "upcoming",
     },
@@ -1080,10 +1078,10 @@ export function InputLaporanTriwulan({
     ? isPeriodSubmittedReadonly && latestSubmittedPeriodRecord
       ? latestSubmittedPeriodRecord
       : buildDraft(
-          activeDraftId ?? "PRATINJAU-SEMENTARA",
-          { programs, quarter, year },
-          lastModifiedAt,
-        )
+        activeDraftId ?? "PRATINJAU-SEMENTARA",
+        { programs, quarter, year },
+        lastModifiedAt,
+      )
     : null
 
   return (
@@ -1099,6 +1097,7 @@ export function InputLaporanTriwulan({
         statusTone={statusTone}
         unitLabel={primaryUnit}
         hierarchyLabel={hierarchySubtitle}
+        session={session}
         stepperAriaLabel="Tahapan pelaporan realisasi triwulan"
         steps={workflowSteps}
         controls={
@@ -1268,15 +1267,6 @@ export function InputLaporanTriwulan({
                   akumulatif terakhir).
                 </span>
               </div>
-              {onOpenLateMonitoring && (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={onOpenLateMonitoring}
-                >
-                  Monitoring Keterlambatan
-                </button>
-              )}
             </div>
           )}
 
@@ -1467,8 +1457,8 @@ export function InputLaporanTriwulan({
                           )
                           const hasPartialInput = Boolean(
                             s.stage.trim() ||
-                              s.realization.trim() ||
-                              (s.percentage.trim() && Number(s.percentage) > 0),
+                            s.realization.trim() ||
+                            (s.percentage.trim() && Number(s.percentage) > 0),
                           )
                           const hasPctValue =
                             s.percentage.trim() !== "" || row.isFutureScheduled
@@ -1497,7 +1487,7 @@ export function InputLaporanTriwulan({
                                 isLocked && "is-locked-completed",
                                 s.lateStatus === "Terlambat" && "is-late-row",
                                 s.lateStatus === "Pencapaian Terlambat" &&
-                                  "is-late-achieved-row",
+                                "is-late-achieved-row",
                                 rowInvalid && "is-row-invalid",
                               ]
                                 .filter(Boolean)
@@ -1649,7 +1639,7 @@ export function InputLaporanTriwulan({
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 {s.evidence &&
-                                /^https?:\/\/\S+$/i.test(s.evidence.trim()) ? (
+                                  /^https?:\/\/\S+$/i.test(s.evidence.trim()) ? (
                                   <a
                                     href={s.evidence.trim()}
                                     target="_blank"
@@ -1673,61 +1663,59 @@ export function InputLaporanTriwulan({
                                   {isRowReadonly ? (
                                     <>
                                       <span
-                                        className={`row-status-text ${
-                                          isLocked || numericPct >= 100
+                                        className={`row-status-text ${isLocked || numericPct >= 100
                                             ? "is-closed"
                                             : "is-ready"
-                                        }`}
+                                          }`}
                                       >
                                         <span
                                           className="row-status-dot"
                                           aria-hidden="true"
                                         />
-                                          <span>
-                                            {isLocked || numericPct >= 100
-                                              ? "Close 100%"
-                                              : latestSubmittedPeriodRecord?.status ===
-                                                  "Disetujui"
-                                                ? "Disetujui"
-                                                : "Terkirim"}
-                                          </span>
-                                        </span>
-                                        <div className="sticky-action-buttons">
-                                          <button
-                                            type="button"
-                                            className="matrix-icon-btn is-locked"
-                                            title="Lihat Detail Baris"
-                                            aria-label={`Lihat detail baris ${row.rowNumber} (${row.programName})`}
-                                            onClick={() => setDetailRow(row)}
-                                          >
-                                            <Icon name="eye" size={15} />
-                                          </button>
-                                          <span
-                                            className="row-lock-glyph"
-                                            title={
-                                              latestSubmittedPeriodRecord?.status ===
+                                        <span>
+                                          {isLocked || numericPct >= 100
+                                            ? "Close 100%"
+                                            : latestSubmittedPeriodRecord?.status ===
                                               "Disetujui"
-                                                ? "Laporan Disetujui (ACC) · Terkunci"
-                                                : isPeriodSubmittedReadonly
-                                                  ? "Laporan Terkirim · Terkunci"
-                                                  : "Close 100% · Terkunci"
-                                            }
-                                            aria-label="Terkunci dan tidak dapat diedit"
-                                          >
-                                            <Icon name="lock" size={14} />
-                                          </span>
-                                        </div>
+                                              ? "Disetujui"
+                                              : "Terkirim"}
+                                        </span>
+                                      </span>
+                                      <div className="sticky-action-buttons">
+                                        <button
+                                          type="button"
+                                          className="matrix-icon-btn is-locked"
+                                          title="Lihat Detail Baris"
+                                          aria-label={`Lihat detail baris ${row.rowNumber} (${row.programName})`}
+                                          onClick={() => setDetailRow(row)}
+                                        >
+                                          <Icon name="eye" size={15} />
+                                        </button>
+                                        <span
+                                          className="row-lock-glyph"
+                                          title={
+                                            latestSubmittedPeriodRecord?.status ===
+                                              "Disetujui"
+                                              ? "Laporan Disetujui (ACC) · Terkunci"
+                                              : isPeriodSubmittedReadonly
+                                                ? "Laporan Terkirim · Terkunci"
+                                                : "Close 100% · Terkunci"
+                                          }
+                                          aria-label="Terkunci dan tidak dapat diedit"
+                                        >
+                                          <Icon name="lock" size={14} />
+                                        </span>
+                                      </div>
                                     </>
                                   ) : (
                                     <>
                                       <span
-                                        className={`row-status-text ${
-                                          row.isComplete
+                                        className={`row-status-text ${row.isComplete
                                             ? "is-ready"
                                             : hasPartialInput
                                               ? "is-progress"
                                               : "is-empty"
-                                        }`}
+                                          }`}
                                       >
                                         <span
                                           className="row-status-dot"
@@ -1825,10 +1813,10 @@ export function InputLaporanTriwulan({
                     isPeriodSubmittedReadonly && latestSubmittedPeriodRecord
                       ? latestSubmittedPeriodRecord
                       : buildDraft(
-                          activeDraftId ?? "PRATINJAU-SEMENTARA",
-                          { programs, quarter, year },
-                          lastModifiedAt,
-                        ),
+                        activeDraftId ?? "PRATINJAU-SEMENTARA",
+                        { programs, quarter, year },
+                        lastModifiedAt,
+                      ),
                   )
                 }
               >
@@ -2362,7 +2350,7 @@ export function InputLaporanTriwulan({
               <div className="row-detail-field">
                 <span className="row-detail-label">Bukti Pendukung</span>
                 {detailRow.sasaran.evidence &&
-                /^https?:\/\/\S+$/i.test(detailRow.sasaran.evidence.trim()) ? (
+                  /^https?:\/\/\S+$/i.test(detailRow.sasaran.evidence.trim()) ? (
                   <a
                     href={detailRow.sasaran.evidence.trim()}
                     target="_blank"
@@ -2396,15 +2384,9 @@ export function InputLaporanTriwulan({
       />
       <PrintPreviewModal
         record={printPreviewRecord}
-        variant="officialModal"
+        variant="modal"
         onClose={() => setPrintPreviewRecord(null)}
         headerTitle={`Pratinjau Cetak - Laporan Triwulan ${quarter} ${year}`}
-        annualSourceId={prereq.approvedRecord?.id}
-        unitHierarchyLabel={`${primaryUnit} (${hierarchySubtitle})`}
-        strategicGoals={strategicGoals}
-        confirmSubmitLabel="Kirim Laporan"
-        confirmSubmitDisabled={isPeriodLocked}
-        onConfirmSubmit={requestSubmit}
       />
       <SubmitConfirmModal
         info={confirmInfo}

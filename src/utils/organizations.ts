@@ -1007,6 +1007,154 @@ export function getBidangSelectGroups(): OrgBidangGroup[] {
   })
 }
 
+export type MonitoredUnitSelectOption = {
+  value: string
+  label: string
+}
+
+export type MonitoredUnitSelectGroup = {
+  label: string
+  filterValue: string
+  options: MonitoredUnitSelectOption[]
+}
+
+export function matchesScopedUnitFilter(
+  unitCode: string,
+  filterValue: string,
+  parentFallback?: string,
+): boolean {
+  if (!filterValue || filterValue === "Semua") return true
+  const canonicalEntry = (getOrganizationNode(unitCode)?.id ?? unitCode).trim()
+  const canonicalLower = canonicalEntry.toLowerCase()
+
+  if (filterValue.startsWith("unit:")) {
+    const targetId = filterValue.slice(5)
+    const canonicalTarget = (
+      getOrganizationNode(targetId)?.id ?? targetId
+    ).trim()
+    return canonicalLower === canonicalTarget.toLowerCase()
+  }
+
+  if (filterValue.startsWith("scope:")) {
+    const scopeId = filterValue.slice(6)
+    const canonicalScope = (
+      getOrganizationNode(scopeId)?.id ?? scopeId
+    ).trim()
+    const descendants = new Set(
+      [canonicalScope, ...getDescendantUnitIds(canonicalScope)].map((id) =>
+        id.toLowerCase(),
+      ),
+    )
+    return descendants.has(canonicalLower)
+  }
+
+  if (filterValue.startsWith("direct:")) {
+    const ownerId = filterValue.slice(7)
+    const canonicalOwner = (
+      getOrganizationNode(ownerId)?.id ?? ownerId
+    ).trim()
+    const node = getOrganizationNode(canonicalEntry)
+    return (
+      node?.parentId === canonicalOwner &&
+      getDirectChildUnitIds(canonicalEntry).length === 0
+    )
+  }
+
+  return (
+    parentFallback === filterValue ||
+    unitCode === filterValue ||
+    canonicalEntry === filterValue
+  )
+}
+
+export function getGroupedMonitoredUnitOptions(
+  ownerSubUnit: string,
+  monitoredSubUnits: string[],
+): MonitoredUnitSelectGroup[] {
+  const canonicalOwner = getOrganizationNode(ownerSubUnit)?.id ?? ownerSubUnit
+  const monitoredSet = new Set(
+    monitoredSubUnits.map((id) => getOrganizationNode(id)?.id ?? id),
+  )
+  if (monitoredSet.size === 0) return []
+
+  const hasSubGroup = ORGANIZATION_NODES.some(
+    (node) =>
+      monitoredSet.has(node.id) &&
+      getDirectChildUnitIds(node.id).some((childId) => monitoredSet.has(childId)),
+  )
+
+  if (!hasSubGroup) {
+    return [
+      {
+        label: canonicalOwner,
+        filterValue: `scope:${canonicalOwner}`,
+        options: ORGANIZATION_NODES.filter((node) => monitoredSet.has(node.id)).map(
+          (node) => ({
+            value: `unit:${node.id}`,
+            label: node.id,
+          }),
+        ),
+      },
+    ]
+  }
+
+  const groups: MonitoredUnitSelectGroup[] = []
+
+  const directLeaves = (CHILDREN_BY_PARENT.get(canonicalOwner) ?? []).filter(
+    (child) =>
+      monitoredSet.has(child.id) &&
+      !getDirectChildUnitIds(child.id).some((grandChild) =>
+        monitoredSet.has(grandChild),
+      ),
+  )
+  if (directLeaves.length > 0) {
+    groups.push({
+      label: `Langsung di bawah ${canonicalOwner}`,
+      filterValue: `direct:${canonicalOwner}`,
+      options: directLeaves.map((child) => ({
+        value: `unit:${child.id}`,
+        label: child.id,
+      })),
+    })
+  }
+
+  for (const node of ORGANIZATION_NODES) {
+    if (!monitoredSet.has(node.id)) continue
+    const childNodes = (CHILDREN_BY_PARENT.get(node.id) ?? []).filter((child) =>
+      monitoredSet.has(child.id),
+    )
+    if (childNodes.length === 0) continue
+
+    const subGroupDirectLeaves = childNodes.filter(
+      (child) =>
+        !getDirectChildUnitIds(child.id).some((grandChild) =>
+          monitoredSet.has(grandChild),
+        ),
+    )
+    const options: MonitoredUnitSelectOption[] = [
+      {
+        value: `scope:${node.id}`,
+        label: `${node.id} (Semua Subunit)`,
+      },
+      {
+        value: `unit:${node.id}`,
+        label: `${node.id} (Induk)`,
+      },
+      ...subGroupDirectLeaves.map((child) => ({
+        value: `unit:${child.id}`,
+        label: child.id,
+      })),
+    ]
+    groups.push({
+      label: node.id,
+      filterValue: `scope:${node.id}`,
+      options,
+    })
+  }
+
+  return groups
+}
+
 export type ReportingUnitEntry = {
   parentUnit: string
   subUnit: string

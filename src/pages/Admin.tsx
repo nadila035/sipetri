@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useRef, useState } from "react"
+import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 import {
   unitOptions,
+  reportingUnits,
   reportingCoverage,
   matchesOrganization,
   parseSentAtTimestamp,
@@ -16,6 +17,7 @@ import {
   recordMatchesUnitCode,
   syncTriwulanFromApprovedAnnual,
 } from "../utils/annualSources"
+import { collectLateTriwulanItems } from "../utils/lateMonitoring"
 import { buildTriwulanItems, upsertDraftRecord } from "../utils/drafts"
 
 import {
@@ -40,6 +42,7 @@ import {
   exportArchiveMasterXlsx,
   exportArchiveRecapExcel,
   exportArchiveUnitZip,
+  exportRecordExcel,
 } from "../utils/exportExcel"
 import { formatBulanPelaksanaan, getTriwulanData } from "../utils/format"
 import { useDialog } from "../utils/useDialog"
@@ -54,10 +57,12 @@ import { collectReportingYears, useReporting } from "../ReportingContext"
 import { useAuth } from "../AuthContext"
 
 import { Icon } from "../components/Icon"
+import { buildGoalCodeLookup, resolveGoalCode } from "../components/WorkflowHeroCard"
 
 import { PrintPreviewModal } from "../components/PrintPreviewModal"
 
 import type {
+  BroadcastPresetOptions,
   HistoryRecord,
   HistoryStatus,
   HistoryType,
@@ -89,10 +94,16 @@ export function Admin({
   notify: NotifyFn
   openRecordRequest?: { id: string; seq: number } | null
   onSelectMenu?: (label: string) => void
-  onOpenBroadcast?: (scope?: NotificationTargetScope) => void
+  onOpenBroadcast?: (
+    preset?: NotificationTargetScope | BroadcastPresetOptions,
+  ) => void
 }) {
   const { data, setData } = useReporting()
   const { session } = useAuth()
+  const goalCodeMap = useMemo(
+    () => buildGoalCodeLookup(data.strategicGoals ?? []),
+    [data.strategicGoals],
+  )
 
   const [query, setQuery] = useState("")
 
@@ -123,6 +134,7 @@ export function Admin({
   const [preview, setPreview] = useState<HistoryRecord | null>(null)
   const [detailRecord, setDetailRecord] = useState<HistoryRecord | null>(null)
   const [masterExportOpen, setMasterExportOpen] = useState(false)
+  const [selectedArchiveIds, setSelectedArchiveIds] = useState<string[]>([])
   const masterExportRef = useRef<HTMLDivElement>(null)
 
   const [prevActive, setPrevActive] = useState(active)
@@ -134,6 +146,7 @@ export function Admin({
     setActiveNoteIndex(null)
     setReviewReturnTarget("page")
     setMasterExportOpen(false)
+    setSelectedArchiveIds([])
   }
 
   useEffect(() => {
@@ -356,57 +369,182 @@ export function Admin({
 
   const monitoringYear = year || data.year
   const monitoringQuarter = quarter || data.quarter
-  const coverage = reportingCoverage(data.records, monitoringYear, monitoringQuarter, unit)
-  const quarterLabels = ["I", "II", "III", "IV"]
-  const statusPercentage = (count: number) =>
-    Math.round((count / (records.length || 1)) * 100)
+  const dashboardCoverage = reportingCoverage(
+    data.records,
+    monitoringYear,
+    monitoringQuarter,
+  )
 
-  const recentActivities = [...records]
+  const dashboardYearDocMap = new Map<string, HistoryRecord>()
+  for (const record of submittedRecords) {
+    if (!record.period.includes(monitoringYear)) continue
+    const org = resolveOrganization(record)
+    const unitKey = org?.subUnit ?? record.subUnit ?? record.unit
+    const dedupeKey = `${unitKey}::${record.type}::${record.period}`
+    const existing = dashboardYearDocMap.get(dedupeKey)
+    if (
+      !existing ||
+      parseSentAtTimestamp(record.sentAt) > parseSentAtTimestamp(existing.sentAt)
+    ) {
+      dashboardYearDocMap.set(dedupeKey, record)
+    }
+  }
+  const dashboardYearDocs = Array.from(dashboardYearDocMap.values())
+  const waitingYearDocs = dashboardYearDocs.filter((r) => r.status === "Menunggu")
+  const approvedYearDocs = dashboardYearDocs.filter(
+    (r) => r.status === "Disetujui",
+  )
+  const revisionYearDocs = dashboardYearDocs.filter((r) => r.status === "Revisi")
+  const approvedYearPct = dashboardYearDocs.length
+    ? Math.round((approvedYearDocs.length / dashboardYearDocs.length) * 100)
+    : 0
+  const activeCarryOverCount = collectLateTriwulanItems({
+    records: data.records,
+    periods: data.periods,
+    year: monitoringYear,
+    activeQuarter: monitoringQuarter,
+  }).filter((item) => item.lateStatus === "Terlambat").length
+
+  const quarterLabels = ["I", "II", "III", "IV"]
+
+  const recentActivities = [...dashboardYearDocs]
     .sort((a, b) => parseSentAtTimestamp(b.sentAt) - parseSentAtTimestamp(a.sentAt))
     .slice(0, 4)
 
-  const trendQuarterHasStarted = (index: number) =>
-    Date.now() >= Date.UTC(Number(monitoringYear), index * 3, 1) - 7 * 3600_000
-  const trendPeriods = quarterLabels.flatMap((periodQuarter, index) => {
-    const result = reportingCoverage(data.records, monitoringYear, periodQuarter, unit)
-    if (!trendQuarterHasStarted(index) && result.submitted === 0) return []
-    return [{
+  const trendPeriods = quarterLabels.map((periodQuarter) => {
+    const result = reportingCoverage(data.records, monitoringYear, periodQuarter)
+    return {
       key: periodQuarter,
       quarter: periodQuarter,
       total: result.expected,
       submitted: result.submitted,
       percent: result.percent,
-    }]
+    }
   })
-  const trendBounds = { left: 44, right: 580, top: 18, bottom: 188 }
+  const trendBounds = { left: 56, right: 584, top: 28, bottom: 186 }
   const trendCoordinates = trendPeriods.map((point, index) => ({
     ...point,
-    x: trendBounds.left +
-      (quarterLabels.indexOf(point.quarter) / (quarterLabels.length - 1)) *
-      (trendBounds.right - trendBounds.left),
+    x:
+      trendBounds.left +
+      (index / (quarterLabels.length - 1)) *
+        (trendBounds.right - trendBounds.left),
     y:
       trendBounds.bottom -
       (point.percent / 100) * (trendBounds.bottom - trendBounds.top),
   }))
-  const trendLinePath = trendCoordinates.reduce((path, point, index) => {
-    if (index === 0) return `M ${point.x} ${point.y}`
-    const previous = trendCoordinates[index - 1]
-    const middleX = (previous.x + point.x) / 2
-    return `${path} C ${middleX} ${previous.y}, ${middleX} ${point.y}, ${point.x} ${point.y}`
-  }, "")
-  const trendAreaPath = trendCoordinates.length > 1
-    ? `${trendLinePath} L ${trendCoordinates[trendCoordinates.length - 1].x} ${trendBounds.bottom} L ${trendCoordinates[0].x} ${trendBounds.bottom} Z`
-    : ""
-  const trendComparisons = trendPeriods.filter((point) => point.total > 0)
-  const trendChange =
-    trendComparisons.length >= 2
-      ? trendComparisons[trendComparisons.length - 1].percent -
-      trendComparisons[trendComparisons.length - 2].percent
-      : null
+  const trendLinePath = trendCoordinates.reduce(
+    (path, point, index) =>
+      index === 0 ? `M ${point.x} ${point.y}` : `${path} L ${point.x} ${point.y}`,
+    "",
+  )
+  const trendAreaPath =
+    trendCoordinates.length > 1
+      ? `${trendLinePath} L ${trendCoordinates[trendCoordinates.length - 1].x} ${trendBounds.bottom} L ${trendCoordinates[0].x} ${trendBounds.bottom} Z`
+      : ""
+  const reportedTrendPoints = trendPeriods.filter((point) => point.submitted > 0)
+  const trendDelta =
+    reportedTrendPoints.length >= 2
+      ? Math.round(
+          reportedTrendPoints[reportedTrendPoints.length - 1].percent -
+            reportedTrendPoints[0].percent,
+        )
+      : reportedTrendPoints.length === 1
+        ? Math.round(reportedTrendPoints[0].percent)
+        : 0
   const formatPercent = (value: number) =>
     `${new Intl.NumberFormat("id-ID", {
       maximumFractionDigits: 1,
     }).format(value)}%`
+
+  const openVerificationQueue = () => {
+    if (!onSelectMenu) return
+    if (
+      waitingYearDocs.some((r) => r.type === "Sasaran Kinerja") &&
+      !waitingYearDocs.some((r) => r.type === "Laporan Triwulan")
+    ) {
+      onSelectMenu("Verifikasi Sasaran Kinerja")
+      return
+    }
+    onSelectMenu("Verifikasi Laporan Triwulan")
+  }
+
+  const handleDownloadMonitoringCsv = () => {
+    const csvEscape = (val: string | number) => {
+      const str = String(val ?? "")
+      return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str
+    }
+    const findUnitPeriodStatus = (
+      subUnit: string,
+      type: HistoryType,
+      periodStr: string,
+    ): HistoryRecord | undefined =>
+      dashboardYearDocs.find((rec) => {
+        const org = resolveOrganization(rec)
+        const code = org?.subUnit ?? rec.subUnit ?? rec.unit
+        return code === subUnit && rec.type === type && rec.period === periodStr
+      })
+
+    const header = [
+      "No",
+      "Induk Unit",
+      "Unit Pelapor",
+      "Nama Resmi Unit",
+      `SK ${monitoringYear}`,
+      "TW I",
+      "TW II",
+      "TW III",
+      "TW IV",
+      "Pengiriman Terakhir",
+    ]
+    const body = reportingUnits.map((u, idx) => {
+      const sk = findUnitPeriodStatus(
+        u.subUnit,
+        "Sasaran Kinerja",
+        `Tahun ${monitoringYear}`,
+      )
+      const qDocs = quarterLabels.map((q) =>
+        findUnitPeriodStatus(
+          u.subUnit,
+          "Laporan Triwulan",
+          `Triwulan ${q} · ${monitoringYear}`,
+        ),
+      )
+      const latestSent = [sk, ...qDocs]
+        .filter((x): x is HistoryRecord => Boolean(x))
+        .sort(
+          (a, b) =>
+            parseSentAtTimestamp(b.sentAt) - parseSentAtTimestamp(a.sentAt),
+        )[0]
+      const formatCellStatus = (rec?: HistoryRecord) =>
+        !rec
+          ? "Belum Melapor"
+          : rec.status === "Revisi"
+            ? "Perlu Revisi"
+            : rec.status
+      return [
+        idx + 1,
+        u.parentUnit,
+        u.subUnit,
+        u.name,
+        formatCellStatus(sk),
+        ...qDocs.map(formatCellStatus),
+        latestSent?.sentAt ?? "-",
+      ]
+    })
+    const csvContent =
+      "\uFEFF" +
+      [header, ...body].map((row) => row.map(csvEscape).join(",")).join("\r\n")
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = `Ringkasan_Monitoring_SIPETRI_${monitoringYear}_TW_${monitoringQuarter}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+    notify(
+      `Ringkasan monitoring Triwulan ${monitoringQuarter} ${monitoringYear} (${reportingUnits.length} unit, .csv) berhasil diunduh.`,
+    )
+  }
 
   const periodYearSelection = year || data.year
   const periodQuarterSelection = quarter || data.quarter
@@ -1036,131 +1174,120 @@ export function Admin({
     )
   }
 
+  const isArchivePage = active === "Arsip dan Rekapitulasi"
+  const isVerifySasaran = active === "Verifikasi Sasaran Kinerja"
+  const isVerifyTriwulan = active === "Verifikasi Laporan Triwulan"
+
   const filters = (
-    <div className="admin-filters">
-      <label htmlFor="admin-filter-query">
-        Cari dokumen
-        <input
-          id="admin-filter-query"
-          name="query"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Cari judul, ID, atau unit..."
-        />
-      </label>
-      <label htmlFor="admin-filter-year">
-        Tahun
+    <div className="history-filters admin-queue-filters-inline">
+      <select
+        id="admin-filter-year"
+        name="year"
+        aria-label="Filter tahun"
+        value={year}
+        onChange={(e) => setYear(e.target.value)}
+      >
+        <option value="">Semua Tahun</option>
+        {allYears.map((y) => (
+          <option key={y} value={y}>
+            Tahun {y}
+          </option>
+        ))}
+      </select>
+      {!isVerifySasaran && (!isArchivePage || docTypeTab !== "Sasaran Kinerja") && (
         <select
-          id="admin-filter-year"
-          name="year"
-          value={year}
-          onChange={(e) => setYear(e.target.value)}
+          id="admin-filter-quarter"
+          name="quarter"
+          aria-label="Filter triwulan"
+          value={quarter}
+          onChange={(e) => setQuarter(e.target.value)}
         >
-          <option value="">Semua tahun</option>
-          {allYears.map((y) => (
-            <option key={y} value={y}>
-              {y}
+          <option value="">Semua Periode</option>
+          {["I", "II", "III", "IV"].map((q) => (
+            <option key={q} value={q}>
+              Triwulan {q}
             </option>
           ))}
         </select>
-      </label>
-      {active !== "Verifikasi Sasaran Kinerja" && (
-        <label htmlFor="admin-filter-quarter">
-          Triwulan
-          <select
-            id="admin-filter-quarter"
-            name="quarter"
-            value={quarter}
-            onChange={(e) => setQuarter(e.target.value)}
-          >
-            <option value="">Semua periode</option>
-            {["I", "II", "III", "IV"].map((q) => (
-              <option key={q}>{q}</option>
-            ))}
-          </select>
-        </label>
       )}
-      <label htmlFor="admin-filter-unit">
-        Unit
-        <select
-          id="admin-filter-unit"
-          name="unit"
-          value={unit}
-          onChange={(e) => setUnit(e.target.value)}
-        >
-          <option value="">Semua unit</option>
-          {Object.entries(unitOptions).map(([parent, children]) => (
-            <optgroup key={parent} label={parent}>
-              <option value={parent}>
-                {parent}
-                {children.length ? " (semua subunit)" : ""}
-              </option>
-              {children.map((child) => (
-                <option key={child} value={child}>
-                  {child}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-          {Array.from(
-            new Set(
-              submittedRecords
-                .filter((r) => !resolveOrganization(r))
-                .map((r) => r.unit),
-            ),
-          )
-            .filter((name) => !Object.hasOwn(unitOptions, name))
-            .map((name) => (
-              <option key={name} value={name}>
-                {name} (belum dipetakan)
+      <select
+        id="admin-filter-unit"
+        name="unit"
+        aria-label="Filter unit pelapor"
+        value={unit}
+        onChange={(e) => setUnit(e.target.value)}
+      >
+        <option value="">Semua Unit</option>
+        {Object.entries(unitOptions).map(([parent, children]) => (
+          <optgroup key={parent} label={parent}>
+            <option value={parent}>
+              {parent}
+              {children.length ? " (semua subunit)" : ""}
+            </option>
+            {children.map((child) => (
+              <option key={child} value={child}>
+                {child}
               </option>
             ))}
-        </select>
-      </label>
-      <label htmlFor="admin-filter-status">
-        Status
-        <select
-          id="admin-filter-status"
-          name="status"
-          value={status}
-          onChange={(e) => setStatus(e.target.value)}
-        >
-          <option value="">Semua status</option>
-          {counts.map((c) => (
-            <option key={c.label}>{c.label}</option>
+          </optgroup>
+        ))}
+        {Array.from(
+          new Set(
+            submittedRecords
+              .filter((r) => !resolveOrganization(r))
+              .map((r) => r.unit),
+          ),
+        )
+          .filter((name) => !Object.hasOwn(unitOptions, name))
+          .map((name) => (
+            <option key={name} value={name}>
+              {name} (belum dipetakan)
+            </option>
           ))}
-        </select>
-      </label>
+      </select>
+      <select
+        id="admin-filter-status"
+        name="status"
+        aria-label="Filter status dokumen"
+        value={status}
+        onChange={(e) => setStatus(e.target.value)}
+      >
+        <option value="">Semua Status</option>
+        {counts.map((c) => (
+          <option key={c.label}>{c.label}</option>
+        ))}
+      </select>
     </div>
   )
 
   const pageHeaderMeta: Record<
     string,
-    { kicker: string; title: string }
+    { title: string; yearTag?: string; leftLabel: string; rightLabel: string }
   > = {
-    "Master Sasaran Strategis": {
-      kicker: "MASTER DATA ADMIN / RENBANG",
-      title: "Kelola Master Sasaran Strategis",
-    },
     "Verifikasi Laporan Triwulan": {
-      kicker: "VERIFIKASI DOKUMEN",
-      title: "Daftar Laporan Triwulan",
+      title: "Verifikasi Laporan Triwulan",
+      yearTag: year || data.year,
+      leftLabel: "Tahap 2 · Pelaporan Realisasi Triwulan",
+      rightLabel:
+        "Validasi capaian realisasi, kendala, dan tautan bukti dukung tiap triwulan unit.",
     },
     "Verifikasi Sasaran Kinerja": {
-      kicker: "VERIFIKASI DOKUMEN",
-      title: "Daftar Sasaran Kinerja",
-    },
-    "Monitoring Keterlambatan": {
-      kicker: "MONITORING CAPAIAN TERTUNGGAK",
-      title: "Monitoring Pekerjaan Triwulan Terlambat",
+      title: "Verifikasi Sasaran Kinerja",
+      yearTag: year || data.year,
+      leftLabel: "Tahap 1 · Perencanaan Tahunan (RKA Unit)",
+      rightLabel:
+        "Dokumen yang disetujui (ACC) otomatis membuka lembar Laporan Triwulan unit terkait.",
     },
     "Arsip dan Rekapitulasi": {
-      kicker: "ARSIP & REKAPITULASI",
-      title: "Daftar Dokumen & Rekap",
+      title: "Arsip & Rekapitulasi Dokumen",
+      leftLabel:
+        "Arsip resmi dokumen Sasaran Kinerja & Laporan Triwulan lintas tahun.",
+      rightLabel: `Total ${reportingUnits.length} Unit Pelapor ITPLN`,
     },
     "Periode dan Tenggat Waktu": {
-      kicker: "PENGATURAN JADWAL",
       title: `Periode & Tenggat ${periodYear}`,
+      leftLabel: `Jadwal Aktif: Tahun ${periodYear}`,
+      rightLabel: "Atur jendela pengisian dan jadwal tenggat per periode.",
     },
   }
 
@@ -1170,6 +1297,36 @@ export function Admin({
     Revisi: queue.filter((r) => r.status === "Revisi").length,
   }
 
+  const visibleArchiveIds = isArchivePage ? queue.map((r) => r.id) : []
+  const selectedArchiveSet = new Set(selectedArchiveIds)
+  const selectedArchiveRecords = isArchivePage
+    ? queue.filter((r) => selectedArchiveSet.has(r.id))
+    : []
+  const allVisibleArchiveChecked =
+    visibleArchiveIds.length > 0 &&
+    visibleArchiveIds.every((id) => selectedArchiveSet.has(id))
+
+  const toggleArchiveRow = (id: string) => {
+    setSelectedArchiveIds((current) =>
+      current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id],
+    )
+  }
+
+  const toggleAllArchiveRows = () => {
+    if (allVisibleArchiveChecked) {
+      const visibleSet = new Set(visibleArchiveIds)
+      setSelectedArchiveIds((current) =>
+        current.filter((id) => !visibleSet.has(id)),
+      )
+      return
+    }
+    setSelectedArchiveIds((current) =>
+      Array.from(new Set([...current, ...visibleArchiveIds])),
+    )
+  }
+
   const staffTargetPeriodState = getPeriodState(
     data.periods[`${activeYearInput}-${activeQuarterInput}`],
   )
@@ -1177,106 +1334,128 @@ export function Admin({
   return (
     <>
       <section className="admin-page">
-        {active !== "Dashboard Monitoring" && (
-          <div className="report-heading">
-            <div>
-              <div className="report-kicker">
-                {pageHeaderMeta[active]?.kicker ?? "ADMINISTRASI"}
+        {active !== "Dashboard Monitoring" &&
+          active !== "Monitoring Keterlambatan" &&
+          active !== "Master Sasaran Strategis" && (
+          <header className="unit-page-hero-card is-admin-subpage-hero">
+            <div className="unit-page-hero-top">
+              <div className="unit-page-hero-title">
+                <h1 className="report-title">
+                  {pageHeaderMeta[active]?.title ?? active}
+                  {pageHeaderMeta[active]?.yearTag && (
+                    <>
+                      {" "}
+                      <span className="report-title-year">
+                        {pageHeaderMeta[active]?.yearTag}
+                      </span>
+                    </>
+                  )}
+                </h1>
               </div>
-              <h1 className="report-title">
-                {pageHeaderMeta[active]?.title ?? active}
-              </h1>
-            </div>
-            {active === "Arsip dan Rekapitulasi" && (
-              <div className="admin-master-export" ref={masterExportRef}>
-                <button
-                  type="button"
-                  className="admin-master-export-trigger"
-                  disabled={queue.length === 0}
-                  aria-haspopup="menu"
-                  aria-expanded={masterExportOpen}
-                  onClick={() => setMasterExportOpen((prev) => !prev)}
-                >
-                  <Icon name="download" size={16} />
-                  <span>Unduh Rekap Master</span>
-                  <Icon name="chevronDown" size={14} />
-                </button>
-                {masterExportOpen && queue.length > 0 && (
-                  <div
-                    className="admin-master-export-menu"
-                    role="menu"
-                    aria-label="Pilih format unduhan rekap master"
+              {isArchivePage && (
+                <div className="admin-master-export" ref={masterExportRef}>
+                  <button
+                    type="button"
+                    className={`admin-master-export-trigger${queue.length > 0 ? " is-ready" : ""}`}
+                    disabled={queue.length === 0}
+                    aria-haspopup="menu"
+                    aria-expanded={masterExportOpen}
+                    onClick={() => setMasterExportOpen((prev) => !prev)}
                   >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="admin-master-export-item"
-                      onClick={() => {
-                        setMasterExportOpen(false)
-                        notify(
-                          exportArchiveMasterXlsx(
-                            queue,
-                            year,
-                            effectiveQuarter,
-                          ),
-                        )
-                      }}
+                    <span>Unduh Rekap Master</span>
+                    <Icon name="chevronDown" size={14} />
+                  </button>
+                  {masterExportOpen && queue.length > 0 && (
+                    <div
+                      className="admin-master-export-menu"
+                      role="menu"
+                      aria-label="Pilih format unduhan rekap master"
                     >
-                      <strong>
-                        <span>Rekap Master Excel</span>
-                        <span className="sop-ext-pill">.xlsx</span>
-                      </strong>
-                      <small>
-                        Olah data multi-sheet & ringkasan kepatuhan 42 unit
-                      </small>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="admin-master-export-item"
-                      onClick={() => {
-                        setMasterExportOpen(false)
-                        notify(
-                          exportArchiveUnitZip(queue, year, effectiveQuarter),
-                        )
-                      }}
-                    >
-                      <strong>
-                        <span>Arsip Paket Unit</span>
-                        <span className="sop-ext-pill">.zip</span>
-                      </strong>
-                      <small>
-                        Simpan dokumen terpisah dalam folder per unit kerja
-                      </small>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="admin-master-export-item"
-                      onClick={() => {
-                        setMasterExportOpen(false)
-                        notify(
-                          exportArchiveRecapExcel(
-                            queue,
-                            year,
-                            effectiveQuarter,
-                          ),
-                        )
-                      }}
-                    >
-                      <strong>
-                        <span>Ringkasan Daftar Dokumen</span>
-                        <span className="sop-ext-pill">.csv</span>
-                      </strong>
-                      <small>
-                        Tabel cepat daftar status, waktu kirim, & kelengkapan
-                      </small>
-                    </button>
-                  </div>
-                )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="admin-master-export-item"
+                        onClick={() => {
+                          setMasterExportOpen(false)
+                          notify(
+                            exportArchiveMasterXlsx(
+                              queue,
+                              year,
+                              effectiveQuarter,
+                            ),
+                          )
+                        }}
+                      >
+                        <strong>
+                          <span>Rekap Master Excel</span>
+                          <span className="sop-ext-pill">.xlsx</span>
+                        </strong>
+                        <small>
+                          Olah data multi-sheet &amp; ringkasan kepatuhan{" "}
+                          {reportingUnits.length} unit
+                        </small>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="admin-master-export-item"
+                        onClick={() => {
+                          setMasterExportOpen(false)
+                          notify(
+                            exportArchiveUnitZip(queue, year, effectiveQuarter),
+                          )
+                        }}
+                      >
+                        <strong>
+                          <span>Arsip Paket Unit</span>
+                          <span className="sop-ext-pill">.zip</span>
+                        </strong>
+                        <small>
+                          Simpan dokumen terpisah dalam folder per unit kerja
+                        </small>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="admin-master-export-item"
+                        onClick={() => {
+                          setMasterExportOpen(false)
+                          notify(
+                            exportArchiveRecapExcel(
+                              queue,
+                              year,
+                              effectiveQuarter,
+                            ),
+                          )
+                        }}
+                      >
+                        <strong>
+                          <span>Ringkasan Daftar Dokumen</span>
+                          <span className="sop-ext-pill">.csv</span>
+                        </strong>
+                        <small>
+                          Tabel cepat daftar status, waktu kirim, &amp;
+                          kelengkapan
+                        </small>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="unit-page-hero-meta">
+              <div className="unit-page-meta-left">
+                <span className="workflow-meta-item">
+                  <strong className="admin-hero-stage-label">
+                    {pageHeaderMeta[active]?.leftLabel ?? ""}
+                  </strong>
+                </span>
               </div>
-            )}
-          </div>
+              <span className="unit-page-meta-right">
+                {pageHeaderMeta[active]?.rightLabel ?? ""}
+              </span>
+            </div>
+          </header>
         )}
         {active === "Master Sasaran Strategis" ? (
           <AdminMasterSasaranStrategis notify={notify} />
@@ -1284,6 +1463,7 @@ export function Admin({
           <LateMonitoringPage
             role="admin"
             notify={notify}
+            onOpenBroadcast={onOpenBroadcast}
             onOpenDocument={(recId) => {
               const target = submittedRecords.find((r) => r.id === recId)
               if (target) {
@@ -1455,14 +1635,34 @@ export function Admin({
               <>
                 <section className="welcome admin-welcome">
                   <div className="welcome-copy">
-                    <div className="eyebrow">RINGKASAN INSTITUSI</div>
+                    <div className="welcome-meta-line admin-welcome-pill">
+                      RINGKASAN INSTITUSI · {dashboardCoverage.expected} UNIT
+                      PELAPOR
+                    </div>
                     <h1 className="welcome-title">
-                      Selamat datang, Administrator
+                      Selamat datang, Administrator PRP
                     </h1>
-                    <p>Pantau kelengkapan pelaporan dan tenggat seluruh unit.</p>
-                    <button type="button" onClick={openPeriodSettings}>
-                      Atur periode & tenggat <Icon name="arrow" size={18} />
-                    </button>
+                    <p>
+                      Pantau kelengkapan pelaporan, antrean verifikasi, dan
+                      kepatuhan tenggat seluruh unit ITPLN pada Triwulan{" "}
+                      {monitoringQuarter} {monitoringYear}.
+                    </p>
+                    <div className="admin-welcome-actions">
+                      <button
+                        type="button"
+                        className="admin-welcome-primary-btn"
+                        onClick={openPeriodSettings}
+                      >
+                        Atur Periode & Tenggat <Icon name="arrow" size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className="admin-welcome-secondary-btn"
+                        onClick={() => openReminderCenter("all")}
+                      >
+                        Kirim Pengingat
+                      </button>
+                    </div>
                   </div>
                   <div className="deadline-card admin-period-card">
                     <div className="deadline-top">
@@ -1484,147 +1684,177 @@ export function Admin({
                       ) : (
                         deadlineModel.countdownSuffix
                       )}
-                      {" · "}Sasaran {periodYearSelection}:{" "}
-                      {formatPeriodStatusTag(annualPeriodState.status)}
+                    </div>
+                    <div className="admin-period-annual">
+                      Sasaran Kinerja {periodYearSelection}:{" "}
+                      <strong>
+                        {formatPeriodStatusTag(annualPeriodState.status)}
+                      </strong>
                     </div>
                     <div
-                      className={`mini-progress${deadlineModel.tone === "expired" ? " is-expired" : ""
-                        }`}
+                      className={`mini-progress${deadlineModel.tone === "expired" ? " is-expired" : ""}`}
                       aria-hidden="true"
                     >
                       <i style={{ width: `${deadlineModel.progressPercent}%` }} />
                     </div>
                   </div>
                 </section>
-                <div className="admin-filter-card">{filters}</div>
-                <section className="panel admin-panel admin-coverage">
-                  <h2 className="admin-card-title">Cakupan Pelaporan Unit</h2>
-                  <p>
-                    Triwulan {monitoringQuarter} · {monitoringYear} · Cakupan{" "}
-                    {formatPercent(coverage.percent)}
-                  </p>
-                  <div className="admin-risk-metrics">
-                    <article>
-                      <strong>{coverage.expected}</strong>
-                      <span>Wajib Lapor</span>
-                    </article>
-                    <article>
-                      <strong>{coverage.submitted}</strong>
-                      <span>Sudah Mengirim</span>
-                    </article>
-                    <article>
-                      <strong>{coverage.missing}</strong>
-                      <span>Belum Melapor</span>
-                    </article>
-                    <article>
-                      <strong>{coverage.approved}</strong>
-                      <span>Pelapor Disetujui</span>
-                    </article>
-                  </div>
-                  {coverage.unmapped > 0 && (
-                    <p role="status">
-                      {coverage.unmapped} dokumen belum cocok dengan master unit.
-                    </p>
-                  )}
-                </section>
-                <div className="admin-kpis">
-                  <article className="panel kpi-card admin-kpi-card">
-                    <span className="action-icon admin-kpi-icon admin-kpi-icon-blue">
-                      <Icon name="report" size={19} />
-                    </span>
-                    <div className="admin-kpi-copy">
-                      <span className="kpi-label admin-kpi-label">
-                        Total Dokumen
-                      </span>
-                      <strong>{records.length}</strong>
-                      <small>Sesuai filter</small>
-                    </div>
-                  </article>
-                  {counts.map((c) => (
-                    <article
-                      className="panel kpi-card admin-kpi-card"
-                      key={c.label}
+
+                <div className="admin-monitoring-toolbar">
+                  <div className="admin-monitoring-selects">
+                    <select
+                      aria-label="Pilih tahun monitoring"
+                      value={monitoringYear}
+                      onChange={(e) => setYear(e.target.value)}
                     >
-                      <span
-                        className={`action-icon admin-kpi-icon ${c.label === "Menunggu"
-                          ? "admin-kpi-icon-amber"
-                          : c.label === "Disetujui"
-                            ? "admin-kpi-icon-green"
-                            : "admin-kpi-icon-red"
-                          }`}
-                      >
-                        {c.label === "Menunggu" ? (
-                          <Icon name="clock" size={19} />
-                        ) : c.label === "Disetujui" ? (
-                          <Icon name="check" size={19} />
-                        ) : (
-                          <Icon name="alert" size={19} />
-                        )}
-                      </span>
-                      <div className="admin-kpi-copy">
-                        <span className="kpi-label admin-kpi-label">
-                          {c.label}
-                        </span>
-                        <strong>{c.count}</strong>
-                        <small
-                          className={
-                            c.label === "Disetujui"
-                              ? "admin-kpi-note-green"
-                              : c.label === "Revisi"
-                                ? "admin-kpi-note-red"
-                                : c.label === "Menunggu"
-                                  ? "admin-kpi-note-amber"
-                                  : ""
-                          }
-                        >
-                          {c.label === "Menunggu"
-                            ? "Menunggu verifikasi"
-                            : `${statusPercentage(c.count)}% dari total`}
-                        </small>
-                      </div>
-                    </article>
-                  ))}
+                      {allYears.map((y) => (
+                        <option key={y} value={y}>
+                          Tahun {y}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Pilih triwulan monitoring"
+                      value={monitoringQuarter}
+                      onChange={(e) => setQuarter(e.target.value)}
+                    >
+                      {quarterLabels.map((q) => (
+                        <option key={q} value={q}>
+                          Monitoring: Triwulan {q}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    className="admin-csv-summary-btn"
+                    onClick={handleDownloadMonitoringCsv}
+                  >
+                    <Icon name="download" size={15} />
+                    <span>Unduh Ringkasan (CSV)</span>
+                  </button>
                 </div>
+
+                <div className="admin-dash-kpi-grid">
+                  <article className="panel admin-dash-kpi-card">
+                    <div className="admin-dash-kpi-head">
+                      <span className="admin-kpi-label">
+                        Cakupan Pelaporan Unit
+                      </span>
+                      <span className="admin-kpi-icon admin-kpi-icon-blue">
+                        <Icon name="users" size={17} />
+                      </span>
+                    </div>
+                    <strong className="admin-dash-kpi-value is-fraction">
+                      <span>{dashboardCoverage.submitted}</span>
+                      <small>/ {dashboardCoverage.expected}</small>
+                    </strong>
+                    <div
+                      className="admin-dash-kpi-progress"
+                      aria-hidden="true"
+                    >
+                      <i
+                        style={{
+                          width: `${Math.min(100, Math.max(0, dashboardCoverage.percent))}%`,
+                        }}
+                      />
+                    </div>
+                    <small className="admin-dash-kpi-note">
+                      {Math.round(dashboardCoverage.percent)}% unit telah
+                      melapor
+                      {dashboardCoverage.unmapped > 0
+                        ? ` · ${dashboardCoverage.unmapped} belum terpetakan`
+                        : ""}
+                    </small>
+                  </article>
+
+                  <article className="panel admin-dash-kpi-card">
+                    <div className="admin-dash-kpi-head">
+                      <span className="admin-kpi-label">Antrean Verifikasi</span>
+                      <span className="admin-kpi-icon admin-kpi-icon-amber">
+                        <Icon name="clock" size={17} />
+                      </span>
+                    </div>
+                    <strong className="admin-dash-kpi-value is-amber">
+                      {waitingYearDocs.length}
+                    </strong>
+                    <button
+                      type="button"
+                      className="admin-dash-kpi-link"
+                      onClick={openVerificationQueue}
+                    >
+                      <span>Menunggu tinjauan SK & TW</span>
+                      <Icon name="arrow" size={13} />
+                    </button>
+                  </article>
+
+                  <article className="panel admin-dash-kpi-card">
+                    <div className="admin-dash-kpi-head">
+                      <span className="admin-kpi-label">
+                        Dokumen Disetujui (ACC)
+                      </span>
+                      <span className="admin-kpi-icon admin-kpi-icon-green">
+                        <Icon name="check" size={17} />
+                      </span>
+                    </div>
+                    <strong className="admin-dash-kpi-value is-green">
+                      {approvedYearDocs.length}
+                    </strong>
+                    <small className="admin-dash-kpi-note is-green">
+                      {approvedYearPct}% dari total kiriman
+                    </small>
+                  </article>
+
+                  <article className="panel admin-dash-kpi-card">
+                    <div className="admin-dash-kpi-head">
+                      <span className="admin-kpi-label">
+                        Revisi & Tertunggak
+                      </span>
+                      <span className="admin-kpi-icon admin-kpi-icon-red">
+                        <Icon name="alert" size={17} />
+                      </span>
+                    </div>
+                    <strong className="admin-dash-kpi-value is-red">
+                      {revisionYearDocs.length + activeCarryOverCount}
+                    </strong>
+                    <small className="admin-dash-kpi-note">
+                      {revisionYearDocs.length} revisi · {activeCarryOverCount}{" "}
+                      carry-over aktif
+                    </small>
+                  </article>
+                </div>
+
                 <MonitoringOverview
                   records={data.records}
                   year={monitoringYear}
                   quarter={monitoringQuarter}
-                  unit={unit}
                   periods={data.periods}
                   onReview={openReviewModal}
                   onRemindScope={openReminderCenter}
                 />
+
                 <div className="admin-insight-grid">
                   <section className="panel admin-panel admin-trend">
                     <div className="admin-section-heading">
                       <div>
                         <h2 className="admin-card-title">
-                          Tren Cakupan Pelaporan
+                          Tren Cakupan Pelaporan {monitoringYear}
                         </h2>
                         <p className="admin-card-subtitle">
-                          Tahun {monitoringYear}
+                          Persentase unit yang telah mengirim laporan per
+                          triwulan.
                         </p>
                       </div>
                       <span
-                        className={`admin-trend-change ${trendChange === null
-                          ? "is-neutral"
-                          : trendChange >= 0
-                            ? "is-positive"
-                            : "is-negative"
-                          }`}
+                        className={`admin-trend-change ${trendDelta < 0 ? "is-negative" : "is-positive"}`}
                       >
-                        {trendChange === null
-                          ? "Belum cukup periode"
-                          : `${trendChange >= 0 ? "+" : "-"
-                          }${new Intl.NumberFormat("id-ID", {
-                            maximumFractionDigits: 1,
-                          }).format(Math.abs(trendChange))} poin persentase`}
+                        {`${trendDelta >= 0 ? "+" : "-"}${Math.abs(trendDelta)} poin persentase`}
                       </span>
                     </div>
                     <div className="admin-trend-scroll">
                       <svg
                         className="admin-trend-svg"
-                        viewBox="0 0 640 240"
+                        viewBox="0 0 620 226"
                         role="img"
                         aria-label="Persentase cakupan pelapor per triwulan"
                       >
@@ -1639,12 +1869,12 @@ export function Admin({
                             <stop
                               offset="0%"
                               stopColor="#2c67d3"
-                              stopOpacity="0.24"
+                              stopOpacity="0.22"
                             />
                             <stop
                               offset="100%"
                               stopColor="#2c67d3"
-                              stopOpacity="0.02"
+                              stopOpacity="0.01"
                             />
                           </linearGradient>
                         </defs>
@@ -1652,7 +1882,7 @@ export function Admin({
                           const y =
                             trendBounds.bottom -
                             (tick / 100) *
-                            (trendBounds.bottom - trendBounds.top)
+                              (trendBounds.bottom - trendBounds.top)
                           return (
                             <g key={tick}>
                               <line
@@ -1664,8 +1894,8 @@ export function Admin({
                               />
                               <text
                                 className="admin-trend-y-label"
-                                x="4"
-                                y={y + 3}
+                                x={trendBounds.left - 12}
+                                y={y + 4}
                               >
                                 {tick}%
                               </text>
@@ -1693,232 +1923,349 @@ export function Admin({
                               className="admin-trend-point"
                               cx={point.x}
                               cy={point.y}
-                              r="5"
+                              r="5.5"
                             />
+                            <text
+                              className="admin-trend-point-label"
+                              x={point.x}
+                              y={point.y - 11}
+                            >
+                              {Math.round(point.percent)}%
+                            </text>
                           </g>
                         ))}
-                        {quarterLabels.map((label, index) => {
-                          const plotted = trendCoordinates.some(
-                            (point) => point.quarter === label,
-                          )
-                          const x = trendBounds.left +
-                            (index / (quarterLabels.length - 1)) *
-                            (trendBounds.right - trendBounds.left)
-                          return (
-                            <text
-                              className="admin-trend-x-label"
-                              key={label}
-                              x={x}
-                              y="218"
-                            >
-                              {!plotted && !trendQuarterHasStarted(index)
-                                ? "Belum berjalan"
-                                : `TW ${label}`}
-                            </text>
-                          )
-                        })}
+                        {trendCoordinates.map((point) => (
+                          <text
+                            className="admin-trend-x-label"
+                            key={`x-${point.key}`}
+                            x={point.x}
+                            y="212"
+                          >
+                            TW {point.quarter}
+                          </text>
+                        ))}
                       </svg>
                     </div>
-                    {!trendCoordinates.length && (
-                      <p className="admin-trend-empty">
-                        Belum ada laporan triwulan sesuai filter.
-                      </p>
-                    )}
                   </section>
+
                   <section className="panel admin-panel admin-activity">
                     <div className="admin-section-heading">
                       <div>
-                        <h2 className="admin-card-title">Dokumen Terbaru</h2>
+                        <h2 className="admin-card-title">
+                          Dokumen Terbaru Masuk
+                        </h2>
                         <p className="admin-card-subtitle">
-                          Kiriman unit terbaru.
+                          Kiriman terbaru dari unit pelapor.
                         </p>
                       </div>
+                      {onSelectMenu && (
+                        <button
+                          type="button"
+                          className="admin-link-action"
+                          onClick={() => onSelectMenu("Arsip dan Rekapitulasi")}
+                        >
+                          <span>Semua</span>
+                          <Icon name="arrow" size={13} />
+                        </button>
+                      )}
                     </div>
                     {recentActivities.length ? (
-                      <ol className="admin-activity-list">
+                      <ol className="admin-activity-list is-clean-feed">
                         {recentActivities.map((record) => {
                           const org = resolveOrganization(record)
-                          const unitDisplay = org
-                            ? `${org.parentUnit} · ${org.subUnit}`
-                            : record.unit
+                          const unitCode =
+                            org?.subUnit ?? record.subUnit ?? record.unit
+                          const periodShort =
+                            record.type === "Sasaran Kinerja"
+                              ? "Tahunan"
+                              : record.period.split("·")[0]?.trim() ||
+                                record.period
+                          const statusTone =
+                            record.status === "Disetujui"
+                              ? "monitoring-approved"
+                              : record.status === "Menunggu"
+                                ? "monitoring-waiting"
+                                : "monitoring-revision"
+                          const statusText =
+                            record.status === "Revisi"
+                              ? "Perlu Revisi"
+                              : record.status
                           return (
-                            <li className="admin-recent-row" key={record.id}>
-                              <span
-                                className={`doc-icon ${record.type === "Laporan Triwulan"
-                                  ? "blue"
-                                  : "violet"
-                                  }`}
-                              >
-                                <Icon
-                                  name={
-                                    record.type === "Laporan Triwulan"
-                                      ? "report"
-                                      : "target"
-                                  }
-                                  size={17}
-                                />
-                              </span>
+                            <li
+                              className="admin-recent-row is-clean-row"
+                              key={record.id}
+                            >
                               <div className="admin-activity-copy">
-                                <strong>{record.title}</strong>
+                                <strong>
+                                  {unitCode} · {periodShort}
+                                </strong>
                                 <p>
-                                  {unitDisplay} · {record.period}
+                                  {record.title} · {record.sentAt}
                                 </p>
-                                <time>{record.sentAt}</time>
                               </div>
                               <span
-                                className={`status-chip ${record.status.toLowerCase()}`}
+                                className={`monitoring-status ${statusTone}`}
                               >
-                                {record.status}
+                                {statusText}
                               </span>
                               <button
                                 type="button"
-                                className="admin-recent-action"
+                                className="admin-recent-eye-btn"
+                                title="Periksa Dokumen"
+                                aria-label={`Periksa dokumen ${record.title} ${unitCode}`}
                                 onClick={() => openReviewModal(record)}
                               >
-                                {record.status === "Menunggu"
-                                  ? "Periksa"
-                                  : "Detail"}
+                                <Icon name="eye" size={16} />
                               </button>
                             </li>
                           )
                         })}
                       </ol>
                     ) : (
-                      <p>Belum ada dokumen sesuai filter.</p>
+                      <div className="admin-recent-empty">
+                        <span
+                          className="admin-recent-empty-icon"
+                          aria-hidden="true"
+                        >
+                          <Icon name="report" size={20} />
+                        </span>
+                        <strong>Belum ada dokumen masuk</strong>
+                        <p>
+                          Kiriman terbaru dari {dashboardCoverage.expected} unit
+                          akan muncul di sini.
+                        </p>
+                      </div>
                     )}
                   </section>
                 </div>
               </>
             ) : (
               <>
-                <div className="history-stats">
-                  <div>
-                    <span className="stat-icon all">
-                      <Icon name="history" size={19} />
-                    </span>
-                    <p>
-                      Total Dokumen<strong>{queue.length}</strong>
-                    </p>
+                {!isArchivePage && (
+                  <div className="history-stats is-admin-strip">
+                    <div>
+                      <p>
+                        Total Dokumen
+                        <strong>{queue.length}</strong>
+                      </p>
+                    </div>
+                    <div>
+                      <p>
+                        Menunggu Verifikasi
+                        <strong className="stat-num-amber">
+                          {queueCounts.Menunggu}
+                        </strong>
+                      </p>
+                    </div>
+                    <div>
+                      <p>
+                        Disetujui (ACC)
+                        <strong className="stat-num-green">
+                          {queueCounts.Disetujui}
+                        </strong>
+                      </p>
+                    </div>
+                    <div>
+                      <p>
+                        Perlu Revisi
+                        <strong className="stat-num-red">
+                          {queueCounts.Revisi}
+                        </strong>
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <span className="stat-icon waiting">
-                      <Icon name="clock" size={19} />
-                    </span>
-                    <p>
-                      Menunggu<strong>{queueCounts.Menunggu}</strong>
-                    </p>
-                  </div>
-                  <div>
-                    <span className="stat-icon approved">
-                      <Icon name="check" size={19} />
-                    </span>
-                    <p>
-                      Disetujui<strong>{queueCounts.Disetujui}</strong>
-                    </p>
-                  </div>
-                  <div>
-                    <span className="stat-icon revision">
-                      <Icon name="alert" size={19} />
-                    </span>
-                    <p>
-                      Perlu Revisi<strong>{queueCounts.Revisi}</strong>
-                    </p>
-                  </div>
-                </div>
+                )}
 
-                <section className="panel admin-panel history-panel admin-queue-panel">
-                  {active === "Arsip dan Rekapitulasi" && (
-                    <div className="history-toolbar admin-archive-toolbar">
-                      <div
-                        className="history-tabs"
-                        role="tablist"
-                        aria-label="Jenis dokumen arsip"
-                      >
-                        {(
-                          ["Semua", "Laporan Triwulan", "Sasaran Kinerja"] as const
-                        ).map((tabOption) => (
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={docTypeTab === tabOption}
-                            className={docTypeTab === tabOption ? "active" : ""}
-                            key={tabOption}
-                            onClick={() => setDocTypeTab(tabOption)}
-                          >
-                            {tabOption}
-                          </button>
-                        ))}
+                <section
+                  className={`panel admin-panel history-panel admin-queue-panel${isArchivePage ? " is-archive-panel" : " is-verify-panel"}`}
+                >
+                  {isArchivePage ? (
+                    <div className="admin-archive-toolbar-stack">
+                      <div className="admin-archive-top-row">
+                        <div
+                          className="history-tabs"
+                          role="tablist"
+                          aria-label="Jenis dokumen arsip"
+                        >
+                          {(
+                            [
+                              "Semua",
+                              "Laporan Triwulan",
+                              "Sasaran Kinerja",
+                            ] as const
+                          ).map((tabOption) => (
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={docTypeTab === tabOption}
+                              className={
+                                docTypeTab === tabOption ? "active" : ""
+                              }
+                              key={tabOption}
+                              onClick={() => setDocTypeTab(tabOption)}
+                            >
+                              {tabOption}
+                            </button>
+                          ))}
+                        </div>
+                        {selectedArchiveRecords.length > 0 && (
+                          <div className="admin-batch-bar">
+                            <span className="admin-batch-count">
+                              {selectedArchiveRecords.length} dokumen dipilih
+                            </span>
+                            <button
+                              type="button"
+                              className="primary-button admin-batch-csv-btn"
+                              onClick={() =>
+                                notify(
+                                  exportArchiveRecapExcel(
+                                    selectedArchiveRecords,
+                                    year,
+                                    effectiveQuarter,
+                                  ),
+                                )
+                              }
+                            >
+                              Unduh Terpilih (CSV)
+                            </button>
+                          </div>
+                        )}
                       </div>
+                      <div className="admin-archive-filter-row">
+                        <label
+                          className="matrix-search-input is-wide"
+                          htmlFor="admin-filter-query"
+                        >
+                          <Icon name="search" size={15} />
+                          <input
+                            id="admin-filter-query"
+                            name="query"
+                            type="search"
+                            aria-label="Cari dokumen, kode, atau unit"
+                            value={query}
+                            onChange={(e) => setQuery(e.target.value)}
+                            placeholder="Cari dokumen, kode, atau unit..."
+                          />
+                        </label>
+                        {filters}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="history-toolbar admin-queue-toolbar">
+                      <label
+                        className="matrix-search-input is-wide"
+                        htmlFor="admin-filter-query"
+                      >
+                        <Icon name="search" size={15} />
+                        <input
+                          id="admin-filter-query"
+                          name="query"
+                          type="search"
+                          aria-label="Cari judul, kode, atau unit"
+                          value={query}
+                          onChange={(e) => setQuery(e.target.value)}
+                          placeholder="Cari judul, kode, atau unit..."
+                        />
+                      </label>
+                      {filters}
                     </div>
                   )}
 
-                  <div className="admin-queue-filters">{filters}</div>
-
-                  {queue.length ? (
-                    <div className="admin-table-wrap">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>Dokumen</th>
-                            <th>Unit Pelapor</th>
-                            <th>Periode & Dikirim</th>
-                            <th>Status</th>
-                            <th>Aksi</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {queue.map((r) => {
+                  <div className="admin-table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          {isArchivePage && (
+                            <th className="col-select">
+                              <input
+                                type="checkbox"
+                                className="admin-row-checkbox"
+                                aria-label="Pilih semua dokumen terlihat"
+                                checked={allVisibleArchiveChecked}
+                                disabled={queue.length === 0}
+                                onChange={toggleAllArchiveRows}
+                              />
+                            </th>
+                          )}
+                          <th>DOKUMEN</th>
+                          <th>UNIT PELAPOR</th>
+                          {!isArchivePage && <th>JUMLAH PROGRAM</th>}
+                          <th>
+                            {isArchivePage ? "PERIODE & DIKIRIM" : "DIKIRIM"}
+                          </th>
+                          <th>STATUS</th>
+                          <th>AKSI</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {queue.length ? (
+                          queue.map((r) => {
                             const org = resolveOrganization(r)
                             const unitLabel = org
                               ? `${org.parentUnit} · ${org.subUnit}`
                               : r.unit
+                            const programCount = !isArchivePage
+                              ? getReviewPrograms(r).length
+                              : 0
+                            const archiveYear =
+                              r.period.match(/\b(\d{4})\b/)?.[1] ?? ""
+                            const archivePeriodHeading =
+                              r.type === "Sasaran Kinerja" && archiveYear
+                                ? `Tahunan ${archiveYear}`
+                                : r.period
+
                             return (
                               <tr key={r.id}>
+                                {isArchivePage && (
+                                  <td className="col-select">
+                                    <input
+                                      type="checkbox"
+                                      className="admin-row-checkbox"
+                                      aria-label={`Pilih ${r.id}`}
+                                      checked={selectedArchiveSet.has(r.id)}
+                                      onChange={() => toggleArchiveRow(r.id)}
+                                    />
+                                  </td>
+                                )}
                                 <td>
-                                  <div className="document-cell">
-                                    <span
-                                      className={
-                                        r.type === "Laporan Triwulan"
-                                          ? "doc-icon blue"
-                                          : "doc-icon violet"
-                                      }
-                                    >
-                                      <Icon
-                                        name={
-                                          r.type === "Laporan Triwulan"
-                                            ? "report"
-                                            : "target"
-                                        }
-                                        size={18}
-                                      />
+                                  <div className="admin-doc-summary">
+                                    <strong>{r.title}</strong>
+                                    <span className="admin-doc-id-pill">
+                                      {r.id}
                                     </span>
-                                    <p>
-                                      <strong>{r.title}</strong>
-                                      <span>
-                                        {r.id}
-                                        {r.author ? ` · ${r.author}` : ""}
-                                      </span>
-                                    </p>
                                   </div>
                                 </td>
                                 <td>
                                   <strong className="admin-unit-main">
                                     {org ? org.subUnit : r.unit}
                                   </strong>
-                                  {org && org.parentUnit !== org.subUnit && (
-                                    <small className="admin-unit-parent">
-                                      {org.parentUnit}
-                                    </small>
-                                  )}
-                                  {!org && (
-                                    <small className="admin-unit-parent">
-                                      {unitLabel}
-                                    </small>
-                                  )}
+                                  <small className="admin-unit-parent">
+                                    {org && org.parentUnit !== org.subUnit
+                                      ? org.parentUnit
+                                      : unitLabel}
+                                  </small>
                                 </td>
+                                {!isArchivePage && (
+                                  <td>
+                                    <strong className="admin-program-count">
+                                      {programCount} program kerja
+                                    </strong>
+                                  </td>
+                                )}
                                 <td>
-                                  <strong>{r.period}</strong>
-                                  <small>{r.sentAt}</small>
+                                  {isArchivePage ? (
+                                    <>
+                                      <strong>{archivePeriodHeading}</strong>
+                                      <small>{r.sentAt}</small>
+                                    </>
+                                  ) : isVerifyTriwulan ? (
+                                    <>
+                                      <span>{r.sentAt}</span>
+                                      <small>{r.period}</small>
+                                    </>
+                                  ) : (
+                                    <span>{r.sentAt}</span>
+                                  )}
                                 </td>
                                 <td>
                                   <span
@@ -1928,68 +2275,75 @@ export function Admin({
                                   </span>
                                 </td>
                                 <td>
-                                  <div className="history-actions admin-table-actions">
-                                    {active === "Verifikasi Laporan Triwulan" ||
-                                      active === "Verifikasi Sasaran Kinerja" ? (
+                                  <div className="admin-row-icon-actions">
+                                    {isArchivePage ? (
                                       <button
                                         type="button"
-                                        onClick={() => setDetailRecord(r)}
+                                        className="admin-row-icon-btn"
+                                        title="Unduh Excel (.xlsx)"
+                                        aria-label={`Unduh Excel ${r.title} (${r.id})`}
+                                        onClick={() =>
+                                          notify(exportRecordExcel(r))
+                                        }
                                       >
-                                        Lihat Detail
+                                        <Icon name="download" size={16} />
                                       </button>
                                     ) : (
-                                      <>
-                                        <button
-                                          type="button"
-                                          className={
-                                            active !== "Arsip dan Rekapitulasi" &&
-                                              r.status === "Menunggu"
-                                              ? "admin-action-primary"
-                                              : ""
-                                          }
-                                          onClick={() => openReviewModal(r)}
-                                        >
-                                          {active === "Arsip dan Rekapitulasi"
-                                            ? "Lihat Detail"
-                                            : r.status === "Menunggu"
-                                              ? "Periksa"
-                                              : "Lihat Detail"}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => setPreview(r)}
-                                        >
-                                          Pratinjau
-                                        </button>
-                                      </>
+                                      <button
+                                        type="button"
+                                        className="admin-row-icon-btn"
+                                        title="Lihat Detail & Verifikasi"
+                                        aria-label={`Periksa ${r.title} (${r.id})`}
+                                        onClick={() => setDetailRecord(r)}
+                                      >
+                                        <Icon name="note" size={16} />
+                                      </button>
                                     )}
+                                    <button
+                                      type="button"
+                                      className="admin-row-icon-btn"
+                                      title="Pratinjau & Cetak PDF"
+                                      aria-label={`Pratinjau & cetak PDF ${r.title} (${r.id})`}
+                                      onClick={() => setPreview(r)}
+                                    >
+                                      <Icon name="printer" size={16} />
+                                    </button>
                                   </div>
                                 </td>
                               </tr>
                             )
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="admin-queue-empty-head">
-                        <span>Dokumen</span>
-                        <span>Unit Pelapor</span>
-                        <span>Periode &amp; Dikirim</span>
-                        <span>Status</span>
-                        <span>Aksi</span>
-                      </div>
-                      <div className="empty-history" role="status">
-                        <Icon name="history" size={25} />
-                        <strong>Belum ada dokumen sesuai filter</strong>
-                        <span>
-                          Ubah pilihan filter di atas atau kirim dokumen dari
-                          menu staf unit.
-                        </span>
-                      </div>
-                    </>
-                  )}
+                          })
+                        ) : (
+                          <tr className="admin-empty-row">
+                            <td colSpan={6} className="admin-empty-cell">
+                              <div
+                                className={`empty-history${isArchivePage ? " is-archive-empty" : ""}`}
+                                role="status"
+                              >
+                                {isArchivePage ? (
+                                  <span>
+                                    Belum ada dokumen arsip sesuai filter.
+                                  </span>
+                                ) : (
+                                  <>
+                                    <strong>
+                                      {isVerifySasaran
+                                        ? "Belum ada dokumen Sasaran Kinerja masuk"
+                                        : "Belum ada dokumen Laporan Triwulan masuk"}
+                                    </strong>
+                                    <span>
+                                      Ubah pilihan filter di atas atau tunggu
+                                      kiriman dari unit pelapor.
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </section>
               </>
             )}
@@ -2046,6 +2400,7 @@ export function Admin({
                   displayValue: string,
                   label: string,
                   options?: {
+                    isStrategicGoal?: boolean
                     isLink?: boolean
                     extraNoteIndexes?: number[]
                     centerText?: boolean
@@ -2057,6 +2412,9 @@ export function Admin({
                   const trimmedVal = displayValue.trim()
                   const isUrl =
                     Boolean(options?.isLink) && /^https?:\/\/\S+$/i.test(trimmedVal)
+                  const goalCode = options?.isStrategicGoal
+                    ? resolveGoalCode(goalCodeMap, undefined, trimmedVal)
+                    : ""
 
                   return (
                     <div
@@ -2074,7 +2432,12 @@ export function Admin({
                             {trimmedVal}
                           </a>
                         ) : (
-                          <p>{trimmedVal || "-"}</p>
+                          <div className="admin-review-cell-text">
+                            {goalCode && (
+                              <span className="cell-goal-code">{goalCode}</span>
+                            )}
+                            <p>{trimmedVal || "-"}</p>
+                          </div>
                         )}
                         {canComment && (
                           <button
@@ -2231,6 +2594,7 @@ export function Admin({
                                             strat.stratItemIdx,
                                             stratVal,
                                             `Sasaran Strategis #${rowCounter}`,
+                                            { isStrategicGoal: true },
                                           )}
                                         </td>
                                       )}
@@ -2400,6 +2764,7 @@ export function Admin({
                                           goalOff >= 0 ? baseIdx + goalOff : -1,
                                           valAt(goalOff, prog.strategicGoal),
                                           `Sasaran Strategis #${pIdx + 1}`,
+                                          { isStrategicGoal: true },
                                         )}
                                       </td>
                                       <td

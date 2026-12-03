@@ -1,9 +1,13 @@
 import { useMemo, useState } from "react"
 import { useAuth } from "../AuthContext"
 import { collectReportingYears, useReporting } from "../ReportingContext"
-import type { NotifyFn, UserRole } from "../types"
+import type {
+  BroadcastPresetOptions,
+  NotificationTargetScope,
+  NotifyFn,
+  UserRole,
+} from "../types"
 import { getSessionLockedOrganization } from "../utils/auth"
-import { formatBulanPelaksanaan } from "../utils/format"
 import {
   collectLateTriwulanItems,
   filterLateMonitoringEntries,
@@ -14,9 +18,17 @@ import {
   appendNotifications,
   createAdminReminderNotification,
 } from "../utils/notifications"
-import { unitOptions } from "../utils/organizations"
+import {
+  getGroupedMonitoredUnitOptions,
+  getOrganizationNode,
+  reportingUnits,
+  unitOptions,
+} from "../utils/organizations"
 import { Icon } from "./Icon"
-import { formatUnitHierarchyDisplay } from "./LockedUnitIdentityCard"
+import {
+  formatUnitHierarchyDisplay,
+  UnitIdentityMeta,
+} from "./LockedUnitIdentityCard"
 import { buildGoalCodeLookup, resolveGoalCode } from "./WorkflowHeroCard"
 
 type LateMonitoringPageProps = {
@@ -24,6 +36,9 @@ type LateMonitoringPageProps = {
   notify: NotifyFn
   onOpenTriwulan?: () => void
   onOpenDocument?: (recordId: string) => void
+  onOpenBroadcast?: (
+    preset?: NotificationTargetScope | BroadcastPresetOptions,
+  ) => void
 }
 
 export function LateMonitoringPage({
@@ -31,27 +46,53 @@ export function LateMonitoringPage({
   notify,
   onOpenTriwulan,
   onOpenDocument,
+  onOpenBroadcast,
 }: LateMonitoringPageProps) {
   const { data, setData, nowMs } = useReporting()
   const { session } = useAuth()
   const lockedOrg = getSessionLockedOrganization(session)
 
   const [selectedYear, setSelectedYear] = useState<string>(data.year)
+  const [scope, setScope] = useState<"all" | "own" | "children">("all")
   const [overdueQuarter, setOverdueQuarter] = useState<string>("Semua")
   const [lateStatusFilter, setLateStatusFilter] = useState<string>("Semua")
   const [unitFilter, setUnitFilter] = useState<string>("Semua")
   const [query, setQuery] = useState<string>("")
 
   const yearOptions = collectReportingYears(data)
+  const isPimpinan = role === "pimpinan"
+  const monitoredSubUnits = session?.monitoredSubUnits ?? []
+  const hasMonitoredUnits = isPimpinan && monitoredSubUnits.length > 0
+  const canonicalOwnSubUnit =
+    getOrganizationNode(lockedOrg.subUnit)?.id ?? lockedOrg.subUnit
 
-  const rawEntries = useMemo(
+  const monitoredGroups = useMemo(
+    () =>
+      hasMonitoredUnits
+        ? getGroupedMonitoredUnitOptions(canonicalOwnSubUnit, monitoredSubUnits)
+        : [],
+    [hasMonitoredUnits, canonicalOwnSubUnit, monitoredSubUnits],
+  )
+  const useMonitoredOptgroup =
+    monitoredGroups.length > 1 ||
+    (monitoredGroups.length === 1 &&
+      monitoredGroups[0].label !== canonicalOwnSubUnit)
+
+  const allEntries = useMemo(
     () =>
       collectLateTriwulanItems({
         records: data.records,
         periods: data.periods,
         year: selectedYear,
         activeQuarter: data.quarter,
-        sessionSubUnit: role !== "admin" ? lockedOrg.subUnit : undefined,
+        sessionSubUnit:
+          role === "admin" || hasMonitoredUnits ? undefined : lockedOrg.subUnit,
+        sessionSubUnits: hasMonitoredUnits
+          ? [canonicalOwnSubUnit, ...monitoredSubUnits]
+          : undefined,
+        excludeDraftForSubUnits: hasMonitoredUnits
+          ? monitoredSubUnits
+          : undefined,
         nowMs,
       }),
     [
@@ -60,20 +101,60 @@ export function LateMonitoringPage({
       selectedYear,
       data.quarter,
       role,
+      hasMonitoredUnits,
       lockedOrg.subUnit,
+      canonicalOwnSubUnit,
+      monitoredSubUnits,
       nowMs,
     ],
   )
+
+  const ownEntries = useMemo(
+    () =>
+      allEntries.filter(
+        (entry) =>
+          entry.subUnit.toLowerCase() === canonicalOwnSubUnit.toLowerCase(),
+      ),
+    [allEntries, canonicalOwnSubUnit],
+  )
+
+  const childEntries = useMemo(
+    () =>
+      allEntries.filter(
+        (entry) =>
+          entry.subUnit.toLowerCase() !== canonicalOwnSubUnit.toLowerCase(),
+      ),
+    [allEntries, canonicalOwnSubUnit],
+  )
+
+  const rawEntries = useMemo(() => {
+    if (!hasMonitoredUnits) return allEntries
+    if (scope === "own") return ownEntries
+    if (scope === "children") return childEntries
+    return allEntries
+  }, [hasMonitoredUnits, scope, allEntries, ownEntries, childEntries])
 
   const filteredEntries = useMemo(
     () =>
       filterLateMonitoringEntries(rawEntries, {
         overdueQuarter,
         lateStatus: lateStatusFilter,
-        unitFilter: role === "admin" ? unitFilter : "Semua",
+        unitFilter:
+          role === "admin" || (hasMonitoredUnits && scope !== "own")
+            ? unitFilter
+            : "Semua",
         query,
       }),
-    [rawEntries, overdueQuarter, lateStatusFilter, role, unitFilter, query],
+    [
+      rawEntries,
+      overdueQuarter,
+      lateStatusFilter,
+      role,
+      hasMonitoredUnits,
+      scope,
+      unitFilter,
+      query,
+    ],
   )
 
   const quarterCounts = useMemo(() => {
@@ -102,6 +183,11 @@ export function LateMonitoringPage({
       ? 100
       : Math.round((completedLateCount / filteredEntries.length) * 100)
   const isAdminView = role === "admin"
+  const showUnitCol = isAdminView || hasMonitoredUnits
+  const showUnitScopeKpi =
+    isAdminView || (hasMonitoredUnits && scope !== "own")
+  const leaderMonitoredTotal =
+    scope === "all" ? monitoredSubUnits.length + 1 : monitoredSubUnits.length
   const { primaryUnit, hierarchySubtitle } = formatUnitHierarchyDisplay(
     lockedOrg.unit,
     lockedOrg.subUnit,
@@ -144,11 +230,87 @@ export function LateMonitoringPage({
     )
   }
 
+  const handleRemindOverdueUnits = () => {
+    if (onOpenBroadcast) {
+      onOpenBroadcast({
+        scope: "overdue_units",
+        year: selectedYear,
+        priority: "urgent",
+        targetMenu: "Isi Laporan Triwulan",
+      })
+      return
+    }
+    notify("Buka Siaran Pengingat pada header atas untuk mengirim pengingat.")
+  }
+
+  const handleRemindRowUnit = (entry: LateMonitoringEntry) => {
+    if (onOpenBroadcast) {
+      onOpenBroadcast({
+        scope: "specific_units",
+        targetUnit: entry.subUnit,
+        year: entry.year,
+        priority: "urgent",
+        targetMenu: "Isi Laporan Triwulan",
+        templateLabel: "Perbaikan Revisi",
+      })
+      return
+    }
+    handleSendQuickReminder(entry)
+  }
+
+  const handleExportLateCsv = () => {
+    const csvEscape = (val: string | number) => {
+      const str = String(val ?? "")
+      return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str
+    }
+    const header = [
+      "No",
+      "Unit Kerja",
+      "Induk Unit",
+      "Periode Tertunggak",
+      "Sasaran Strategis",
+      "Program Kerja",
+      "Sasaran Kinerja",
+      "Capaian (%)",
+      "Sisa Target (%)",
+      "Kendala",
+      "Rencana Tindak Lanjut",
+      "Status",
+    ]
+    const rows = filteredEntries.map((entry, idx) => [
+      idx + 1,
+      entry.subUnit,
+      entry.parentUnit,
+      `TW ${entry.targetQuarter}`,
+      entry.strategicGoal,
+      entry.program,
+      entry.target,
+      entry.percentage,
+      entry.remainingPercentage,
+      entry.obstacle || "-",
+      entry.solution || "-",
+      entry.lateStatus === "Terlambat" ? "Carry-Over" : "Tuntas Terlambat",
+    ])
+    const csvContent =
+      "\uFEFF" +
+      [header, ...rows].map((row) => row.map(csvEscape).join(",")).join("\r\n")
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = `Monitoring_Keterlambatan_SIPETRI_${selectedYear}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+    notify(
+      `Data monitoring keterlambatan Tahun ${selectedYear} (${filteredEntries.length} baris, .csv) berhasil diunduh.`,
+    )
+  }
+
   return (
     <div
-      className={`late-monitoring-page${!isAdminView ? " is-unit-view" : ""}`}
+      className={`late-monitoring-page${!isAdminView ? " is-unit-view" : " is-admin-view"}`}
     >
-      {!isAdminView && (
+      {!isAdminView ? (
         <header className="unit-page-hero-card">
           <div className="unit-page-hero-top">
             <div className="unit-page-hero-title">
@@ -176,57 +338,119 @@ export function LateMonitoringPage({
                   ))}
                 </select>
               </label>
-              {onOpenTriwulan && (
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={onOpenTriwulan}
-                >
-                  <span>Kejar Progres di Laporan Triwulan</span>
-                  <Icon name="arrow" size={15} />
-                </button>
-              )}
             </div>
           </div>
           <div className="unit-page-hero-meta">
             <div className="unit-page-meta-left">
-              <span className="workflow-meta-item">
-                <Icon name="lock" size={14} />
-                <span>
-                  Unit Pelapor: <strong>{primaryUnit}</strong>
-                </span>
-              </span>
-              {hierarchySubtitle && (
-                <span className="workflow-hierarchy-text">
-                  {hierarchySubtitle}
-                </span>
-              )}
+              <UnitIdentityMeta
+                unitLabel={primaryUnit}
+                hierarchyLabel={hierarchySubtitle}
+                session={session}
+              />
             </div>
             <span className="unit-page-meta-right">
-              Pemantauan otomatis sisa target carry-over per periode triwulan
+              {hasMonitoredUnits
+                ? `Pantau keterlambatan ${lockedOrg.subUnit} & ${monitoredSubUnits.length} unit naungan`
+                : "Pemantauan otomatis sisa target carry-over per periode triwulan"}
             </span>
           </div>
-        </header>
-      )}
-
-      {isAdminView && (
-        <section
-          className="panel overdue-period-bar"
-          aria-label="Filter periode triwulan tertunggak"
-        >
-          <div className="overdue-period-head">
-            <div>
-              <strong>Filter Periode Tertunggak</strong>
-              <span>
-                Pilih periode target awal program kerja (Triwulan I, II, III,
-                atau IV) untuk memantau sisa target yang belum tuntas.
-              </span>
+          {hasMonitoredUnits && (
+            <div
+              className="unit-page-hero-scope leader-scope-bar"
+              role="region"
+              aria-label="Cakupan pantauan keterlambatan pimpinan"
+            >
+              <div className="leader-scope-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={scope === "all"}
+                  className={scope === "all" ? "is-active" : ""}
+                  onClick={() => setScope("all")}
+                >
+                  Semua ({allEntries.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={scope === "own"}
+                  className={scope === "own" ? "is-active" : ""}
+                  onClick={() => {
+                    setScope("own")
+                    setUnitFilter("Semua")
+                  }}
+                >
+                  Unit Sendiri · {lockedOrg.subUnit} ({ownEntries.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={scope === "children"}
+                  className={scope === "children" ? "is-active" : ""}
+                  onClick={() => {
+                    setScope("children")
+                    if (unitFilter === `unit:${canonicalOwnSubUnit}`) {
+                      setUnitFilter("Semua")
+                    }
+                  }}
+                >
+                  Unit Naungan ({childEntries.length})
+                </button>
+              </div>
+              {scope !== "own" && (
+                <select
+                  id="late-pimpinan-unit-select"
+                  aria-label="Filter unit keterlambatan"
+                  value={unitFilter}
+                  onChange={(e) => setUnitFilter(e.target.value)}
+                >
+                  <option value="Semua">
+                    {scope === "all"
+                      ? `Semua Unit (${monitoredSubUnits.length + 1})`
+                      : `Semua Unit Naungan (${monitoredSubUnits.length})`}
+                  </option>
+                  {scope === "all" && (
+                    <option value={`unit:${canonicalOwnSubUnit}`}>
+                      {canonicalOwnSubUnit} (Unit Sendiri)
+                    </option>
+                  )}
+                  {useMonitoredOptgroup
+                    ? monitoredGroups.map((group) => (
+                        <optgroup key={group.label} label={group.label}>
+                          {group.options.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))
+                    : monitoredGroups.flatMap((group) =>
+                        group.options.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        )),
+                      )}
+                </select>
+              )}
             </div>
-            <label className="overdue-year-select" htmlFor="late-filter-year">
-              <span>Tahun</span>
+          )}
+        </header>
+      ) : (
+        <header className="unit-page-hero-card is-admin-late-hero">
+          <div className="unit-page-hero-top">
+            <div className="unit-page-hero-title">
+              <h1 className="report-title">
+                Monitoring Keterlambatan{" "}
+                <span className="report-title-year">{selectedYear}</span>
+              </h1>
+            </div>
+            <div className="unit-page-hero-controls">
               <select
                 id="late-filter-year"
                 name="lateFilterYear"
+                className="admin-late-year-select"
+                aria-label="Pilih tahun monitoring keterlambatan"
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(e.target.value)}
               >
@@ -236,40 +460,46 @@ export function LateMonitoringPage({
                   </option>
                 ))}
               </select>
-            </label>
-          </div>
-
-          <div
-            className="overdue-quarter-tabs"
-            role="tablist"
-            aria-label="Periode keterlambatan"
-          >
-            {(["Semua", "I", "II", "III", "IV"] as const).map((q) => (
               <button
-                key={q}
                 type="button"
-                role="tab"
-                aria-selected={overdueQuarter === q}
-                className={overdueQuarter === q ? "is-active" : ""}
-                onClick={() => setOverdueQuarter(q)}
+                className="admin-late-csv-btn"
+                onClick={handleExportLateCsv}
               >
-                <span>{q === "Semua" ? "Semua" : `Triwulan ${q}`}</span>
-                <b>{quarterCounts[q] ?? 0}</b>
+                Unduh CSV
               </button>
-            ))}
+              <button
+                type="button"
+                className="primary-button admin-late-remind-btn"
+                onClick={handleRemindOverdueUnits}
+              >
+                Ingatkan Unit Tertunggak
+              </button>
+            </div>
           </div>
-        </section>
+          <div className="unit-page-hero-meta">
+            <div className="unit-page-meta-left">
+              <span className="workflow-meta-item">
+                <span>Cakupan:</span>
+                <span className="workflow-hierarchy-text is-strong-chip">
+                  {reportingUnits.length} Unit Pelapor ITPLN
+                </span>
+              </span>
+              <span className="workflow-meta-item">
+                <span>Periode Aktif:</span>
+                <span className="workflow-hierarchy-text">
+                  Triwulan {data.quarter} - {data.year}
+                </span>
+              </span>
+            </div>
+            <span className="unit-page-meta-right">
+              Rekap pekerjaan melewati target triwulan (carry-over)
+            </span>
+          </div>
+        </header>
       )}
 
-      <div
-        className={`admin-kpis late-kpi-grid${!isAdminView ? " is-unit-strip" : ""}`}
-      >
+      <div className="admin-kpis late-kpi-grid is-unit-strip">
         <article className="panel kpi-card admin-kpi-card">
-          {isAdminView && (
-            <span className="action-icon admin-kpi-icon admin-kpi-icon-blue">
-              <Icon name="layers" size={18} />
-            </span>
-          )}
           <div className="admin-kpi-copy">
             <span className="kpi-label admin-kpi-label">
               Total Terlambat
@@ -279,62 +509,45 @@ export function LateMonitoringPage({
           </div>
         </article>
         <article className="panel kpi-card admin-kpi-card">
-          {isAdminView && (
-            <span className="action-icon admin-kpi-icon admin-kpi-icon-red">
-              <Icon name="alert" size={18} />
-            </span>
-          )}
           <div className="admin-kpi-copy">
             <span className="kpi-label admin-kpi-label">
               Masih Tertunggak
             </span>
-            <strong className={!isAdminView ? "kpi-num-red" : undefined}>
-              {stillOverdueCount}
-            </strong>
+            <strong className="kpi-num-red">{stillOverdueCount}</strong>
             <small className="admin-kpi-note-red">
               &lt;100% (Carry-Over)
             </small>
           </div>
         </article>
         <article className="panel kpi-card admin-kpi-card">
-          {isAdminView && (
-            <span className="action-icon admin-kpi-icon admin-kpi-icon-amber">
-              <Icon name="clock" size={18} />
-            </span>
-          )}
           <div className="admin-kpi-copy">
             <span className="kpi-label admin-kpi-label">
               Tuntas Terlambat
             </span>
-            <strong className={!isAdminView ? "kpi-num-amber" : undefined}>
-              {completedLateCount}
-            </strong>
+            <strong className="kpi-num-amber">{completedLateCount}</strong>
             <small className="admin-kpi-note-amber">
               100% melewati target
             </small>
           </div>
         </article>
         <article className="panel kpi-card admin-kpi-card">
-          {isAdminView && (
-            <span className="action-icon admin-kpi-icon admin-kpi-icon-green">
-              <Icon name="grid" size={18} />
-            </span>
-          )}
           <div className="admin-kpi-copy">
             <span className="kpi-label admin-kpi-label">
-              {isAdminView ? "Unit Terdampak" : "Ketuntasan"}
+              {showUnitScopeKpi ? "Unit Terdampak" : "Ketuntasan"}
             </span>
-            <strong className={!isAdminView ? "kpi-num-green" : undefined}>
-              {isAdminView ? affectedUnitsCount : `${lateResolutionRate}%`}
+            <strong className="kpi-num-green">
+              {showUnitScopeKpi ? affectedUnitsCount : `${lateResolutionRate}%`}
             </strong>
-            <small className={!isAdminView ? "kpi-note-green" : undefined}>
+            <small className={!showUnitScopeKpi ? "kpi-note-green" : undefined}>
               {isAdminView
-                ? "Dari 42 unit pelapor"
-                : filteredEntries.length === 0
-                  ? "Bebas tunggakan aktif"
-                  : stillOverdueCount > 0
-                    ? "Perlu percepatan"
-                    : `${completedLateCount} dari ${filteredEntries.length} tuntas`}
+                ? `Dari ${reportingUnits.length} unit pelapor`
+                : showUnitScopeKpi
+                  ? `Dari ${leaderMonitoredTotal} unit pantauan`
+                  : filteredEntries.length === 0
+                    ? "Bebas tunggakan aktif"
+                    : stillOverdueCount > 0
+                      ? "Perlu percepatan"
+                      : `${completedLateCount} dari ${filteredEntries.length} tuntas`}
             </small>
           </div>
         </article>
@@ -342,14 +555,15 @@ export function LateMonitoringPage({
 
       <section className="history-panel late-table-panel">
         <div className="history-toolbar">
-          {!isAdminView ? (
-            <div className="late-unit-toolbar">
-              <div
-                className="overdue-quarter-tabs"
-                role="tablist"
-                aria-label="Periode keterlambatan"
-              >
-                {(["Semua", "I", "II", "III", "IV"] as const).map((q) => (
+          <div className="late-unit-toolbar">
+            <div
+              className="overdue-quarter-tabs"
+              role="tablist"
+              aria-label="Periode keterlambatan"
+            >
+              {(["Semua", "I", "II", "III", "IV"] as const).map((q) => {
+                const count = quarterCounts[q] ?? 0
+                return (
                   <button
                     key={q}
                     type="button"
@@ -358,69 +572,55 @@ export function LateMonitoringPage({
                     className={overdueQuarter === q ? "is-active" : ""}
                     onClick={() => setOverdueQuarter(q)}
                   >
-                    <span>{q === "Semua" ? "Semua" : `Triwulan ${q}`}</span>
-                    {(quarterCounts[q] ?? 0) > 0 && (
-                      <b>{quarterCounts[q]}</b>
+                    {isAdminView ? (
+                      <span>
+                        {q === "Semua" ? `Semua (${count})` : `TW ${q} (${count})`}
+                      </span>
+                    ) : (
+                      <>
+                        <span>{q === "Semua" ? "Semua" : `Triwulan ${q}`}</span>
+                        {count > 0 && <b>{count}</b>}
+                      </>
                     )}
                   </button>
-                ))}
-              </div>
-              <div className="late-unit-filters">
-                <label className="late-unit-search" htmlFor="late-search-query">
-                  <Icon name="search" size={15} />
-                  <input
-                    id="late-search-query"
-                    name="lateSearchQuery"
-                    type="search"
-                    aria-label="Cari program atau kendala"
-                    placeholder="Cari program atau kendala..."
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                  />
-                </label>
-                <select
-                  id="late-status-select"
-                  name="lateStatusFilter"
-                  aria-label="Status Keterlambatan"
-                  value={lateStatusFilter}
-                  onChange={(e) => setLateStatusFilter(e.target.value)}
-                >
-                  <option value="Semua">Semua Status</option>
-                  <option value="Terlambat">Carry-Over (&lt;100%)</option>
-                  <option value="Pencapaian Terlambat">
-                    Tuntas Terlambat (100%)
-                  </option>
-                </select>
-              </div>
+                )
+              })}
             </div>
-          ) : (
-            <div className="history-filters late-toolbar-filters">
-              <label htmlFor="late-search-query">
-                <Icon name="search" size={16} />
+            <div className="late-unit-filters">
+              <label className="late-unit-search" htmlFor="late-search-query">
+                {!isAdminView && <Icon name="search" size={15} />}
                 <input
                   id="late-search-query"
                   name="lateSearchQuery"
                   type="search"
-                  aria-label="Cari program, sasaran, atau kendala"
-                  placeholder="Ketik nama program, sasaran strategis, atau kendala..."
+                  aria-label={
+                    isAdminView || (hasMonitoredUnits && scope !== "own")
+                      ? "Cari program, unit, atau kendala"
+                      : "Cari program atau kendala"
+                  }
+                  placeholder={
+                    isAdminView || (hasMonitoredUnits && scope !== "own")
+                      ? "Cari program, unit, kendala..."
+                      : "Cari program atau kendala..."
+                  }
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
               </label>
-              <div className="late-toolbar-selects">
-                <select
-                  id="late-status-select"
-                  name="lateStatusFilter"
-                  aria-label="Status Keterlambatan"
-                  value={lateStatusFilter}
-                  onChange={(e) => setLateStatusFilter(e.target.value)}
-                >
-                  <option value="Semua">Semua Status Keterlambatan</option>
-                  <option value="Terlambat">Masih Tertunggak (&lt;100%)</option>
-                  <option value="Pencapaian Terlambat">
-                    Pencapaian Terlambat (Selesai 100%)
-                  </option>
-                </select>
+              <select
+                id="late-status-select"
+                name="lateStatusFilter"
+                aria-label="Status Keterlambatan"
+                value={lateStatusFilter}
+                onChange={(e) => setLateStatusFilter(e.target.value)}
+              >
+                <option value="Semua">Semua Status</option>
+                <option value="Terlambat">Carry-Over (&lt;100%)</option>
+                <option value="Pencapaian Terlambat">
+                  Tuntas Terlambat (100%)
+                </option>
+              </select>
+              {isAdminView && (
                 <select
                   id="late-unit-select"
                   name="lateUnitFilter"
@@ -428,7 +628,7 @@ export function LateMonitoringPage({
                   value={unitFilter}
                   onChange={(e) => setUnitFilter(e.target.value)}
                 >
-                  <option value="Semua">Semua Unit (42 Unit)</option>
+                  <option value="Semua">Semua Unit</option>
                   {Object.entries(unitOptions).map(([parent, children]) => (
                     <optgroup key={parent} label={parent}>
                       <option value={parent}>
@@ -443,141 +643,145 @@ export function LateMonitoringPage({
                     </optgroup>
                   ))}
                 </select>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {filteredEntries.length === 0 ? (
-          <>
-            <div
-              className={`late-table-head-bar${isAdminView ? " is-admin" : ""}`}
-            >
-              {isAdminView && <span>Unit Kerja</span>}
-              <span>{isAdminView ? "Periode Tertunggak" : "PERIODE TERTUNGGAK"}</span>
-              <span>
-                {isAdminView
-                  ? "Sasaran Strategis & Program Kerja"
-                  : "SASARAN STRATEGIS & PROGRAM KERJA"}
-              </span>
-              <span>{isAdminView ? "Sasaran Kinerja" : "SASARAN KINERJA"}</span>
-              <span>{isAdminView ? "Capaian & Sisa Target" : "CAPAIAN"}</span>
-              <span>
-                {isAdminView
-                  ? "Kendala & Rencana Tindak Lanjut"
-                  : "KENDALA & RTL"}
-              </span>
-              <span>{isAdminView ? "Status Catatan" : "STATUS"}</span>
-              <span>{isAdminView ? "Aksi" : "AKSI"}</span>
-            </div>
-            <div className="empty-history">
-              <span
-                className={
-                  !isAdminView && rawEntries.length === 0
-                    ? "late-empty-check-circle"
-                    : undefined
-                }
-                aria-hidden="true"
-              >
-                <Icon
-                  name={rawEntries.length === 0 ? "check" : "search"}
-                  size={!isAdminView && rawEntries.length === 0 ? 18 : 25}
-                />
-              </span>
-              <strong>
-                {rawEntries.length === 0
-                  ? `Tidak ada pekerjaan triwulan terlambat pada Tahun ${selectedYear}`
-                  : "Tidak ada item keterlambatan yang sesuai dengan filter"}
-              </strong>
-              <span>
-                {rawEntries.length === 0
-                  ? "Seluruh sasaran kinerja yang telah berjalan berada dalam jadwal targetnya."
-                  : "Ubah pilihan periode triwulan, status keterlambatan, atau kata kunci pencarian untuk melihat daftar lainnya."}
-              </span>
-              {rawEntries.length > 0 && (
-                <div className="history-empty-actions">
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => {
-                      setOverdueQuarter("Semua")
-                      setLateStatusFilter("Semua")
-                      setUnitFilter("Semua")
-                      setQuery("")
-                    }}
-                  >
-                    Tampilkan Semua Riwayat Terlambat
-                  </button>
-                </div>
               )}
             </div>
-          </>
-        ) : (
-          <div
-            className="admin-table-wrap late-table-wrap"
-            data-lenis-prevent
-          >
-            <table>
-              <thead>
-                <tr>
-                  {isAdminView && <th>Unit Kerja</th>}
-                  <th>
-                    {isAdminView ? "Periode Tertunggak" : "PERIODE TERTUNGGAK"}
-                  </th>
-                  <th>
-                    {isAdminView
-                      ? "Sasaran Strategis & Program Kerja"
-                      : "SASARAN STRATEGIS & PROGRAM KERJA"}
-                  </th>
-                  <th>{isAdminView ? "Sasaran Kinerja" : "SASARAN KINERJA"}</th>
-                  <th>
-                    {isAdminView ? "Capaian & Sisa Target" : "CAPAIAN"}
-                  </th>
-                  <th>
-                    {isAdminView
-                      ? "Kendala & Rencana Tindak Lanjut"
-                      : "KENDALA & RTL"}
-                  </th>
-                  <th>{isAdminView ? "Status Catatan" : "STATUS"}</th>
-                  <th>{isAdminView ? "Aksi" : "AKSI"}</th>
+          </div>
+        </div>
+
+        <div
+          className="admin-table-wrap late-table-wrap"
+          data-lenis-prevent
+        >
+          <table>
+            <thead>
+              <tr>
+                {showUnitCol && <th>{isAdminView ? "UNIT KERJA" : "UNIT"}</th>}
+                <th>{isAdminView ? "PERIODE" : "PERIODE TERTUNGGAK"}</th>
+                <th>SASARAN STRATEGIS &amp; PROGRAM KERJA</th>
+                <th>SASARAN KINERJA</th>
+                <th>{isAdminView ? "CAPAIAN & SISA" : "CAPAIAN"}</th>
+                <th>
+                  {isAdminView ? "KENDALA & TINDAK LANJUT" : "KENDALA & RTL"}
+                </th>
+                <th>STATUS</th>
+                <th>AKSI</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredEntries.length === 0 ? (
+                <tr className="late-empty-row">
+                  <td
+                    colSpan={showUnitCol ? 8 : 7}
+                    className="late-empty-cell"
+                  >
+                    <div className="empty-history">
+                      <span
+                        className={
+                          rawEntries.length === 0
+                            ? "late-empty-check-circle"
+                            : undefined
+                        }
+                        aria-hidden="true"
+                      >
+                        <Icon
+                          name={rawEntries.length === 0 ? "check" : "search"}
+                          size={rawEntries.length === 0 ? 18 : 25}
+                        />
+                      </span>
+                      <strong>
+                        {rawEntries.length === 0
+                          ? hasMonitoredUnits && scope === "children"
+                            ? `Tidak ada pekerjaan triwulan terlambat pada unit naungan untuk Tahun ${selectedYear}`
+                            : hasMonitoredUnits && scope === "own"
+                              ? `Tidak ada pekerjaan triwulan terlambat pada ${lockedOrg.subUnit} untuk Tahun ${selectedYear}`
+                              : `Tidak ada pekerjaan triwulan terlambat pada Tahun ${selectedYear}`
+                          : "Tidak ada item keterlambatan yang sesuai dengan filter"}
+                      </strong>
+                      <span>
+                        {rawEntries.length === 0
+                          ? "Seluruh sasaran kinerja yang telah berjalan berada dalam jadwal targetnya."
+                          : "Ubah pilihan periode triwulan, status keterlambatan, atau kata kunci pencarian untuk melihat daftar lainnya."}
+                      </span>
+                      {rawEntries.length > 0 && (
+                        <div className="history-empty-actions">
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            onClick={() => {
+                              setOverdueQuarter("Semua")
+                              setLateStatusFilter("Semua")
+                              setUnitFilter("Semua")
+                              setQuery("")
+                            }}
+                          >
+                            Tampilkan Semua Riwayat Terlambat
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {filteredEntries.map((entry) => {
+              ) : (
+                filteredEntries.map((entry) => {
                   const goalCode = resolveGoalCode(
                     goalCodeMap,
                     undefined,
                     entry.strategicGoal,
                   )
+                  const isChildEntry =
+                    hasMonitoredUnits &&
+                    entry.subUnit.toLowerCase() !==
+                      canonicalOwnSubUnit.toLowerCase()
                   return (
                     <tr key={entry.id}>
-                      {isAdminView && (
-                        <td>
-                          <strong>{entry.subUnit}</strong>
-                          {entry.parentUnit !== entry.subUnit && (
-                            <small className="admin-unit-parent">
-                              {entry.parentUnit}
-                            </small>
+                      {showUnitCol && (
+                        <td
+                          className={
+                            isAdminView ? "late-admin-unit-cell" : undefined
+                          }
+                        >
+                          {isAdminView ? (
+                            <strong>{entry.subUnit}</strong>
+                          ) : (
+                            <div className="history-unit-cell">
+                              {isChildEntry ? (
+                                <>
+                                  <div className="history-unit-child-line">
+                                    <strong>{entry.subUnit}</strong>
+                                    <span
+                                      className="history-unit-view-badge"
+                                      title="Unit Naungan - Hanya Lihat"
+                                      aria-label="Hanya lihat"
+                                    >
+                                      <Icon name="eye" size={12} />
+                                    </span>
+                                  </div>
+                                  <span>
+                                    {entry.parentUnit &&
+                                    entry.parentUnit !== entry.subUnit
+                                      ? `${entry.parentUnit} · Hanya lihat`
+                                      : "Unit Naungan · Hanya lihat"}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <strong>{entry.subUnit}</strong>
+                                  <span>Unit Sendiri</span>
+                                </>
+                              )}
+                            </div>
                           )}
                         </td>
                       )}
                       <td>
                         <span className="overdue-quarter-chip">
                           {isAdminView
-                            ? `Tertunggak TW ${entry.targetQuarter}`
+                            ? `TW ${entry.targetQuarter}`
                             : `Triwulan ${entry.targetQuarter}`}
                         </span>
-                        {isAdminView && (
-                          <small className="cell-sub-meta">
-                            {formatBulanPelaksanaan(
-                              entry.monthStart,
-                              entry.monthEnd,
-                            )}
-                          </small>
-                        )}
                       </td>
-                      <td>
-                        {!isAdminView && goalCode ? (
+                      <td className="late-program-cell">
+                        {goalCode ? (
                           <span className="cell-goal-code">{goalCode}</span>
                         ) : (
                           <small className="cell-goal-tag">
@@ -590,46 +794,54 @@ export function LateMonitoringPage({
                         <span>{entry.target}</span>
                       </td>
                       <td>
-                        <strong
-                          className={
-                            entry.percentage >= 100
-                              ? "pct-pill is-full"
-                              : isAdminView
-                                ? "pct-pill is-partial"
+                        {isAdminView ? (
+                          <div className="late-admin-capaian">
+                            <div className="late-admin-capaian-top">
+                              <strong
+                                className={
+                                  entry.percentage >= 100
+                                    ? "is-full"
+                                    : "is-progress"
+                                }
+                              >
+                                {entry.percentage}%
+                              </strong>
+                              <span>(Sisa {entry.remainingPercentage}%)</span>
+                            </div>
+                            <div className="cell-pct-bar" aria-hidden="true">
+                              <span
+                                className={
+                                  entry.percentage >= 100
+                                    ? "is-full"
+                                    : "is-progress"
+                                }
+                                style={{
+                                  width: `${Math.min(100, Math.max(0, entry.percentage))}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <strong
+                            className={
+                              entry.percentage >= 100
+                                ? "pct-pill is-full"
                                 : "pct-pill is-progress"
-                          }
-                        >
-                          {entry.percentage}%
-                        </strong>
-                        {isAdminView && (
-                          <small className="cell-sub-meta">
-                            {entry.remainingPercentage > 0
-                              ? `Sisa target: ${entry.remainingPercentage}%`
-                              : `Tuntas di TW ${entry.completedInQuarter ?? entry.latestReportedQuarter}`}
-                          </small>
+                            }
+                          >
+                            {entry.percentage}%
+                          </strong>
                         )}
                       </td>
                       <td>
-                        {!isAdminView ? (
-                          <div className="late-kendala-stack">
-                            <p>
-                              <strong>Kendala:</strong>{" "}
-                              {entry.obstacle || "-"}
-                            </p>
-                            <p>
-                              <strong>RTL:</strong> {entry.solution || "-"}
-                            </p>
-                          </div>
-                        ) : (
-                          <>
-                            <span>{entry.obstacle || "-"}</span>
-                            {entry.solution && (
-                              <small className="cell-sub-meta">
-                                Rencana: {entry.solution}
-                              </small>
-                            )}
-                          </>
-                        )}
+                        <div className="late-kendala-stack">
+                          <p>
+                            <strong>Kendala:</strong> {entry.obstacle || "-"}
+                          </p>
+                          <p>
+                            <strong>RTL:</strong> {entry.solution || "-"}
+                          </p>
+                        </div>
                       </td>
                       <td>
                         <span
@@ -639,18 +851,40 @@ export function LateMonitoringPage({
                               : "late-badge is-late-done"
                           }
                         >
-                          {!isAdminView
-                            ? entry.lateStatus === "Terlambat"
-                              ? "Carry-Over"
-                              : "Tuntas Terlambat"
-                            : entry.lateStatus}
+                          {entry.lateStatus === "Terlambat"
+                            ? "Carry-Over"
+                            : "Tuntas Terlambat"}
                         </span>
                       </td>
                       <td>
                         <div className="history-actions">
                           {!isAdminView ? (
-                            onOpenTriwulan ||
-                            (entry.latestRecordId && onOpenDocument) ? (
+                            isChildEntry ? (
+                              <button
+                                type="button"
+                                className="leader-eye-btn"
+                                disabled={
+                                  !entry.latestRecordId || !onOpenDocument
+                                }
+                                title={
+                                  entry.latestRecordId
+                                    ? `Lihat dokumen ${entry.subUnit} (hanya lihat)`
+                                    : "Belum ada dokumen triwulan terkirim"
+                                }
+                                aria-label={`Lihat dokumen ${entry.subUnit}`}
+                                onClick={() => {
+                                  if (entry.latestRecordId && onOpenDocument) {
+                                    onOpenDocument(entry.latestRecordId)
+                                  }
+                                }}
+                              >
+                                <Icon name="eye" size={16} />
+                              </button>
+                            ) : (entry.lateStatus === "Terlambat" &&
+                                onOpenTriwulan) ||
+                              (entry.lateStatus !== "Terlambat" &&
+                                entry.latestRecordId &&
+                                onOpenDocument) ? (
                               <button
                                 type="button"
                                 className="late-unit-row-arrow"
@@ -661,18 +895,10 @@ export function LateMonitoringPage({
                                 }
                                 aria-label={`Buka ${entry.program}`}
                                 onClick={() => {
-                                  if (
-                                    entry.lateStatus === "Terlambat" &&
-                                    onOpenTriwulan
-                                  ) {
-                                    onOpenTriwulan()
-                                  } else if (
-                                    entry.latestRecordId &&
-                                    onOpenDocument
-                                  ) {
-                                    onOpenDocument(entry.latestRecordId)
-                                  } else {
+                                  if (entry.lateStatus === "Terlambat") {
                                     onOpenTriwulan?.()
+                                  } else if (entry.latestRecordId) {
+                                    onOpenDocument?.(entry.latestRecordId)
                                   }
                                 }}
                               >
@@ -682,37 +908,47 @@ export function LateMonitoringPage({
                               <span className="cell-sub-meta">-</span>
                             )
                           ) : (
-                            <>
-                              {entry.latestRecordId && onOpenDocument && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onOpenDocument(entry.latestRecordId!)
+                            <div className="late-admin-row-actions">
+                              <button
+                                type="button"
+                                className="late-admin-icon-btn"
+                                title={
+                                  entry.latestRecordId
+                                    ? "Lihat Dokumen"
+                                    : "Belum ada dokumen triwulan terkirim"
+                                }
+                                aria-label={`Lihat dokumen ${entry.subUnit}`}
+                                disabled={
+                                  !entry.latestRecordId || !onOpenDocument
+                                }
+                                onClick={() => {
+                                  if (entry.latestRecordId && onOpenDocument) {
+                                    onOpenDocument(entry.latestRecordId)
                                   }
-                                >
-                                  Lihat Dokumen
-                                </button>
-                              )}
-                              {entry.lateStatus === "Terlambat" && (
-                                <button
-                                  type="button"
-                                  className="admin-action-primary"
-                                  onClick={() => handleSendQuickReminder(entry)}
-                                >
-                                  Ingatkan Unit
-                                </button>
-                              )}
-                            </>
+                                }}
+                              >
+                                <Icon name="eye" size={16} />
+                              </button>
+                              <button
+                                type="button"
+                                className="late-admin-icon-btn"
+                                title={`Kirim Pengingat Khusus ke ${entry.subUnit}`}
+                                aria-label={`Kirim pengingat khusus ke ${entry.subUnit}`}
+                                onClick={() => handleRemindRowUnit(entry)}
+                              >
+                                <Icon name="broadcast" size={16} />
+                              </button>
+                            </div>
                           )}
                         </div>
                       </td>
                     </tr>
                   )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </section>
     </div>
   )

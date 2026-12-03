@@ -5,6 +5,8 @@ import {
   recordMatchesUnitCode,
 } from "./annualSources.ts"
 import {
+  getOrganizationNode,
+  matchesScopedUnitFilter,
   parseSentAtTimestamp,
   reportingUnits,
   resolveOrganization,
@@ -50,6 +52,8 @@ export function collectLateTriwulanItems({
   year,
   activeQuarter,
   sessionSubUnit,
+  sessionSubUnits,
+  excludeDraftForSubUnits,
   nowMs = Date.now(),
 }: {
   records: HistoryRecord[]
@@ -57,11 +61,34 @@ export function collectLateTriwulanItems({
   year: string
   activeQuarter: string
   sessionSubUnit?: string
+  sessionSubUnits?: string[]
+  excludeDraftForSubUnits?: string[]
   nowMs?: number
 }): LateMonitoringEntry[] {
-  const unitsToInspect = sessionSubUnit?.trim()
-    ? reportingUnits.filter(
-        (u) => u.subUnit.toLowerCase() === sessionSubUnit.trim().toLowerCase(),
+  const allowedSubUnitSet =
+    sessionSubUnits && sessionSubUnits.length > 0
+      ? new Set(
+          sessionSubUnits.map((id) =>
+            (getOrganizationNode(id)?.id ?? id).trim().toLowerCase(),
+          ),
+        )
+      : sessionSubUnit?.trim()
+        ? new Set([
+            (getOrganizationNode(sessionSubUnit)?.id ?? sessionSubUnit)
+              .trim()
+              .toLowerCase(),
+          ])
+        : null
+
+  const draftExcludedSet = new Set(
+    (excludeDraftForSubUnits ?? []).map((id) =>
+      (getOrganizationNode(id)?.id ?? id).trim().toLowerCase(),
+    ),
+  )
+
+  const unitsToInspect = allowedSubUnitSet
+    ? reportingUnits.filter((u) =>
+        allowedSubUnitSet.has(u.subUnit.toLowerCase()),
       )
     : reportingUnits
 
@@ -145,12 +172,15 @@ export function collectLateTriwulanItems({
       }
     }
 
+    const hideDraftsForUnit = draftExcludedSet.has(unitCode.toLowerCase())
+
     for (const q of QUARTER_ORDER) {
       const qRecords = records
         .filter(
           (r) =>
             r.type === "Laporan Triwulan" &&
             r.period === `Triwulan ${q} · ${year}` &&
+            (!hideDraftsForUnit || r.status !== "Draf") &&
             recordMatchesUnitCode(r, unitCode),
         )
         .sort((a, b) => {
@@ -375,9 +405,11 @@ export function filterLateMonitoringEntries(
     }
     if (filters.unitFilter && filters.unitFilter !== "Semua") {
       if (
-        entry.parentUnit !== filters.unitFilter &&
-        entry.subUnit !== filters.unitFilter &&
-        entry.unit !== filters.unitFilter
+        !matchesScopedUnitFilter(
+          entry.subUnit || entry.unit,
+          filters.unitFilter,
+          entry.parentUnit,
+        )
       ) {
         return false
       }

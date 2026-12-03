@@ -47,7 +47,7 @@ export function AccountInfoModal({
       <div className="submit-success-dialog account-modal-dialog">
         <div className="account-modal-header">
           <div className="avatar is-lg" aria-hidden="true">
-            {getUserInitials(session.displayName)}
+            {getUserInitials(session)}
           </div>
           <div>
             <h2 id="account-info-title">{session.displayName}</h2>

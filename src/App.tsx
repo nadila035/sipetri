@@ -36,6 +36,7 @@ import { canNotificationReachSession, getUserReadStorageKey } from "./utils/auth
 import type {
   AppNotification,
   AuthSession,
+  BroadcastPresetOptions,
   HistoryRecord,
   HistoryStatus,
   NoticeTone,
@@ -364,11 +365,28 @@ function AppWorkspace({
     setNotice(null)
   }
 
-  const openAdminBroadcast = (scope?: NotificationTargetScope) => {
+  const openStaffDocument = (recordId: string) => {
+    if (!confirmNavigation()) return
+    setTabletDrawerOpen(false)
+    setHistoryStatusFilter("Semua")
+    setHistorySession((value) => value + 1)
+    setActive("Riwayat")
+    setNotice(null)
+    setStaffRecordRequest((current) => ({
+      id: recordId,
+      seq: (current?.seq ?? 0) + 1,
+    }))
+  }
+
+  const openAdminBroadcast = (
+    preset?: NotificationTargetScope | BroadcastPresetOptions,
+  ) => {
     if (role !== "admin") return
-    if (scope) {
+    if (preset) {
+      const normalized: BroadcastPresetOptions =
+        typeof preset === "string" ? { scope: preset } : preset
       setBroadcastPreset((current) => ({
-        scope,
+        ...normalized,
         seq: (current?.seq ?? 0) + 1,
       }))
     }
@@ -514,9 +532,6 @@ function AppWorkspace({
               resumeDraftId={resumeDraftId}
               onViewHistory={() => selectMenu("Riwayat")}
               onOpenSasaranKinerja={() => selectMenu("Isi Sasaran Kinerja")}
-              onOpenLateMonitoring={() =>
-                selectMenu("Monitoring Keterlambatan")
-              }
             />
           ) : active === "Isi Sasaran Kinerja" ? (
             <InputSasaranKinerja
@@ -531,6 +546,7 @@ function AppWorkspace({
               role={role}
               notify={notify}
               onOpenTriwulan={() => selectMenu("Isi Laporan Triwulan")}
+              onOpenDocument={openStaffDocument}
             />
           ) : active === "Riwayat" ? (
             <RiwayatLaporan
@@ -545,21 +561,12 @@ function AppWorkspace({
             <Dashboard
               onSelectMenu={selectMenu}
               onOpenRevisions={openRevisionHistory}
-              onOpenDocument={(recordId) => {
-                if (!confirmNavigation()) return
-                setTabletDrawerOpen(false)
-                setActive("Riwayat")
-                setNotice(null)
-                setStaffRecordRequest((current) => ({
-                  id: recordId,
-                  seq: (current?.seq ?? 0) + 1,
-                }))
-              }}
+              onOpenDocument={openStaffDocument}
             />
           )}
 
           <footer>
-            © 2026 SIPETRI · Perencanaan, Pengembangan & Pelaporan (PRP) ITPLN{" "}
+            SIPETRI · Sistem Pelaporan Triwulan ITPLN{" "}
             <span>Versi 2.4.0</span>
           </footer>
         </div>

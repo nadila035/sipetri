@@ -39,9 +39,13 @@ export function Header({
         : active === "Isi Sasaran Kinerja"
           ? "Perencanaan Tahunan · RKA Unit"
           : active === "Monitoring Keterlambatan"
-            ? "Pemantauan Carry-Over & Tunggakan"
+            ? role === "pimpinan"
+              ? "Pimpinan · Pantauan Carry-Over Induk & Unit"
+              : "Pemantauan Carry-Over & Tunggakan"
             : active === "Riwayat"
-              ? "Arsip & Status Verifikasi Dokumen"
+              ? role === "pimpinan"
+                ? "Pimpinan · Arsip Dokumen Induk & Unit"
+                : "Arsip & Status Verifikasi Dokumen"
               : `Beranda / ${title}`
   const adminBreadcrumb =
     active === "Dashboard Monitoring"

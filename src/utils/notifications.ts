@@ -12,6 +12,7 @@ import {
   reportingUnits,
   resolveOrganization,
 } from "./organizations.ts"
+import { collectLateTriwulanItems } from "./lateMonitoring.ts"
 import {
   deadlineCutoff,
   formatJakartaDate,
@@ -217,16 +218,27 @@ export function resolveTargetUnitsForScope({
   records,
   year,
   quarter,
+  periods = {},
   specificUnits = [],
 }: {
   scope: NotificationTargetScope
   records: HistoryRecord[]
   year: string
   quarter: string
+  periods?: Record<string, Period>
   specificUnits?: string[]
 }): string[] {
   if (scope === "all") {
     return reportingUnits.map((u) => u.subUnit)
+  }
+  if (scope === "overdue_units") {
+    const entries = collectLateTriwulanItems({
+      records,
+      periods,
+      year,
+      activeQuarter: quarter,
+    })
+    return Array.from(new Set(entries.map((item) => item.subUnit)))
   }
   if (scope === "missing_report") {
     return reportingCoverage(records, year, quarter)
@@ -255,6 +267,9 @@ export function formatReminderTargetSummary(
   targetUnits: string[] | undefined,
 ): string {
   const units = targetUnits ?? []
+  if (targetScope === "overdue_units") {
+    return `Unit Memiliki Tunggakan (${units.length} Unit)`
+  }
   if (targetScope === "missing_report") {
     return units.length > 0
       ? `Unit Belum Melapor (${units.length} unit)`
@@ -301,10 +316,16 @@ export function createAdminReminderNotification(input: {
   if (!message) {
     return { ok: false, error: "Isi pesan pengingat wajib diisi." }
   }
-  if (targetScope === "specific_units" && targetUnits.length === 0) {
+  if (
+    (targetScope === "specific_units" || targetScope === "overdue_units") &&
+    targetUnits.length === 0
+  ) {
     return {
       ok: false,
-      error: "Pilih minimal satu unit tujuan untuk pengingat khusus.",
+      error:
+        targetScope === "overdue_units"
+          ? "Belum ada unit yang memiliki tunggakan pada periode ini."
+          : "Pilih minimal satu unit tujuan untuk pengingat khusus.",
     }
   }
   if (expiresAt && !Number.isFinite(deadlineCutoff(expiresAt))) {

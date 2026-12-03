@@ -7845,7 +7845,7 @@ tr.matrix-clickable-row.is-locked-completed td {
 }
 
 tr.matrix-clickable-row.is-late-row td {
-  background-color: #fffafa;
+  background-color: #fdd8dc;
 }
 
 tr.matrix-clickable-row.is-row-invalid td {
@@ -8295,7 +8295,7 @@ a:focus-visible {
   gap: 10px 16px;
 }
 
-.overdue-period-head > div {
+.overdue-period-head>div {
   flex: 1 1 320px;
   min-width: 0;
 }

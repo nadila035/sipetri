@@ -338,7 +338,8 @@ export function InputSasaranKinerja({
     return rawRows.map((entry, idx) => {
       const validDates =
         Boolean(entry.bulanMulai) &&
-        (!entry.bulanSelesai || entry.bulanSelesai >= entry.bulanMulai)
+        Boolean(entry.bulanSelesai) &&
+        entry.bulanSelesai >= entry.bulanMulai
       return {
         ...entry,
         rowIndex: idx,
@@ -464,6 +465,10 @@ export function InputSasaranKinerja({
       }
       if (!bMulai) {
         setModalError("Bulan mulai pelaksanaan wajib dipilih.")
+        return
+      }
+      if (!bSelesai) {
+        setModalError("Bulan selesai pelaksanaan wajib dipilih.")
         return
       }
     }
@@ -924,6 +929,7 @@ export function InputSasaranKinerja({
         statusTone={statusTone}
         unitLabel={primaryUnit}
         hierarchyLabel={hierarchySubtitle}
+        session={session}
         stepperAriaLabel="Tahapan penyusunan sasaran kinerja"
         steps={workflowSteps}
         controls={
@@ -1022,7 +1028,7 @@ export function InputSasaranKinerja({
                 <Icon name="arrow" size={15} />
               </button>
             )}
-            {annualPrereq.status !== "approved" && onViewHistory && (
+            {annualPrereq.status === "revision" && onViewHistory && (
               <button
                 type="button"
                 className="secondary-button"
@@ -1135,25 +1141,9 @@ export function InputSasaranKinerja({
                             kanan atas hanya jika perlu menambah target baru.
                           </>
                         ) : (
-                          <>
-                            Unit <strong>{primaryUnit}</strong> belum menyusun
-                            program kerja untuk periode ini. Tambahkan program
-                            kerja dan sasaran kinerja agar dapat diverifikasi
-                            PRP serta disinkronkan ke Laporan Triwulan.
-                          </>
+                          "Tambahkan program kerja dan sasaran kinerja agar dapat diverifikasi PRP serta disinkronkan ke Laporan Triwulan."
                         )}
                       </p>
-                      {annualPrereq.status !== "approved" && (
-                        <button
-                          type="button"
-                          className="primary-button matrix-empty-cta"
-                          disabled={isLockedForNewInput}
-                          onClick={openCreateModal}
-                        >
-                          <Icon name="plus" size={15} />
-                          <span>Tambah Program / Sasaran Pertama</span>
-                        </button>
-                      )}
                     </div>
                   </td>
                 </tr>
@@ -1369,7 +1359,7 @@ export function InputSasaranKinerja({
             transition={{ duration: 0.18 }}
           >
             <motion.div
-              className="triwulan-row-modal"
+              className="triwulan-row-modal is-clean-form-modal"
               initial={{ opacity: 0, y: 18, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 12, scale: 0.98 }}
@@ -1377,16 +1367,18 @@ export function InputSasaranKinerja({
             >
               <header className="triwulan-row-modal-head">
                 <div>
-                  <span className="triwulan-modal-kicker">
-                    UNIT {lockedOrg.unitLabel.toUpperCase()} · TAHUN {draftYear}
-                  </span>
                   <h2 id="sasaran-modal-title">
                     {modalState.mode === "edit"
-                      ? `Perbarui Sasaran pada Baris No. ${modalState.groupNumber ?? 1}`
+                      ? "Edit Program Kerja"
                       : modalState.mode === "addSasaranToProgram"
-                        ? `Tambah Sasaran pada Program Kerja (No. ${modalState.groupNumber ?? 1})`
-                        : "Tambah Program & Sasaran Kinerja Baru"}
+                        ? "Tambah Sasaran pada Program Kerja"
+                        : "Tambah Program Kerja"}
                   </h2>
+                  <p className="clean-modal-subtitle">
+                    {modalState.mode === "addSasaranToProgram"
+                      ? `Tambahkan rincian sasaran pada baris No. ${modalState.groupNumber ?? 1} untuk ${primaryUnit}`
+                      : `Lengkapi rincian sasaran kinerja untuk ${primaryUnit}`}
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -1397,7 +1389,7 @@ export function InputSasaranKinerja({
                     setModalError("")
                   }}
                 >
-                  ×
+                  <Icon name="x" size={18} />
                 </button>
               </header>
 
@@ -1473,8 +1465,7 @@ export function InputSasaranKinerja({
                       htmlFor="modal-strategic-goal"
                     >
                       <span>
-                        Sasaran Strategis <b>*</b>{" "}
-                        <small>(Dikelola Admin / Renbang)</small>
+                        Sasaran Strategis <b>*</b>
                       </span>
                       <select
                         id="modal-strategic-goal"
@@ -1497,14 +1488,18 @@ export function InputSasaranKinerja({
                         }}
                       >
                         <option value="">-- Pilih Sasaran Strategis --</option>
-                        {strategicGoals.map((goal) => (
-                          <option key={goal.id} value={goal.name}>
-                            [{goal.code}] {goal.name}
-                          </option>
-                        ))}
+                        {strategicGoals
+                          .filter((goal) => goal.active !== false)
+                          .map((goal) => (
+                            <option key={goal.id} value={goal.name}>
+                              {goal.code} - {goal.name}
+                            </option>
+                          ))}
                         {modalState.strategicGoal &&
                           !strategicGoals.some(
-                            (g) => g.name === modalState.strategicGoal,
+                            (g) =>
+                              g.active !== false &&
+                              g.name === modalState.strategicGoal,
                           ) && (
                             <option value={modalState.strategicGoal}>
                               {modalState.strategicGoal}
@@ -1525,7 +1520,7 @@ export function InputSasaranKinerja({
                         name="programName"
                         type="text"
                         list="existing-program-kerja-list"
-                        placeholder="Ketik nama program kerja tahunan unit..."
+                        placeholder="Contoh: Pemutakhiran Perangkat Laboratorium..."
                         value={modalState.programName}
                         onChange={(e) =>
                           setModalState((prev) =>
@@ -1558,7 +1553,7 @@ export function InputSasaranKinerja({
                     name="sasaranText"
                     rows={3}
                     autoFocus={modalState.mode === "addSasaranToProgram"}
-                    placeholder="Tuliskan indikator atau target capaian sasaran kinerja..."
+                    placeholder="Uraikan target/indikator capaian yang terukur..."
                     value={modalState.sasaranText}
                     onChange={(e) =>
                       setModalState((prev) =>
@@ -1574,7 +1569,7 @@ export function InputSasaranKinerja({
                     htmlFor="modal-bulan-mulai"
                   >
                     <span>
-                      Bulan Mulai Pelaksanaan <b>*</b>
+                      Bulan Mulai <b>*</b>
                     </span>
                     <input
                       id="modal-bulan-mulai"
@@ -1596,7 +1591,7 @@ export function InputSasaranKinerja({
                     htmlFor="modal-bulan-selesai"
                   >
                     <span>
-                      Bulan Selesai Pelaksanaan <small>(Opsional)</small>
+                      Bulan Selesai <b>*</b>
                     </span>
                     <input
                       id="modal-bulan-selesai"
@@ -1622,7 +1617,7 @@ export function InputSasaranKinerja({
                     id="modal-keterangan"
                     name="keterangan"
                     rows={2}
-                    placeholder="Catatan tambahan pelaksanaan atau target..."
+                    placeholder="Catatan pendukung atau unit terkait (opsional)"
                     value={modalState.keterangan}
                     onChange={(e) =>
                       setModalState((prev) =>
@@ -1644,23 +1639,17 @@ export function InputSasaranKinerja({
                 >
                   Batal
                 </button>
-                <div className="triwulan-modal-foot-right">
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => applyModalChanges(true)}
-                  >
-                    Simpan Draf
-                  </button>
-                  <button
-                    type="button"
-                    className="primary-button"
-                    onClick={() => applyModalChanges(false)}
-                  >
-                    <Icon name="check" size={15} />
-                    <span>Simpan Baris</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => applyModalChanges(false)}
+                >
+                  {modalState.mode === "edit"
+                    ? "Simpan Perubahan"
+                    : modalState.mode === "addSasaranToProgram"
+                      ? "Simpan Sasaran"
+                      : "Simpan Program"}
+                </button>
               </footer>
             </motion.div>
             <button
@@ -1741,17 +1730,9 @@ export function InputSasaranKinerja({
 
       <PrintPreviewModal
         record={printPreviewRecord}
-        variant="officialModal"
+        variant="modal"
         onClose={() => setPrintPreviewRecord(null)}
         headerTitle={`Pratinjau Cetak - Sasaran Kinerja Tahun ${draftYear}`}
-        unitHierarchyLabel={`${primaryUnit} (${hierarchySubtitle})`}
-        strategicGoals={strategicGoals}
-        confirmSubmitLabel="Kirim Sasaran"
-        confirmSubmitDisabled={isPeriodLocked || incomplete}
-        confirmSubmitTitle={isPeriodLocked ? lockReason : undefined}
-        onConfirmSubmit={() => {
-          requestSubmit()
-        }}
       />
 
       <SubmitConfirmModal

@@ -27,6 +27,86 @@ export function formatUnitHierarchyDisplay(
 }
 
 /**
+ * Resolves progressive ancestor trail and active entity name without redundant tier badges.
+ */
+export function getUnitBreadcrumbParts(
+  unitLabel: string,
+  hierarchyLabel?: string,
+  session?: AuthSession | null,
+): { ancestors: string[]; activeUnit: string } {
+  const path =
+    session?.hierarchyPath && session.hierarchyPath.length > 0
+      ? session.hierarchyPath
+      : []
+  if (path.length > 0) {
+    return {
+      ancestors: path.slice(0, -1),
+      activeUnit: path[path.length - 1] || unitLabel || "-",
+    }
+  }
+  const active = unitLabel || "-"
+  const cleanedHierarchy = (hierarchyLabel ?? "").trim()
+  if (
+    !cleanedHierarchy ||
+    cleanedHierarchy === active ||
+    cleanedHierarchy === "Pimpinan" ||
+    cleanedHierarchy === "Manajemen Atas" ||
+    cleanedHierarchy === "Unit Kerja" ||
+    cleanedHierarchy === "Sesi Unit Terkunci"
+  ) {
+    return { ancestors: [], activeUnit: active }
+  }
+  const ancestors = cleanedHierarchy
+    .split(/\s*>\s*/)
+    .map((part) => part.trim())
+    .filter((part) => part && part !== active)
+  return { ancestors, activeUnit: active }
+}
+
+/**
+ * Unified inline hierarchy breadcrumb with active unit pill.
+ */
+export function UnitIdentityMeta({
+  unitLabel,
+  hierarchyLabel,
+  session,
+}: {
+  unitLabel: string
+  hierarchyLabel?: string
+  session?: AuthSession | null
+}) {
+  const { ancestors, activeUnit } = getUnitBreadcrumbParts(
+    unitLabel,
+    hierarchyLabel,
+    session,
+  )
+  return (
+    <span className="unit-hierarchy-meta">
+      <span
+        className="unit-hierarchy-trail"
+        title="Identitas unit terkunci otomatis sesuai sesi akun"
+      >
+        <span className="unit-hierarchy-icon" aria-hidden="true">
+          <Icon name="building" size={15} />
+        </span>
+        {ancestors.map((ancestor, idx) => (
+          <span
+            className="unit-hierarchy-ancestor-wrap"
+            key={`${ancestor}-${idx}`}
+          >
+            <span className="unit-hierarchy-ancestor">{ancestor}</span>
+            <span className="unit-hierarchy-sep" aria-hidden="true">
+              <Icon name="chevron" size={12} />
+            </span>
+          </span>
+        ))}
+        <strong className="unit-hierarchy-active">{activeUnit}</strong>
+      </span>
+    </span>
+  )
+}
+
+/**
  * Displays the session-locked reporting unit and parent hierarchy in a separate
  * identity card matching the period selection card.
  */

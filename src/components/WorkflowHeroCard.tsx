@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
-import type { MasterStrategicGoal } from "../types"
+import type { AuthSession, MasterStrategicGoal } from "../types"
 import { Icon } from "./Icon"
+import { UnitIdentityMeta } from "./LockedUnitIdentityCard"
 
 export type GoalCodeLookup = {
   byId: Map<string, string>
@@ -58,6 +59,7 @@ export type WorkflowHeroCardProps = {
   controls: ReactNode
   unitLabel: string
   hierarchyLabel: string
+  session?: AuthSession | null
   metaExtraLeft?: ReactNode
   metaRight: ReactNode
   steps: WorkflowStepItem[]
@@ -75,6 +77,7 @@ export function WorkflowHeroCard({
   controls,
   unitLabel,
   hierarchyLabel,
+  session,
   metaExtraLeft,
   metaRight,
   steps,
@@ -102,15 +105,11 @@ export function WorkflowHeroCard({
 
       <div className="workflow-hero-meta">
         <div className="workflow-hero-meta-left">
-          <span className="workflow-meta-item">
-            <Icon name="lock" size={14} />
-            <span>
-              Unit Pelapor: <strong>{unitLabel}</strong>
-            </span>
-          </span>
-          {hierarchyLabel && (
-            <span className="workflow-hierarchy-text">{hierarchyLabel}</span>
-          )}
+          <UnitIdentityMeta
+            unitLabel={unitLabel}
+            hierarchyLabel={hierarchyLabel}
+            session={session}
+          />
           {metaExtraLeft}
         </div>
         <div className="workflow-hero-meta-right">{metaRight}</div>

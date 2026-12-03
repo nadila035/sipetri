@@ -81,9 +81,19 @@ import {
   authenticateCredentials,
   canEditRecordForSession,
   filterVisibleRecordsForSession,
+  getSessionRoleSubtitle,
+  getUserInitials,
   listLeaderAccounts,
   listStaffUnitAccounts,
 } from "./src/utils/auth.ts"
+import {
+  getGroupedMonitoredUnitOptions,
+  matchesScopedUnitFilter,
+} from "./src/utils/organizations.ts"
+import {
+  buildLeaderMonitorRows,
+  filterLeaderMonitorRows,
+} from "./src/utils/leaderMonitor.ts"
 
 const annual = {
   id: "annual",
@@ -1486,6 +1496,399 @@ test("3-role login hierarchy (Staff, Pimpinan, Admin) and subordinate read-only 
   // Pimpinan can edit own unit record, cannot edit subordinate record
   assert.equal(canEditRecordForSession(records[0], leaderAuth.session), true)
   assert.equal(canEditRecordForSession(records[1], leaderAuth.session), false)
+})
+
+test("Sidebar profile labels, role subtitles, and avatar initials are clean across all roles", () => {
+  const rektorAuth = authenticateCredentials("rektor", "sipetri2026")
+  const wr1Auth = authenticateCredentials("wr1", "sipetri2026")
+  const wr4Auth = authenticateCredentials("wr4", "sipetri2026")
+  const ftenAuth = authenticateCredentials("ften", "sipetri2026")
+  const prpAuth = authenticateCredentials("prp", "sipetri2026")
+  const spiAuth = authenticateCredentials("spi", "sipetri2026")
+  const tiAuth = authenticateCredentials("s1-ti", "sipetri2026")
+  const d3tlAuth = authenticateCredentials("d3-tl", "sipetri2026")
+  const adminAuth = authenticateCredentials("admin", "admin2026")
+
+  assert.ok(
+    rektorAuth.ok &&
+      wr1Auth.ok &&
+      wr4Auth.ok &&
+      ftenAuth.ok &&
+      prpAuth.ok &&
+      spiAuth.ok &&
+      tiAuth.ok &&
+      d3tlAuth.ok &&
+      adminAuth.ok,
+  )
+  if (
+    !rektorAuth.ok ||
+    !wr1Auth.ok ||
+    !wr4Auth.ok ||
+    !ftenAuth.ok ||
+    !prpAuth.ok ||
+    !spiAuth.ok ||
+    !tiAuth.ok ||
+    !d3tlAuth.ok ||
+    !adminAuth.ok
+  ) {
+    return
+  }
+
+  assert.equal(rektorAuth.session.displayName, "Rektor")
+  assert.equal(getSessionRoleSubtitle(rektorAuth.session), "Pimpinan Institusi")
+  assert.equal(getUserInitials(rektorAuth.session), "RK")
+
+  assert.equal(wr1Auth.session.displayName, "Wakil Rektor I")
+  assert.equal(getSessionRoleSubtitle(wr1Auth.session), "Pimpinan Bidang")
+  assert.equal(getUserInitials(wr1Auth.session), "W1")
+  assert.equal(wr4Auth.session.displayName, "Wakil Rektor IV")
+  assert.equal(getUserInitials(wr4Auth.session), "W4")
+
+  assert.equal(ftenAuth.session.displayName, "Dekan FTEN")
+  assert.equal(getSessionRoleSubtitle(ftenAuth.session), "Pimpinan Fakultas")
+  assert.equal(getUserInitials(ftenAuth.session), "FT")
+
+  assert.equal(prpAuth.session.displayName, "Direktur PRP")
+  assert.equal(getSessionRoleSubtitle(prpAuth.session), "Pimpinan Unit")
+  assert.equal(getUserInitials(prpAuth.session), "PR")
+
+  assert.equal(spiAuth.session.displayName, "SPI")
+  assert.equal(getSessionRoleSubtitle(spiAuth.session), "Unit Pelapor")
+  assert.equal(getUserInitials(spiAuth.session), "SP")
+
+  assert.equal(tiAuth.session.displayName, "PRODI S1-TI")
+  assert.equal(getSessionRoleSubtitle(tiAuth.session), "Unit Pelapor")
+  assert.equal(getUserInitials(tiAuth.session), "TI")
+
+  assert.equal(d3tlAuth.session.displayName, "PRODI D3-TL")
+  assert.equal(getUserInitials(d3tlAuth.session), "TL")
+
+  assert.equal(adminAuth.session.displayName, "Admin PRP / Renbang")
+  assert.equal(getSessionRoleSubtitle(adminAuth.session), "Administrator PRP")
+  assert.equal(getUserInitials(adminAuth.session), "AP")
+})
+
+test("Pimpinan late monitoring scopes own and submitted subordinate units without leaking drafts", () => {
+  const rektorAuth = authenticateCredentials("rektor", "sipetri2026")
+  const ftenAuth = authenticateCredentials("ften", "sipetri2026")
+  assert.ok(rektorAuth.ok && ftenAuth.ok)
+  if (!rektorAuth.ok || !ftenAuth.ok) return
+
+  const makeApprovedAnnual = (unit, parentUnit) => ({
+    id: `SK-2026-${unit}`,
+    type: "Sasaran Kinerja",
+    title: "Sasaran Kinerja Tahun 2026",
+    period: "Tahun 2026",
+    unit,
+    parentUnit,
+    subUnit: unit,
+    sentAt: "05/01/2026, 09.00.00",
+    status: "Disetujui",
+    progress: 100,
+    items: [],
+    criteriaData: [
+      {
+        id: `c-${unit}`,
+        name: "Mutu",
+        strategy: {
+          id: `s-${unit}`,
+          name: "Mutu",
+          programs: [
+            {
+              id: `p-${unit}`,
+              name: `Program ${unit}`,
+              targets: [
+                {
+                  id: `t-${unit}`,
+                  target: `Target ${unit}`,
+                  monthStart: "2026-01",
+                  monthEnd: "2026-03",
+                  notes: "-",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  })
+
+  const skRektor = makeApprovedAnnual("Rektor", "Rektor")
+  const skSpi = makeApprovedAnnual("SPI", "Rektor")
+  const skFten = makeApprovedAnnual("FTEN", "Rektor")
+  const skTi = makeApprovedAnnual("PRODI S1-TI", "FTEN")
+
+  const makeTwRecord = (id, unit, parentUnit, status, percentage, skRecord) => {
+    const programs = syncTriwulanFromApprovedAnnual({
+      existingPrograms: [],
+      approvedRecord: skRecord,
+      allRecords: [skRecord],
+      year: "2026",
+      quarter: "I",
+      unitCode: unit,
+    })
+    programs[0].sasaranList[0].percentage = String(percentage)
+    programs[0].sasaranList[0].stage = "Pelaksanaan"
+    programs[0].sasaranList[0].realization = "Capaian awal"
+    if (status === "Draf") {
+      programs[0].sasaranList[0].draftSavedAt = "2026-04-02T10:00:00.000Z"
+    }
+    return {
+      id,
+      type: "Laporan Triwulan",
+      title: "Laporan Realisasi Triwulan I",
+      period: "Triwulan I · 2026",
+      unit,
+      parentUnit,
+      subUnit: unit,
+      sentAt: status === "Draf" ? "Belum dikirim" : "06/04/2026, 10.00.00",
+      status,
+      progress: 100,
+      items: buildTriwulanItems(programs),
+      triwulanPrograms: programs,
+    }
+  }
+
+  // Rektor has submitted TW I at 40% AND an own TW II draft resolving to 100%
+  const ltrRektorSubmitted = makeTwRecord(
+    "LTR-2026-I-REKTOR",
+    "Rektor",
+    "Rektor",
+    "Disetujui",
+    40,
+    skRektor,
+  )
+  // PRODI S1-TI has submitted TW I at 50% AND an UNSENT TW I/II draft resolving to 100%
+  const ltrTiSubmitted = makeTwRecord(
+    "LTR-2026-I-S1TI",
+    "PRODI S1-TI",
+    "FTEN",
+    "Menunggu",
+    50,
+    skTi,
+  )
+  const ltrTiUnsentDraft = makeTwRecord(
+    "DRAF-LTR-2026-I-S1TI-PRIV",
+    "PRODI S1-TI",
+    "FTEN",
+    "Draf",
+    100,
+    skTi,
+  )
+  ltrTiUnsentDraft.period = "Triwulan II · 2026"
+
+  const rektorEntries = collectLateTriwulanItems({
+    records: [
+      skRektor,
+      skSpi,
+      skFten,
+      skTi,
+      ltrRektorSubmitted,
+      ltrTiSubmitted,
+      ltrTiUnsentDraft,
+    ],
+    periods: {},
+    year: "2026",
+    activeQuarter: "II",
+    sessionSubUnits: ["Rektor", ...(rektorAuth.session.monitoredSubUnits ?? [])],
+    excludeDraftForSubUnits: rektorAuth.session.monitoredSubUnits ?? [],
+  })
+
+  // Must include Rektor, SPI, FTEN, and PRODI S1-TI
+  const subUnits = rektorEntries.map((e) => e.subUnit)
+  assert.ok(subUnits.includes("Rektor"))
+  assert.ok(subUnits.includes("SPI"))
+  assert.ok(subUnits.includes("FTEN"))
+  assert.ok(subUnits.includes("PRODI S1-TI"))
+
+  // Subordinate draft must NOT suppress PRODI S1-TI's submitted overdue status or overwrite latestRecordId
+  const tiEntry = rektorEntries.find((e) => e.subUnit === "PRODI S1-TI")
+  assert.equal(tiEntry?.lateStatus, "Terlambat")
+  assert.equal(tiEntry?.percentage, 50)
+  assert.equal(tiEntry?.latestRecordId, "LTR-2026-I-S1TI")
+
+  // unit:Rektor filter must match ONLY Rektor (never SPI whose parentUnit is Rektor)
+  const onlyRektor = filterLateMonitoringEntries(rektorEntries, {
+    unitFilter: "unit:Rektor",
+  })
+  assert.deepEqual(
+    onlyRektor.map((e) => e.subUnit),
+    ["Rektor"],
+  )
+
+  // scope:FTEN filter must match FTEN and its descendant PRODI S1-TI
+  const scopeFten = filterLateMonitoringEntries(rektorEntries, {
+    unitFilter: "scope:FTEN",
+  })
+  assert.deepEqual(
+    scopeFten.map((e) => e.subUnit).sort(),
+    ["FTEN", "PRODI S1-TI"],
+  )
+
+  // Grouped dropdown options behave cleanly for both Dekan FTEN (flat) and Rektor (grouped)
+  const ftenGroups = getGroupedMonitoredUnitOptions(
+    "FTEN",
+    ftenAuth.session.monitoredSubUnits ?? [],
+  )
+  assert.equal(ftenGroups.length, 1)
+  assert.deepEqual(
+    ftenGroups[0].options.map((o) => o.value),
+    ["unit:PRODI S1-TI", "unit:PRODI S1-SI", "unit:PRODI S1-SD"],
+  )
+
+  const rektorGroups = getGroupedMonitoredUnitOptions(
+    "Rektor",
+    rektorAuth.session.monitoredSubUnits ?? [],
+  )
+  assert.ok(rektorGroups.length > 5)
+  assert.ok(
+    rektorGroups[0].options.some((o) => o.value === "unit:SPI"),
+  )
+  const ftenSubGroup = rektorGroups.find((g) => g.label === "FTEN")
+  assert.ok(
+    ftenSubGroup?.options.some((o) => o.value === "scope:FTEN") &&
+      ftenSubGroup?.options.some((o) => o.value === "unit:PRODI S1-TI"),
+  )
+})
+
+test("Dashboard leader monitor row builder, filters, and grouped unit matching work accurately", () => {
+  const rektorAuth = authenticateCredentials("rektor", "sipetri2026")
+  const ftenAuth = authenticateCredentials("ften", "sipetri2026")
+  assert.ok(rektorAuth.ok && ftenAuth.ok)
+  if (!rektorAuth.ok || !ftenAuth.ok) return
+
+  const childRecords = [
+    {
+      id: "SK-2026-SPI",
+      type: "Sasaran Kinerja",
+      title: "Sasaran Kinerja Tahun 2026",
+      period: "Tahun 2026",
+      unit: "SPI",
+      parentUnit: "Rektor",
+      subUnit: "SPI",
+      sentAt: "10/01/2026, 09.00.00",
+      status: "Disetujui",
+      progress: 100,
+      items: [],
+    },
+    {
+      id: "SK-2026-S1-TI",
+      type: "Sasaran Kinerja",
+      title: "Sasaran Kinerja Tahun 2026",
+      period: "Tahun 2026",
+      unit: "PRODI S1-TI",
+      parentUnit: "FTEN",
+      subUnit: "PRODI S1-TI",
+      sentAt: "11/01/2026, 10.00.00",
+      status: "Disetujui",
+      progress: 100,
+      items: [],
+    },
+    {
+      id: "LTR-2026-I-S1-TI",
+      type: "Laporan Triwulan",
+      title: "Laporan Realisasi Triwulan I",
+      period: "Triwulan I · 2026",
+      unit: "PRODI S1-TI",
+      parentUnit: "FTEN",
+      subUnit: "PRODI S1-TI",
+      sentAt: "15/04/2026, 11.00.00",
+      status: "Revisi",
+      progress: 100,
+      items: [],
+    },
+    {
+      id: "SK-2026-FTEN",
+      type: "Sasaran Kinerja",
+      title: "Sasaran Kinerja Tahun 2026",
+      period: "Tahun 2026",
+      unit: "FTEN",
+      parentUnit: "Rektor",
+      subUnit: "FTEN",
+      sentAt: "12/01/2026, 08.00.00",
+      status: "Menunggu",
+      progress: 100,
+      items: [],
+    },
+  ]
+
+  const rektorRows = buildLeaderMonitorRows({
+    monitoredSubUnits: ["SPI", "FTEN", "PRODI S1-TI", "PRODI S1-SI"],
+    monitoredChildRecords: childRecords,
+    year: "2026",
+    quarter: "I",
+    ownerSubUnit: "Rektor",
+  })
+
+  // Nested PRODI S1-TI under Rektor carries parent prefix "FTEN · ..."
+  const tiUnderRektor = rektorRows.find((r) => r.unitId === "PRODI S1-TI")
+  assert.ok(tiUnderRektor?.subtitle.startsWith("FTEN · "))
+  assert.equal(tiUnderRektor?.annualStatus, "approved")
+  assert.equal(tiUnderRektor?.quarterStatusRaw, "Revisi")
+
+  // Under Dekan FTEN, PRODI S1-TI omits redundant "FTEN · " prefix
+  const ftenRows = buildLeaderMonitorRows({
+    monitoredSubUnits: ftenAuth.session.monitoredSubUnits ?? [],
+    monitoredChildRecords: childRecords,
+    year: "2026",
+    quarter: "I",
+    ownerSubUnit: "FTEN",
+  })
+  const tiUnderFten = ftenRows.find((r) => r.unitId === "PRODI S1-TI")
+  assert.equal(tiUnderFten?.subtitle.startsWith("FTEN · "), false)
+
+  // Status filters
+  assert.deepEqual(
+    filterLeaderMonitorRows(rektorRows, { statusFilter: "revision" }).map(
+      (r) => r.unitId,
+    ),
+    ["PRODI S1-TI"],
+  )
+  assert.deepEqual(
+    filterLeaderMonitorRows(rektorRows, { statusFilter: "waiting" }).map(
+      (r) => r.unitId,
+    ),
+    ["FTEN"],
+  )
+  assert.deepEqual(
+    filterLeaderMonitorRows(rektorRows, {
+      statusFilter: "quarter-missing",
+    }).map((r) => r.unitId),
+    ["SPI"],
+  )
+  assert.deepEqual(
+    filterLeaderMonitorRows(rektorRows, { statusFilter: "not-started" }).map(
+      (r) => r.unitId,
+    ),
+    ["PRODI S1-SI"],
+  )
+
+  // Group & search filters
+  assert.deepEqual(
+    filterLeaderMonitorRows(rektorRows, { groupFilter: "scope:FTEN" }).map(
+      (r) => r.unitId,
+    ),
+    ["FTEN", "PRODI S1-TI", "PRODI S1-SI"],
+  )
+  assert.deepEqual(
+    filterLeaderMonitorRows(rektorRows, { groupFilter: "direct:Rektor" }).map(
+      (r) => r.unitId,
+    ),
+    ["SPI"],
+  )
+  assert.deepEqual(
+    filterLeaderMonitorRows(rektorRows, { query: "informatika" }).map(
+      (r) => r.unitId,
+    ),
+    ["PRODI S1-TI"],
+  )
+
+  // Shared unit scope matcher handles exact, subtree, and direct leaf scopes accurately
+  assert.equal(matchesScopedUnitFilter("PRODI S1-TI", "scope:FTEN"), true)
+  assert.equal(matchesScopedUnitFilter("FTEN", "scope:FTEN"), true)
+  assert.equal(matchesScopedUnitFilter("SPI", "scope:FTEN"), false)
+  assert.equal(matchesScopedUnitFilter("SPI", "unit:Rektor"), false)
+  assert.equal(matchesScopedUnitFilter("Rektor", "unit:Rektor"), true)
 })
 
 test("Zero em-dashes (U+2014) exist anywhere across src/ TypeScript and TSX files", () => {

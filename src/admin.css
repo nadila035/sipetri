@@ -95,7 +95,7 @@
   resize: vertical;
 }
 
-.admin-page button,
+.admin-page button:not(.overlay-close),
 .role-switch button {
   min-height: 44px;
   padding: 10px 14px;
@@ -107,7 +107,7 @@
   transition: background-color 120ms;
 }
 
-.admin-page button:hover {
+.admin-page button:not(.overlay-close):hover {
   background: #eaf1ff;
 }
 
