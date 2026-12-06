@@ -11,11 +11,12 @@ import {
   resolveRecordPeriodKey,
   formatPeriodStatusTag,
   formatDeadlineSummary,
+  formatStatusLabel,
   getDeadlineCardModel,
   canReview,
 } from "./src/utils/workflow.ts"
 
-import { reviseRecord } from "./src/utils/revision.ts"
+import { reviseRecord, undoRecordValidation } from "./src/utils/revision.ts"
 
 import {
   buildSasaranKinerjaItems,
@@ -28,24 +29,52 @@ import {
 } from "./src/utils/drafts.ts"
 
 import {
+  buildTriwulanDocumentCode,
+  buildTriwulanNotesText,
   computeTableMergeSpans,
+  formatDisplayDocumentCode,
   getSasaranKinerjaDisplayRows,
   getTriwulanDisplayRows,
+  isAnnualClosingQuarter,
+  resolveCompletionLabel,
 } from "./src/utils/format.ts"
 
 import {
+  applyRowReviewNotesToItems,
   formatReviewItemLocation,
+  formatReviewRowLocation,
   getReviewPrograms,
+  getReviewRowTargets,
   getSasaranKinerjaReviewCriteria,
 } from "./src/utils/review.ts"
 
+import { collectVerifiedEvidenceArchive } from "./src/utils/archive.ts"
+import { buildPrintablePdfHtml } from "./src/utils/exportPdf.ts"
+import {
+  buildProgramAchievementBars,
+  computeQuarterCapaianPercent,
+  computeUnitQuarterAchievement,
+  normalizeCompactSsCode,
+  resolveLatestOpenedQuarter,
+} from "./src/utils/dashboardMetrics.ts"
+
 import {
   annualSources,
+  collectPriorQuarterTimeline,
   getUnitAnnualPrerequisiteState,
   importAnnualSources,
   sourceKey,
   syncTriwulanFromApprovedAnnual,
 } from "./src/utils/annualSources.ts"
+
+import {
+  checkEvidenceLink,
+  isValidEvidenceLink,
+  needsObstacleFollowUp,
+  normalizePercentString,
+  parsePercentValue,
+  sanitizePercentInput,
+} from "./src/utils/triwulanInput.ts"
 
 import {
   DEFAULT_STRATEGIC_GOALS,
@@ -379,12 +408,16 @@ test("formatStageWithTargetTime and splitStageTargetTime roundtrip cleanly", () 
   )
   assert.equal(
     formatted,
-    "Penyusunan draf pedoman\nTarget/Waktu Selesai: Minggu ke-2 Mei 2026",
+    "Penyusunan draf pedoman\nWaktu Pelaksanaan: Minggu ke-2 Mei 2026",
   )
   assert.deepEqual(splitStageTargetTime(formatted), {
     stage: "Penyusunan draf pedoman",
     stageTargetTime: "Minggu ke-2 Mei 2026",
   })
+  assert.deepEqual(
+    splitStageTargetTime("Tahap lama\nTarget/Waktu Selesai: Juni 2026"),
+    { stage: "Tahap lama", stageTargetTime: "Juni 2026" },
+  )
   assert.deepEqual(splitStageTargetTime("Tanpa keterangan target"), {
     stage: "Tanpa keterangan target",
     stageTargetTime: "",
@@ -463,8 +496,8 @@ test("getDeadlineCardModel formats active countdown, open-ended, upcoming, expir
     { startDate: "", deadline: "", open: true },
     june18Midday,
   )
-  assert.equal(openUnlimited.headline, "Terbuka")
-  assert.equal(openUnlimited.progressPercent, 100)
+  assert.equal(openUnlimited.headline, "Belum Dijadwalkan")
+  assert.equal(openUnlimited.progressPercent, 0)
 
   const upcoming = getDeadlineCardModel(
     { startDate: "2025-06-25", deadline: "2025-07-10", open: true },
@@ -534,14 +567,14 @@ test("formatDeadlineSummary keeps concise deadline-only labels across states", (
       { startDate: "", deadline: "", open: true },
       midNov2026,
     ),
-    "Tanpa batas tanggal",
+    "Belum Dijadwalkan",
   )
   assert.equal(
     formatDeadlineSummary(
       { startDate: "", deadline: "", open: false },
       midNov2026,
     ),
-    "Terkunci",
+    "Belum Dijadwalkan",
   )
 })
 
@@ -825,7 +858,7 @@ test("SOP role isolation, chapter structure, and keyword search work accurately"
   )
   assert.deepEqual(
     staffStatusTable?.statusTable?.map((r) => r.status),
-    ["Draf", "Menunggu", "Revisi", "Disetujui"],
+    ["Draf", "Menunggu", "Revisi", "Sudah Sesuai"],
   )
 
   const adminExports = SOP_ADMIN_DOC.chapters.find(
@@ -923,7 +956,7 @@ test("Master Recap .xlsx and Unit Package .zip builders produce valid PKZIP cont
   assert.equal(xlsxBytes[2], 0x03)
   assert.equal(xlsxBytes[3], 0x04)
   const xlsxText = new TextDecoder().decode(xlsxBytes)
-  assert.ok(xlsxText.includes("Ringkasan 42 Unit"))
+  assert.ok(xlsxText.includes("Ringkasan 75 Unit"))
   assert.ok(xlsxText.includes("Daftar Dokumen"))
   assert.ok(xlsxText.includes("Rincian Triwulan"))
   assert.ok(xlsxText.includes("Rincian Sasaran RKA"))
@@ -1325,7 +1358,11 @@ test("Prerequisite workflow, auto-populate after ACC, carry-over, 100% lock, and
   assert.equal(tw2ItemB.isLockedCompleted, false)
   assert.equal(tw2ItemB.carryOverFromQuarter, "I")
   assert.equal(tw2ItemB.priorPercentage, 60)
-  assert.equal(tw2ItemB.percentage, "60")
+  // New quarter starts empty: nothing is copied or summed from TW I
+  assert.equal(tw2ItemB.percentage, "")
+  assert.equal(tw2ItemB.stage, "")
+  assert.equal(tw2ItemB.realization, "")
+  assert.equal(tw2ItemB.obstacle, "")
   assert.equal(tw2ItemB.lateStatus, "Terlambat")
 
   // Late Monitoring detects target-b as overdue in TW I
@@ -1911,4 +1948,793 @@ test("Zero em-dashes (U+2014) exist anywhere across src/ TypeScript and TSX file
       `Found forbidden em-dash in ${file}`,
     )
   }
+})
+
+// ---------------------------------------------------------------------------
+// Revisi input Triwulan: input bebas %, evidence wajib, riwayat, kunci 100%
+// ---------------------------------------------------------------------------
+
+function buildRevisionSk() {
+  return {
+    id: "SK-2026-REV",
+    type: "Sasaran Kinerja",
+    title: "Sasaran Kinerja 2026",
+    period: "Tahun 2026",
+    unit: "FKET",
+    parentUnit: "FKET",
+    subUnit: "FKET",
+    sentAt: "10/01/2026, 09.00.00",
+    status: "Disetujui",
+    progress: 100,
+    items: [],
+    criteriaData: [
+      {
+        id: "crit-rev",
+        name: "Mutu Pendidikan",
+        strategy: { id: "st-rev", name: "Mutu Pendidikan", programs: [] },
+        strategies: [
+          {
+            id: "st-rev",
+            strategicGoalId: "ss-01",
+            name: "Mutu Pendidikan",
+            programs: [
+              {
+                id: "prog-a",
+                name: "Program A",
+                targets: [],
+                sasaranList: [
+                  {
+                    id: "tgt-a",
+                    sasaran: "Sasaran A",
+                    bulan_mulai: "2026-01",
+                    bulan_selesai: "2026-03",
+                    keterangan: "",
+                  },
+                ],
+              },
+              {
+                id: "prog-b",
+                name: "Program B",
+                targets: [],
+                sasaranList: [
+                  {
+                    id: "tgt-b",
+                    sasaran: "Sasaran B",
+                    bulan_mulai: "2026-01",
+                    bulan_selesai: "2026-12",
+                    keterangan: "",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  }
+}
+
+function buildQuarterRecord(quarter, status, programs, extra = {}) {
+  return {
+    id: `LTR-2026-${quarter}-FKET-${status}`,
+    type: "Laporan Triwulan",
+    title: `Laporan Realisasi Triwulan ${quarter}`,
+    period: `Triwulan ${quarter} · 2026`,
+    unit: "FKET",
+    parentUnit: "FKET",
+    subUnit: "FKET",
+    sentAt: status === "Draf" ? "Belum dikirim" : "05/04/2026, 10.00.00",
+    status,
+    progress: 100,
+    items: buildTriwulanItems(programs),
+    triwulanPrograms: programs,
+    ...extra,
+  }
+}
+
+function fillRow(sas, values) {
+  Object.assign(sas, {
+    stage: "Tahap",
+    stageTargetTime: "Minggu 2 Februari",
+    realization: "Realisasi",
+    evidence: "https://drive.google.com/file/d/abc/view",
+    ...values,
+  })
+}
+
+test("Evidence link validator accepts cloud storage URLs and rejects malformed input", () => {
+  const drive = checkEvidenceLink("https://drive.google.com/drive/folders/xyz")
+  assert.equal(drive.ok, true)
+  assert.equal(drive.provider, "Google Drive")
+  assert.equal(checkEvidenceLink("https://itpln-my.sharepoint.com/:f:/g/abc").provider, "OneDrive / SharePoint")
+  assert.equal(checkEvidenceLink("https://storage.googleapis.com/bucket/file.pdf").provider, "Google Cloud Storage")
+  assert.equal(isValidEvidenceLink("https://repo.itpln.ac.id/bukti.pdf"), true)
+
+  assert.equal(checkEvidenceLink("").ok, false)
+  assert.equal(checkEvidenceLink("drive.google.com/abc").ok, false)
+  assert.equal(checkEvidenceLink("https://drive google.com").ok, false)
+  assert.equal(checkEvidenceLink("ftp://files.example.com/a").ok, false)
+  assert.equal(checkEvidenceLink("javascript:alert(1)").ok, false)
+  assert.equal(checkEvidenceLink("https://localhost/abc").ok, false)
+})
+
+test("Free percentage input keeps real values (10, 20, 70, 90) without quick presets", () => {
+  assert.equal(sanitizePercentInput("70%"), "70")
+  assert.equal(sanitizePercentInput("12,5"), "12.5")
+  assert.equal(sanitizePercentInput("abc90"), "90")
+  assert.equal(sanitizePercentInput("007"), "7")
+  assert.equal(sanitizePercentInput("1.2.3"), "1.23")
+  for (const value of ["10", "20", "70", "90", "100", "0", "33.33"]) {
+    assert.equal(parsePercentValue(value), Number(value))
+  }
+  assert.equal(parsePercentValue(""), null)
+  assert.equal(parsePercentValue("101"), null)
+  assert.equal(parsePercentValue("-5"), null)
+  assert.equal(parsePercentValue("7o"), null)
+  assert.equal(normalizePercentString("70.0"), "70")
+  assert.equal(needsObstacleFollowUp("90"), true)
+  assert.equal(needsObstacleFollowUp("100"), false)
+})
+
+test("New quarter starts empty, history keeps last real value, and drafts are not history", () => {
+  const sk = buildRevisionSk()
+  const tw1Programs = structuredClone(
+    syncTriwulanFromApprovedAnnual({
+      existingPrograms: [],
+      approvedRecord: sk,
+      allRecords: [sk],
+      year: "2026",
+      quarter: "I",
+      unitCode: "FKET",
+    }),
+  )
+  fillRow(tw1Programs[0].sasaranList[0], { percentage: "40", obstacle: "Kendala A", solution: "Rencana A", solutionTime: "Mei" })
+  fillRow(tw1Programs[1].sasaranList[0], { percentage: "60", obstacle: "Kendala B", solution: "Rencana B", solutionTime: "Juni" })
+  const tw1 = buildQuarterRecord("I", "Disetujui", tw1Programs)
+
+  const tw2Programs = structuredClone(tw1Programs)
+  fillRow(tw2Programs[0].sasaranList[0], { percentage: "70", obstacle: "Kendala A2", solution: "Rencana A2", solutionTime: "Juli" })
+  fillRow(tw2Programs[1].sasaranList[0], { percentage: "50", obstacle: "Kendala B2", solution: "Rencana B2", solutionTime: "Juli" })
+  const tw2 = buildQuarterRecord("II", "Menunggu", tw2Programs)
+
+  // A TW II draft must never count as history
+  const tw2Draft = buildQuarterRecord("II", "Draf", structuredClone(tw1Programs))
+
+  const timeline = collectPriorQuarterTimeline([sk, tw1, tw2Draft], "2026", "FKET", "III")
+  for (const entries of timeline.values()) {
+    assert.deepEqual(entries.map((e) => e.quarter), ["I"])
+  }
+
+  const tw3 = syncTriwulanFromApprovedAnnual({
+    existingPrograms: [],
+    approvedRecord: sk,
+    allRecords: [sk, tw1, tw2],
+    year: "2026",
+    quarter: "III",
+    unitCode: "FKET",
+  })
+  const a = tw3[0].sasaranList[0]
+  const b = tw3[1].sasaranList[0]
+  // Last reported value, not the max (B dropped 60 -> 50) and not a sum
+  assert.equal(a.priorPercentage, 70)
+  assert.equal(b.priorPercentage, 50)
+  for (const row of [a, b]) {
+    assert.equal(row.percentage, "")
+    assert.equal(row.stage, "")
+    assert.equal(row.realization, "")
+    assert.equal(row.evidence, "")
+    assert.equal(row.isLockedCompleted, false)
+  }
+})
+
+test("Legacy untouched draft rows copied from the previous quarter are cleared; typed rows stay", () => {
+  const sk = buildRevisionSk()
+  const tw1Programs = structuredClone(
+    syncTriwulanFromApprovedAnnual({
+      existingPrograms: [],
+      approvedRecord: sk,
+      allRecords: [sk],
+      year: "2026",
+      quarter: "I",
+      unitCode: "FKET",
+    }),
+  )
+  fillRow(tw1Programs[0].sasaranList[0], { percentage: "40", obstacle: "K", solution: "R", solutionTime: "W" })
+  fillRow(tw1Programs[1].sasaranList[0], { percentage: "60", obstacle: "K", solution: "R", solutionTime: "W" })
+  const tw1 = buildQuarterRecord("I", "Disetujui", tw1Programs)
+
+  const legacyTw2 = structuredClone(tw1Programs)
+  fillRow(legacyTw2[1].sasaranList[0], {
+    stage: "Tahap baru TW II",
+    percentage: "75",
+    draftSavedAt: "2026-05-01T00:00:00.000Z",
+  })
+  const synced = syncTriwulanFromApprovedAnnual({
+    existingPrograms: legacyTw2,
+    approvedRecord: sk,
+    allRecords: [sk, tw1],
+    year: "2026",
+    quarter: "II",
+    unitCode: "FKET",
+  })
+  assert.equal(synced[0].sasaranList[0].stage, "")
+  assert.equal(synced[0].sasaranList[0].percentage, "")
+  assert.equal(synced[1].sasaranList[0].stage, "Tahap baru TW II")
+  assert.equal(synced[1].sasaranList[0].percentage, "75")
+})
+
+test("Row reaching 100% in a submitted quarter locks every later quarter and unlocks if sent back", () => {
+  const sk = buildRevisionSk()
+  const tw1Programs = structuredClone(
+    syncTriwulanFromApprovedAnnual({
+      existingPrograms: [],
+      approvedRecord: sk,
+      allRecords: [sk],
+      year: "2026",
+      quarter: "I",
+      unitCode: "FKET",
+    }),
+  )
+  fillRow(tw1Programs[0].sasaranList[0], { percentage: "100", notes: "Tuntas" })
+  fillRow(tw1Programs[1].sasaranList[0], { percentage: "30", obstacle: "K", solution: "R", solutionTime: "W" })
+
+  for (const status of ["Menunggu", "Disetujui"]) {
+    const tw1 = buildQuarterRecord("I", status, tw1Programs)
+    for (const q of ["II", "III", "IV"]) {
+      const synced = syncTriwulanFromApprovedAnnual({
+        existingPrograms: [],
+        approvedRecord: sk,
+        allRecords: [sk, tw1],
+        year: "2026",
+        quarter: q,
+        unitCode: "FKET",
+      })
+      const locked = synced[0].sasaranList[0]
+      assert.equal(locked.isLockedCompleted, true, `${status} TW ${q}`)
+      assert.equal(locked.completedInQuarter, "I")
+      assert.equal(locked.percentage, "100")
+      assert.equal(locked.notes, "Tuntas")
+      assert.equal(locked.evidence, "https://drive.google.com/file/d/abc/view")
+      assert.equal(synced[1].sasaranList[0].isLockedCompleted, false)
+    }
+  }
+
+  const sentBack = buildQuarterRecord("I", "Revisi", tw1Programs)
+  const reopened = syncTriwulanFromApprovedAnnual({
+    existingPrograms: [],
+    approvedRecord: sk,
+    allRecords: [sk, sentBack],
+    year: "2026",
+    quarter: "II",
+    unitCode: "FKET",
+  })
+  assert.equal(reopened[0].sasaranList[0].isLockedCompleted, false)
+})
+
+test("Print/Excel Keterangan shows 'Selesai di Triwulan X' and TW IV lists every program", () => {
+  const sk = buildRevisionSk()
+  const tw1Programs = structuredClone(
+    syncTriwulanFromApprovedAnnual({
+      existingPrograms: [],
+      approvedRecord: sk,
+      allRecords: [sk],
+      year: "2026",
+      quarter: "I",
+      unitCode: "FKET",
+    }),
+  )
+  fillRow(tw1Programs[0].sasaranList[0], { percentage: "100", notes: "Selesai 100% pada Triwulan I" })
+  fillRow(tw1Programs[1].sasaranList[0], { percentage: "30", obstacle: "K", solution: "R", solutionTime: "W" })
+  const tw1 = buildQuarterRecord("I", "Disetujui", tw1Programs)
+
+  const tw4Programs = syncTriwulanFromApprovedAnnual({
+    existingPrograms: [],
+    approvedRecord: sk,
+    allRecords: [sk, tw1],
+    year: "2026",
+    quarter: "IV",
+    unitCode: "FKET",
+  })
+  fillRow(tw4Programs[1].sasaranList[0], { percentage: "100", draftSavedAt: "2026-11-01T00:00:00.000Z" })
+  const tw4 = buildQuarterRecord("IV", "Menunggu", tw4Programs)
+
+  assert.equal(isAnnualClosingQuarter(tw4), true)
+  assert.equal(isAnnualClosingQuarter(tw1), false)
+
+  const rows = getTriwulanDisplayRows(tw4)
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].sasaran.completionLabel, "Selesai di Triwulan I")
+  assert.equal(rows[1].sasaran.completionLabel, "Selesai di Triwulan IV")
+
+  const notesA = buildTriwulanNotesText(rows[0].sasaran)
+  assert.equal(notesA, "Selesai di Triwulan I")
+  const notesB = buildTriwulanNotesText(rows[1].sasaran)
+  assert.equal(notesB, "Selesai di Triwulan IV")
+  assert.equal(
+    buildTriwulanNotesText({
+      notes: "Menunggu SK",
+      lateStatus: "Pencapaian Terlambat",
+      completionLabel: "Selesai di Triwulan III",
+    }),
+    "Selesai di Triwulan III\n[Pencapaian Terlambat]\nMenunggu SK",
+  )
+
+  assert.equal(resolveCompletionLabel({ percentage: "90" }, "II"), undefined)
+  assert.equal(
+    resolveCompletionLabel({ percentage: "100", isLockedCompleted: true, completedInQuarter: "II" }, "III"),
+    "Selesai di Triwulan II",
+  )
+  assert.equal(buildTriwulanNotesText({ notes: "", lateStatus: "Tepat Waktu" }), "-")
+})
+
+test("Late monitoring reports the latest real percentage instead of the highest one", () => {
+  const sk = buildRevisionSk()
+  const base = syncTriwulanFromApprovedAnnual({
+    existingPrograms: [],
+    approvedRecord: sk,
+    allRecords: [sk],
+    year: "2026",
+    quarter: "I",
+    unitCode: "FKET",
+  })
+  const tw1Programs = structuredClone(base)
+  fillRow(tw1Programs[0].sasaranList[0], { percentage: "60", obstacle: "K", solution: "R", solutionTime: "W" })
+  fillRow(tw1Programs[1].sasaranList[0], { percentage: "10", obstacle: "K", solution: "R", solutionTime: "W" })
+  const tw2Programs = structuredClone(base)
+  fillRow(tw2Programs[0].sasaranList[0], { percentage: "45", obstacle: "K", solution: "R", solutionTime: "W" })
+  fillRow(tw2Programs[1].sasaranList[0], { percentage: "20", obstacle: "K", solution: "R", solutionTime: "W" })
+
+  const late = collectLateTriwulanItems({
+    records: [
+      sk,
+      buildQuarterRecord("I", "Disetujui", tw1Programs),
+      buildQuarterRecord("II", "Disetujui", tw2Programs),
+    ],
+    periods: {},
+    year: "2026",
+    activeQuarter: "III",
+  })
+  const programA = late.find((e) => e.program === "Program A")
+  assert.ok(programA)
+  assert.equal(programA.percentage, 45)
+  assert.equal(programA.remainingPercentage, 55)
+})
+
+// ---------------------------------------------------------------------------
+// Revisi tahap 3-5 (poin 12-23): review per baris, hapus edit admin, batal
+// validasi, Sudah Sesuai, dependency rule, kode LTW, PDF, arsip eviden,
+// 2 pemicu keterlambatan, formula Capaian, dan grafik batang SS01-1/SS01-2.
+// ---------------------------------------------------------------------------
+
+test("Req 12 & 13: Per-row Admin revision notes flag all editable fields of a row and Admin has zero pencil edit icons", () => {
+  const sk = buildRevisionSk()
+  const base = syncTriwulanFromApprovedAnnual({
+    existingPrograms: [],
+    approvedRecord: sk,
+    allRecords: [sk],
+    year: "2026",
+    quarter: "I",
+    unitCode: "FKET",
+  })
+  fillRow(base[0].sasaranList[0], { percentage: "70", obstacle: "K1", solution: "R1", solutionTime: "Apr" })
+  fillRow(base[1].sasaranList[0], { percentage: "100" })
+  const rec = buildQuarterRecord("I", "Menunggu", base)
+
+  const targets = getReviewRowTargets(rec)
+  assert.equal(targets.length, 2)
+  assert.equal(targets[0].rowNumber, 1)
+  assert.equal(targets[1].rowNumber, 2)
+
+  const rowNotes = { [String(targets[0].anchorIndex)]: "Lengkapi uraian kendala baris 1" }
+  const nextItems = applyRowReviewNotesToItems(rec, rowNotes)
+
+  // Note is stored once on row 1 anchor, and all editable fields on row 1 are flagged
+  assert.equal(nextItems[targets[0].anchorIndex].note, "Lengkapi uraian kendala baris 1")
+  for (const idx of targets[0].editableItemIndexes) {
+    assert.equal(nextItems[idx].needsRevision, true)
+  }
+  // Row 2 stays untouched
+  for (const idx of targets[1].editableItemIndexes) {
+    assert.equal(nextItems[idx].needsRevision, false)
+    assert.equal(nextItems[idx].note, undefined)
+  }
+  assert.equal(
+    formatReviewRowLocation(rec, targets, targets[0].anchorIndex),
+    "Baris #1 · Program A",
+  )
+
+  // Req 13: Admin.tsx must not render any pencil ("note") icon on unit report tables
+  const adminSrc = fs.readFileSync(path.resolve("src/pages/Admin.tsx"), "utf8")
+  assert.equal(/name="note"/.test(adminSrc), false)
+})
+
+test("Req 14 & 15: Undo validation reverts Sudah Sesuai -> Revisi and unlocks later quarters; status labels standardize to Sudah Sesuai", () => {
+  assert.equal(formatStatusLabel("Disetujui"), "Sudah Sesuai")
+  assert.equal(formatStatusLabel("Disetujui (ACC)"), "Sudah Sesuai")
+  assert.equal(formatStatusLabel("Tervalidasi"), "Sudah Sesuai")
+  assert.equal(formatStatusLabel("Menunggu"), "Menunggu")
+  assert.equal(formatStatusLabel("Revisi"), "Revisi")
+
+  const sk = buildRevisionSk()
+  const tw1Programs = structuredClone(
+    syncTriwulanFromApprovedAnnual({
+      existingPrograms: [],
+      approvedRecord: sk,
+      allRecords: [sk],
+      year: "2026",
+      quarter: "I",
+      unitCode: "FKET",
+    }),
+  )
+  fillRow(tw1Programs[0].sasaranList[0], { percentage: "100", completedInQuarter: "I" })
+  fillRow(tw1Programs[1].sasaranList[0], { percentage: "50", obstacle: "K", solution: "R", solutionTime: "Mei" })
+  const approvedTw1 = buildQuarterRecord("I", "Disetujui", tw1Programs)
+
+  const undone = undoRecordValidation(
+    approvedTw1,
+    "Tautan eviden tidak dapat dibuka",
+    "Admin PRP",
+    "2026-04-10T08:00:00.000Z",
+  )
+  assert.equal(undone.status, "Revisi")
+  assert.equal(undone.triwulanPrograms[0].sasaranList[0].completedInQuarter, undefined)
+  assert.ok(undone.items.some((item) => item.needsRevision))
+  assert.ok(
+    undone.items.some((item) =>
+      item.note?.includes("[Batal Validasi] Tautan eviden tidak dapat dibuka"),
+    ),
+  )
+
+  // Later quarter (TW II) must unlock row 1 once TW I validation is undone
+  const tw2AfterUndo = syncTriwulanFromApprovedAnnual({
+    existingPrograms: [],
+    approvedRecord: sk,
+    allRecords: [sk, undone],
+    year: "2026",
+    quarter: "II",
+    unitCode: "FKET",
+  })
+  assert.equal(tw2AfterUndo[0].sasaranList[0].isLockedCompleted, false)
+})
+
+test("Req 16: Dependency rule locks Triwulan if Sasaran Strategis / Program Kerja selection is incomplete even if status is approved", () => {
+  const incompleteSk = {
+    id: "SK-2026-INCOMPLETE",
+    type: "Sasaran Kinerja",
+    title: "Sasaran Kinerja 2026",
+    period: "Tahun 2026",
+    unit: "PRODI S1-TI",
+    parentUnit: "FTEN",
+    subUnit: "PRODI S1-TI",
+    sentAt: "10/01/2026, 09.00.00",
+    status: "Disetujui",
+    progress: 50,
+    items: [],
+    criteriaData: [
+      {
+        id: "crit-inc",
+        name: "",
+        strategy: { id: "st-inc", name: "", programs: [] },
+        strategies: [
+          {
+            id: "st-inc",
+            name: "",
+            programs: [
+              {
+                id: "p-inc",
+                name: "",
+                targets: [],
+                sasaranList: [
+                  { id: "t-inc", sasaran: "Target tanpa SS", bulan_mulai: "2026-01", bulan_selesai: "2026-03", keterangan: "" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  }
+  const state = getUnitAnnualPrerequisiteState([incompleteSk], "2026", "PRODI S1-TI")
+  assert.equal(state.canAccessTriwulan, false)
+  assert.equal(state.status, "incomplete")
+})
+
+test("Req 17 & 18: Standardized LTW document codes and isolated A4 Landscape PDF HTML generator work cleanly", () => {
+  const code = buildTriwulanDocumentCode({
+    quarter: "I",
+    year: "2026",
+    subUnit: "PRODI S1-TI",
+    parentUnit: "FTEN",
+  })
+  assert.equal(code, "LTW-I-2026-PRODI S1-TI-FTEN")
+
+  // Legacy random-hash LTR IDs normalize cleanly for display
+  const normalized = formatDisplayDocumentCode({
+    id: "LTR-2026-I-PRODI S1-TI-b29509",
+    type: "Laporan Triwulan",
+    period: "Triwulan I · 2026",
+    unit: "PRODI S1-TI",
+    subUnit: "PRODI S1-TI",
+    parentUnit: "FTEN",
+    status: "Disetujui",
+  })
+  assert.equal(normalized, "LTW-I-2026-PRODI S1-TI-FTEN")
+
+  const sk = buildRevisionSk()
+  const tw4Progs = structuredClone(
+    syncTriwulanFromApprovedAnnual({
+      existingPrograms: [],
+      approvedRecord: sk,
+      allRecords: [sk],
+      year: "2026",
+      quarter: "IV",
+      unitCode: "FKET",
+    }),
+  )
+  fillRow(tw4Progs[0].sasaranList[0], { percentage: "100", evidence: "https://drive.google.com/file/d/pdf-test/view" })
+  fillRow(tw4Progs[1].sasaranList[0], { percentage: "100", evidence: "https://drive.google.com/file/d/pdf-test-2/view" })
+  const tw4Rec = {
+    ...buildQuarterRecord("IV", "Disetujui", tw4Progs),
+    id: buildTriwulanDocumentCode({ quarter: "IV", year: "2026", subUnit: "PRODI S1-TI", parentUnit: "FTEN" }),
+    unit: "PRODI S1-TI",
+    subUnit: "PRODI S1-TI",
+    parentUnit: "FTEN",
+  }
+
+  const pdfHtml = buildPrintablePdfHtml(tw4Rec)
+  assert.ok(pdfHtml.includes("size: A4 landscape"))
+  assert.ok(pdfHtml.includes("LTW-IV-2026-PRODI S1-TI-FTEN"))
+  assert.ok(pdfHtml.includes("Sudah Sesuai"))
+  assert.ok(pdfHtml.includes("LAPORAN KINERJA TRIWULAN IV (LAPORAN AKHIR TAHUN)"))
+  assert.ok(pdfHtml.includes('class="pdf-evidence-link" href="https://drive.google.com/file/d/pdf-test/view"'))
+  assert.ok(pdfHtml.includes("Selesai di Triwulan IV"))
+})
+
+test("Req 19: Verified evidence archive automatically collects only Sudah Sesuai Triwulan links and drops undone records", () => {
+  const sk = buildRevisionSk()
+  const progs = structuredClone(
+    syncTriwulanFromApprovedAnnual({
+      existingPrograms: [],
+      approvedRecord: sk,
+      allRecords: [sk],
+      year: "2026",
+      quarter: "I",
+      unitCode: "FKET",
+    }),
+  )
+  fillRow(progs[0].sasaranList[0], { percentage: "100", evidence: "https://drive.google.com/file/d/ev-ok-1/view" })
+  fillRow(progs[1].sasaranList[0], { percentage: "70", obstacle: "K", solution: "R", solutionTime: "Mei", evidence: "https://itpln-my.sharepoint.com/:f:/g/ev-ok-2" })
+
+  const approvedTw1 = buildQuarterRecord("I", "Disetujui", progs, {
+    id: "LTW-I-2026-FKET-Rektor",
+  })
+  const waitingTw2 = buildQuarterRecord("II", "Menunggu", progs, {
+    id: "LTW-II-2026-FKET-Rektor",
+  })
+
+  const archive = collectVerifiedEvidenceArchive([sk, approvedTw1, waitingTw2], { year: "2026" })
+  assert.equal(archive.length, 2)
+  assert.equal(archive[0].statusLabel, "Sudah Sesuai")
+  assert.equal(archive[0].documentCode, "LTW-I-2026-FKET-Rektor")
+  assert.equal(archive[0].providerLabel, "Google Drive")
+  assert.equal(archive[1].providerLabel, "OneDrive / SharePoint")
+
+  const undone = undoRecordValidation(approvedTw1, "Salah validasi")
+  const archiveAfterUndo = collectVerifiedEvidenceArchive([sk, undone, waitingTw2], { year: "2026" })
+  assert.equal(archiveAfterUndo.length, 0)
+})
+
+test("Req 21: Late monitoring fires both Trigger 1 (unsubmitted on closed period) and Trigger 2 (target < 100% when period ends)", () => {
+  const sk = buildRevisionSk()
+  const periods = {
+    "2026-I": { startDate: "2026-01-01", deadline: "2026-03-31", open: false, closedByAdmin: true },
+    "2026-II": { startDate: "2026-04-01", deadline: "2026-06-30", open: true, closedByAdmin: false },
+  }
+
+  // Case 1: Unit has approved SK, period TW I is closed by Admin, and unit NEVER submitted TW I -> Trigger 1 fires
+  const trigger1Entries = collectLateTriwulanItems({
+    records: [sk],
+    periods,
+    year: "2026",
+    activeQuarter: "I",
+    sessionSubUnit: "FKET",
+    nowMs: Date.parse("2026-03-15T05:00:00.000Z"),
+  })
+  assert.ok(trigger1Entries.some((e) => e.lateTrigger === "unsubmitted_period" && e.targetQuarter === "I"))
+  // Trigger 2 also fires for Program A targeted in TW I (Jan-Mar) with 0% < 100% since TW I is closed
+  assert.ok(trigger1Entries.some((e) => e.lateTrigger === "incomplete_target" && e.program === "Program A"))
+
+  // Case 2: Unit DID submit TW I (Program A = 80% < 100%, Program B = 40% targeted TW IV)
+  const tw1Progs = structuredClone(
+    syncTriwulanFromApprovedAnnual({
+      existingPrograms: [],
+      approvedRecord: sk,
+      allRecords: [sk],
+      year: "2026",
+      quarter: "I",
+      unitCode: "FKET",
+    }),
+  )
+  fillRow(tw1Progs[0].sasaranList[0], { percentage: "80", obstacle: "K", solution: "R", solutionTime: "Apr" })
+  fillRow(tw1Progs[1].sasaranList[0], { percentage: "40", obstacle: "K", solution: "R", solutionTime: "Nov" })
+  const submittedTw1 = buildQuarterRecord("I", "Menunggu", tw1Progs)
+
+  const trigger2Only = collectLateTriwulanItems({
+    records: [sk, submittedTw1],
+    periods,
+    year: "2026",
+    activeQuarter: "I",
+    sessionSubUnit: "FKET",
+    nowMs: Date.parse("2026-03-15T05:00:00.000Z"),
+  })
+  assert.equal(trigger2Only.some((e) => e.lateTrigger === "unsubmitted_period"), false)
+  assert.equal(trigger2Only.length, 1)
+  assert.equal(trigger2Only[0].lateTrigger, "incomplete_target")
+  assert.equal(trigger2Only[0].program, "Program A")
+  assert.equal(trigger2Only[0].percentage, 80)
+})
+
+test("Req 22 & 23: Dashboard Capaian uses (S1+...+SN)/N, dynamic latest opened quarter, and SS01-1 / SS01-2 / SS02-1 bar labels", () => {
+  assert.equal(normalizeCompactSsCode("SS-01"), "SS01")
+  assert.equal(normalizeCompactSsCode("SS 2"), "SS02")
+
+  const goals = [
+    { id: "ss-itpln-01", code: "SS-01", name: "Mutu Pendidikan", createdAt: "", updatedAt: "" },
+    { id: "ss-itpln-02", code: "SS-02", name: "Riset Terapan", createdAt: "", updatedAt: "" },
+  ]
+
+  const multiPrograms = [
+    {
+      id: "p1",
+      strategicGoalId: "ss-itpln-01",
+      strategicGoal: "Mutu Pendidikan",
+      program: "Kurikulum OBE",
+      sasaranList: [
+        { ...createEmptyTriwulanSasaran("s1"), strategicGoalId: "ss-itpln-01", strategicGoal: "Mutu Pendidikan", target: "RPS OBE", percentage: "80" },
+        { ...createEmptyTriwulanSasaran("s2"), strategicGoalId: "ss-itpln-01", strategicGoal: "Mutu Pendidikan", target: "Audit OBE", percentage: "60" },
+      ],
+    },
+    {
+      id: "p2",
+      strategicGoalId: "ss-itpln-01",
+      strategicGoal: "Mutu Pendidikan",
+      program: "Akreditasi Unggul",
+      sasaranList: [
+        { ...createEmptyTriwulanSasaran("s3"), strategicGoalId: "ss-itpln-01", strategicGoal: "Mutu Pendidikan", target: "Borang Akreditasi", percentage: "100" },
+      ],
+    },
+    {
+      id: "p3",
+      strategicGoalId: "ss-itpln-02",
+      strategicGoal: "Riset Terapan",
+      program: "Publikasi Scopus",
+      sasaranList: [
+        { ...createEmptyTriwulanSasaran("s4"), strategicGoalId: "ss-itpln-02", strategicGoal: "Riset Terapan", target: "10 Jurnal", percentage: "50" },
+      ],
+    },
+  ]
+
+  // Overall Capaian = (80 + 60 + 100 + 50) / 4 = 72.5%
+  const stats = computeQuarterCapaianPercent(multiPrograms)
+  assert.equal(stats.capaianPercent, 72.5)
+  assert.equal(stats.totalSasaran, 4)
+  assert.equal(stats.completedSasaran, 1)
+
+  // Multi-program X-axis labels: SS01-1 (70%), SS01-2 (100%), SS02-1 (50%)
+  const bars = buildProgramAchievementBars(multiPrograms, goals)
+  assert.deepEqual(
+    bars.map((b) => [b.xLabel, b.percentage]),
+    [
+      ["SS01-1", 70],
+      ["SS01-2", 100],
+      ["SS02-1", 50],
+    ],
+  )
+
+  // Single-sasaran unit produces 1 bar cleanly without anomaly
+  const singleBar = buildProgramAchievementBars([multiPrograms[1]], goals)
+  assert.deepEqual(
+    singleBar.map((b) => [b.xLabel, b.percentage]),
+    [["SS01-1", 100]],
+  )
+
+  // Dynamic latest opened quarter picks the latest open quarter
+  const latestQ = resolveLatestOpenedQuarter({
+    periods: {
+      "2026-I": { startDate: "", deadline: "", open: false },
+      "2026-II": { startDate: "", deadline: "", open: true },
+      "2026-III": { startDate: "", deadline: "", open: true },
+      "2026-IV": { startDate: "", deadline: "", open: false },
+    },
+    records: [],
+    year: "2026",
+    unitCode: "FKET",
+    fallbackQuarter: "I",
+  })
+  assert.equal(latestQ, "III")
+
+  // End-to-end computeUnitQuarterAchievement check
+  const sk = buildRevisionSk()
+  const tw1Progs = structuredClone(
+    syncTriwulanFromApprovedAnnual({
+      existingPrograms: [],
+      approvedRecord: sk,
+      allRecords: [sk],
+      year: "2026",
+      quarter: "I",
+      unitCode: "FKET",
+    }),
+  )
+  fillRow(tw1Progs[0].sasaranList[0], { percentage: "100" })
+  fillRow(tw1Progs[1].sasaranList[0], { percentage: "50", obstacle: "K", solution: "R", solutionTime: "Mei" })
+  const tw1Rec = buildQuarterRecord("I", "Disetujui", tw1Progs)
+  const summary = computeUnitQuarterAchievement({
+    records: [sk, tw1Rec],
+    year: "2026",
+    quarter: "I",
+    unitCode: "FKET",
+    strategicGoals: goals,
+  })
+  assert.equal(summary.capaianPercent, 75)
+  assert.deepEqual(summary.bars.map((b) => b.xLabel), ["SS01-1", "SS01-2"])
+})
+
+test("Batal Validasi preserves prior row values on reload and counts explicit verifier notes accurately", () => {
+  const sk = buildRevisionSk()
+  const tw1Progs = structuredClone(
+    syncTriwulanFromApprovedAnnual({
+      existingPrograms: [],
+      approvedRecord: sk,
+      allRecords: [sk],
+      year: "2026",
+      quarter: "I",
+      unitCode: "FKET",
+    }),
+  )
+  fillRow(tw1Progs[0].sasaranList[0], {
+    percentage: "70",
+    stage: "Pelaksanaan survei",
+    stageTargetTime: "Minggu 2 Februari",
+    realization: "70% responden terdata",
+    obstacle: "Respon lambat",
+    solution: "Follow-up berkala",
+    solutionTime: "Maret 2026",
+    evidence: "https://drive.google.com/file/d/rev1/view",
+  })
+  fillRow(tw1Progs[1].sasaranList[0], {
+    percentage: "100",
+    stage: "Finalisasi laporan",
+    stageTargetTime: "Minggu 4 Februari",
+    realization: "Laporan final terbit",
+    evidence: "https://drive.google.com/file/d/rev2/view",
+  })
+
+  const approvedRec = buildQuarterRecord("I", "Disetujui", tw1Progs)
+  const undone = undoRecordValidation(
+    approvedRec,
+    "Perlu perbaikan eviden baris 1",
+    "Admin PRP",
+  )
+
+  assert.equal(undone.status, "Revisi")
+  const explicitNotes = undone.items.filter((it) => Boolean(it.note?.trim()))
+  assert.equal(explicitNotes.length, 1)
+  assert.match(explicitNotes[0].note, /Perlu perbaikan eviden baris 1/)
+
+  // Reloading worksheet from the Revisi record preserves prior values instead of clearing to 0%
+  const reloaded = syncTriwulanFromApprovedAnnual({
+    existingPrograms: undone.triwulanPrograms ?? [],
+    approvedRecord: sk,
+    allRecords: [sk, undone],
+    year: "2026",
+    quarter: "I",
+    unitCode: "FKET",
+  })
+  assert.equal(reloaded[0].sasaranList[0].percentage, "70")
+  assert.equal(
+    reloaded[0].sasaranList[0].evidence,
+    "https://drive.google.com/file/d/rev1/view",
+  )
+  assert.equal(reloaded[1].sasaranList[0].percentage, "100")
+  assert.equal(reloaded[1].sasaranList[0].isLockedCompleted, false)
 })

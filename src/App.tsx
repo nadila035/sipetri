@@ -619,7 +619,7 @@ function AuthGate() {
   const [authView, setAuthView] = useState<"portal" | "login">(
     readInitialAuthView,
   )
-  useSmoothScroll(!session ? `public:${authView}` : undefined)
+  useSmoothScroll(!session ? `public:${authView}` : undefined, !session)
 
   useEffect(() => {
     const onPopState = () => {

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node --test workflow.test.mjs",
+    "test": "node --test auth.test.mjs drafts.test.mjs notifications.test.mjs organizations.test.mjs workflow.test.mjs",
     "preview": "vite preview",
     "format": "oxfmt src"
   },

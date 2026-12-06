@@ -1,3 +1,7 @@
+import { reportingUnits } from "../utils/organizations"
+
+export const PORTAL_UNIT_COUNT = reportingUnits.length
+
 export type PortalNavItem = {
   id: string
   label: string
@@ -56,8 +60,7 @@ export const PORTAL_NAV_LINKS: PortalNavItem[] = [
 export const PORTAL_FEATURED_ACCESS: PortalLinkCard = {
   id: "sipetri-login",
   title: "Gerbang Masuk SIPETRI",
-  description:
-    "Masuk ke ruang kerja pelaporan bagi staf 42 unit kerja atau pusat kendali verifikasi Admin PRP.",
+  description: `Masuk ke ruang kerja pelaporan bagi ${PORTAL_UNIT_COUNT} unit kerja & prodi atau pusat kendali verifikasi Admin PRP.`,
   delayMs: 50,
   kind: "login",
   icon: "lock",
@@ -76,9 +79,9 @@ export const PORTAL_SUPPORT_LINKS: PortalLinkCard[] = [
   },
   {
     id: "direktori-unit",
-    title: "Daftar 42 Unit Pelapor",
+    title: `Daftar ${PORTAL_UNIT_COUNT} Unit Pelapor`,
     description:
-      "Struktur fakultas, bidang, biro, dan lembaga terpetakan di ITPLN",
+      "Struktur pimpinan, fakultas, prodi, biro, dan lembaga terpetakan di ITPLN",
     delayMs: 100,
     kind: "modal-units",
     icon: "grid",
@@ -116,8 +119,7 @@ export const PORTAL_FAQ_CATEGORIES: PortalFaqCategory[] = [
       {
         id: "faq-unit-pelapor",
         question: "Siapa saja unit kerja yang tercakup dalam pelaporan SIPETRI?",
-        answer:
-          "Pelaporan mencakup 42 unit kerja di lingkungan Institut Teknologi PLN yang terdiri atas 6 Fakultas/Program (FKET, FTBE, FTIK, FTEN, PASCASARJANA, VOKASI), unit di bawah Rektorat, 5 Bidang, serta pusat dan lembaga (PRP, LPPM, PKA, PMA, PPA, PPK, LEMTERA, TCC, PJM, SPI, dan Perpustakaan).",
+        answer: `Pelaporan mencakup ${PORTAL_UNIT_COUNT} unit kerja dan program studi di lingkungan Institut Teknologi PLN yang terdiri atas Pimpinan (Rektor & WR I-IV), Fakultas/Sekolah (FKET, FTBE, FTIK, FTEN, Pascasarjana, Vokasi), Program Studi, Biro, serta pusat dan lembaga (PRP, LPPM, PKA, PMA, PPA, PPK, LEMTERA, TCC, PJM, SPI, dan Perpustakaan).`,
       },
       {
         id: "faq-beda-rka-triwulan",
@@ -142,7 +144,7 @@ export const PORTAL_FAQ_CATEGORIES: PortalFaqCategory[] = [
         id: "faq-isolasi-data",
         question: "Mengapa Unit Organisasi pada formulir terkunci otomatis dan menu Laporan Triwulan tidak bisa dibuka di awal?",
         answer:
-          "Nama unit kerja dikunci otomatis sesuai sesi akun unit yang sedang login. Selain itu, alur pelaporan bersifat hierarkis: unit wajib mengisi dan mendapatkan persetujuan (ACC) Sasaran Kinerja terlebih dahulu sebelum lembar kerja Laporan Triwulan terbuka dan terisi otomatis.",
+          "Nama unit kerja dikunci otomatis sesuai sesi akun unit yang sedang login. Selain itu, alur pelaporan bersifat hierarkis: unit wajib menuntaskan Sasaran Kinerja Tahunan dan memperoleh status Sudah Sesuai dari Admin PRP terlebih dahulu sebelum lembar kerja Laporan Triwulan terbuka otomatis.",
       },
     ],
   },
@@ -194,13 +196,13 @@ export const PORTAL_FAQ_CATEGORIES: PortalFaqCategory[] = [
 
 export const PORTAL_GOVERNANCE_POINTS = [
   "Prinsip Good University Governance (GUG) dalam pelaporan kinerja tahunan dan triwulan.",
-  "Pemetaan pelaporan 42 unit kerja untuk menjaga ketertiban arsip dan pemantauan kinerja.",
-  "Catatan pemeriksaan, riwayat revisi, dan status persetujuan terdokumentasi per indikator.",
+  `Pemetaan pelaporan ${PORTAL_UNIT_COUNT} unit kerja & prodi untuk menjaga ketertiban arsip dan pemantauan kinerja.`,
+  "Catatan pemeriksaan, riwayat revisi, dan status Sudah Sesuai terdokumentasi per baris kegiatan.",
   "Penegakan tenggat periode berbasis kalender resmi Asia/Jakarta (WIB).",
 ]
 
 export const PORTAL_GOVERNANCE_FACTS = [
-  { label: "Cakupan Organisasi", value: "42 Unit Kerja & Fakultas" },
+  { label: "Cakupan Organisasi", value: `${PORTAL_UNIT_COUNT} Unit Kerja & Prodi` },
   { label: "Acuan Tenggat", value: "Kalender Asia/Jakarta (WIB)" },
   { label: "Format Dokumen Resmi", value: "Pratinjau A4 Landscape & Excel" },
 ]
@@ -219,7 +221,7 @@ export const PORTAL_SERVICE_CARDS: PortalServiceCard[] = [
   {
     title: "Penjaminan Mutu & Dokumentasi",
     detail:
-      "Proses pemeriksaan terstruktur dengan catatan riwayat yang terdokumentasi per indikator untuk menjaga akuntabilitas laporan.",
+      "Proses pemeriksaan terstruktur dengan catatan riwayat yang terdokumentasi per baris kegiatan untuk menjaga akuntabilitas laporan.",
   },
   {
     title: "Ketertiban Jadwal WIB & Arsip Resmi",

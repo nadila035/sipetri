@@ -70,6 +70,18 @@
   box-shadow: 0 12px 26px -18px rgba(22, 42, 82, 0.25);
 }
 
+.portal-scroll-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 3px;
+  background: linear-gradient(90deg, #2864ca 0%, #153a80 100%);
+  transform-origin: 0% 50%;
+  pointer-events: none;
+  z-index: 2;
+}
+
 .portal-header-inner {
   display: flex;
   align-items: center;
@@ -151,6 +163,7 @@
 
 .portal-nav-link,
 .portal-nav-dropdown-trigger {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -166,15 +179,24 @@
   transition: color 0.3s ease, background-color 0.25s ease;
 }
 
+.portal-nav-active-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  background: #edf4ff;
+  z-index: 0;
+}
+
+.portal-nav-link-label {
+  position: relative;
+  z-index: 1;
+}
+
 .portal-nav-link:hover,
 .portal-nav-link.is-active,
 .portal-nav-dropdown-trigger:hover,
 .portal-nav-item.is-open>.portal-nav-dropdown-trigger {
   color: var(--portal-blue);
-}
-
-.portal-nav-link.is-active {
-  background: #edf4ff;
 }
 
 .portal-nav-caret {
@@ -1073,18 +1095,6 @@
 }
 
 .portal-accordion-panel {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition: grid-template-rows 0.35s ease, opacity 0.3s ease;
-}
-
-.portal-accordion-item.is-open .portal-accordion-panel {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-
-.portal-accordion-panel-inner {
   overflow: hidden;
 }
 
@@ -1391,7 +1401,7 @@ a.portal-contact-row:hover {
   padding-right: 68px;
 }
 
-/* Back to Top button (0.4s visibility/opacity transition preserved) */
+/* Back to Top button (driven by Framer Motion AnimatePresence) */
 .portal-back-to-top {
   position: fixed;
   right: 18px;
@@ -1406,21 +1416,13 @@ a.portal-contact-row:hover {
   background: var(--portal-blue);
   color: #ffffff;
   box-shadow: 0 8px 20px rgba(40, 100, 202, 0.35);
-  visibility: hidden;
-  opacity: 0;
-  transform: translateY(10px);
-  transition: all 0.4s ease;
-}
-
-.portal-back-to-top.is-visible {
-  visibility: visible;
-  opacity: 1;
-  transform: translateY(0);
+  cursor: pointer;
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .portal-back-to-top:hover {
   background: var(--portal-blue-dark);
-  transform: translateY(-2px);
+  box-shadow: 0 12px 24px rgba(21, 58, 128, 0.4);
 }
 
 /* Modals (Panduan & Direktori 42 Unit) */
@@ -1712,6 +1714,14 @@ a.portal-contact-row:hover {
   .portal-back-to-top {
     transition: none !important;
     animation: none !important;
+  }
+
+  .portal-mobile-drawer {
+    animation: none !important;
+  }
+
+  .portal-scroll-progress {
+    display: none;
   }
 
   .portal-link-card:hover,

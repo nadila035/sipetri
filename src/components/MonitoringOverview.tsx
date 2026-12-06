@@ -6,13 +6,13 @@ import {
   reportingCoverage,
   resolveOrganization,
 } from "../utils/organizations"
-import { deadlineCutoff } from "../utils/workflow"
+import { deadlineCutoff, formatStatusLabel } from "../utils/workflow"
 import { Icon } from "./Icon"
 import "./monitoring-overview.css"
 
 const quarters = ["I", "II", "III", "IV"]
 const legendItems = [
-  { label: "Disetujui", tone: "approved" },
+  { label: "Sudah Sesuai", tone: "approved" },
   { label: "Menunggu", tone: "waiting" },
   { label: "Revisi", tone: "revision" },
   { label: "Belum", tone: "missing" },
@@ -206,7 +206,10 @@ export function MonitoringOverview({
       )
     }
     const cls = statusClass(record.status)
-    const text = record.status === "Revisi" ? "Perlu Revisi" : record.status
+    const text =
+      record.status === "Revisi"
+        ? "Perlu Revisi"
+        : formatStatusLabel(record.status)
     return (
       <button
         type="button"
@@ -265,7 +268,7 @@ export function MonitoringOverview({
                 <div
                   className="monitoring-stacked-bar"
                   role="img"
-                  aria-label={`${group.label}: Disetujui ${group.approved}, Menunggu ${group.waiting}, Revisi ${group.revision}, Belum ${group.expected - group.submitted}`}
+                  aria-label={`${group.label}: Sudah Sesuai ${group.approved}, Menunggu ${group.waiting}, Revisi ${group.revision}, Belum ${group.expected - group.submitted}`}
                 >
                   {group.approved > 0 && (
                     <span
@@ -273,7 +276,7 @@ export function MonitoringOverview({
                       style={{
                         width: `${(group.approved / group.expected) * 100}%`,
                       }}
-                      title={`Disetujui: ${group.approved}`}
+                      title={`Sudah Sesuai: ${group.approved}`}
                     />
                   )}
                   {group.waiting > 0 && (
@@ -477,6 +480,8 @@ export function MonitoringOverview({
           </div>
           <div className="monitoring-matrix-filters">
             <input
+              id="monitoring-matrix-search"
+              name="monitoringMatrixQuery"
               type="search"
               value={matrixQuery}
               onChange={(e) => setMatrixQuery(e.target.value)}
@@ -484,6 +489,8 @@ export function MonitoringOverview({
               aria-label="Cari unit pelapor"
             />
             <select
+              id="monitoring-matrix-parent"
+              name="monitoringMatrixParent"
               value={matrixParent}
               onChange={(e) => setMatrixParent(e.target.value)}
               aria-label="Filter induk unit"

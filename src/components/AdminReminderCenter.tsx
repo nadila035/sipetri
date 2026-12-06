@@ -636,6 +636,8 @@ export function AdminReminderModal({
                                   className={`admin-reminder-unit-chip${checked ? " is-checked" : ""}`}
                                 >
                                   <input
+                                    id={`reminder-unit-${unitCode.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
+                                    name="reminderTargetUnits"
                                     type="checkbox"
                                     checked={checked}
                                     onChange={() =>

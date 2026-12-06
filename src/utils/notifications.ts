@@ -30,7 +30,7 @@ const DEADLINE_REMINDER_DAYS = 3
 export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> = {
   admin_reminder: "Pengingat Admin PRP",
   revision_requested: "Laporan perlu revisi",
-  document_approved: "Laporan disetujui",
+  document_approved: "Dokumen sudah sesuai",
   period_opened: "Periode dibuka",
   period_updated: "Jadwal diperbarui",
   period_locked: "Periode dikunci",
@@ -40,6 +40,7 @@ export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> 
   revision_resubmitted: "Perbaikan revisi dikirim ulang",
   deadline_reminder: "Pengingat tenggat",
   master_strategy_updated: "Master Sasaran Strategis",
+  validation_cancelled: "Validasi dibatalkan",
 }
 
 export type AdminReminderTemplate = {
@@ -690,7 +691,13 @@ export function collectRecipientNotifications({
         record.items,
       ])
       const latestReview = record.reviews?.[record.reviews.length - 1]
-      const revisionCount = record.items.filter((i) => i.needsRevision || i.note).length
+      const explicitNotes = record.items.filter((i) =>
+        Boolean(i.note?.trim()),
+      ).length
+      const revisionCount =
+        explicitNotes > 0
+          ? explicitNotes
+          : record.items.filter((i) => i.needsRevision).length
       const category: NotificationCategory =
         record.status === "Revisi" ? "revision_requested" : "document_approved"
       const notification: AppNotification = {

@@ -14,13 +14,16 @@ export function refreshScrollLayout() {
 
 export function scrollToTarget(
   target: number | string | HTMLElement,
-  options?: { immediate?: boolean; offset?: number },
+  options?: { immediate?: boolean; offset?: number; duration?: number },
 ) {
   if (typeof window === "undefined") return
   if (activeLenisInstance) {
     activeLenisInstance.scrollTo(target, {
       immediate: options?.immediate ?? false,
       offset: options?.offset ?? 0,
+      ...(typeof options?.duration === "number"
+        ? { duration: options.duration }
+        : {}),
     })
     return
   }
@@ -31,15 +34,32 @@ export function scrollToTarget(
     })
   } else if (typeof target === "string") {
     const el = document.querySelector<HTMLElement>(target)
-    el?.scrollIntoView({ behavior: options?.immediate ? "auto" : "smooth" })
+    if (!el) return
+    const top = Math.max(
+      0,
+      el.getBoundingClientRect().top + window.scrollY + (options?.offset ?? 0),
+    )
+    window.scrollTo({
+      top,
+      behavior: options?.immediate ? "auto" : "smooth",
+    })
   } else {
-    target.scrollIntoView({ behavior: options?.immediate ? "auto" : "smooth" })
+    const top = Math.max(
+      0,
+      target.getBoundingClientRect().top +
+        window.scrollY +
+        (options?.offset ?? 0),
+    )
+    window.scrollTo({
+      top,
+      behavior: options?.immediate ? "auto" : "smooth",
+    })
   }
 }
 
-export function useSmoothScroll(routeKey?: string) {
+export function useSmoothScroll(routeKey?: string, enabled = true) {
   useEffect(() => {
-    if (typeof window === "undefined") return
+    if (typeof window === "undefined" || !enabled) return
 
     const reducedMotionQuery = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
@@ -50,10 +70,10 @@ export function useSmoothScroll(routeKey?: string) {
     }
 
     const lenis = new Lenis({
-      duration: 1.02,
+      duration: 1.12,
       easing: (t: number) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
       smoothWheel: true,
-      wheelMultiplier: 0.95,
+      wheelMultiplier: 0.92,
       touchMultiplier: 1.15,
       autoRaf: false,
       prevent: (node: HTMLElement | null) => {
@@ -139,10 +159,10 @@ export function useSmoothScroll(routeKey?: string) {
       )
       document.documentElement.style.removeProperty("--scroll-progress")
     }
-  }, [])
+  }, [enabled])
 
   useEffect(() => {
-    if (typeof window === "undefined" || !routeKey) return
+    if (typeof window === "undefined" || !enabled || !routeKey) return
     if (activeLenisInstance) {
       activeLenisInstance.scrollTo(0, { immediate: true })
       activeLenisInstance.resize()
@@ -153,7 +173,7 @@ export function useSmoothScroll(routeKey?: string) {
       ScrollTrigger.refresh()
     })
     return () => window.cancelAnimationFrame(rafId)
-  }, [routeKey])
+  }, [routeKey, enabled])
 }
 
 export function usePageMotion(
@@ -425,80 +445,183 @@ export function usePortalMotion(root: RefObject<HTMLDivElement | null>) {
       media.add("screen and (prefers-reduced-motion: no-preference)", () => {
         const small = window.matchMedia("(max-width: 767px)").matches
 
-        const heroTl = gsap.timeline({
-          defaults: { ease: "power2.out", clearProps: "transform,opacity" },
-        })
-
+        const heroSection = element.querySelector<HTMLElement>(".portal-hero")
         const heroPhoto = element.querySelector<HTMLElement>(".portal-hero-bg")
         if (heroPhoto) {
-          heroTl.from(
+          gsap.fromTo(
             heroPhoto,
+            { scale: 1.13, yPercent: -3 },
             {
-              scale: 1.06,
-              duration: 1.1,
-              ease: "power2.out",
+              scale: 1.07,
+              yPercent: -3,
+              duration: 1.25,
+              ease: "power3.out",
             },
-            0,
           )
 
-          if (!small) {
-            gsap.to(heroPhoto, {
-              yPercent: 9,
-              ease: "none",
-              scrollTrigger: {
-                trigger: element.querySelector(".portal-hero") ?? heroPhoto,
-                start: "top top",
-                end: "bottom top",
-                scrub: 0.6,
+          if (!small && heroSection) {
+            gsap.fromTo(
+              heroPhoto,
+              { yPercent: -3 },
+              {
+                yPercent: 7,
+                ease: "none",
+                immediateRender: false,
+                scrollTrigger: {
+                  trigger: heroSection,
+                  start: "top top",
+                  end: "bottom top",
+                  scrub: 0.75,
+                },
               },
-            })
+            )
           }
         }
 
-        const heroCopy = element.querySelector(".portal-hero-copy")
-        if (heroCopy) {
-          heroTl.from(
-            heroCopy,
+        const heroGrid = element.querySelector<HTMLElement>(".portal-hero-grid")
+        if (heroGrid && heroSection && !small) {
+          gsap.fromTo(
+            heroGrid,
+            { y: 0, opacity: 1 },
             {
-              y: small ? 18 : 28,
-              opacity: 0,
-              duration: 0.72,
+              y: -26,
+              opacity: 0.78,
+              ease: "none",
+              immediateRender: false,
+              scrollTrigger: {
+                trigger: heroSection,
+                start: "top top",
+                end: "bottom top",
+                scrub: 0.65,
+              },
             },
-            0.05,
           )
         }
 
-        const revealNodes = element.querySelectorAll<HTMLElement>(
-          "[data-portal-reveal]",
+        const campusPhoto = element.querySelector<HTMLElement>(
+          ".portal-campus-photo",
+        )
+        const campusPanel = element.querySelector<HTMLElement>(
+          ".portal-campus-panel",
+        )
+        if (campusPhoto && campusPanel && !small) {
+          gsap.fromTo(
+            campusPhoto,
+            { scale: 1.08, yPercent: -5 },
+            {
+              scale: 1.08,
+              yPercent: 5,
+              ease: "none",
+              scrollTrigger: {
+                trigger: campusPanel,
+                start: "top bottom",
+                end: "bottom top",
+                scrub: 0.7,
+              },
+            },
+          )
+        }
+
+        // Bi-directional ScrollTrigger reveals: smooth reveal scrolling both DOWN and UP.
+        const revealNodes = Array.from(
+          element.querySelectorAll<HTMLElement>("[data-portal-reveal]"),
         )
         revealNodes.forEach((node) => {
-          const delayMs = Number(node.dataset.revealDelay ?? "0")
-          const delay = Number.isFinite(delayMs) ? delayMs / 1000 : 0
-          const distance =
-            node.dataset.portalReveal === "card"
+          const kind = node.dataset.portalReveal ?? "section"
+          const rawDelayMs = Number(node.dataset.revealDelay ?? "0")
+          const delayDown = Number.isFinite(rawDelayMs)
+            ? Math.min(0.22, Math.max(0, rawDelayMs / 1000))
+            : 0
+          const delayUp = Math.min(0.14, delayDown * 0.65)
+          const enterDist =
+            kind === "card"
               ? small
-                ? 24
-                : 44
+                ? 22
+                : 36
               : small
-                ? 30
-                : 58
+                ? 26
+                : 44
+          const backDist = Math.round(enterDist * 0.72)
 
-          gsap.from(node, {
-            y: distance,
-            opacity: 0,
-            duration: 0.85,
-            delay,
-            ease: "power3.out",
-            clearProps: "transform,opacity",
-            scrollTrigger: {
-              trigger: node,
-              start: "top 91%",
-              once: true,
+          const rect = node.getBoundingClientRect()
+          const alreadyVisible =
+            rect.top < window.innerHeight * 0.94 && rect.bottom > 24
+
+          if (!alreadyVisible) {
+            gsap.set(node, {
+              opacity: 0,
+              y: rect.top >= window.innerHeight * 0.94 ? enterDist : -backDist,
+              scale: 0.985,
+            })
+          }
+
+          ScrollTrigger.create({
+            trigger: node,
+            start: "top 92%",
+            end: "bottom 8%",
+            onEnter: () => {
+              gsap.fromTo(
+                node,
+                { y: enterDist, opacity: 0, scale: 0.985 },
+                {
+                  y: 0,
+                  opacity: 1,
+                  scale: 1,
+                  duration: 0.72,
+                  delay: delayDown,
+                  ease: "power3.out",
+                  overwrite: "auto",
+                  clearProps: "transform",
+                },
+              )
+            },
+            onLeave: () => {
+              gsap.to(node, {
+                y: -Math.round(enterDist * 0.55),
+                opacity: 0,
+                scale: 0.985,
+                duration: 0.34,
+                ease: "power2.in",
+                overwrite: "auto",
+              })
+            },
+            onEnterBack: () => {
+              gsap.fromTo(
+                node,
+                { y: -backDist, opacity: 0, scale: 0.985 },
+                {
+                  y: 0,
+                  opacity: 1,
+                  scale: 1,
+                  duration: 0.68,
+                  delay: delayUp,
+                  ease: "power3.out",
+                  overwrite: "auto",
+                  clearProps: "transform",
+                },
+              )
+            },
+            onLeaveBack: () => {
+              gsap.to(node, {
+                y: enterDist,
+                opacity: 0,
+                scale: 0.985,
+                duration: 0.34,
+                ease: "power2.in",
+                overwrite: "auto",
+              })
             },
           })
         })
 
+        const handleRefresh = () => ScrollTrigger.refresh()
+        window.addEventListener("load", handleRefresh)
+        void document.fonts?.ready?.then(handleRefresh)
         ScrollTrigger.refresh()
+
+        return () => {
+          window.removeEventListener("load", handleRefresh)
+        }
       })
     }, element)
 

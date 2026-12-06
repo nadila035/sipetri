@@ -33,8 +33,8 @@ const sampleRecord = (overrides = {}) => ({
   ...overrides,
 })
 
-test("authenticateCredentials supports admin, renbang, and all 42 locked unit accounts", () => {
-  assert.equal(UNIT_ACCOUNTS.length, 42)
+test("authenticateCredentials supports admin, renbang, and all 75 locked unit accounts", () => {
+  assert.equal(UNIT_ACCOUNTS.length, 75)
   assert.equal(authenticateCredentials("", "bebas123").ok, false)
   assert.equal(authenticateCredentials("admin", "").ok, false)
   assert.equal(authenticateCredentials("unit", "bebas123").ok, false)
@@ -50,7 +50,7 @@ test("authenticateCredentials supports admin, renbang, and all 42 locked unit ac
   if (adminRes.ok) {
     assert.equal(adminRes.session.role, "admin")
     assert.equal(adminRes.session.username, "admin")
-    assert.equal(adminRes.session.displayName, "Admin PRP")
+    assert.equal(adminRes.session.displayName, "Admin PRP / Renbang")
   }
 
   const renbangRes = authenticateCredentials(
@@ -72,14 +72,14 @@ test("authenticateCredentials supports admin, renbang, and all 42 locked unit ac
   )
   assert.equal(fketRes.ok, true)
   if (fketRes.ok) {
-    assert.equal(fketRes.session.role, "staff")
+    assert.equal(fketRes.session.role, "pimpinan")
     assert.equal(fketRes.session.username, "fket")
-    assert.equal(fketRes.session.parentUnit, "FKET")
+    assert.equal(fketRes.session.parentUnit, "Rektor")
     assert.equal(fketRes.session.subUnit, "FKET")
     assert.deepEqual(getSessionLockedOrganization(fketRes.session), {
-      unit: "FKET",
+      unit: "Rektor",
       subUnit: "FKET",
-      unitLabel: "FKET",
+      unitLabel: "Rektor · FKET",
     })
   }
 
@@ -142,15 +142,11 @@ test("parseStoredSession validates locked unit sessions and rejects tampered uni
       loggedInAt: "2026-11-17T00:00:00.000Z",
     }),
   )
-  assert.deepEqual(parsedFket, {
-    userId: "unit-fket",
-    username: "fket",
-    displayName: "Unit FKET",
-    role: "staff",
-    parentUnit: "FKET",
-    subUnit: "FKET",
-    loggedInAt: "2026-11-17T00:00:00.000Z",
-  })
+  assert.equal(parsedFket?.username, "fket")
+  assert.equal(parsedFket?.role, "pimpinan")
+  assert.equal(parsedFket?.parentUnit, "Rektor")
+  assert.equal(parsedFket?.subUnit, "FKET")
+  assert.equal(parsedFket?.loggedInAt, "2026-11-17T00:00:00.000Z")
 
   const parsedAdmin = parseStoredSession(
     JSON.stringify({
@@ -216,7 +212,7 @@ test("notifications route strictly to matching locked unit session or broadcast"
     getUserReadStorageKey(bpk.session),
     getUserReadStorageKey(fket.session),
   )
-  assert.equal(getUserInitials("Unit FKET"), "UF")
+  assert.equal(getUserInitials("Unit FKET"), "FK")
   assert.equal(getUserInitials("Admin PRP"), "AP")
 
   const bpkRevision = createAppNotification({

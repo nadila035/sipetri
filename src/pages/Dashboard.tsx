@@ -1,17 +1,23 @@
 import { useMemo, useState } from "react"
 import { Icon } from "../components/Icon"
-import { getDeadlineCardModel, getPeriodState } from "../utils/workflow"
+import {
+  formatStatusLabel,
+  getDeadlineCardModel,
+  getPeriodState,
+} from "../utils/workflow"
 import { extractDashboardAnnualMetrics } from "../utils/drafts"
+import {
+  computeUnitQuarterAchievement,
+  formatCapaianPercent,
+  resolveLatestOpenedQuarter,
+} from "../utils/dashboardMetrics"
 import {
   filterRecordsForSession,
   filterVisibleRecordsForSession,
   getSessionLockedOrganization,
   recordBelongsToMonitoredChild,
 } from "../utils/auth"
-import {
-  getUnitAnnualPrerequisiteState,
-  syncTriwulanFromApprovedAnnual,
-} from "../utils/annualSources"
+import { getUnitAnnualPrerequisiteState } from "../utils/annualSources"
 import {
   getGroupedMonitoredUnitOptions,
   getOrganizationNode,
@@ -125,10 +131,7 @@ export function Dashboard({
     year,
     lockedOrg.subUnit,
   )
-  const hasAnyApprovedAnnual = unitRecords.some(
-    (r) => r.type === "Sasaran Kinerja" && r.status === "Disetujui",
-  )
-  const triwulanUnlocked = prereq.canAccessTriwulan || hasAnyApprovedAnnual
+  const triwulanUnlocked = prereq.canAccessTriwulan
 
   const lateItems = collectLateTriwulanItems({
     records: data.records,
@@ -157,59 +160,74 @@ export function Dashboard({
   const isAnnualSubmittedLocked =
     prereq.status === "approved" || prereq.status === "waiting"
 
-  const activeQuarterDraft = unitRecords.find(
-    (record) =>
-      record.type === "Laporan Triwulan" &&
-      record.period === `Triwulan ${quarter} · ${year}` &&
-      record.status === "Draf",
-  )
   const activeQuarterSubmitted = unitRecords.find(
     (record) =>
       record.type === "Laporan Triwulan" &&
       record.period === `Triwulan ${quarter} · ${year}` &&
       record.status !== "Draf",
   )
-  const activeQuarterPrograms = prereq.approvedRecord
-    ? syncTriwulanFromApprovedAnnual({
-      existingPrograms:
-        activeQuarterSubmitted?.triwulanPrograms ??
-        activeQuarterDraft?.triwulanPrograms ??
-        [],
-      approvedRecord: prereq.approvedRecord,
-      allRecords: data.records,
-      year,
-      quarter,
-      unitCode: lockedOrg.subUnit,
-    })
-    : (activeQuarterSubmitted?.triwulanPrograms ??
-      activeQuarterDraft?.triwulanPrograms ??
-      [])
-  const activeQuarterSasaran = activeQuarterPrograms.flatMap(
-    (prog) => prog.sasaranList,
+
+  const activeAchievement = useMemo(
+    () =>
+      computeUnitQuarterAchievement({
+        records: data.records,
+        year,
+        quarter,
+        unitCode: lockedOrg.subUnit,
+        strategicGoals: data.strategicGoals ?? [],
+      }),
+    [data.records, year, quarter, lockedOrg.subUnit, data.strategicGoals],
   )
-  const activeQuarterTotalRows = activeQuarterSasaran.length
-  const activeQuarterFilledRows = activeQuarterSasaran.filter(
-    (sas) =>
-      Boolean(sas.isLockedCompleted) ||
-      (Boolean(sas.stage.trim()) &&
-        Boolean(sas.realization.trim()) &&
-        sas.percentage.trim() !== ""),
-  ).length
-  const activeQuarterCompleteness =
-    activeQuarterTotalRows > 0
-      ? Math.round((activeQuarterFilledRows / activeQuarterTotalRows) * 100)
-      : 0
+
+  const latestOpenedQuarter = useMemo(
+    () =>
+      resolveLatestOpenedQuarter({
+        periods: data.periods,
+        records: data.records,
+        year,
+        unitCode: lockedOrg.subUnit,
+        fallbackQuarter: quarter,
+      }),
+    [data.periods, data.records, year, lockedOrg.subUnit, quarter],
+  )
+
+  const annualDynamicAchievement = useMemo(
+    () =>
+      latestOpenedQuarter === quarter
+        ? activeAchievement
+        : computeUnitQuarterAchievement({
+            records: data.records,
+            year,
+            quarter: latestOpenedQuarter,
+            unitCode: lockedOrg.subUnit,
+            strategicGoals: data.strategicGoals ?? [],
+          }),
+    [
+      latestOpenedQuarter,
+      quarter,
+      activeAchievement,
+      data.records,
+      year,
+      lockedOrg.subUnit,
+      data.strategicGoals,
+    ],
+  )
+
+  const activeQuarterTotalRows = activeAchievement.totalSasaran
+  const activeQuarterFilledRows = activeAchievement.filledSasaran
 
   const annualRkaStatusLabel =
     prereq.status === "approved"
-      ? "Status RKA: Disetujui (ACC)"
+      ? "Status RKA: Sudah Sesuai"
       : prereq.status === "waiting"
         ? "Status RKA: Menunggu Verifikasi"
         : prereq.status === "revision"
           ? "Status RKA: Perlu Revisi"
-          : annualDraftRecord
-            ? "Status RKA: Draf Tersimpan"
-            : "Status RKA: Belum Diajukan"
+          : prereq.status === "incomplete"
+            ? "Status RKA: Belum Lengkap"
+            : annualDraftRecord
+              ? "Status RKA: Draf Tersimpan"
+              : "Status RKA: Belum Diajukan"
 
   const approvedDocCount = unitRecords.filter(
     (r) => r.status === "Disetujui",
@@ -256,52 +274,18 @@ export function Dashboard({
     }),
   ]
 
-  const chart = quarters.map((q, index) => {
-    const start = `${year}-${String(index * 3 + 1).padStart(2, "0")}`
-    const end = `${year}-${String(index * 3 + 3).padStart(2, "0")}`
-    const planned = currentPrograms.filter(({ sasaranList }) =>
-      sasaranList.some((target) => {
-        const startTarget = target.bulan_mulai
-        const endTarget = target.bulan_selesai || target.bulan_mulai
-        return startTarget <= end && endTarget >= start
-      }),
-    )
-    const reported = new Set(
-      unitRecords
-        .filter(
-          (record) =>
-            record.type === "Laporan Triwulan" &&
-            record.period === `Triwulan ${q} · ${year}` &&
-            ["Disetujui", "Menunggu", "Revisi"].includes(record.status),
-        )
-        .flatMap((record) =>
-          record.items
-            .filter((item) => item.label === "Program Kerja")
-            .map((item) => item.value.trim().toLowerCase())
-            .filter(Boolean),
-        ),
-    )
-    return { quarter: q, target: planned.length, reported: reported.size }
-  })
-  const totalTarget = chart.reduce((total, item) => total + item.target, 0)
-  const totalReported = chart.reduce((total, item) => total + item.reported, 0)
-  const percentage = totalTarget
-    ? Math.round((totalReported / totalTarget) * 100)
-    : 0
-  const maximum = Math.max(
-    1,
-    ...chart.flatMap((item) => [item.target, item.reported]),
-  )
   const period = data.periods[`${year}-${quarter}`]
   const periodState = getPeriodState(period, nowMs)
   const deadlineCard = getDeadlineCardModel(period, nowMs)
 
   const welcomeStatusNote = !prereq.canAccessTriwulan
     ? prereq.status === "waiting"
-      ? `Sasaran Kinerja Tahun ${year} unit ${lockedOrg.unitLabel} sedang menunggu persetujuan (ACC) Admin PRP. Modul Laporan Triwulan akan terbuka dan terisi otomatis segera setelah disetujui.`
+      ? `Sasaran Kinerja Tahun ${year} unit ${lockedOrg.unitLabel} sedang menunggu verifikasi Admin PRP. Modul Laporan Triwulan akan terbuka otomatis setelah berstatus Sudah Sesuai.`
       : prereq.status === "revision"
         ? `Sasaran Kinerja Tahun ${year} memerlukan perbaikan revisi. Tuntaskan revisi agar Laporan Triwulan dapat dibuka otomatis.`
-        : `Langkah wajib tahap pertama: susun dan kirim Sasaran Kinerja Tahun ${year} untuk unit ${lockedOrg.unitLabel}. Setelah disetujui Admin PRP, data sasaran otomatis masuk ke Laporan Triwulan.`
+        : prereq.status === "incomplete"
+          ? `Sasaran Kinerja Tahun ${year} belum melengkapi pemilihan Sasaran Strategis dan Program Kerja. Lengkapi dokumen agar Laporan Triwulan terbuka.`
+          : `Langkah wajib tahap pertama: susun dan kirim Sasaran Kinerja Tahun ${year} untuk unit ${lockedOrg.unitLabel}. Setelah berstatus Sudah Sesuai dari Admin PRP, data sasaran otomatis masuk ke Laporan Triwulan.`
     : periodState.status === "upcoming"
       ? "Pengisian baru belum dimulai. Gunakan Riwayat untuk melihat dokumen sebelumnya."
       : periodState.status === "expired"
@@ -311,7 +295,7 @@ export function Dashboard({
           ? "Pengiriman baru sedang ditutup oleh Admin PRP."
           : periodState.status === "invalid"
             ? "Rentang tanggal periode belum valid. Hubungi Admin PRP."
-            : `Sasaran Kinerja ${year} telah disetujui (ACC). Data program kerja otomatis siap dilaporkan pada Triwulan ${quarter}.`
+            : `Sasaran Kinerja ${year} telah berstatus Sudah Sesuai. Data program kerja siap dilaporkan pada Triwulan ${quarter}.`
 
   const revisionRecords = unitRecords.filter(
     (record) => record.status === "Revisi",
@@ -319,9 +303,14 @@ export function Dashboard({
   const revisionCount = revisionRecords.length
   const firstRevision = revisionRecords[0]
   const firstRevisionNotesCount = firstRevision
-    ? firstRevision.items.filter(
-      (item) => item.needsRevision || item.note?.trim(),
-    ).length
+    ? (() => {
+        const explicitNotes = firstRevision.items.filter((item) =>
+          Boolean(item.note?.trim()),
+        ).length
+        return explicitNotes > 0
+          ? explicitNotes
+          : firstRevision.items.filter((item) => item.needsRevision).length
+      })()
     : 0
   const revisionNoun = revisionRecords.every(
     (record) => record.type === "Laporan Triwulan",
@@ -453,16 +442,17 @@ export function Dashboard({
 
         <article className="panel kpi-card unit-kpi-card">
           <div className="unit-kpi-head">
-            <span className="kpi-label">Kelengkapan TW {quarter}</span>
+            <span className="kpi-label">Capaian TW {quarter}</span>
             <span className="action-icon blue">
               <Icon name="report" size={16} />
             </span>
           </div>
           <strong className="kpi-value-blue">
-            {activeQuarterCompleteness}%
+            {formatCapaianPercent(activeAchievement.capaianPercent)}
           </strong>
           <small>
-            {activeQuarterFilledRows} dari {activeQuarterTotalRows} baris terisi
+            Rata-rata {activeAchievement.totalSasaran} sasaran ·{" "}
+            {activeAchievement.completedSasaran} tuntas 100%
           </small>
         </article>
 
@@ -485,8 +475,8 @@ export function Dashboard({
             }
           >
             {overduePendingCount === 0
-              ? "Bebas tunggakan aktif"
-              : `${overduePendingCount} sasaran carry-over (<100%)`}
+              ? "Bebas keterlambatan aktif"
+              : `${overduePendingCount} item perlu tindak lanjut`}
           </small>
         </article>
 
@@ -499,7 +489,7 @@ export function Dashboard({
           </div>
           <strong>{unitRecords.length}</strong>
           <small>
-            {approvedDocCount} disetujui · {draftDocCount} draf
+            {approvedDocCount} sudah sesuai · {draftDocCount} draf
           </small>
         </article>
       </section>
@@ -596,7 +586,7 @@ export function Dashboard({
                     <span
                       className={`unit-step-status-text ${statusToneClass}`}
                     >
-                      {document.status}
+                      {formatStatusLabel(document.status)}
                     </span>
                   </div>
                   <strong className="unit-step-card-title">
@@ -614,83 +604,113 @@ export function Dashboard({
           <div className="panel-heading">
             <div>
               <div className="section-title">
-                Realisasi Program Kerja per Triwulan
+                Capaian Program Kerja (Triwulan {latestOpenedQuarter} {year})
               </div>
               <p>
-                Perbandingan target RKA terhadap program kerja{" "}
-                {lockedOrg.subUnit || lockedOrg.unitLabel} yang telah dilaporkan.
+                Diagram batang capaian riil (%) per Sasaran Strategis dan Program
+                Kerja {lockedOrg.subUnit || lockedOrg.unitLabel}.
               </p>
               <div className="chart-legend is-subhead-legend">
                 <span>
-                  <i className="target-key" />
-                  Target
+                  <i className="reported-key" />
+                  Capaian berjalan (&lt;100%)
                 </span>
                 <span>
-                  <i className="reported-key" />
-                  Sudah dilaporkan
+                  <i className="completed-key" />
+                  Tuntas 100%
                 </span>
               </div>
             </div>
           </div>
-          <div className="realization-content">
+          <div className="realization-content is-ss-bar-layout">
             <div
-              className="quarter-chart"
+              className="quarter-chart ss-bar-chart"
               role="img"
-              aria-label={chart
-                .map(
-                  (item) =>
-                    `TW ${item.quarter}: target ${item.target}, dilaporkan ${item.reported}`,
-                )
-                .join("; ")}
+              aria-label={
+                annualDynamicAchievement.bars.length > 0
+                  ? annualDynamicAchievement.bars
+                      .map(
+                        (bar) =>
+                          `${bar.xLabel} (${bar.programName}): ${formatCapaianPercent(bar.percentage)}`,
+                      )
+                      .join("; ")
+                  : "Belum ada data capaian program kerja"
+              }
             >
-              <div className="chart-columns">
-                {chart.map((item) => (
-                  <div className="quarter-column" key={item.quarter}>
-                    <div className="bar-pair">
-                      <div className="bar-slot">
-                        <b>{item.target}</b>
-                        <div
-                          className="quarter-bar target-bar"
-                          style={{
-                            height: `${Math.max(item.target > 0 ? 6 : 4, (item.target / maximum) * 105)}px`,
-                          }}
-                        />
-                      </div>
-                      <div className="bar-slot">
-                        <b>{item.reported}</b>
-                        <div
-                          className="quarter-bar reported-bar"
-                          style={{
-                            height: `${Math.max(item.reported > 0 ? 6 : 4, (item.reported / maximum) * 105)}px`,
-                          }}
-                        />
-                      </div>
+              {annualDynamicAchievement.bars.length > 0 ? (
+                <div className="ss-chart-scroll" data-lenis-prevent>
+                  <div className="ss-chart-stage">
+                    <div className="ss-chart-gridlines" aria-hidden="true">
+                      <span>100%</span>
+                      <span>50%</span>
+                      <span>0%</span>
                     </div>
-                    <span>TW {item.quarter}</span>
+                    <div className="ss-bar-columns">
+                      {annualDynamicAchievement.bars.map((bar) => {
+                        const isFull = bar.percentage >= 100
+                        const barHeight = Math.max(
+                          bar.percentage > 0 ? 8 : 4,
+                          Math.round((bar.percentage / 100) * 136),
+                        )
+                        return (
+                          <div
+                            className="ss-bar-column"
+                            key={bar.key}
+                            title={`${bar.xLabel} · ${bar.programName} (${bar.strategicGoal}) : ${formatCapaianPercent(bar.percentage)}`}
+                          >
+                            <div className="ss-bar-slot">
+                              <b className={isFull ? "is-full" : undefined}>
+                                {formatCapaianPercent(bar.percentage)}
+                              </b>
+                              <div
+                                className={`ss-bar-fill${isFull ? " is-full" : ""}`}
+                                style={{ height: `${barHeight}px` }}
+                              />
+                            </div>
+                            <span className="ss-bar-x-label">{bar.xLabel}</span>
+                          </div>
+                        )
+                      })}
+                    </div>
                   </div>
-                ))}
-              </div>
+                </div>
+              ) : (
+                <p className="chart-note is-boxed">
+                  Belum ada program kerja Sasaran Kinerja berstatus Sudah Sesuai
+                  untuk {lockedOrg.subUnit || lockedOrg.unitLabel} pada tahun{" "}
+                  {year}.
+                </p>
+              )}
             </div>
-            <div className="annual-realization">
-              <div
-                className="annual-ring"
-                style={{
-                  background: `conic-gradient(#2c67d3 ${percentage}%, #e9edf3 0)`,
-                }}
+            <div className="annual-realization is-pure-percent">
+              <span className="annual-pure-kicker">Realisasi Tahunan</span>
+              <strong
+                className={`annual-pure-pct${annualDynamicAchievement.capaianPercent >= 100 ? " is-full" : ""}`}
               >
-                <strong>{percentage}%</strong>
-              </div>
-              <strong>Realisasi Tahunan</strong>
-              <span>
-                {totalReported} dari {totalTarget} target pelaporan
+                {formatCapaianPercent(annualDynamicAchievement.capaianPercent)}
+              </strong>
+              <span className="annual-pure-meta">
+                Mengacu hasil Triwulan {latestOpenedQuarter} {year}
               </span>
+              <small className="annual-pure-sub">
+                {annualDynamicAchievement.completedSasaran} dari{" "}
+                {annualDynamicAchievement.totalSasaran} sasaran tuntas 100%
+              </small>
             </div>
           </div>
-          {totalTarget === 0 && (
-            <p className="chart-note is-boxed">
-              Belum ada target program kerja terkirim untuk{" "}
-              {lockedOrg.subUnit || lockedOrg.unitLabel} pada tahun {year}.
-            </p>
+          {annualDynamicAchievement.bars.length > 0 && (
+            <ul
+              className="ss-bar-caption-list"
+              aria-label="Keterangan kode Sasaran Strategis dan Program Kerja"
+            >
+              {annualDynamicAchievement.bars.map((bar) => (
+                <li key={`cap-${bar.key}`}>
+                  <code>{bar.xLabel}</code>
+                  <span>{bar.programName}</span>
+                  <b>{formatCapaianPercent(bar.percentage)}</b>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
 
@@ -723,7 +743,7 @@ export function Dashboard({
                     : activeQuarterSubmitted &&
                       (activeQuarterSubmitted.status === "Menunggu" ||
                         activeQuarterSubmitted.status === "Disetujui")
-                      ? `Laporan Triwulan ${quarter} berstatus ${activeQuarterSubmitted.status}.`
+                      ? `Laporan Triwulan ${quarter} berstatus ${formatStatusLabel(activeQuarterSubmitted.status)}.`
                       : `Masih terdapat ${Math.max(0, activeQuarterTotalRows - activeQuarterFilledRows)} baris program yang belum diisi progresnya.`}
               </p>
               <button
@@ -792,7 +812,7 @@ export function Dashboard({
                     <div>
                       <strong>{record.title}</strong>
                       <p>
-                        {record.status} · {record.sentAt}
+                        {formatStatusLabel(record.status)} · {record.sentAt}
                       </p>
                     </div>
                   </div>
@@ -911,7 +931,7 @@ export function Dashboard({
                 <option value="not-started">Belum Diajukan</option>
                 <option value="waiting">Menunggu Verifikasi</option>
                 <option value="revision">Perlu Revisi</option>
-                <option value="approved">Sasaran ACC</option>
+                <option value="approved">Sasaran Sudah Sesuai</option>
                 <option value="quarter-missing">
                   Triwulan {quarter} Belum Dikirim
                 </option>

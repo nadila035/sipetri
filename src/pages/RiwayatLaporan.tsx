@@ -21,6 +21,11 @@ import {
 } from "../components/SubmitSuccessModal"
 import type { HistoryRecord, HistoryStatus, HistoryType, NotifyFn } from "../types"
 import { exportRecordExcel } from "../utils/exportExcel"
+import {
+  collectVerifiedEvidenceArchive,
+  exportVerifiedEvidenceCsv,
+} from "../utils/archive"
+import { formatDisplayDocumentCode } from "../utils/format"
 import { formatUpdatedAtLabel } from "../utils/drafts"
 import { reviseRecord } from "../utils/revision"
 import {
@@ -43,6 +48,7 @@ import {
 } from "../utils/notifications"
 import {
   describePeriodLockReason,
+  formatStatusLabel,
   getPeriodState,
   resolveRecordPeriodKey,
 } from "../utils/workflow"
@@ -97,7 +103,9 @@ export function RiwayatLaporan({
       monitoredGroups[0].label !== canonicalOwnSubUnit)
   const [scope, setScope] = useState<"all" | "own" | "children">("all")
   const [childUnitFilter, setChildUnitFilter] = useState("")
-  const [tab, setTab] = useState<"Semua" | HistoryType>("Semua")
+  const [tab, setTab] = useState<
+    "Semua" | HistoryType | "Arsip Eviden"
+  >("Semua")
   const [status, setStatus] = useState<"Semua" | HistoryStatus>(initialStatus)
   const [yearFilter, setYearFilter] = useState("")
   const [query, setQuery] = useState("")
@@ -142,7 +150,7 @@ export function RiwayatLaporan({
 
   const filtered = scopedRecords.filter(
     (record) =>
-      (tab === "Semua" || record.type === tab) &&
+      (tab === "Semua" || tab === "Arsip Eviden" || record.type === tab) &&
       (status === "Semua" || record.status === status) &&
       (!yearFilter || record.period.includes(yearFilter)) &&
       (!childUnitFilter ||
@@ -152,9 +160,23 @@ export function RiwayatLaporan({
           childUnitFilter,
           record.parentUnit,
         )) &&
-      `${record.title} ${record.id} ${record.unit} ${record.subUnit ?? ""} ${record.parentUnit ?? ""}`
+      `${record.title} ${record.id} ${formatDisplayDocumentCode(record)} ${record.unit} ${record.subUnit ?? ""} ${record.parentUnit ?? ""}`
         .toLowerCase()
         .includes(query.toLowerCase()),
+  )
+
+  const verifiedEvidenceList = useMemo(
+    () =>
+      collectVerifiedEvidenceArchive(scopedRecords, {
+        year: yearFilter,
+        query,
+      }).filter(
+        (ev) =>
+          !childUnitFilter ||
+          scope === "own" ||
+          matchesScopedUnitFilter(ev.subUnit, childUnitFilter, ev.parentUnit),
+      ),
+    [scopedRecords, yearFilter, query, childUnitFilter, scope],
   )
 
   const openDetail = (record: HistoryRecord, revise = false) => {
@@ -423,7 +445,7 @@ export function RiwayatLaporan({
         </div>
         <div>
           <p>
-            Disetujui (ACC)
+            Sudah Sesuai
             <strong className="stat-num-green">{counts.Disetujui}</strong>
             <small className="stat-note-green">Arsip resmi terkunci</small>
           </p>
@@ -446,17 +468,24 @@ export function RiwayatLaporan({
       >
         <div className="history-toolbar">
           <div className="history-tabs">
-            {(["Semua", "Laporan Triwulan", "Sasaran Kinerja"] as const).map(
-              (item) => (
-                <button
-                  className={tab === item ? "active" : ""}
-                  key={item}
-                  onClick={() => setTab(item)}
-                >
-                  {item}
-                </button>
-              ),
-            )}
+            {(
+              [
+                "Semua",
+                "Laporan Triwulan",
+                "Sasaran Kinerja",
+                "Arsip Eviden",
+              ] as const
+            ).map((item) => (
+              <button
+                className={tab === item ? "active" : ""}
+                key={item}
+                onClick={() => setTab(item)}
+              >
+                {item === "Arsip Eviden"
+                  ? `Arsip Eviden (${verifiedEvidenceList.length})`
+                  : item}
+              </button>
+            ))}
           </div>
           <div className="history-filters">
             <label htmlFor="riwayat-search">
@@ -494,12 +523,108 @@ export function RiwayatLaporan({
               <option value="Semua">Semua Status</option>
               <option value="Draf">Draf</option>
               <option value="Menunggu">Menunggu</option>
-              <option value="Disetujui">Disetujui</option>
+              <option value="Disetujui">Sudah Sesuai</option>
               <option value="Revisi">Revisi</option>
             </select>
           </div>
         </div>
 
+        {tab === "Arsip Eviden" ? (
+          <div className="riwayat-evidence-wrap">
+            <div className="riwayat-evidence-bar">
+              <span>
+                Tautan eviden terkumpul otomatis dari Laporan Triwulan berstatus{" "}
+                <strong>Sudah Sesuai</strong>.
+              </span>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={verifiedEvidenceList.length === 0}
+                onClick={() =>
+                  notify(
+                    exportVerifiedEvidenceCsv(verifiedEvidenceList, yearFilter),
+                  )
+                }
+              >
+                <Icon name="download" size={14} /> Unduh Eviden (.csv)
+              </button>
+            </div>
+            {verifiedEvidenceList.length > 0 ? (
+              <div className="admin-table-wrap">
+                <table className="admin-evidence-archive-table">
+                  <thead>
+                    <tr>
+                      <th>KODE &amp; PERIODE</th>
+                      {isPimpinan && <th>UNIT</th>}
+                      <th>PROGRAM KERJA &amp; SASARAN</th>
+                      <th>CAPAIAN</th>
+                      <th>TAUTAN EVIDEN</th>
+                      <th>STATUS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {verifiedEvidenceList.map((ev) => (
+                      <tr key={ev.id}>
+                        <td>
+                          <div className="admin-doc-summary">
+                            <strong>{ev.period}</strong>
+                            <span className="admin-doc-id-pill">
+                              {ev.documentCode}
+                            </span>
+                          </div>
+                        </td>
+                        {isPimpinan && (
+                          <td>
+                            <strong className="admin-unit-main">
+                              {ev.subUnit}
+                            </strong>
+                          </td>
+                        )}
+                        <td>
+                          <div className="admin-ev-program-cell">
+                            <strong>{ev.program}</strong>
+                            <span>{ev.target}</span>
+                          </div>
+                        </td>
+                        <td>
+                          <strong className="admin-program-count">
+                            {ev.percentage}
+                          </strong>
+                        </td>
+                        <td>
+                          <a
+                            href={ev.evidenceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="grid-evidence-link"
+                          >
+                            <span>{ev.providerLabel}</span>
+                            <span aria-hidden="true">↗</span>
+                          </a>
+                        </td>
+                        <td>
+                          <span className="status-chip disetujui">
+                            {ev.statusLabel}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="empty-history" role="status">
+                <strong>Belum ada berkas eviden berstatus Sudah Sesuai</strong>
+                <span>
+                  Tautan eviden dari program kerja akan otomatis muncul di sini
+                  setelah Laporan Triwulan disahkan berstatus Sudah Sesuai oleh
+                  Admin PRP.
+                </span>
+              </div>
+            )}
+          </div>
+        ) : (
+        <>
         <div className="history-table-head">
           <span>DOKUMEN</span>
           {isPimpinan && <span>UNIT</span>}
@@ -519,6 +644,10 @@ export function RiwayatLaporan({
               record.status === "Draf"
                 ? formatUpdatedAtLabel(record.updatedAt)
                 : null
+            const displayCode = formatDisplayDocumentCode(record)
+            const isStandardizedLtw =
+              displayCode.startsWith("LTW-") ||
+              displayCode.startsWith("DRAF-LTW-")
             return (
               <div
                 className={`history-row${isChildReadOnly ? " is-monitored-child" : ""}`}
@@ -542,11 +671,16 @@ export function RiwayatLaporan({
                   <p>
                     <strong>{record.title}</strong>
                     <span>
-                      {isPimpinan ? (
-                        record.id
+                      {isPimpinan || isStandardizedLtw ? (
+                        <>
+                          {displayCode}
+                          {!isPimpinan && updatedLabel
+                            ? ` · Diperbarui ${updatedLabel}`
+                            : ""}
+                        </>
                       ) : (
                         <>
-                          {record.id} · {record.unit}
+                          {displayCode} · {record.unit}
                           {record.parentUnit && record.parentUnit !== record.unit
                             ? ` (${record.parentUnit})`
                             : ""}
@@ -606,7 +740,7 @@ export function RiwayatLaporan({
                 </div>
                 <div>
                   <span className={`status-chip ${record.status.toLowerCase()}`}>
-                    {record.status}
+                    {formatStatusLabel(record.status)}
                   </span>
                 </div>
                 <div className="history-actions">
@@ -714,6 +848,8 @@ export function RiwayatLaporan({
             </div>
           )}
         </div>
+        </>
+        )}
       </section>
 
       <DetailModal

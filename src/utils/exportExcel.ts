@@ -1,14 +1,18 @@
 import type { HistoryRecord } from "../types/index.ts"
 import {
+  buildTriwulanNotesText,
   computeTableMergeSpans,
+  formatDisplayDocumentCode,
   getSasaranKinerjaDisplayRows,
   getTriwulanDisplayRows,
+  isAnnualClosingQuarter,
 } from "./format.ts"
 import {
   parseSentAtTimestamp,
   reportingUnits,
   resolveOrganization,
 } from "./organizations.ts"
+import { formatStatusLabel } from "./workflow.ts"
 
 function triggerBlobDownload(filename: string, blob: Blob) {
   if (typeof document === "undefined") return
@@ -26,11 +30,11 @@ export function buildRecordRows(record: HistoryRecord): (string | number)[][] {
     const spans = computeTableMergeSpans(displayRows)
     const rows: (string | number)[][] = [
       ["SASARAN KINERJA INSTITUT TEKNOLOGI PLN", "", "", "", "", ""],
-      ["ID Dokumen", record.id, "", "", "", ""],
+      ["ID Dokumen", formatDisplayDocumentCode(record), "", "", "", ""],
       ["Unit / Bagian", record.unit, "", "", "", ""],
       ["Periode", record.period, "", "", "", ""],
       ["Tanggal Kirim", record.sentAt, "", "", "", ""],
-      ["Status", record.status, "", "", "", ""],
+      ["Status", formatStatusLabel(record.status), "", "", "", ""],
       [],
       [
         "No",
@@ -62,13 +66,19 @@ export function buildRecordRows(record: HistoryRecord): (string | number)[][] {
   const docYear = record.period.match(/\b(\d{4})\b/)?.[1] ?? "2026"
   const emptyTail = Array.from({ length: 11 }, () => "")
   const rows: (string | number)[][] = [
-    ["LAPORAN KINERJA TRIWULAN INSTITUT TEKNOLOGI PLN", "", ...emptyTail],
-    ["ID Dokumen", record.id, ...emptyTail],
+    [
+      isAnnualClosingQuarter(record)
+        ? "LAPORAN KINERJA TRIWULAN IV (LAPORAN AKHIR TAHUN) INSTITUT TEKNOLOGI PLN"
+        : "LAPORAN KINERJA TRIWULAN INSTITUT TEKNOLOGI PLN",
+      "",
+      ...emptyTail,
+    ],
+    ["ID Dokumen", formatDisplayDocumentCode(record), ...emptyTail],
     ["Unit / Bagian", record.unit, ...emptyTail],
     ["Penanggung Jawab", record.author || "-", ...emptyTail],
     ["Periode", record.period, ...emptyTail],
     ["Tanggal Kirim", record.sentAt, ...emptyTail],
-    ["Status", record.status, ...emptyTail],
+    ["Status", formatStatusLabel(record.status), ...emptyTail],
     [],
     [
       "No",
@@ -90,13 +100,7 @@ export function buildRecordRows(record: HistoryRecord): (string | number)[][] {
   displayRows.forEach((row, idx) => {
     const span = spans[idx]
     const sas = row.sasaran
-    const baseNotes = sas.notes && sas.notes !== "-" ? sas.notes : "-"
-    const ketWithLate =
-      sas.lateStatus && sas.lateStatus !== "Tepat Waktu"
-        ? baseNotes === "-"
-          ? `[${sas.lateStatus}]`
-          : `[${sas.lateStatus}] ${baseNotes}`
-        : baseNotes
+    const ketWithLate = buildTriwulanNotesText(sas)
 
     rows.push([
       span.noSpan > 0 ? span.groupNumber : "",
@@ -195,7 +199,7 @@ function buildSummaryIndexRows(
       const org = resolveOrganization(r)
       return [
         idx + 1,
-        r.id,
+        formatDisplayDocumentCode(r),
         r.type,
         r.title,
         r.period,
@@ -203,7 +207,7 @@ function buildSummaryIndexRows(
         org?.subUnit ?? r.subUnit ?? r.unit,
         r.author || "-",
         r.sentAt,
-        r.status,
+        formatStatusLabel(r.status),
         `${r.progress}%`,
       ]
     }),
@@ -752,7 +756,7 @@ export function buildMasterWorkbookBytes(
 
   const unitSummaryRows: (string | number)[][] = [
     [
-      `REKAP MASTER KEPATUHAN 42 UNIT KERJA ITPLN - TAHUN ${targetYear}`,
+      `REKAP MASTER KEPATUHAN ${reportingUnits.length} UNIT KERJA ITPLN - TAHUN ${targetYear}`,
       "",
       "",
       "",
@@ -836,11 +840,11 @@ export function buildMasterWorkbookBytes(
         idx + 1,
         u.parentUnit,
         u.subUnit,
-        rka?.status ?? "Belum Melapor",
-        tw1?.status ?? "Belum Melapor",
-        tw2?.status ?? "Belum Melapor",
-        tw3?.status ?? "Belum Melapor",
-        tw4?.status ?? "Belum Melapor",
+        rka ? formatStatusLabel(rka.status) : "Belum Melapor",
+        tw1 ? formatStatusLabel(tw1.status) : "Belum Melapor",
+        tw2 ? formatStatusLabel(tw2.status) : "Belum Melapor",
+        tw3 ? formatStatusLabel(tw3.status) : "Belum Melapor",
+        tw4 ? formatStatusLabel(tw4.status) : "Belum Melapor",
         latestAny?.sentAt ?? "-",
       ]
     }),
@@ -929,11 +933,11 @@ export function buildMasterWorkbookBytes(
       }
 
       triwulanDetailRows.push([
-        idx === 0 ? rec.id : "",
+        idx === 0 ? formatDisplayDocumentCode(rec) : "",
         idx === 0 ? rec.period : "",
         idx === 0 ? (org?.parentUnit ?? rec.parentUnit ?? rec.unit) : "",
         idx === 0 ? (org?.subUnit ?? rec.subUnit ?? rec.unit) : "",
-        idx === 0 ? rec.status : "",
+        idx === 0 ? formatStatusLabel(rec.status) : "",
         span.noSpan > 0 ? span.groupNumber : "",
         span.goalSpan > 0 ? row.strategicGoal : "",
         span.programSpan > 0 ? row.programName : "",
@@ -946,7 +950,7 @@ export function buildMasterWorkbookBytes(
         sas.solution,
         sas.solutionTime,
         sas.lateStatus ?? "Tepat Waktu",
-        sas.notes,
+        buildTriwulanNotesText({ ...sas, lateStatus: undefined }),
         sas.evidence,
       ])
     })
@@ -1010,11 +1014,11 @@ export function buildMasterWorkbookBytes(
       }
 
       sasaranDetailRows.push([
-        idx === 0 ? rec.id : "",
+        idx === 0 ? formatDisplayDocumentCode(rec) : "",
         idx === 0 ? rec.period : "",
         idx === 0 ? (org?.parentUnit ?? rec.parentUnit ?? rec.unit) : "",
         idx === 0 ? (org?.subUnit ?? rec.subUnit ?? rec.unit) : "",
-        idx === 0 ? rec.status : "",
+        idx === 0 ? formatStatusLabel(rec.status) : "",
         span.noSpan > 0 ? span.groupNumber : "",
         span.goalSpan > 0 ? row.strategicGoal : "",
         span.programSpan > 0 ? row.programName : "",
@@ -1027,7 +1031,7 @@ export function buildMasterWorkbookBytes(
 
   const sheets: XlsxSheetSpec[] = [
     {
-      name: "Ringkasan 42 Unit",
+      name: `Ringkasan ${reportingUnits.length} Unit`,
       rows: unitSummaryRows,
       titleRowIndexes: [0],
       headerRowIndexes: [4],

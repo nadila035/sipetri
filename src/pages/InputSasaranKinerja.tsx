@@ -675,7 +675,7 @@ export function InputSasaranKinerja({
     setConfirmInfo({
       title: "Konfirmasi Pengiriman Sasaran Kinerja",
       description:
-        "Setelah dikirim dan disetujui (ACC) oleh Admin PRP, seluruh Sasaran Strategis, Program Kerja, dan Sasaran Kinerja ini akan otomatis tertarik ke lembar kerja Laporan Triwulan unit Anda.",
+        "Setelah dikirim dan berstatus Sudah Sesuai dari Admin PRP, seluruh Sasaran Strategis, Program Kerja, dan Sasaran Kinerja ini akan otomatis tertarik ke lembar kerja Laporan Triwulan unit Anda.",
       documentTitle: `Sasaran Kinerja Tahun ${draftYear}`,
       period: `Tahun ${draftYear}`,
       unit: lockedOrg.unitLabel,
@@ -713,7 +713,7 @@ export function InputSasaranKinerja({
       recipient: "admin",
       category: "document_submitted",
       title: submittedRecord.title,
-      message: `${unitLabel} · ${submittedRecord.period} menunggu verifikasi dan persetujuan (ACC).`,
+      message: `${unitLabel} · ${submittedRecord.period} menunggu verifikasi Admin PRP.`,
       actor: `${submittedRecord.author || "Staf Unit"} (${unitLabel})`,
       targetMenu: "Verifikasi Sasaran Kinerja",
       recordId: submittedRecord.id,
@@ -748,7 +748,7 @@ export function InputSasaranKinerja({
     setSuccessInfo({
       title: "Sasaran Kinerja Berhasil Dikirim",
       subtitle:
-        "Dokumen Sasaran Kinerja telah masuk ke antrean verifikasi Admin PRP. Begitu disetujui (ACC), Laporan Triwulan akan terbuka dan terisi otomatis.",
+        "Dokumen Sasaran Kinerja telah masuk ke antrean verifikasi Admin PRP. Begitu berstatus Sudah Sesuai, Laporan Triwulan akan terbuka dan terisi otomatis.",
       documentTitle: submittedRecord.title,
       period: submittedRecord.period,
       unit: lockedOrg.unitLabel,
@@ -795,7 +795,7 @@ export function InputSasaranKinerja({
           : "idle"
   const statusText = isAnnualLockedByStatus
     ? annualPrereq.status === "approved"
-      ? "Disetujui (ACC)"
+      ? "Sudah Sesuai"
       : "Menunggu Verifikasi"
     : activeDraftId !== null
       ? storageError
@@ -832,7 +832,7 @@ export function InputSasaranKinerja({
     },
     {
       stepNumber: 3,
-      label: "Disetujui (ACC)",
+      label: "Sudah Sesuai",
       state: annualPrereq.status === "approved" ? "done" : "upcoming",
     },
     {
@@ -1004,7 +1004,7 @@ export function InputSasaranKinerja({
           <div className="prerequisite-banner-copy">
             <strong>
               {annualPrereq.status === "approved"
-                ? `Sasaran Kinerja Tahun ${draftYear} Telah Disetujui (ACC)`
+                ? `Sasaran Kinerja Tahun ${draftYear} Berstatus Sudah Sesuai`
                 : annualPrereq.status === "revision"
                   ? `Sasaran Kinerja Tahun ${draftYear} Perlu Diperbaiki (Revisi)`
                   : `Sasaran Kinerja Tahun ${draftYear} Menunggu Verifikasi Admin PRP`}
@@ -1233,7 +1233,7 @@ export function InputSasaranKinerja({
                                 className="row-lock-glyph"
                                 title={
                                   annualPrereq.status === "approved"
-                                    ? "Disetujui (ACC) · Terkunci"
+                                    ? "Sudah Sesuai · Terkunci"
                                     : "Terkirim · Terkunci"
                                 }
                                 aria-label="Terkunci dan tidak dapat diedit"
@@ -1668,7 +1668,7 @@ export function InputSasaranKinerja({
       <RowDetailModal
         open={Boolean(detailRow)}
         title="Detail Sasaran Kinerja"
-        statusText="ACC · Terkunci"
+        statusText="Sudah Sesuai · Terkunci"
         statusTone="approved"
         onClose={() => setDetailRow(null)}
       >

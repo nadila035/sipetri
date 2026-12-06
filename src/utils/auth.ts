@@ -260,6 +260,15 @@ export function parseStoredSession(raw: string | null): AuthSession | null {
 
     const unitMatch = UNIT_ACCOUNT_BY_USERNAME.get(uname)
     if (unitMatch) {
+      if (parsed.role !== "staff" && parsed.role !== "pimpinan") return null
+      const parsedSub = parsed.subUnit.trim().toLowerCase()
+      const parsedParent = parsed.parentUnit.trim().toLowerCase()
+      const expectedSub = unitMatch.subUnit.toLowerCase()
+      const expectedParent = unitMatch.parentUnit.toLowerCase()
+      if (parsedSub !== expectedSub) return null
+      if (parsedParent !== expectedParent && parsedParent !== expectedSub) {
+        return null
+      }
       return {
         ...unitMatch,
         loggedInAt: parsed.loggedInAt,

@@ -95,15 +95,7 @@ export function Sidebar({
     )
     : { status: "approved" as const, canAccessTriwulan: true }
 
-  const hasAnyApprovedAnnual = isUnitRole
-    ? unitRecords.some(
-      (record) =>
-        record.type === "Sasaran Kinerja" && record.status === "Disetujui",
-    )
-    : true
-
-  const isTriwulanNavLocked =
-    isUnitRole && !prereq.canAccessTriwulan && !hasAnyApprovedAnnual
+  const isTriwulanNavLocked = isUnitRole && !prereq.canAccessTriwulan
 
   const isPimpinan = session.role === "pimpinan"
   const monitoredSubUnits = session.monitoredSubUnits ?? []
@@ -253,7 +245,7 @@ export function Sidebar({
                 const showLateBadge =
                   item.label === "Monitoring Keterlambatan" && overdueCount > 0
 
-                const lockTooltip = `Terkunci: Selesaikan dan dapatkan persetujuan (ACC) Sasaran Kinerja Tahun ${data.year} terlebih dahulu.`
+                const lockTooltip = `Terkunci: Lengkapi pemilihan sasaran strategis & program kerja dan pastikan Sasaran Kinerja Tahun ${data.year} berstatus "Sudah Sesuai" dari Admin terlebih dahulu.`
 
                 return (
                   <button

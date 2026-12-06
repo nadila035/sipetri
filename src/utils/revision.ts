@@ -198,3 +198,86 @@ export function reviseRecord(
     ],
   }
 }
+
+const TRIWULAN_EDITABLE_LABELS = new Set([
+  "Tahap Pelaksanaan",
+  "Realisasi Pelaksanaan",
+  "Realisasi",
+  "Realisasi (%)",
+  "Kendala",
+  "Rencana Penyelesaian",
+  "Waktu Penyelesaian",
+  "Keterangan",
+  "Link Evidence",
+])
+
+/**
+ * Membatalkan validasi ("Sudah Sesuai" / Disetujui) oleh Admin PRP sehingga
+ * dokumen kembali berstatus Revisi dan unit dapat memperbaiki serta mengirim ulang.
+ */
+export function undoRecordValidation(
+  record: HistoryRecord,
+  reason = "",
+  actorName = "Admin PRP",
+  nowIso = new Date().toISOString(),
+): HistoryRecord {
+  if (record.status !== "Disetujui") return record
+
+  const cleanReason =
+    reason.trim() ||
+    "Validasi dibatalkan oleh Admin PRP. Silakan periksa kembali dan kirim ulang perbaikan."
+  const noteText = `[Batal Validasi] ${cleanReason}`
+
+  const recordQuarter =
+    record.period.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ?? ""
+
+  const firstAnchorIdx = record.items.findIndex((item) =>
+    record.type === "Laporan Triwulan"
+      ? item.label === "Sasaran"
+      : item.label === "Sasaran Kinerja" || item.label === "Sasaran",
+  )
+  const noteAnchorIdx =
+    firstAnchorIdx >= 0 ? firstAnchorIdx : record.items.length > 0 ? 0 : -1
+
+  const nextItems = record.items.map((item, idx) => {
+    const isEditable =
+      record.type === "Sasaran Kinerja" ||
+      TRIWULAN_EDITABLE_LABELS.has(item.label)
+    return {
+      ...item,
+      needsRevision: isEditable || idx === noteAnchorIdx,
+      note: idx === noteAnchorIdx ? noteText : undefined,
+    }
+  })
+
+  const nextTriwulanPrograms = record.triwulanPrograms?.map((prog) => ({
+    ...prog,
+    sasaranList: prog.sasaranList.map((sas) => {
+      const clearCompleted =
+        !sas.isLockedCompleted &&
+        Boolean(recordQuarter) &&
+        sas.completedInQuarter === recordQuarter
+      return clearCompleted
+        ? { ...sas, completedInQuarter: undefined }
+        : sas
+    }),
+  }))
+
+  return {
+    ...record,
+    status: "Revisi",
+    updatedAt: nowIso,
+    items: nextItems,
+    ...(nextTriwulanPrograms ? { triwulanPrograms: nextTriwulanPrograms } : {}),
+    reviews: [
+      ...(record.reviews ?? []),
+      {
+        id: crypto.randomUUID(),
+        at: nowIso,
+        actor: `${actorName} (Batal Validasi)`,
+        action: "Revisi",
+        notes: noteAnchorIdx >= 0 ? { [String(noteAnchorIdx)]: noteText } : {},
+      },
+    ],
+  }
+}

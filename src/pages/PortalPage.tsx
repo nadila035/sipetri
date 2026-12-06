@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import { AnimatePresence, motion, useScroll, useSpring } from "motion/react"
 import { PortalBrandMark } from "../components/PortalBrandMark"
 import { unitOptions } from "../utils/organizations"
 import { useDialog } from "../utils/useDialog"
-import { usePortalMotion } from "../utils/useMotion"
+import {
+  refreshScrollLayout,
+  scrollToTarget,
+  usePortalMotion,
+} from "../utils/useMotion"
 import {
   PORTAL_FAQ_CATEGORIES,
   PORTAL_FEATURED_ACCESS,
@@ -12,9 +17,33 @@ import {
   PORTAL_NAV_LINKS,
   PORTAL_SERVICE_CARDS,
   PORTAL_SUPPORT_LINKS,
+  PORTAL_UNIT_COUNT,
   type PortalLinkCard,
 } from "./portalContent"
 import "./portal.css"
+
+const HERO_CONTAINER_VARIANTS = {
+  hidden: { opacity: 0 },
+  visible: {
+    opacity: 1,
+    transition: {
+      staggerChildren: 0.09,
+      delayChildren: 0.06,
+    },
+  },
+}
+
+const HERO_ITEM_VARIANTS = {
+  hidden: { opacity: 0, y: 22 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    transition: {
+      duration: 0.62,
+      ease: [0.22, 1, 0.36, 1] as const,
+    },
+  },
+}
 
 function PortalGlyph({
   name,
@@ -134,97 +163,113 @@ function PortalUnitsModal({
       })
   }, [query])
 
-  if (!open) return null
-
   return (
-    <div
-      className="portal-modal-overlay portal-units-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="portal-units-title"
-    >
-      <div className="portal-modal-dialog">
-        <div className="portal-modal-head">
-          <div>
-            <h2 id="portal-units-title">Direktori 42 Unit Kerja Pelapor</h2>
-            <p>
-              Daftar struktur fakultas, bidang, biro, dan lembaga pelapor di
-              Institut Teknologi PLN.
-            </p>
-          </div>
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          className="portal-modal-overlay portal-units-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="portal-units-title"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+        >
+          <motion.div
+            className="portal-modal-dialog"
+            initial={{ opacity: 0, y: 18, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 14, scale: 0.98 }}
+            transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <div className="portal-modal-head">
+              <div>
+                <h2 id="portal-units-title">
+                  Direktori {PORTAL_UNIT_COUNT} Unit Kerja Pelapor
+                </h2>
+                <p>
+                  Daftar struktur pimpinan, fakultas, prodi, biro, dan lembaga
+                  pelapor di Institut Teknologi PLN.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="portal-modal-close"
+                aria-label="Tutup direktori unit"
+                onClick={onClose}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="portal-modal-body" data-lenis-prevent>
+              <input
+                id="portal-unit-search"
+                name="portalUnitSearch"
+                type="search"
+                className="portal-unit-search"
+                aria-label="Cari nama fakultas, bidang, atau unit kerja"
+                placeholder="Cari unit (contoh: FKET, S1-TI, BPK, LPPM, Rektorat)..."
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+
+              {groups.length === 0 ? (
+                <p style={{ margin: "12px 0", color: "#475569", fontSize: 14 }}>
+                  Unit kerja dengan kata kunci "{query}" tidak ditemukan.
+                </p>
+              ) : (
+                <div className="portal-unit-groups">
+                  {groups.map((group) => (
+                    <div className="portal-unit-group-card" key={group.parent}>
+                      <strong>{group.parent}</strong>
+                      <div className="portal-unit-tags">
+                        {group.units.map((unit) => (
+                          <span className="portal-unit-tag" key={unit}>
+                            {unit}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="portal-modal-foot">
+              <span>Total terpetakan: {PORTAL_UNIT_COUNT} unit kerja</span>
+              <div className="portal-modal-foot-actions">
+                <button
+                  type="button"
+                  className="portal-modal-sec-btn"
+                  onClick={onClose}
+                >
+                  Tutup
+                </button>
+                <button
+                  type="button"
+                  className="portal-modal-pri-btn"
+                  onClick={() => {
+                    onClose()
+                    onEnterLogin()
+                  }}
+                >
+                  Masuk Aplikasi
+                </button>
+              </div>
+            </div>
+          </motion.div>
+
           <button
             type="button"
-            className="portal-modal-close"
-            aria-label="Tutup direktori unit"
+            className="overlay-close"
+            aria-label="Tutup jendela direktori unit"
             onClick={onClose}
-          >
-            ×
-          </button>
-        </div>
-
-        <div className="portal-modal-body">
-          <input
-            type="search"
-            className="portal-unit-search"
-            aria-label="Cari nama fakultas, bidang, atau unit kerja"
-            placeholder="Cari unit (contoh: FKET, BPK, LPPM, Rektorat)..."
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
           />
-
-          {groups.length === 0 ? (
-            <p style={{ margin: "12px 0", color: "#475569", fontSize: 14 }}>
-              Unit kerja dengan kata kunci "{query}" tidak ditemukan.
-            </p>
-          ) : (
-            <div className="portal-unit-groups">
-              {groups.map((group) => (
-                <div className="portal-unit-group-card" key={group.parent}>
-                  <strong>{group.parent}</strong>
-                  <div className="portal-unit-tags">
-                    {group.units.map((unit) => (
-                      <span className="portal-unit-tag" key={unit}>
-                        {unit}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="portal-modal-foot">
-          <span>Total terpetakan: 42 unit kerja</span>
-          <div className="portal-modal-foot-actions">
-            <button
-              type="button"
-              className="portal-modal-sec-btn"
-              onClick={onClose}
-            >
-              Tutup
-            </button>
-            <button
-              type="button"
-              className="portal-modal-pri-btn"
-              onClick={() => {
-                onClose()
-                onEnterLogin()
-              }}
-            >
-              Masuk Aplikasi
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <button
-        type="button"
-        className="overlay-close"
-        aria-label="Tutup jendela direktori unit"
-        onClick={onClose}
-      />
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   )
 }
 
@@ -236,20 +281,34 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
   const [openFaqId, setOpenFaqId] = useState<string | null>(null)
   const [unitsModalOpen, setUnitsModalOpen] = useState(false)
 
+  const { scrollYProgress } = useScroll()
+  const smoothScrollProgress = useSpring(scrollYProgress, {
+    stiffness: 180,
+    damping: 28,
+    restDelta: 0.001,
+  })
+
   usePortalMotion(rootRef)
   useDialog(mobileMenuOpen, () => setMobileMenuOpen(false), ".portal-mobile-drawer")
 
   useEffect(() => {
     const updateScrollState = () => {
       const y = window.scrollY
-      setScrolled(y > 100)
+      setScrolled(y > 90)
 
-      const probe = y + 200
+      const nearBottom =
+        y + window.innerHeight >= document.documentElement.scrollHeight - 48
+      if (nearBottom) {
+        setActiveNav(PORTAL_NAV_LINKS[PORTAL_NAV_LINKS.length - 1]?.id ?? "contact")
+        return
+      }
+
+      const probe = y + 220
       let matched = "beranda"
       for (const nav of PORTAL_NAV_LINKS) {
         const el = document.getElementById(nav.id)
         if (!el) continue
-        if (probe >= el.offsetTop && probe <= el.offsetTop + el.offsetHeight) {
+        if (probe >= el.offsetTop) {
           matched = nav.id
         }
       }
@@ -268,15 +327,17 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
   const scrollToSection = (sectionId: string) => {
     setMobileMenuOpen(false)
     if (sectionId === "beranda") {
-      window.scrollTo({ top: 0, behavior: "smooth" })
+      scrollToTarget(0, { duration: 1.05 })
       return
     }
     const target = document.getElementById(sectionId)
     if (!target) return
     const headerHeight =
       document.querySelector<HTMLElement>(".portal-header")?.offsetHeight ?? 76
-    const top = Math.max(0, target.offsetTop - headerHeight + 4)
-    window.scrollTo({ top, behavior: "smooth" })
+    scrollToTarget(target, {
+      offset: -(headerHeight - 4),
+      duration: 1.05,
+    })
   }
 
   const openUnitsModal = () => {
@@ -363,24 +424,39 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
 
           <nav className="portal-nav" aria-label="Navigasi Portal">
             <ul className="portal-nav-list">
-              {PORTAL_NAV_LINKS.map((item) => (
-                <li className="portal-nav-item" key={item.id}>
-                  <a
-                    href={item.href}
-                    className={
-                      activeNav === item.id
-                        ? "portal-nav-link is-active"
-                        : "portal-nav-link"
-                    }
-                    onClick={(e) => {
-                      e.preventDefault()
-                      scrollToSection(item.id)
-                    }}
-                  >
-                    {item.label}
-                  </a>
-                </li>
-              ))}
+              {PORTAL_NAV_LINKS.map((item) => {
+                const isActive = activeNav === item.id
+                return (
+                  <li className="portal-nav-item" key={item.id}>
+                    <a
+                      href={item.href}
+                      className={
+                        isActive ? "portal-nav-link is-active" : "portal-nav-link"
+                      }
+                      onClick={(e) => {
+                        e.preventDefault()
+                        scrollToSection(item.id)
+                      }}
+                    >
+                      {isActive && (
+                        <motion.span
+                          className="portal-nav-active-bg"
+                          layoutId="portal-nav-active-pill"
+                          transition={{
+                            type: "spring",
+                            stiffness: 380,
+                            damping: 32,
+                          }}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="portal-nav-link-label">
+                        {item.label}
+                      </span>
+                    </a>
+                  </li>
+                )
+              })}
             </ul>
           </nav>
 
@@ -395,66 +471,77 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
             <span>Menu</span>
           </button>
         </div>
+        <motion.div
+          className="portal-scroll-progress"
+          style={{ scaleX: smoothScrollProgress }}
+          aria-hidden="true"
+        />
       </header>
 
-      {mobileMenuOpen && (
-        <div
-          className="portal-mobile-drawer"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Menu Navigasi Portal"
-        >
-          <div className="portal-mobile-drawer-head">
-            <span style={{ fontFamily: "var(--font-display)", fontWeight: 700, color: "#162a52", fontSize: 16 }}>
-              Navigasi Portal SIPETRI
-            </span>
-            <button
-              type="button"
-              className="portal-mobile-close"
-              aria-label="Tutup menu navigasi"
-              onClick={() => setMobileMenuOpen(false)}
-            >
-              ×
-            </button>
-          </div>
-          <div className="portal-mobile-card">
-            {PORTAL_NAV_LINKS.map((item) => (
-              <a
-                key={item.id}
-                href={item.href}
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <motion.div
+            className="portal-mobile-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Menu Navigasi Portal"
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <div className="portal-mobile-drawer-head">
+              <span style={{ fontFamily: "var(--font-display)", fontWeight: 700, color: "#162a52", fontSize: 16 }}>
+                Navigasi Portal SIPETRI
+              </span>
+              <button
+                type="button"
+                className="portal-mobile-close"
+                aria-label="Tutup menu navigasi"
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="portal-mobile-card">
+              {PORTAL_NAV_LINKS.map((item) => (
+                <a
+                  key={item.id}
+                  href={item.href}
+                  className="portal-mobile-link"
+                  onClick={(e) => {
+                    e.preventDefault()
+                    scrollToSection(item.id)
+                  }}
+                >
+                  {item.label}
+                </a>
+              ))}
+
+              <button
+                type="button"
                 className="portal-mobile-link"
-                onClick={(e) => {
-                  e.preventDefault()
-                  scrollToSection(item.id)
+                onClick={openUnitsModal}
+              >
+                Daftar {PORTAL_UNIT_COUNT} Unit Kerja
+              </button>
+
+              <button
+                type="button"
+                className="portal-btn-primary"
+                style={{ marginTop: 10, width: "100%" }}
+                onClick={() => {
+                  setMobileMenuOpen(false)
+                  onEnterLogin()
                 }}
               >
-                {item.label}
-              </a>
-            ))}
-
-            <button
-              type="button"
-              className="portal-mobile-link"
-              onClick={openUnitsModal}
-            >
-              Daftar 42 Unit Kerja
-            </button>
-
-            <button
-              type="button"
-              className="portal-btn-primary"
-              style={{ marginTop: 10, width: "100%" }}
-              onClick={() => {
-                setMobileMenuOpen(false)
-                onEnterLogin()
-              }}
-            >
-              <PortalGlyph name="user" size={17} />
-              <span>Masuk Aplikasi</span>
-            </button>
-          </div>
-        </div>
-      )}
+                <PortalGlyph name="user" size={17} />
+                <span>Masuk Aplikasi</span>
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <main>
         {/* 1. Hero Section (campus photo + SIPETRI narrative & actions) */}
@@ -467,39 +554,56 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
           />
           <div className="portal-hero-scrim" aria-hidden="true" />
           <div className="portal-container portal-hero-grid">
-            <div className="portal-hero-copy">
-              <h1 className="portal-hero-title">
+            <motion.div
+              className="portal-hero-copy"
+              variants={HERO_CONTAINER_VARIANTS}
+              initial="hidden"
+              animate="visible"
+            >
+              <motion.h1
+                className="portal-hero-title"
+                variants={HERO_ITEM_VARIANTS}
+              >
                 Portal Pelaporan Kinerja ITPLN
-              </h1>
+              </motion.h1>
 
-              <p className="portal-hero-desc">
+              <motion.p
+                className="portal-hero-desc"
+                variants={HERO_ITEM_VARIANTS}
+              >
                 Ruang kerja resmi setiap unit untuk menyusun Sasaran Kinerja
                 Tahunan (RKA), melaporkan capaian Triwulan I hingga IV, dan
                 menindaklanjuti verifikasi Admin PRP.
-              </p>
+              </motion.p>
 
-              <div className="portal-hero-actions">
-                <button
+              <motion.div
+                className="portal-hero-actions"
+                variants={HERO_ITEM_VARIANTS}
+              >
+                <motion.button
                   type="button"
                   className="portal-btn-primary"
+                  whileTap={{ scale: 0.97 }}
                   onClick={onEnterLogin}
                 >
                   <PortalGlyph name="user" size={17} />
                   <span>Masuk Aplikasi</span>
-                </button>
+                </motion.button>
 
-                <button
+                <motion.button
                   type="button"
                   className="portal-btn-secondary"
+                  whileTap={{ scale: 0.97 }}
                   onClick={openUnitsModal}
                 >
                   <PortalGlyph name="grid" size={17} />
-                  <span>Daftar 42 Unit</span>
-                </button>
+                  <span>Daftar {PORTAL_UNIT_COUNT} Unit</span>
+                </motion.button>
 
-                <a
+                <motion.a
                   href="#contact"
                   className="portal-btn-help"
+                  whileTap={{ scale: 0.97 }}
                   onClick={(e) => {
                     e.preventDefault()
                     scrollToSection("contact")
@@ -509,9 +613,9 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
                     <PortalGlyph name="phone" size={16} />
                   </span>
                   <span>Kontak PRP</span>
-                </a>
-              </div>
-            </div>
+                </motion.a>
+              </motion.div>
+            </motion.div>
           </div>
         </section>
 
@@ -602,7 +706,7 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
                   onClick={openUnitsModal}
                 >
                   <PortalGlyph name="grid" size={16} />
-                  <span>Daftar 42 Unit</span>
+                  <span>Daftar {PORTAL_UNIT_COUNT} Unit</span>
                 </button>
                 <a
                   href={`mailto:${PORTAL_INSTITUTION.email}?subject=${encodeURIComponent("Koordinasi Akun atau Jadwal SIPETRI")}`}
@@ -681,17 +785,26 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
                             </span>
                           </button>
 
-                          <div
-                            id={panelId}
-                            className="portal-accordion-panel"
-                            aria-hidden={!isOpen}
-                          >
-                            <div className="portal-accordion-panel-inner">
-                              <div className="portal-accordion-body">
-                                <p>{item.answer}</p>
-                              </div>
-                            </div>
-                          </div>
+                          <AnimatePresence initial={false}>
+                            {isOpen && (
+                              <motion.div
+                                id={panelId}
+                                className="portal-accordion-panel"
+                                initial={{ height: 0, opacity: 0 }}
+                                animate={{ height: "auto", opacity: 1 }}
+                                exit={{ height: 0, opacity: 0 }}
+                                transition={{
+                                  duration: 0.32,
+                                  ease: [0.22, 1, 0.36, 1],
+                                }}
+                                onAnimationComplete={() => refreshScrollLayout()}
+                              >
+                                <div className="portal-accordion-body">
+                                  <p>{item.answer}</p>
+                                </div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
                         </li>
                       )
                     })}
@@ -705,11 +818,11 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
         {/* 5. Tata Kelola & Kontak Institusi (authentic ITPLN split layout) */}
         <section id="contact" className="portal-contact-band">
           <div className="portal-container">
-            <div
-              className="portal-governance-strip"
-              data-portal-reveal="section"
-            >
-              <div className="portal-governance-copy">
+            <div className="portal-governance-strip">
+              <div
+                className="portal-governance-copy"
+                data-portal-reveal="section"
+              >
                 <span className="portal-kicker">Komitmen Tata Kelola</span>
                 <h2>Standar Akuntabilitas Kinerja Unit ITPLN</h2>
                 <ul className="portal-governance-list">
@@ -720,8 +833,13 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
               </div>
 
               <div className="portal-governance-facts">
-                {PORTAL_GOVERNANCE_FACTS.map((fact) => (
-                  <div className="portal-fact-box" key={fact.label}>
+                {PORTAL_GOVERNANCE_FACTS.map((fact, idx) => (
+                  <div
+                    className="portal-fact-box"
+                    key={fact.label}
+                    data-portal-reveal="card"
+                    data-reveal-delay={(idx + 1) * 55}
+                  >
                     <span>{fact.label}</span>
                     <strong>{fact.value}</strong>
                   </div>
@@ -875,18 +993,24 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
         </div>
       </footer>
 
-      <button
-        type="button"
-        className={
-          scrolled
-            ? "portal-back-to-top is-visible"
-            : "portal-back-to-top"
-        }
-        aria-label="Kembali ke atas halaman"
-        onClick={() => scrollToSection("beranda")}
-      >
-        <PortalGlyph name="arrowUp" size={20} />
-      </button>
+      <AnimatePresence>
+        {scrolled && (
+          <motion.button
+            type="button"
+            className="portal-back-to-top"
+            aria-label="Kembali ke atas halaman"
+            initial={{ opacity: 0, y: 14, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.9 }}
+            whileHover={{ y: -2 }}
+            whileTap={{ scale: 0.94 }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            onClick={() => scrollToSection("beranda")}
+          >
+            <PortalGlyph name="arrowUp" size={20} />
+          </motion.button>
+        )}
+      </AnimatePresence>
 
       <PortalUnitsModal
         open={unitsModalOpen}

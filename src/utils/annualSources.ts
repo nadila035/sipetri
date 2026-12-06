@@ -27,10 +27,44 @@ export function recordMatchesUnitCode(
 }
 
 export type AnnualPrerequisiteState = {
-  status: "missing" | "draft" | "waiting" | "revision" | "approved"
+  status: "missing" | "incomplete" | "draft" | "waiting" | "revision" | "approved"
   canAccessTriwulan: boolean
   approvedRecord?: HistoryRecord
   latestRecord?: HistoryRecord
+}
+
+export function hasCompletedAnnualSelection(
+  record: HistoryRecord,
+  year: string,
+  unitCode: string,
+): boolean {
+  if (Array.isArray(record.criteriaData)) {
+    const sources = extractAnnualSourcesFromRecord(record, year, unitCode)
+    if (sources.length === 0) return false
+    return sources.every(
+      (s) =>
+        Boolean(s.strategicGoal?.trim()) &&
+        Boolean(s.program?.trim()) &&
+        Boolean(s.target?.trim()),
+    )
+  }
+  if (Array.isArray(record.items) && record.items.length > 0) {
+    const hasGoal = record.items.some(
+      (i) =>
+        (i.label === "Sasaran Strategis" || i.label === "Strategi") &&
+        Boolean(i.value?.trim()) &&
+        i.value.trim() !== "-",
+    )
+    const hasProgram = record.items.some(
+      (i) =>
+        i.label === "Program Kerja" &&
+        Boolean(i.value?.trim()) &&
+        i.value.trim() !== "-",
+    )
+    return hasGoal && hasProgram
+  }
+  // Minimal summary stubs without payload remain eligible for backward compatibility
+  return true
 }
 
 export function getUnitAnnualPrerequisiteState(
@@ -63,6 +97,18 @@ export function getUnitAnnualPrerequisiteState(
   const latestRecord = unitAnnualRecords[0]
 
   if (approvedRecord) {
+    const selectionComplete = hasCompletedAnnualSelection(
+      approvedRecord,
+      year,
+      unitCode,
+    )
+    if (!selectionComplete) {
+      return {
+        status: "incomplete",
+        canAccessTriwulan: false,
+        latestRecord: approvedRecord,
+      }
+    }
     return {
       status: "approved",
       canAccessTriwulan: true,
@@ -185,6 +231,17 @@ export function logicalTargetKey(input: {
     .toLowerCase()}|${input.target.trim().toLowerCase()}`
 }
 
+function sameText(a: string | undefined, b: string | undefined): boolean {
+  const left = (a ?? "").trim()
+  return left !== "" && left === (b ?? "").trim()
+}
+
+const LEGACY_COMPLETION_NOTE = /Selesai 100% pada Triwulan (IV|III|II|I)\.?/gi
+
+export function stripLegacyCompletionNote(notes: string): string {
+  return notes.replace(LEGACY_COMPLETION_NOTE, "").trim()
+}
+
 export function computeLateStatus({
   currentQuarter,
   targetQuarter,
@@ -302,76 +359,116 @@ export function importAnnualSources(
   )
 }
 
-type PriorSasaranHistory = {
-  lastQuarter: string
-  lastPercentage: number
-  lastSasaran: TriwulanSasaranItem
-  validatedCompletedQuarter?: string
-  explicitLateStatus?: LateStatus
+export type PriorQuarterEntry = {
+  quarter: string
+  recordId: string
+  recordStatus: HistoryRecord["status"]
+  percentage: number | null
+  lateStatus?: LateStatus
+  sasaran: TriwulanSasaranItem
 }
 
-function collectPriorQuarterHistory(
+function parseStoredPercent(raw: string | undefined): number | null {
+  const value = (raw ?? "").trim().replace(/%/g, "").replace(/,/g, ".")
+  if (!value) return null
+  const num = Number.parseFloat(value)
+  if (!Number.isFinite(num)) return null
+  return Math.min(100, Math.max(0, num))
+}
+
+function recordTimestamp(record: HistoryRecord): number {
+  return (
+    (record.updatedAt ? Date.parse(record.updatedAt) : 0) ||
+    parseSentAtTimestamp(record.sentAt)
+  )
+}
+
+/**
+ * Per-row timeline of what the unit actually reported in earlier quarters.
+ * Drafts are excluded: only submitted documents (Menunggu, Disetujui, Revisi)
+ * count as history. Values are stored as reported, never summed.
+ */
+export function collectPriorQuarterTimeline(
   records: HistoryRecord[],
   year: string,
   unitCode: string,
   currentQuarter: string,
-): Map<string, PriorSasaranHistory> {
-  const map = new Map<string, PriorSasaranHistory>()
-
+): Map<string, PriorQuarterEntry[]> {
+  const map = new Map<string, PriorQuarterEntry[]>()
   const priorQuarters = QUARTER_ORDER.filter(
     (q) => compareQuarters(q, currentQuarter) < 0,
   )
+  const statusRank = (s: HistoryRecord["status"]) =>
+    s === "Disetujui" ? 4 : s === "Menunggu" ? 3 : s === "Revisi" ? 2 : 1
 
   for (const q of priorQuarters) {
-    const qRecords = records
+    const chosen = records
       .filter(
         (r) =>
           r.type === "Laporan Triwulan" &&
+          r.status !== "Draf" &&
           r.period === `Triwulan ${q} · ${year}` &&
           recordMatchesUnitCode(r, unitCode),
       )
       .sort((a, b) => {
-        const statusRank = (s: HistoryRecord["status"]) =>
-          s === "Disetujui" ? 4 : s === "Menunggu" ? 3 : s === "Revisi" ? 2 : 1
         const diff = statusRank(b.status) - statusRank(a.status)
         if (diff !== 0) return diff
-        return parseSentAtTimestamp(b.sentAt) - parseSentAtTimestamp(a.sentAt)
-      })
-
-    const chosen = qRecords[0]
-    if (!chosen || !chosen.triwulanPrograms) continue
+        return recordTimestamp(b) - recordTimestamp(a)
+      })[0]
+    if (!chosen?.triwulanPrograms) continue
 
     for (const prog of chosen.triwulanPrograms) {
       for (const sas of prog.sasaranList) {
+        const pct = parseStoredPercent(sas.percentage)
+        const hasInput = Boolean(
+          sas.stage?.trim() || sas.realization?.trim() || (pct !== null && pct > 0),
+        )
+        if (!hasInput) continue
         const key = logicalTargetKey({
           strategicGoal: sas.strategicGoal ?? prog.strategicGoal,
           program: prog.program,
           target: sas.target,
           targetId: sas.annualSource?.targetId,
         })
-        const pctNum = Math.min(
-          100,
-          Math.max(0, Number.parseFloat(sas.percentage || "0") || 0),
-        )
-        const prev = map.get(key)
-        const bestPct = Math.max(prev?.lastPercentage ?? 0, pctNum)
-        const recordLateOverride = chosen.lateNotes?.[sas.id] ?? sas.lateStatus
-        const validated100Quarter =
-          prev?.validatedCompletedQuarter ??
-          (chosen.status === "Disetujui" && pctNum >= 100 ? q : undefined)
-
-        map.set(key, {
-          lastQuarter: q,
-          lastPercentage: bestPct,
-          lastSasaran: sas,
-          validatedCompletedQuarter: validated100Quarter,
-          explicitLateStatus: recordLateOverride ?? prev?.explicitLateStatus,
+        const list = map.get(key) ?? []
+        list.push({
+          quarter: q,
+          recordId: chosen.id,
+          recordStatus: chosen.status,
+          percentage: pct,
+          lateStatus: chosen.lateNotes?.[sas.id] ?? sas.lateStatus,
+          sasaran: sas,
         })
+        map.set(key, list)
       }
     }
   }
 
   return map
+}
+
+/** First submitted quarter where the row reached 100% (locks later quarters). */
+export function findCompletionEntry(
+  timeline: PriorQuarterEntry[] | undefined,
+): PriorQuarterEntry | undefined {
+  return timeline?.find(
+    (e) =>
+      e.percentage !== null &&
+      e.percentage >= 100 &&
+      (e.recordStatus === "Disetujui" || e.recordStatus === "Menunggu"),
+  )
+}
+
+export function triwulanRowKey(
+  sas: TriwulanSasaranItem,
+  prog: Pick<TriwulanProgramItem, "program" | "strategicGoal">,
+): string {
+  return logicalTargetKey({
+    strategicGoal: sas.strategicGoal ?? prog.strategicGoal,
+    program: prog.program,
+    target: sas.target,
+    targetId: sas.annualSource?.targetId,
+  })
 }
 
 export function syncTriwulanFromApprovedAnnual({
@@ -399,7 +496,7 @@ export function syncTriwulanFromApprovedAnnual({
     unitCode,
   )
 
-  const priorMap = collectPriorQuarterHistory(
+  const timelineMap = collectPriorQuarterTimeline(
     allRecords,
     year,
     unitCode,
@@ -415,23 +512,20 @@ export function syncTriwulanFromApprovedAnnual({
         quarterFromMonth(sas.monthEnd || sas.monthStart) ||
         startQ
 
-      const key = logicalTargetKey({
-        strategicGoal: sas.strategicGoal ?? prog.strategicGoal,
-        program: prog.program,
-        target: sas.target,
-        targetId: sas.annualSource?.targetId,
-      })
+      const timeline = timelineMap.get(triwulanRowKey(sas, prog)) ?? []
+      const completion = findCompletionEntry(timeline)
 
-      const prior = priorMap.get(key)
-
-      if (prior?.validatedCompletedQuarter) {
+      if (completion) {
+        const doneQuarter =
+          completion.sasaran.completedInQuarter || completion.quarter
+        const done = completion.sasaran
         const lateStatus = computeLateStatus({
           currentQuarter: quarter,
           targetQuarter: targetQ,
           percentage: 100,
-          completedInQuarter: prior.validatedCompletedQuarter,
+          completedInQuarter: doneQuarter,
           explicitOverride:
-            prior.explicitLateStatus === "Pencapaian Terlambat"
+            completion.lateStatus === "Pencapaian Terlambat"
               ? "Pencapaian Terlambat"
               : undefined,
         })
@@ -449,59 +543,79 @@ export function syncTriwulanFromApprovedAnnual({
           targetQuarter: targetQ,
           priorPercentage: 100,
           isLockedCompleted: true,
-          completedInQuarter: prior.validatedCompletedQuarter,
+          completedInQuarter: doneQuarter,
           carryOverFromQuarter: undefined,
-          stage: sas.stage || prior.lastSasaran.stage,
-          stageTargetTime:
-            sas.stageTargetTime || prior.lastSasaran.stageTargetTime,
-          realization: sas.realization || prior.lastSasaran.realization,
+          stage: done.stage || sas.stage,
+          stageTargetTime: done.stageTargetTime || sas.stageTargetTime || "",
+          realization: done.realization || sas.realization,
           percentage: "100",
           obstacle: "",
           solution: "",
           solutionTime: "",
-          notes:
-            sas.notes ||
-            prior.lastSasaran.notes ||
-            `Selesai 100% pada Triwulan ${prior.validatedCompletedQuarter}`,
-          evidence: sas.evidence || prior.lastSasaran.evidence,
+          notes: stripLegacyCompletionNote(done.notes || sas.notes || ""),
+          evidence: done.evidence || sas.evidence,
           lateStatus,
         }
       }
 
-      const priorPct = prior?.lastPercentage ?? 0
+      // Latest value actually reported in an earlier quarter (no summing).
+      const lastReported = [...timeline]
+        .reverse()
+        .find((e) => e.percentage !== null)
+      const priorPct = lastReported?.percentage ?? 0
+      const lastSas = timeline[timeline.length - 1]?.sasaran
       const isCarryOver =
-        Boolean(prior && prior.lastPercentage < 100) ||
+        Boolean(lastReported && priorPct < 100) ||
         compareQuarters(startQ, quarter) < 0
 
-      const rawCurrentPct = sas.percentage.trim()
-      const effectivePctNum =
-        rawCurrentPct !== ""
-          ? Math.max(priorPct, Number.parseFloat(rawCurrentPct) || 0)
-          : priorPct
+      // A new quarter starts with an empty row. Older builds copied the
+      // previous quarter into untouched drafts; clear those copies so only
+      // values the unit typed this quarter remain.
+      const working: TriwulanSasaranItem =
+        lastSas && !sas.draftSavedAt
+          ? {
+            ...sas,
+            stage: sameText(sas.stage, lastSas.stage) ? "" : sas.stage,
+            stageTargetTime: sameText(sas.stageTargetTime, lastSas.stageTargetTime)
+              ? ""
+              : sas.stageTargetTime ?? "",
+            realization: sameText(sas.realization, lastSas.realization)
+              ? ""
+              : sas.realization,
+            percentage:
+              sas.percentage.trim() &&
+                parseStoredPercent(sas.percentage) === priorPct
+                ? ""
+                : sas.percentage,
+            obstacle: sameText(sas.obstacle, lastSas.obstacle) ? "" : sas.obstacle,
+            solution: sameText(sas.solution, lastSas.solution) ? "" : sas.solution,
+            solutionTime: sameText(sas.solutionTime, lastSas.solutionTime)
+              ? ""
+              : sas.solutionTime,
+            notes: sameText(sas.notes, lastSas.notes) ? "" : sas.notes,
+            evidence: sameText(sas.evidence, lastSas.evidence) ? "" : sas.evidence,
+          }
+          : sas
 
-      const nextPercentageStr =
-        rawCurrentPct !== ""
-          ? String(effectivePctNum)
-          : priorPct > 0
-            ? String(priorPct)
-            : ""
+      const currentPct = parseStoredPercent(working.percentage)
+      const isFull = currentPct !== null && currentPct >= 100
 
       const lateStatus = computeLateStatus({
         currentQuarter: quarter,
         targetQuarter: targetQ,
-        percentage: effectivePctNum,
-        explicitOverride: sas.adminLateNote ? sas.lateStatus : undefined,
+        percentage: currentPct ?? priorPct,
+        explicitOverride: working.adminLateNote ? working.lateStatus : undefined,
       })
 
       return {
-        ...sas,
+        ...working,
         strategicGoalId:
-          sas.strategicGoalId ||
-          sas.annualSource?.strategicGoalId ||
+          working.strategicGoalId ||
+          working.annualSource?.strategicGoalId ||
           prog.strategicGoalId,
         strategicGoal:
-          sas.strategicGoal ||
-          sas.annualSource?.strategicGoal ||
+          working.strategicGoal ||
+          working.annualSource?.strategicGoal ||
           prog.strategicGoal,
         startQuarter: startQ,
         targetQuarter: targetQ,
@@ -509,27 +623,12 @@ export function syncTriwulanFromApprovedAnnual({
         isLockedCompleted: false,
         completedInQuarter: undefined,
         carryOverFromQuarter: isCarryOver
-          ? prior?.lastQuarter ?? targetQ
+          ? lastReported?.quarter ?? targetQ
           : undefined,
-        stage: sas.stage || prior?.lastSasaran.stage || "",
-        stageTargetTime:
-          sas.stageTargetTime || prior?.lastSasaran.stageTargetTime || "",
-        realization: sas.realization || prior?.lastSasaran.realization || "",
-        percentage: nextPercentageStr,
-        obstacle:
-          effectivePctNum >= 100
-            ? ""
-            : sas.obstacle || prior?.lastSasaran.obstacle || "",
-        solution:
-          effectivePctNum >= 100
-            ? ""
-            : sas.solution || prior?.lastSasaran.solution || "",
-        solutionTime:
-          effectivePctNum >= 100
-            ? ""
-            : sas.solutionTime || prior?.lastSasaran.solutionTime || "",
-        notes: sas.notes || prior?.lastSasaran.notes || "",
-        evidence: sas.evidence || prior?.lastSasaran.evidence || "",
+        stageTargetTime: working.stageTargetTime ?? "",
+        obstacle: isFull ? "" : working.obstacle,
+        solution: isFull ? "" : working.solution,
+        solutionTime: isFull ? "" : working.solutionTime,
         lateStatus,
       }
     })

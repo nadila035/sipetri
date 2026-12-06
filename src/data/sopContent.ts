@@ -1,7 +1,7 @@
 export type SopRole = "staff" | "admin"
 
 export type SopStatusRow = {
-  status: "Draf" | "Menunggu" | "Revisi" | "Disetujui"
+  status: "Draf" | "Menunggu" | "Revisi" | "Sudah Sesuai"
   badgeTone: "draf" | "menunggu" | "revisi" | "disetujui"
   meaning: string
   action: string
@@ -49,11 +49,11 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
   role: "staff",
   docCode: "SOP-PRP-SIPETRI-01",
   shortLabel: "SOP Staf Unit",
-  roleBadge: "Staf Unit / Bagian (42 Unit Kerja)",
+  roleBadge: "Staf Unit / Bagian (75 Unit Kerja)",
   title: "SOP Operasional Pelaporan Staf Unit SIPETRI",
   subtitle:
     "Panduan langkah demi langkah penyusunan Sasaran Kinerja Tahunan (RKA), pelaporan realisasi Triwulan I sampai IV, perbaikan revisi, dan pengunduhan arsip resmi unit.",
-  audience: "Penanggung Jawab & Staf Pelapor pada 42 Unit Kerja ITPLN",
+  audience: "Penanggung Jawab & Staf Pelapor pada 75 Unit Kerja & Prodi ITPLN",
   scopeSummary: "5 Bab Operasional · Acuan Waktu Asia/Jakarta (WIB)",
   chapters: [
     {
@@ -80,7 +80,7 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
       quickFixes: [
         {
           issue: 'Muncul pesan "Username tidak dikenali" saat masuk',
-          fix: 'Pastikan penulisan username tanpa spasi tambahan (gunakan akun "unit" untuk pelapor unit kerja) dan kata sandi sudah terisi.',
+          fix: 'Pastikan penulisan username tanpa spasi tambahan (gunakan kode unit kerja atau prodi Anda, contoh "fket", "s1-ti", "baum", atau "bpk") dan kata sandi sudah terisi.',
         },
         {
           issue: "Banner pengingat merah atau kuning tidak hilang meski halaman dimuat ulang",
@@ -94,7 +94,7 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
       menuRef: "Menu: Isi Sasaran Kinerja",
       title: "Menyusun Sasaran Kinerja Tahunan / RKA",
       purpose:
-        "Mencatat target rencana kerja tahunan (Kriteria, Strategi, Program Kerja, dan Sasaran) dari salah satu dari 42 unit kerja sebagai acuan pelaporan Triwulan I sampai IV.",
+        "Mencatat target rencana kerja tahunan (Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan jadwal bulan) dari salah satu dari 75 unit kerja & prodi sebagai acuan pelaporan Triwulan I sampai IV.",
       steps: [
         'Klik menu "Isi Sasaran Kinerja" pada sidebar kiri (tahap pertama wajib sebelum Laporan Triwulan dapat dibuka).',
         'Pada kotak "Periode Sasaran Tahunan", pilih tahun pelaporan pada dropdown "Tahun RKA / Sasaran" yang berstatus "[Dibuka]". Identitas Unit Utama dan Sub Unit / Bagian sudah terkunci otomatis sesuai akun unit Anda.',
@@ -102,7 +102,7 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
         'Pilih "Sasaran Strategis" dari menu dropdown (master pilihan dikelola terpusat oleh Admin/Renbang), isi nama "Program Kerja", "Sasaran Kinerja", "Bulan Mulai" serta "Bulan Selesai", dan "Keterangan" (opsional).',
         'Klik "Simpan Program" untuk menambahkan baris ke tabel, lalu klik tombol "Simpan Draf" di bilah bawah agar progres tersimpan bertahap di penyimpanan browser sebelum pengiriman final.',
         'Klik tombol "Pratinjau" untuk memeriksa tabel resmi 6 kolom berheader hijau atau mencetak dokumen A4 Landscape berkop ITPLN.',
-        'Jika seluruh baris telah lengkap, klik "Kirim Sasaran" lalu konfirmasi "Ya, Kirim Sasaran". Begitu disetujui (ACC) oleh Admin PRP, seluruh data otomatis tertarik ke lembar kerja Laporan Triwulan.',
+        'Jika seluruh baris telah lengkap, klik "Kirim Sasaran" lalu konfirmasi "Ya, Kirim Sasaran". Begitu berstatus Sudah Sesuai dari Admin PRP, seluruh data otomatis tertarik ke lembar kerja Laporan Triwulan.',
       ],
       mandatoryTitle: "Aturan Wajib Penyusunan & Penyimpanan Draf RKA",
       mandatoryRules: [
@@ -110,7 +110,7 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
         "Draf disimpan pada penyimpanan lokal browser (localStorage). Wajib membuka dan mengedit formulir hanya pada 1 tab browser agar draf tidak saling menimpa antar-tab.",
         "Kolom Kriteria, Strategi, Program, Uraian Sasaran, Bulan Mulai, dan Bulan Selesai wajib terisi semua, serta Bulan Selesai tidak boleh lebih awal daripada Bulan Mulai.",
         "Baris yang memiliki Sasaran Strategis atau Program Kerja yang sama digabung otomatis pada tampilan tabel, namun setiap baris tetap dapat diedit mandiri lewat jendela pop-up.",
-        "Setelah dokumen disetujui (ACC), Anda tetap dapat menyusun pengajuan tambahan melalui tombol + Tambah Program / Sasaran bila diperlukan.",
+        "Setelah dokumen berstatus Sudah Sesuai, Anda tetap dapat menyusun pengajuan tambahan melalui tombol + Tambah Program / Sasaran bila diperlukan.",
       ],
       quickFixes: [
         {
@@ -131,19 +131,19 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
       purpose:
         "Melaporkan capaian pelaksanaan program kerja per triwulan lengkap dengan persentase realisasi, tautan bukti dukung (evidence), serta tindak lanjut kendala bila capaian belum 100%.",
       steps: [
-        'Pastikan Sasaran Kinerja tahun berjalan unit Anda telah berstatus "Disetujui" (ACC) oleh Admin PRP sehingga menu "Isi Laporan Triwulan" otomatis terbuka.',
+        'Pastikan Sasaran Kinerja tahun berjalan unit Anda telah melengkapi sasaran strategis/program kerja dan berstatus "Sudah Sesuai" dari Admin PRP sehingga menu "Isi Laporan Triwulan" otomatis terbuka.',
         'Klik menu "Isi Laporan Triwulan" untuk melihat grid tabel 13 kolom yang telah terisi otomatis dengan Sasaran Strategis, Program Kerja, Sasaran, dan Bulan Pelaksanaan dari RKA unit.',
         'Klik baris program kerja atau tombol "Isi Progres" pada kolom aksi untuk membuka jendela pop-up pengisian progres.',
-        'Di dalam jendela pop-up, lengkapi "Tahap Pelaksanaan (Uraian)", "Realisasi Pelaksanaan (Uraian)", serta angka akumulatif "Realisasi Pelaksanaan (%)" (melanjutkan capaian triwulan sebelumnya hingga 100%).',
-        'Apabila nilai "Realisasi Pelaksanaan (%)" masih di bawah 100%, lengkapi kolom merah muda: "Kendala", "Rencana Penyelesaian Kendala", dan "Waktu Penyelesaian Kendala".',
-        'Isi "Keterangan" dan tempelkan tautan dokumen pada "Link Evidence", lalu gunakan tombol "Simpan Draf" di dalam pop-up untuk menyimpan bertahap sebelum klik "Kirim Laporan".',
-        'Program yang belum mencapai 100% otomatis terbuka kembali (carry-over) di triwulan berikutnya dengan status "Terlambat" / "Pencapaian Terlambat", sedangkan program yang sudah tervalidasi 100% otomatis terkunci (Close 100%). Pantau tunggakan melalui menu "Monitoring Keterlambatan".',
+        'Di dalam jendela pop-up, lengkapi "Tahap Pelaksanaan (Uraian)", "Waktu Pelaksanaan Program Kerja" (ketik manual, boleh rentang waktu seperti "Januari s.d. Maret 2026"), "Realisasi Pelaksanaan (Uraian)", dan "Realisasi Pelaksanaan (%)" berupa angka bebas 0 sampai 100 sesuai progres riil terakhir. Angka tidak dijumlahkan dengan triwulan sebelumnya.',
+        'Apabila nilai "Realisasi Pelaksanaan (%)" masih di bawah 100%, lengkapi kolom merah muda: "Kendala", "Rencana Penyelesaian Kendala", dan "Waktu Penyelesaian Kendala". Pada capaian 100%, kolom kendala dikosongkan otomatis.',
+        'Tempelkan tautan dokumen dari Google Drive, OneDrive, atau penyimpanan awan lain pada "Link Evidence" (wajib untuk setiap progres), lalu gunakan tombol "Simpan Draf" di dalam pop-up untuk menyimpan bertahap sebelum klik "Kirim Laporan".',
+        'Saat triwulan baru dibuka, tabel isian dimulai kosong. Riwayat capaian triwulan sebelumnya tampil di jendela pop-up sebagai acuan. Program yang sudah 100% otomatis terkunci di triwulan berikutnya dengan keterangan "Selesai di Triwulan [X]", dan Triwulan IV dicetak sebagai laporan akhir tahun berisi seluruh program kerja.',
       ],
       mandatoryTitle: "Aturan Wajib Impor RKA & Realisasi di Bawah 100%",
       mandatoryRules: [
-        "Syarat Impor dari Sasaran Kinerja: dokumen Sasaran Kinerja pada Tahun dan Unit/Sub Unit yang sama wajib sudah dikirim (minimal berstatus Menunggu, Revisi, atau Disetujui; dokumen yang masih berstatus Draf belum dapat diimpor).",
+        "Syarat Impor dari Sasaran Kinerja: dokumen Sasaran Kinerja pada Tahun dan Unit/Sub Unit yang sama wajib sudah dikirim (minimal berstatus Menunggu, Revisi, atau Sudah Sesuai; dokumen yang masih berstatus Draf belum dapat diimpor).",
         "Aturan Tegas Realisasi < 100%: setiap sasaran yang persentase realisasinya kurang dari 100% (angka 0 sampai 99) wajib mengisi lengkap kolom Kendala, Rencana Penyelesaian Kendala, dan Waktu Penyelesaian Kendala. Jika salah satu kosong, tombol Kirim Laporan akan menolak pengiriman.",
-        "Pastikan tautan pada kolom Link Evidence diawali https:// dan tidak terkunci privat agar tidak dikembalikan sebagai revisi oleh Admin PRP.",
+        "Link Evidence wajib di setiap progres (bukan hanya saat 100%). Gunakan tautan penyimpanan awan yang diawali https:// dan tidak terkunci privat agar tidak dikembalikan sebagai revisi oleh Admin PRP.",
       ],
       quickFixes: [
         {
@@ -165,7 +165,7 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
         "Memahami arti 4 status verifikasi dokumen, mengerjakan perbaikan berdasarkan catatan per indikator dari Admin PRP, serta mengunduh arsip PDF resmi maupun Excel/CSV satuan unit.",
       steps: [
         'Klik ikon "Lonceng Notifikasi" di pojok kanan atas untuk melihat pembaruan verifikasi terbaru, atau buka menu "Riwayat" di sidebar kiri untuk melihat seluruh dokumen unit.',
-        'Gunakan tab jenis dokumen ("Semua", "Laporan Triwulan", "Sasaran Kinerja"), kotak "Cari dokumen...", filter tahun, atau dropdown status ("Draf", "Menunggu", "Disetujui", "Revisi").',
+        'Gunakan tab jenis dokumen ("Semua", "Laporan Triwulan", "Sasaran Kinerja", "Arsip Eviden"), kotak "Cari dokumen...", filter tahun, atau dropdown status ("Draf", "Menunggu", "Sudah Sesuai", "Revisi").',
         'Untuk melanjutkan draf yang belum dikirim, klik tombol "Lanjut Isi" pada baris berstatus "Draf".',
         'Untuk memperbaiki dokumen berstatus "Revisi": filter status ke "Revisi", lalu klik tombol "Perbaiki" pada baris dokumen tersebut.',
         'Di dalam panel detail revisi, cari sel tabel berlabel merah "PERLU REVISI", baca instruksi pada kotak "Catatan:" dari Admin PRP, lalu ubah isian langsung pada kotak teks yang tersedia.',
@@ -175,7 +175,7 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
       ],
       mandatoryTitle: "Aturan Penguncian Pengiriman & Perbaikan Revisi",
       mandatoryRules: [
-        "Dokumen berstatus Menunggu maupun Disetujui bersifat baca-saja (tidak dapat diedit ulang oleh staf).",
+        "Dokumen berstatus Menunggu maupun Sudah Sesuai bersifat baca-saja (tidak dapat diedit ulang oleh staf kecuali Admin membatalkan validasi).",
         "Pengiriman ulang perbaikan Revisi hanya dapat dilakukan selama periode dokumen tersebut masih berstatus Dibuka oleh Admin PRP dan belum melewati pukul 23:59:59 WIB pada tanggal tenggat.",
         "Apabila masa pengumpulan sudah ditutup atau lewat tenggat 23:59:59 WIB, tombol Kirim Perbaikan otomatis terkunci hingga Admin PRP memberikan perpanjangan jadwal.",
       ],
@@ -198,21 +198,21 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
           status: "Revisi",
           badgeTone: "revisi",
           meaning:
-            "Admin PRP mengembalikan dokumen dengan catatan perbaikan spesifik pada satu atau beberapa sel indikator.",
-          action: 'Klik "Perbaiki", ubah sel bertanda PERLU REVISI, lalu klik "Kirim Perbaikan".',
+            "Admin PRP mengembalikan dokumen dengan catatan perbaikan per baris kegiatan (atau membatalkan validasi).",
+          action: 'Klik "Perbaiki", ubah isian pada baris yang diberi catatan revisi, lalu klik "Kirim Perbaikan".',
         },
         {
-          status: "Disetujui",
+          status: "Sudah Sesuai",
           badgeTone: "disetujui",
           meaning:
             "Seluruh isian dan bukti dukung telah diverifikasi serta disahkan Admin PRP sebagai arsip kinerja resmi unit.",
-          action: 'Klik "Lihat Detail" lalu unduh PDF A4 Landscape dan Cetak Excel sebagai arsip unit.',
+          action: 'Klik "Lihat Detail" lalu unduh PDF A4 Landscape dan Excel, atau akses eviden di tab Arsip Eviden.',
         },
       ],
       quickFixes: [
         {
-          issue: "Sel tertentu pada tabel detail tidak bisa diketik saat klik Perbaiki",
-          fix: "Saat mode Perbaiki, sistem hanya membuka kotak edit pada sel indikator yang diberi catatan revisi oleh Admin PRP agar data lain yang sudah disetujui tetap terjaga.",
+          issue: "Baris tertentu pada tabel detail tidak bisa diketik saat klik Perbaiki",
+          fix: "Saat mode Perbaiki, sistem hanya membuka isian pada baris kegiatan yang diberi catatan revisi oleh Admin PRP agar data baris lain yang sudah sesuai tetap terjaga.",
         },
         {
           issue: "Tampilan tabel PDF terpotong saat dicetak ke kertas",
@@ -267,9 +267,9 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
   roleBadge: "Administrator & Verifikator PRP",
   title: "SOP Operasional Pengelolaan & Verifikasi Admin PRP",
   subtitle:
-    "Panduan resmi pengaturan jadwal WIB, pemantauan kepatuhan 42 unit kerja, pemeriksaan dokumen & catatan revisi per sel, siaran pengingat 1 arah, serta unduhan Rekap Master.",
+    "Panduan resmi pengaturan jadwal WIB, pemantauan kepatuhan 75 unit kerja, pemeriksaan dokumen & catatan revisi per baris kegiatan, siaran pengingat 1 arah, serta unduhan Rekap Master.",
   audience: "Tim Direktorat / Bagian Perencanaan & Risiko (PRP) ITPLN",
-  scopeSummary: "6 Bab Operasional · Kendali 42 Unit Kerja ITPLN",
+  scopeSummary: "6 Bab Operasional · Kendali 75 Unit Kerja & Prodi ITPLN",
   chapters: [
     {
       id: "admin-bab-1-periode-tenggat",
@@ -307,28 +307,28 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
       id: "admin-bab-2-dashboard-monitoring",
       number: "Bab 2",
       menuRef: "Menu: Dashboard Monitoring",
-      title: "Memantau Kepatuhan Pelaporan 42 Unit Kerja",
+      title: "Memantau Kepatuhan Pelaporan 75 Unit Kerja",
       purpose:
-        "Memantau tingkat kepatuhan pengiriman laporan seluruh 42 unit kerja secara menyeluruh maupun per kelompok unit, serta menindaklanjuti unit yang belum melapor atau sedang revisi.",
+        "Memantau tingkat kepatuhan pengiriman laporan seluruh 75 unit kerja & prodi secara menyeluruh maupun per kelompok unit, serta menindaklanjuti unit yang belum melapor atau sedang revisi.",
       steps: [
         'Buka menu "Dashboard Monitoring" di sidebar kiri.',
         'Gunakan bilah filter di bawah kartu sambutan ("Cari dokumen", "Tahun", "Triwulan", "Unit", dan "Status") untuk memfokuskan pemantauan pada periode atau unit induk/subunit tertentu.',
-        'Baca panel "Cakupan Pelaporan Unit" yang menampilkan 4 indikator utama kepatuhan: "Wajib Lapor" (total 42 unit atau sesuai filter), "Sudah Mengirim", "Belum Melapor", dan "Pelapor Disetujui".',
+        'Baca panel "Cakupan Pelaporan Unit" yang menampilkan 4 indikator utama kepatuhan: "Wajib Lapor" (total 75 unit atau sesuai filter), "Sudah Mengirim", "Belum Melapor", dan "Pelapor Sudah Sesuai".',
         'Amati panel kiri "Status Pelaporan per Unit" untuk melihat grafik batang bertumpuk proporsi status tiap kelompok unit utama, serta grafik "Tren Cakupan Pelaporan" untuk membandingkan kenaikan/penurunan kepatuhan antartriwulan.',
         'Pada panel kanan "Perlu Tindak Lanjut", klik tab "Belum Melapor", "Menunggu", atau "Revisi" untuk melihat daftar unit yang membutuhkan perhatian segera.',
         'Klik tombol "Periksa" pada baris unit berstatus "Menunggu" untuk langsung membuka meja verifikasi, atau klik tombol "Ingatkan (...)" di sudut kanan atas panel untuk menyiarkan pengingat ke seluruh unit pada daftar tersebut.',
         'Gulir ke tabel bawah "Status Pelaporan Sepanjang Tahun" (matriks TW I sampai TW IV) untuk memeriksa konsistensi tahunan tiap unit; klik langsung lencana status berwarna pada sel tabel untuk membuka dokumen terkait.',
       ],
-      mandatoryTitle: "Aturan Perhitungan Cakupan 42 Unit",
+      mandatoryTitle: "Aturan Perhitungan Cakupan 75 Unit",
       mandatoryRules: [
-        "Angka Sudah Mengirim pada Cakupan Pelaporan Unit hanya menghitung dokumen Laporan Triwulan yang telah dikirim (status Menunggu, Revisi, atau Disetujui). Dokumen Draf lokal milik staf tidak dihitung sebagai sudah melapor.",
+        "Angka Sudah Mengirim pada Cakupan Pelaporan Unit hanya menghitung dokumen Laporan Triwulan yang telah dikirim (status Menunggu, Revisi, atau Sudah Sesuai). Dokumen Draf lokal milik staf tidak dihitung sebagai sudah melapor.",
         "Apabila satu unit memiliki lebih dari satu kiriman pada triwulan yang sama, matriks kepatuhan menampilkan dokumen dengan waktu pengiriman terbaru.",
         "Jika muncul keterangan dokumen belum cocok dengan master unit, periksa penulisan nama unit pada dokumen tersebut di menu Arsip.",
       ],
       quickFixes: [
         {
           issue: "Angka pada kartu KPI bawah berbeda dengan kartu Cakupan Pelaporan Unit",
-          fix: "Kartu Cakupan Pelaporan Unit khusus menghitung rasio kepatuhan 42 unit wajib lapor pada satu triwulan, sedangkan 4 kartu KPI di bawahnya menghitung total seluruh dokumen (termasuk Sasaran Kinerja) yang cocok dengan filter aktif.",
+          fix: "Kartu Cakupan Pelaporan Unit khusus menghitung rasio kepatuhan 75 unit wajib lapor pada satu triwulan, sedangkan 4 kartu KPI di bawahnya menghitung total seluruh dokumen (termasuk Sasaran Kinerja) yang cocok dengan filter aktif.",
         },
         {
           issue: 'Matriks menampilkan label "Belum berjalan" pada triwulan akhir tahun',
@@ -340,32 +340,32 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
       id: "admin-bab-3-verifikasi-revisi",
       number: "Bab 3",
       menuRef: "Verifikasi Laporan Triwulan & Verifikasi Sasaran Kinerja",
-      title: "Memverifikasi Dokumen & Memberi Catatan Revisi per Sel",
+      title: "Memverifikasi Dokumen, Catatan Revisi per Baris, & Batal Validasi",
       purpose:
-        "Memeriksa kelengkapan substansi laporan dan tautan bukti dukung unit, memberi catatan perbaikan tepat pada sel indikator yang bermasalah, atau mengesahkan dokumen menjadi Disetujui.",
+        "Memeriksa kelengkapan substansi laporan dan tautan bukti dukung unit secara baca-saja (tanpa tombol edit), memberi catatan revisi per baris kegiatan, mengesahkan dokumen menjadi Sudah Sesuai, atau membatalkan validasi bila diperlukan.",
       steps: [
-        'Buka menu "Verifikasi Laporan Triwulan" (tabel 12 kolom) atau "Verifikasi Sasaran Kinerja" (tabel 7 kolom) di sidebar kiri, lalu pilih filter "Status: Menunggu" untuk menampilkan antrean pemeriksaan.',
-        'Klik tombol "Lihat Detail" pada baris dokumen untuk meninjau pratinjau cepat dan keterkaitan sumber RKA, kemudian klik tombol "Periksa" di pojok kanan bawah (atau buka langsung dari lonceng notifikasi Admin).',
-        'Di jendela meja pemeriksaan, periksa kesesuaian Program Kerja, Sasaran, Bulan Pelaksanaan, dan kewajaran angka "Realisasi Pelaksanaan (%)".',
-        'Jika terdapat sasaran dengan realisasi di bawah 100%, pastikan kolom "Kendala", "Rencana Penyelesaian Kendala", dan "Waktu Penyelesaian Kendala" telah diisi secara konkret dan logis.',
-        'Klik tautan pada kolom "Link Evidence" untuk membuka bukti dukung di tab baru dan memastikan berkas bukti benar serta dapat diakses tanpa terkunci izin.',
-        'Apabila ada sel yang perlu diperbaiki unit: klik "ikon catatan kecil" (ikon pena/catatan) di sebelah kanan teks di dalam sel tersebut, ketik instruksi perbaikan yang spesifik pada panel editor bawah, lalu klik "Selesai". Ulangi pada sel lain yang memerlukan revisi.',
-        'Untuk mengembalikan dokumen ke unit agar diperbaiki, klik tombol "Kirim Revisi (...)". Untuk mengesahkan dokumen yang sudah benar sepenuhnya, klik tombol hijau "Setujui Dokumen".',
+        'Buka menu "Verifikasi Laporan Triwulan" (tabel 13 kolom) atau "Verifikasi Sasaran Kinerja" (tabel 6 kolom) di sidebar kiri, lalu pilih filter "Status: Menunggu" untuk menampilkan antrean pemeriksaan.',
+        'Klik tombol lihat (ikon mata) pada baris dokumen untuk meninjau pratinjau cepat, kemudian klik "Periksa & Verifikasi".',
+        'Di jendela meja pemeriksaan (baca-saja), periksa kesesuaian Sasaran Strategis, Program Kerja, Sasaran, Waktu Pelaksanaan, dan kewajaran angka "Realisasi Pelaksanaan (%)".',
+        'Jika terdapat sasaran dengan realisasi di bawah 100%, pastikan kolom "Kendala", "Rencana Penyelesaian Kendala", dan "Waktu Penyelesaian Kendala" telah diisi secara konkret.',
+        'Klik tautan pada kolom "Link Evidence" untuk membuka bukti dukung di tab baru dan memastikan berkas bukti benar serta dapat diakses.',
+        'Apabila ada baris kegiatan yang perlu diperbaiki unit: klik tombol "Beri Catatan" di ujung kanan baris kegiatan tersebut, ketik catatan revisi pada panel bawah, lalu klik "Selesai".',
+        'Untuk mengembalikan dokumen ke unit agar diperbaiki, klik "Kirim Revisi (...)". Untuk mengesahkan dokumen yang sudah benar, klik "Validasi (Sudah Sesuai)". Bila terjadi kekeliruan validasi, gunakan tombol "Batal Validasi" agar dokumen kembali berstatus Revisi.',
       ],
       mandatoryTitle: "Aturan Wajib Meja Verifikasi Admin PRP",
       mandatoryRules: [
-        "Hanya dokumen berstatus Menunggu yang dapat diberi keputusan Setujui Dokumen atau Kirim Revisi. Dokumen yang sudah berstatus Revisi atau Disetujui tampil dalam mode baca beserta riwayat pemeriksaannya.",
-        "Syarat Wajib Kirim Revisi: Admin wajib menulis minimal 1 catatan indikator (tidak boleh kosong) pada sel tabel sebelum tombol Kirim Revisi dapat dijalankan.",
-        "Jangan menutup jendela pemeriksaan saat masih ada catatan revisi yang belum dikirim kecuali Anda memang ingin membatalkan catatan tersebut.",
+        "Admin tidak dapat mengubah data isian unit secara langsung; tugas Admin murni memeriksa, memberi catatan revisi per baris kegiatan, memvalidasi menjadi Sudah Sesuai, atau membatalkan validasi.",
+        "Syarat Wajib Kirim Revisi: Admin wajib menulis minimal 1 catatan revisi pada baris kegiatan sebelum tombol Kirim Revisi dapat dijalankan.",
+        "Jika terjadi kesalahan validasi, gunakan tombol Batal Validasi sehingga status kembali ke Revisi dan unit dapat memperbaiki datanya.",
       ],
       quickFixes: [
         {
-          issue: 'Muncul pesan error "Isi setidaknya satu catatan indikator sebelum meminta revisi"',
-          fix: 'Klik ikon catatan kecil pada sel tabel yang perlu diperbaiki, ketik alasan/instruksi revisi hingga angka pada tombol berubah misalnya menjadi "Kirim Revisi (1)", baru klik tombol tersebut.',
+          issue: 'Muncul pesan error "Isi setidaknya satu catatan revisi pada baris kegiatan sebelum meminta revisi"',
+          fix: 'Klik tombol "Beri Catatan" di ujung kanan baris kegiatan yang perlu diperbaiki, ketik catatan revisi hingga angka pada tombol berubah misalnya menjadi "Kirim Revisi (1)", baru klik tombol tersebut.',
         },
         {
-          issue: "Salah menandai sel saat sedang memeriksa tabel",
-          fix: 'Klik kembali catatan pada sel tersebut, lalu tekan tombol "Hapus Catatan" di panel editor bawah sebelum menekan Setujui Dokumen atau Kirim Revisi.',
+          issue: "Salah memvalidasi dokumen menjadi Sudah Sesuai",
+          fix: 'Klik tombol "Batal Validasi" pada baris dokumen di tabel verifikasi, arsip, atau detail dokumen, lalu tuliskan alasan pembatalan agar unit dapat memperbaiki data.',
         },
       ],
     },
@@ -379,7 +379,7 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
       steps: [
         'Klik tombol biru bergambar gelombang siaran ("Kirim pengingat realtime") di sebelah kiri ikon lonceng pada header atas halaman Admin.',
         'Untuk pengisian cepat, klik salah satu tombol pada bagian "Template Cepat (1-Klik)": "Input Laporan Triwulan", "Susun Sasaran Kinerja", "Perbaikan Revisi", atau "Lengkapi Bukti Dukung".',
-        'Sesuaikan dropdown "Tujuan Penerima": pilih "Semua Unit (42 Unit Pelapor)", "Unit Belum Melapor TW ...", "Unit Status Revisi", atau "Pilih Unit Tertentu" (centang unit kerja tujuan lewat kotak pencarian unit).',
+        'Sesuaikan dropdown "Tujuan Penerima": pilih "Semua Unit (75 Unit Pelapor)", "Unit Belum Melapor TW ...", "Unit Status Revisi", atau "Pilih Unit Tertentu" (centang unit kerja tujuan lewat kotak pencarian unit).',
         'Pilih "Tingkat Prioritas": "Mendesak" (memunculkan banner merah di layar staf), "Penting" (memunculkan banner kuning), atau "Informasi Umum" (masuk ke lonceng notifikasi tanpa banner menetap).',
         'Pilih "Pintasan Menu Tujuan" agar tombol aksi pada banner staf langsung membuka halaman yang tepat, atur tanggal "Berlaku Hingga (Opsional)" bila pengingat ingin otomatis kedaluwarsa, lalu periksa "Judul Pengingat" dan "Isi Pesan Pengingat".',
         'Klik tombol "Kirim Pengingat Realtime" untuk menyiarkan pesan.',
@@ -398,7 +398,7 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
         },
         {
           issue: "Target unit pada opsi Unit Belum Melapor tertulis 0 unit",
-          fix: "Berarti seluruh 42 unit kerja pada triwulan default saat ini sudah mengirim laporan. Ubah periode default atau gunakan opsi Pilih Unit Tertentu bila ingin menyapa unit spesifik.",
+          fix: "Berarti seluruh 75 unit kerja pada triwulan default saat ini sudah mengirim laporan. Ubah periode default atau gunakan opsi Pilih Unit Tertentu bila ingin menyapa unit spesifik.",
         },
       ],
     },
@@ -419,7 +419,7 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
       mandatoryTitle: "Aturan Cakupan Filter pada Unduhan Rekap Master",
       mandatoryRules: [
         "Seluruh berkas yang diunduh dari tombol Unduh Rekap Master mengikuti filter yang sedang aktif di layar (Tahun, Triwulan, Unit, Status, dan Tab Jenis Dokumen). Kosongkan filter bila ingin mengunduh rekap penuh seluruh institusi.",
-        "Dokumen berstatus Draf milik staf tidak pernah masuk ke Arsip Admin; hanya dokumen yang telah dikirim (Menunggu, Revisi, Disetujui) yang direkap.",
+        "Dokumen berstatus Draf milik staf tidak pernah masuk ke Arsip Admin; tab Arsip Eviden Triwulan otomatis mengumpulkan seluruh tautan eviden dari Laporan Triwulan berstatus Sudah Sesuai.",
       ],
       exportTable: [
         {
@@ -427,7 +427,7 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
           extension: ".xlsx",
           purpose: "Olah data komprehensif & evaluasi pimpinan / tim PRP",
           contents:
-            "Workbook Excel multi-sheet berisi Ringkasan Kepatuhan 42 Unit, Daftar Dokumen Terfilter, Rincian Laporan Triwulan (12 kolom), dan Rincian Sasaran Kinerja/RKA (7 kolom).",
+            "Workbook Excel multi-sheet berisi Ringkasan Kepatuhan 75 Unit, Daftar Dokumen Terfilter, Rincian Laporan Triwulan (13 kolom), dan Rincian Sasaran Kinerja/RKA (6 kolom).",
         },
         {
           label: "Arsip Paket Unit",
@@ -451,7 +451,7 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
         },
         {
           issue: "Ingin mengunduh khusus dokumen yang sudah sah (final) saja",
-          fix: 'Pilih filter Status menjadi "Disetujui" terlebih dahulu, baru klik "Unduh Rekap Master" -> pilih format .xlsx atau .zip.',
+          fix: 'Pilih filter Status menjadi "Sudah Sesuai" terlebih dahulu, baru klik "Unduh Rekap Master" -> pilih format .xlsx atau .zip.',
         },
       ],
     },

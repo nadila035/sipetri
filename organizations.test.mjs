@@ -4,11 +4,11 @@ import { unitOptions, reportingUnits, resolveOrganization, matchesOrganization, 
 
 const record = (unit, overrides = {}) => ({ id: unit, unit, type: "Laporan Triwulan", period: "Triwulan I · 2026", sentAt: "11/11/2026, 10.00.00", status: "Menunggu", items: [], ...overrides })
 
-test("master contains 22 parents and 42 unique reporters", () => {
-  assert.equal(Object.keys(unitOptions).length, 22)
-  assert.equal(reportingUnits.length, 42)
-  assert.equal(new Set(reportingUnits.map(row => row.subUnit)).size, 42)
-  assert.equal(resolveOrganization(record("PJM")).parentUnit, "PJM")
+test("master contains 23 parents and 75 unique reporters", () => {
+  assert.equal(Object.keys(unitOptions).length, 23)
+  assert.equal(reportingUnits.length, 75)
+  assert.equal(new Set(reportingUnits.map(row => row.subUnit)).size, 75)
+  assert.equal(resolveOrganization(record("PJM")).parentUnit, "Rektor")
   assert.equal(resolveOrganization(record("BAUM")).parentUnit, "Rektorat")
   assert.equal(resolveOrganization(record("Unknown")), undefined)
   assert.equal(matchesOrganization(record("BAUM"), "Rektorat"), true)
@@ -16,9 +16,9 @@ test("master contains 22 parents and 42 unique reporters", () => {
 
 test("coverage includes missing reporters, isolates periods and excludes unknown/annual documents", () => {
   const result = reportingCoverage([record("BAUM"), record("Unknown"), record("PJM", { type: "Sasaran Kinerja" }), record("SPI", { period: "Triwulan II · 2026" }), record("FKET", { period: "Triwulan I · 2025" })], "2026", "I")
-  assert.equal(result.expected, 42)
+  assert.equal(result.expected, 75)
   assert.equal(result.submitted, 1)
-  assert.equal(result.missing, 41)
+  assert.equal(result.missing, 74)
   assert.equal(result.unmapped, 1)
   assert.equal(result.rows.find(row => row.subUnit === "SPI").record, undefined)
 })
@@ -26,10 +26,10 @@ test("coverage includes missing reporters, isolates periods and excludes unknown
 test("duplicate submissions count once, latest status wins regardless of order", () => {
   const records = [record("BAUM", { status: "Disetujui", sentAt: "10/11/2026, 10.00.00" }), record("BAUM", { status: "Revisi" }), record("BHSE", { status: "Disetujui" })]
   const result = reportingCoverage(records, "2026", "I", "Rektorat")
-  assert.equal(result.expected, 4)
+  assert.equal(result.expected, 5)
   assert.equal(result.submitted, 2)
   assert.equal(result.approved, 1)
-  assert.equal(result.percent, 50)
+  assert.equal(result.percent, 40)
   assert.equal(result.rows.find(row => row.subUnit === "BAUM").record.status, "Revisi")
   assert.equal(reportingCoverage(records, "2026", "I", "BHSE").expected, 1)
 })

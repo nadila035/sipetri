@@ -3,9 +3,12 @@ import { useReporting } from "../ReportingContext"
 import { formatUpdatedAtLabel } from "../utils/drafts"
 import {
   computeTableMergeSpans,
+  formatBulanPelaksanaan,
+  formatDisplayDocumentCode,
   getSasaranKinerjaDisplayRows,
   getTriwulanDisplayRows,
 } from "../utils/format"
+import { formatStatusLabel } from "../utils/workflow"
 import {
   getTriwulanColumnHeaders,
   SASARAN_KINERJA_HEADERS,
@@ -31,6 +34,7 @@ type DetailModalProps = {
   onExportExcel?: (record: HistoryRecord) => void
   onPrintPreview: (record: HistoryRecord) => void
   onOpenReview?: (record: HistoryRecord) => void
+  onUndoValidation?: (record: HistoryRecord) => void
 }
 
 export function DetailModal({
@@ -49,6 +53,7 @@ export function DetailModal({
   onExportExcel,
   onPrintPreview,
   onOpenReview,
+  onUndoValidation,
 }: DetailModalProps) {
   const { data } = useReporting()
   useDialog(!!record, onClose, ".detail-overlay")
@@ -57,6 +62,22 @@ export function DetailModal({
   const isUnsavedTemp = isDraftPreview && record.id === "PRATINJAU-SEMENTARA"
   const updatedAtLabel = formatUpdatedAtLabel(record.updatedAt)
   const docYear = record.period.match(/\b(\d{4})\b/)?.[1] ?? data.year
+  const displayCode = formatDisplayDocumentCode(record)
+  const statusDisplay = isUnsavedTemp
+    ? "Belum Disimpan"
+    : formatStatusLabel(record.status)
+  const showRowNoteCol =
+    record.status === "Revisi" ||
+    record.items.some((item) => Boolean(item.note?.trim()))
+  const collectRowNotes = (indexes: number[]) =>
+    Array.from(
+      new Set(
+        indexes
+          .filter((idx) => idx >= 0)
+          .map((idx) => record.items[idx]?.note?.trim())
+          .filter((v): v is string => Boolean(v)),
+      ),
+    )
   const strategicGoals = data.strategicGoals ?? []
   const goalCodeMap = buildGoalCodeLookup(strategicGoals)
 
@@ -70,6 +91,7 @@ export function DetailModal({
       isLink?: boolean
       centerText?: boolean
       boldText?: boolean
+      formatMonthRange?: boolean
     },
   ) => {
     const idxList = (
@@ -121,7 +143,7 @@ export function DetailModal({
                   <option value={val}>{val}</option>
                 )}
             </select>
-            {noteItem?.note && (
+            {!showRowNoteCol && noteItem?.note && (
               <div className="cell-note">
                 <strong>Catatan:</strong>
                 {noteItem.note}
@@ -140,7 +162,7 @@ export function DetailModal({
             value={val}
             onChange={(e) => handleMultiUpdate(e.target.value)}
           />
-          {noteItem?.note && (
+          {!showRowNoteCol && noteItem?.note && (
             <div className="cell-note">
               <strong>Catatan:</strong>
               {noteItem.note}
@@ -150,7 +172,16 @@ export function DetailModal({
       )
     }
 
-    const trimmed = (val || "-").trim()
+    const rawTrimmed = (val || "-").trim()
+    const trimmed = (() => {
+      if (!options?.formatMonthRange) return rawTrimmed
+      const rangeMatch = rawTrimmed.match(
+        /^(\d{4}-\d{2})\s*(?:-|s\.d\.)\s*(\d{4}-\d{2})$/i,
+      )
+      if (rangeMatch) return formatBulanPelaksanaan(rangeMatch[1], rangeMatch[2])
+      if (/^\d{4}-\d{2}$/.test(rawTrimmed)) return formatBulanPelaksanaan(rawTrimmed)
+      return rawTrimmed
+    })()
     const resolvedCode =
       options?.goalCode ||
       (options?.isStrategicGoal
@@ -182,7 +213,7 @@ export function DetailModal({
             </p>
           </>
         )}
-        {noteItem?.note && (
+        {!showRowNoteCol && noteItem?.note && (
           <div className="cell-note">
             <strong>Catatan:</strong>
             {noteItem.note}
@@ -213,7 +244,9 @@ export function DetailModal({
             </span>
             <strong>{record.title}</strong>
             <p>
-              {isUnsavedTemp ? record.period : `${record.id} · ${record.period}`}
+              {isUnsavedTemp
+                ? record.period
+                : `${displayCode} · ${record.period}`}
             </p>
           </div>
           <button
@@ -231,7 +264,7 @@ export function DetailModal({
             <div>
               <span>Status</span>
               <b className={`status-chip ${record.status.toLowerCase()}`}>
-                {isUnsavedTemp ? "Belum Disimpan" : record.status}
+                {statusDisplay}
               </b>
             </div>
             <div>
@@ -298,6 +331,7 @@ export function DetailModal({
                       <col style={{ width: "24%" }} />
                       <col style={{ width: "16%" }} />
                       <col style={{ width: "16%" }} />
+                      {showRowNoteCol && <col style={{ width: "180px" }} />}
                     </colgroup>
                     <thead>
                       <tr>
@@ -314,6 +348,9 @@ export function DetailModal({
                             {col.label}
                           </th>
                         ))}
+                        {showRowNoteCol && (
+                          <th className="th-action">CATATAN REVISI</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
@@ -386,7 +423,7 @@ export function DetailModal({
                                 row.bulanItemIdx,
                                 row.bulanFormatted,
                                 `Revisi Bulan Pelaksanaan #${row.rowNumber}`,
-                                { centerText: true },
+                                { centerText: true, formatMonthRange: true },
                               )}
                             </td>
                             <td style={{ verticalAlign: "top" }}>
@@ -396,6 +433,30 @@ export function DetailModal({
                                 `Revisi Keterangan #${row.rowNumber}`,
                               )}
                             </td>
+                            {showRowNoteCol && (
+                              <td
+                                className="detail-row-note-cell"
+                                style={{ verticalAlign: "top" }}
+                              >
+                                {(() => {
+                                  const rowNotes = collectRowNotes([
+                                    row.stratItemIdx,
+                                    row.progItemIdx,
+                                    row.sasaranItemIdx,
+                                    row.bulanItemIdx,
+                                    row.keteranganItemIdx,
+                                  ])
+                                  return rowNotes.length > 0 ? (
+                                    <div className="cell-note">
+                                      <strong>Catatan baris:</strong>
+                                      <span>{rowNotes.join(" · ")}</span>
+                                    </div>
+                                  ) : (
+                                    <span className="cell-sub-meta">-</span>
+                                  )
+                                })()}
+                              </td>
+                            )}
                           </tr>
                         )
                       })}
@@ -445,6 +506,11 @@ export function DetailModal({
                         </th>
                         <th className="th-green">{cols.notes.label}</th>
                         <th className="th-yellow">{cols.evidence.label}</th>
+                        {showRowNoteCol && (
+                          <th className="th-action col-sticky-action">
+                            Catatan Revisi
+                          </th>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
@@ -518,7 +584,7 @@ export function DetailModal({
                                 row.monthItemIdx,
                                 sas.month,
                                 `Revisi Bulan Pelaksanaan #${row.rowNumber}`,
-                                { centerText: true },
+                                { centerText: true, formatMonthRange: true },
                               )}
                             </td>
                             <td style={{ verticalAlign: "top" }}>
@@ -571,6 +637,11 @@ export function DetailModal({
                               )}
                             </td>
                             <td style={{ verticalAlign: "top" }}>
+                              {sas.completionLabel && (
+                                <span className="late-badge is-closed-100">
+                                  {sas.completionLabel}
+                                </span>
+                              )}
                               {sas.lateStatus &&
                                 sas.lateStatus !== "Tepat Waktu" && (
                                   <span
@@ -602,6 +673,37 @@ export function DetailModal({
                                 { isLink: true },
                               )}
                             </td>
+                            {showRowNoteCol && (
+                              <td
+                                className="col-sticky-action detail-row-note-cell"
+                                style={{ verticalAlign: "top" }}
+                              >
+                                {(() => {
+                                  const rowNotes = collectRowNotes([
+                                    row.goalItemIdx,
+                                    row.progItemIdx,
+                                    row.sasaranItemIdx,
+                                    row.monthItemIdx,
+                                    row.stageItemIdx,
+                                    row.realizationItemIdx,
+                                    row.pctItemIdx,
+                                    row.obstacleItemIdx,
+                                    row.solutionItemIdx,
+                                    row.solutionTimeItemIdx,
+                                    row.notesItemIdx,
+                                    row.evidenceItemIdx,
+                                  ])
+                                  return rowNotes.length > 0 ? (
+                                    <div className="cell-note">
+                                      <strong>Catatan baris:</strong>
+                                      <span>{rowNotes.join(" · ")}</span>
+                                    </div>
+                                  ) : (
+                                    <span className="cell-sub-meta">-</span>
+                                  )
+                                })()}
+                              </td>
+                            )}
                           </tr>
                         )
                       })}
@@ -711,6 +813,16 @@ export function DetailModal({
                 >
                   Cetak PDF <Icon name="report" size={15} />
                 </button>
+                {record.status === "Disetujui" && onUndoValidation && (
+                  <button
+                    type="button"
+                    className="admin-undo-validation-btn"
+                    onClick={() => onUndoValidation(record)}
+                  >
+                    <Icon name="rotateCcw" size={15} />
+                    <span>Batal Validasi</span>
+                  </button>
+                )}
                 {record.status === "Menunggu" && onOpenReview && canReview && (
                   <button
                     type="button"

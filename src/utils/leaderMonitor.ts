@@ -4,6 +4,7 @@ import {
   recordMatchesUnitCode,
 } from "./annualSources.ts"
 import { formatUpdatedAtLabel } from "./drafts.ts"
+import { formatStatusLabel } from "./workflow.ts"
 import {
   getOrganizationNode,
   matchesScopedUnitFilter,
@@ -92,7 +93,7 @@ export function buildLeaderMonitorRows({
 
     const annualBadgeText =
       annualStatus === "approved"
-        ? "Disetujui (ACC)"
+        ? "Sudah Sesuai"
         : annualStatus === "waiting"
           ? "Menunggu"
           : annualStatus === "revision"
@@ -115,7 +116,9 @@ export function buildLeaderMonitorRows({
 
     const quarterBadgeText = quarterLocked
       ? "Terkunci"
-      : childQuarterDoc?.status ?? "Belum Dikirim"
+      : childQuarterDoc?.status
+        ? formatStatusLabel(childQuarterDoc.status)
+        : "Belum Dikirim"
 
     const latestRecord =
       childQuarterDoc ??

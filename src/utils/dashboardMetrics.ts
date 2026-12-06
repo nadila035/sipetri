@@ -1,0 +1,315 @@
+import type {
+  HistoryRecord,
+  MasterStrategicGoal,
+  TriwulanProgramItem,
+  TriwulanSasaranItem,
+} from "../types/index.ts"
+import {
+  getUnitAnnualPrerequisiteState,
+  recordMatchesUnitCode,
+  syncTriwulanFromApprovedAnnual,
+} from "./annualSources.ts"
+import { parseSentAtTimestamp } from "./organizations.ts"
+import { parsePercentValue } from "./triwulanInput.ts"
+import { QUARTER_ORDER, type Period } from "./workflow.ts"
+
+export type DashboardProgramBar = {
+  key: string
+  xLabel: string
+  ssCode: string
+  programIndex: number
+  strategicGoal: string
+  programName: string
+  percentage: number
+  sasaranCount: number
+  completedCount: number
+}
+
+export type QuarterAchievementSummary = {
+  quarter: string
+  capaianPercent: number
+  totalSasaran: number
+  completedSasaran: number
+  filledSasaran: number
+  bars: DashboardProgramBar[]
+}
+
+/**
+ * Mengubah kode master SS (misal "SS-01", "SS 1", "SS02") menjadi kode ringkas "SS01".
+ */
+export function normalizeCompactSsCode(
+  rawCode?: string,
+  fallbackIndex = 1,
+): string {
+  const cleaned = (rawCode ?? "").trim().toUpperCase()
+  const match = cleaned.match(/^SS[\s_-]*0*(\d+)$/)
+  if (match) {
+    return `SS${match[1].padStart(2, "0")}`
+  }
+  if (cleaned) {
+    return cleaned.replace(/[\s-]+/g, "")
+  }
+  return `SS${String(Math.max(1, fallbackIndex)).padStart(2, "0")}`
+}
+
+export function resolveSasaranPercentage(sas: TriwulanSasaranItem): number {
+  if (sas.isLockedCompleted) return 100
+  const parsed = parsePercentValue(sas.percentage)
+  return parsed ?? 0
+}
+
+/**
+ * Rumus resmi Capaian Triwulan:
+ * Capaian = (Sasaran 1 + Sasaran 2 + ... + Sasaran N) / Jumlah Sasaran
+ */
+export function computeQuarterCapaianPercent(
+  programs: TriwulanProgramItem[],
+): {
+  capaianPercent: number
+  totalSasaran: number
+  completedSasaran: number
+  filledSasaran: number
+} {
+  const allSasaran = programs.flatMap((p) => p.sasaranList)
+  const totalSasaran = allSasaran.length
+  if (totalSasaran === 0) {
+    return {
+      capaianPercent: 0,
+      totalSasaran: 0,
+      completedSasaran: 0,
+      filledSasaran: 0,
+    }
+  }
+
+  let sumPct = 0
+  let completedSasaran = 0
+  let filledSasaran = 0
+
+  for (const sas of allSasaran) {
+    const pct = resolveSasaranPercentage(sas)
+    sumPct += pct
+    if (pct >= 100) completedSasaran += 1
+    if (
+      Boolean(sas.isLockedCompleted) ||
+      Boolean(sas.stage.trim()) ||
+      Boolean(sas.realization.trim()) ||
+      sas.percentage.trim() !== ""
+    ) {
+      filledSasaran += 1
+    }
+  }
+
+  const rawAvg = sumPct / totalSasaran
+  const capaianPercent = Math.round(rawAvg * 10) / 10
+  return {
+    capaianPercent,
+    totalSasaran,
+    completedSasaran,
+    filledSasaran,
+  }
+}
+
+/**
+ * Menentukan triwulan terakhir yang sedang dibuka oleh Admin pada tahun pelaporan.
+ * Jika tidak ada yang berstatus open, fallback ke triwulan terakhir yang memiliki laporan
+ * atau periode aktif default.
+ */
+export function resolveLatestOpenedQuarter({
+  periods,
+  records,
+  year,
+  unitCode,
+  fallbackQuarter,
+}: {
+  periods: Record<string, Period>
+  records: HistoryRecord[]
+  year: string
+  unitCode: string
+  fallbackQuarter: string
+}): string {
+  const reversed = [...QUARTER_ORDER].reverse()
+
+  for (const q of reversed) {
+    const p = periods[`${year}-${q}`]
+    if (p?.open) return q
+  }
+
+  for (const q of reversed) {
+    const hasUnitQuarterRecord = records.some(
+      (r) =>
+        r.type === "Laporan Triwulan" &&
+        r.period === `Triwulan ${q} · ${year}` &&
+        recordMatchesUnitCode(r, unitCode),
+    )
+    if (hasUnitQuarterRecord) return q
+  }
+
+  return fallbackQuarter || "I"
+}
+
+function findUnitQuarterRecord(
+  records: HistoryRecord[],
+  year: string,
+  quarter: string,
+  unitCode: string,
+): HistoryRecord | undefined {
+  const matches = records
+    .filter(
+      (r) =>
+        r.type === "Laporan Triwulan" &&
+        r.period === `Triwulan ${quarter} · ${year}` &&
+        recordMatchesUnitCode(r, unitCode),
+    )
+    .sort((a, b) => {
+      const rank = (s: HistoryRecord["status"]) =>
+        s === "Disetujui" ? 4 : s === "Menunggu" ? 3 : s === "Revisi" ? 2 : 1
+      const diff = rank(b.status) - rank(a.status)
+      if (diff !== 0) return diff
+      const aTs =
+        (a.updatedAt ? Date.parse(a.updatedAt) : 0) ||
+        parseSentAtTimestamp(a.sentAt)
+      const bTs =
+        (b.updatedAt ? Date.parse(b.updatedAt) : 0) ||
+        parseSentAtTimestamp(b.sentAt)
+      return bTs - aTs
+    })
+  return matches[0]
+}
+
+/**
+ * Membangun batang grafik per Program Kerja dengan pelabelan sumbu X:
+ * SS01-1, SS01-2, SS02-1, dst. mendukung banyak program dalam satu Sasaran Strategis.
+ */
+export function buildProgramAchievementBars(
+  programs: TriwulanProgramItem[],
+  strategicGoals: MasterStrategicGoal[] = [],
+): DashboardProgramBar[] {
+  const codeById = new Map<string, string>()
+  const codeByName = new Map<string, string>()
+  for (const g of strategicGoals) {
+    if (g.id) codeById.set(g.id, g.code)
+    if (g.name) codeByName.set(g.name.trim().toLowerCase(), g.code)
+  }
+
+  const fallbackGoalSeq = new Map<string, number>()
+  let nextGoalSeq = 1
+
+  const resolveSsForItem = (goalId?: string, goalName?: string): string => {
+    const rawFromMaster =
+      (goalId ? codeById.get(goalId) : undefined) ||
+      (goalName ? codeByName.get(goalName.trim().toLowerCase()) : undefined)
+    if (rawFromMaster) {
+      return normalizeCompactSsCode(rawFromMaster)
+    }
+    const normName = (goalName ?? "").trim().toLowerCase() || "__default__"
+    if (!fallbackGoalSeq.has(normName)) {
+      fallbackGoalSeq.set(normName, nextGoalSeq++)
+    }
+    return normalizeCompactSsCode("", fallbackGoalSeq.get(normName)!)
+  }
+
+  type GroupBucket = {
+    key: string
+    ssCode: string
+    strategicGoal: string
+    programName: string
+    percentages: number[]
+  }
+
+  const groups: GroupBucket[] = []
+  const groupMap = new Map<string, GroupBucket>()
+
+  for (const prog of programs) {
+    for (const sas of prog.sasaranList) {
+      const goalId =
+        sas.strategicGoalId ||
+        sas.annualSource?.strategicGoalId ||
+        prog.strategicGoalId
+      const goalName =
+        sas.strategicGoal ||
+        sas.annualSource?.strategicGoal ||
+        prog.strategicGoal ||
+        "Sasaran Strategis"
+      const ssCode = resolveSsForItem(goalId, goalName)
+      const progName = (prog.program || "Program Kerja").trim()
+      const bucketKey = `${ssCode}||${progName.toLowerCase()}`
+
+      let bucket = groupMap.get(bucketKey)
+      if (!bucket) {
+        bucket = {
+          key: bucketKey,
+          ssCode,
+          strategicGoal: goalName,
+          programName: progName,
+          percentages: [],
+        }
+        groupMap.set(bucketKey, bucket)
+        groups.push(bucket)
+      }
+      bucket.percentages.push(resolveSasaranPercentage(sas))
+    }
+  }
+
+  const seqPerSs = new Map<string, number>()
+  return groups.map((g) => {
+    const seq = (seqPerSs.get(g.ssCode) ?? 0) + 1
+    seqPerSs.set(g.ssCode, seq)
+    const sum = g.percentages.reduce((acc, v) => acc + v, 0)
+    const avg = g.percentages.length ? sum / g.percentages.length : 0
+    const percentage = Math.round(avg * 10) / 10
+    const completedCount = g.percentages.filter((v) => v >= 100).length
+    return {
+      key: `${g.ssCode}-${seq}-${g.programName}`,
+      xLabel: `${g.ssCode}-${seq}`,
+      ssCode: g.ssCode,
+      programIndex: seq,
+      strategicGoal: g.strategicGoal,
+      programName: g.programName,
+      percentage,
+      sasaranCount: g.percentages.length,
+      completedCount,
+    }
+  })
+}
+
+export function computeUnitQuarterAchievement({
+  records,
+  year,
+  quarter,
+  unitCode,
+  strategicGoals = [],
+}: {
+  records: HistoryRecord[]
+  year: string
+  quarter: string
+  unitCode: string
+  strategicGoals?: MasterStrategicGoal[]
+}): QuarterAchievementSummary {
+  const prereq = getUnitAnnualPrerequisiteState(records, year, unitCode)
+  const quarterRecord = findUnitQuarterRecord(records, year, quarter, unitCode)
+
+  const programs = prereq.approvedRecord
+    ? syncTriwulanFromApprovedAnnual({
+        existingPrograms: quarterRecord?.triwulanPrograms ?? [],
+        approvedRecord: prereq.approvedRecord,
+        allRecords: records,
+        year,
+        quarter,
+        unitCode,
+      })
+    : (quarterRecord?.triwulanPrograms ?? [])
+
+  const stats = computeQuarterCapaianPercent(programs)
+  const bars = buildProgramAchievementBars(programs, strategicGoals)
+
+  return {
+    quarter,
+    ...stats,
+    bars,
+  }
+}
+
+export function formatCapaianPercent(value: number): string {
+  const rounded = Math.round(value * 10) / 10
+  return Number.isInteger(rounded) ? `${rounded}%` : `${String(rounded).replace(".", ",")}%`
+}

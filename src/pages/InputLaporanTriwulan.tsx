@@ -6,10 +6,11 @@ import {
   describePeriodLockReason,
   formatDeadlineSummary,
   formatPeriodStatusTag,
+  formatStatusLabel,
   getPeriodState,
   quarterFromMonth,
 } from "../utils/workflow"
-import { collectReportingYears, useReporting } from "../ReportingContext"
+import { useReporting } from "../ReportingContext"
 import { DetailModal } from "../components/DetailModal"
 import { Icon } from "../components/Icon"
 import { formatUnitHierarchyDisplay } from "../components/LockedUnitIdentityCard"
@@ -43,17 +44,30 @@ import {
   upsertDraftRecord,
 } from "../utils/drafts"
 import {
+  buildTriwulanDocumentCode,
   computeTableMergeSpans,
   formatBulanPelaksanaan,
+  resolveCompletionLabel,
 } from "../utils/format"
 import { getTriwulanColumnHeaders } from "../utils/tableColumns"
+import { getReviewRowTargets } from "../utils/review"
 import { exportRecordExcel } from "../utils/exportExcel"
 import {
+  collectPriorQuarterTimeline,
   computeLateStatus,
   getUnitAnnualPrerequisiteState,
   recordMatchesUnitCode,
+  stripLegacyCompletionNote,
   syncTriwulanFromApprovedAnnual,
+  triwulanRowKey,
 } from "../utils/annualSources"
+import {
+  checkEvidenceLink,
+  isValidEvidenceLink,
+  normalizePercentString,
+  parsePercentValue,
+  sanitizePercentInput,
+} from "../utils/triwulanInput"
 import {
   getSessionLockedOrganization,
   recordBelongsToSession,
@@ -110,8 +124,10 @@ type FlatTriwulanRow = {
 }
 
 type RowModalState = {
+  rowNumber: number
   pIdx: number
   sIdx: number
+  rowKey: string
   strategicGoal: string
   programName: string
   target: string
@@ -169,6 +185,17 @@ export function InputLaporanTriwulan({
     )
   }
 
+  const findRevisionForPeriod = (targetYear: string, targetQuarter: string) => {
+    if (isPeriodLockedBySubmission(targetYear, targetQuarter)) return undefined
+    return data.records.find(
+      (record) =>
+        record.type === "Laporan Triwulan" &&
+        record.status === "Revisi" &&
+        record.period === `Triwulan ${targetQuarter} · ${targetYear}` &&
+        recordMatchesUnitCode(record, subUnit),
+    )
+  }
+
   const requestedResumeRecord = resumeDraftId
     ? data.records.find(
       (record) =>
@@ -214,8 +241,12 @@ export function InputLaporanTriwulan({
   const prereq = getUnitAnnualPrerequisiteState(data.records, year, subUnit)
 
   const [programs, setProgramsState] = useState<TriwulanProgramItem[]>(() => {
-    const base = resumeRecord?.triwulanPrograms?.length
-      ? normalizeTriwulanPrograms(resumeRecord.triwulanPrograms)
+    const initialRevision = !resumeRecord
+      ? findRevisionForPeriod(initialPeriod.year, initialPeriod.quarter)
+      : undefined
+    const baseSource = resumeRecord ?? initialRevision
+    const base = baseSource?.triwulanPrograms?.length
+      ? normalizeTriwulanPrograms(baseSource.triwulanPrograms)
       : []
     const initPrereq = getUnitAnnualPrerequisiteState(
       data.records,
@@ -261,7 +292,6 @@ export function InputLaporanTriwulan({
   }
 
   const key = `${year}-${quarter}`
-  const yearOptions = Array.from(new Set([...collectReportingYears(data), year]))
   const currentPeriod = data.periods[key]
   const periodState = getPeriodState(currentPeriod, nowMs)
   const isPeriodLocked = !periodState.canSubmit
@@ -293,43 +323,50 @@ export function InputLaporanTriwulan({
     })
   }, [prereq.approvedRecord, data.records, year, quarter, subUnit])
 
-  const isValidPercentage = (raw: string, minPct = 0) => {
-    const trimmed = raw.trim()
-    if (trimmed === "") return false
-    const val = Number(trimmed)
-    return !Number.isNaN(val) && val >= minPct && val <= 100
-  }
+  const priorTimeline = useMemo(
+    () => collectPriorQuarterTimeline(data.records, year, subUnit, quarter),
+    [data.records, year, subUnit, quarter],
+  )
 
-  const needsFollowUp = (pctRaw: string) => {
-    if (pctRaw.trim() === "") return false
-    const val = Number(pctRaw)
-    return Number.isNaN(val) || val < 100
+  // Any edit inside the form dismisses the previous validation message.
+  useEffect(() => {
+    setModalError("")
+  }, [modalState])
+
+  const isRowFullyDone = (s: TriwulanSasaranItem) =>
+    Boolean(s.isLockedCompleted) || (parsePercentValue(s.percentage) ?? 0) >= 100
+
+  const describeRowGap = (
+    s: TriwulanSasaranItem,
+    currentQuarter: string,
+  ): string | null => {
+    if (s.isLockedCompleted) return null
+    const startQ = s.startQuarter || quarterFromMonth(s.monthStart) || "I"
+    const isFuture = compareQuarters(startQ, currentQuarter) > 0
+    const pct = parsePercentValue(s.percentage)
+    const hasStartedEarly = Boolean(
+      s.stage.trim() || s.realization.trim() || (pct !== null && pct > 0),
+    )
+    if (isFuture && !hasStartedEarly) return null
+    if (!s.stage.trim()) return "Tahap Pelaksanaan (Uraian)"
+    if (!(s.stageTargetTime ?? "").trim()) {
+      return "Waktu Pelaksanaan Program Kerja"
+    }
+    if (!s.realization.trim()) return "Realisasi Pelaksanaan (Uraian)"
+    if (pct === null) return "Realisasi Pelaksanaan (%)"
+    if (pct < 100) {
+      if (!s.obstacle.trim()) return "Kendala"
+      if (!s.solution.trim()) return "Rencana Penyelesaian Kendala"
+      if (!s.solutionTime.trim()) return "Waktu Penyelesaian Kendala"
+    }
+    if (!isValidEvidenceLink(s.evidence)) return "Link Evidence"
+    return null
   }
 
   const isRowSasaranComplete = (
     s: TriwulanSasaranItem,
     currentQuarter: string,
-  ): boolean => {
-    if (s.isLockedCompleted) return true
-    const startQ = s.startQuarter || quarterFromMonth(s.monthStart) || "I"
-    const isFuture = compareQuarters(startQ, currentQuarter) > 0
-    const hasStartedEarly = Boolean(
-      s.stage.trim() || s.realization.trim() || (s.percentage.trim() && Number(s.percentage) > 0),
-    )
-    if (isFuture && !hasStartedEarly) {
-      return true
-    }
-    const minPct = s.priorPercentage ?? 0
-    if (!s.stage.trim() || !s.realization.trim()) return false
-    if (!isValidPercentage(s.percentage, minPct)) return false
-    if (
-      needsFollowUp(s.percentage) &&
-      (!s.obstacle.trim() || !s.solution.trim() || !s.solutionTime.trim())
-    ) {
-      return false
-    }
-    return true
-  }
+  ): boolean => describeRowGap(s, currentQuarter) === null
 
   const computeCompleteness = (
     list: TriwulanProgramItem[],
@@ -426,7 +463,13 @@ export function InputLaporanTriwulan({
     const nowIso = new Date().toISOString()
     const draftId =
       stateRef.current.activeDraftId ??
-      `DRAF-LTR-${targetYear}-${targetQuarter}-${subUnit.toLowerCase()}-${crypto.randomUUID().slice(0, 6)}`
+      buildTriwulanDocumentCode({
+        quarter: targetQuarter,
+        year: targetYear,
+        subUnit: subUnit || unit,
+        parentUnit: unit,
+        isDraft: true,
+      })
     const draftRecord = buildDraft(
       draftId,
       { programs: nextPrograms, quarter: targetQuarter, year: targetYear },
@@ -478,13 +521,17 @@ export function InputLaporanTriwulan({
 
   const switchPeriod = (nextYear: string, nextQuarter: string) => {
     const existingDraft = findDraftForPeriod(nextYear, nextQuarter)
+    const existingRevision = !existingDraft
+      ? findRevisionForPeriod(nextYear, nextQuarter)
+      : undefined
     const nextPrereq = getUnitAnnualPrerequisiteState(
       data.records,
       nextYear,
       subUnit,
     )
-    const basePrograms = existingDraft?.triwulanPrograms?.length
-      ? normalizeTriwulanPrograms(existingDraft.triwulanPrograms)
+    const baseSource = existingDraft ?? existingRevision
+    const basePrograms = baseSource?.triwulanPrograms?.length
+      ? normalizeTriwulanPrograms(baseSource.triwulanPrograms)
       : []
     const synced = nextPrereq.approvedRecord
       ? syncTriwulanFromApprovedAnnual({
@@ -518,6 +565,22 @@ export function InputLaporanTriwulan({
     "Perubahan progres triwulan belum disimpan sebagai draf. Tetap tinggalkan halaman?",
   )
 
+  // The worked period is locked to the active period set by Admin PRP and
+  // follows it live. Unsaved edits or an open form are never discarded.
+  const activePeriodKey = `${data.year}-${data.quarter}`
+  const lastActivePeriodKeyRef = useRef(activePeriodKey)
+  useEffect(() => {
+    if (lastActivePeriodKeyRef.current === activePeriodKey) return
+    if (modalState || (activeDraftId === null && dirtyWithoutDraft)) return
+    lastActivePeriodKeyRef.current = activePeriodKey
+    if (data.year === year && data.quarter === quarter) return
+    switchPeriod(data.year, data.quarter)
+    notify(
+      `Admin PRP mengaktifkan Triwulan ${data.quarter} Tahun ${data.year}. Lembar kerja disesuaikan otomatis.`,
+      "info",
+    )
+  }, [activePeriodKey, modalState, dirtyWithoutDraft, activeDraftId])
+
   const latestSubmittedPeriodRecord = useMemo(() => {
     const matches = data.records.filter(
       (record) =>
@@ -544,6 +607,102 @@ export function InputLaporanTriwulan({
     (latestSubmittedPeriodRecord.status === "Menunggu" ||
       latestSubmittedPeriodRecord.status === "Disetujui"),
   )
+
+  const hydratedRevisionSigRef = useRef<string>(
+    latestSubmittedPeriodRecord?.status === "Revisi"
+      ? `${latestSubmittedPeriodRecord.id}:${latestSubmittedPeriodRecord.updatedAt ?? latestSubmittedPeriodRecord.sentAt}`
+      : "",
+  )
+
+  useEffect(() => {
+    if (
+      latestSubmittedPeriodRecord?.status !== "Revisi" ||
+      !latestSubmittedPeriodRecord.triwulanPrograms?.length
+    ) {
+      return
+    }
+    const sig = `${latestSubmittedPeriodRecord.id}:${latestSubmittedPeriodRecord.updatedAt ?? latestSubmittedPeriodRecord.sentAt}`
+    if (hydratedRevisionSigRef.current === sig) return
+    if (activeDraftId !== null || dirtyWithoutDraft) return
+    hydratedRevisionSigRef.current = sig
+
+    const revPrograms = normalizeTriwulanPrograms(
+      latestSubmittedPeriodRecord.triwulanPrograms,
+    )
+    const synced = prereq.approvedRecord
+      ? syncTriwulanFromApprovedAnnual({
+        existingPrograms: revPrograms,
+        approvedRecord: prereq.approvedRecord,
+        allRecords: data.records,
+        year,
+        quarter,
+        unitCode: subUnit,
+      })
+      : revPrograms
+    setProgramsState(synced)
+    stateRef.current.programs = synced
+  }, [
+    latestSubmittedPeriodRecord,
+    activeDraftId,
+    dirtyWithoutDraft,
+    prereq.approvedRecord,
+    data.records,
+    year,
+    quarter,
+    subUnit,
+  ])
+
+  const activeRevisionInfo = useMemo(() => {
+    if (
+      !latestSubmittedPeriodRecord ||
+      latestSubmittedPeriodRecord.status !== "Revisi"
+    ) {
+      return null
+    }
+    const rowTargets = getReviewRowTargets(latestSubmittedPeriodRecord)
+    const rowNotes = new Map<number, string[]>()
+    const allNotes: string[] = []
+    const seenAll = new Set<string>()
+
+    for (const target of rowTargets) {
+      const notes = Array.from(
+        new Set(
+          target.allItemIndexes
+            .map((idx) => latestSubmittedPeriodRecord.items[idx]?.note?.trim())
+            .filter((v): v is string => Boolean(v)),
+        ),
+      )
+      if (notes.length > 0) {
+        rowNotes.set(target.rowNumber, notes)
+        for (const n of notes) {
+          if (!seenAll.has(n)) {
+            seenAll.add(n)
+            allNotes.push(n)
+          }
+        }
+      }
+    }
+
+    for (const item of latestSubmittedPeriodRecord.items) {
+      const n = item.note?.trim()
+      if (n && !seenAll.has(n)) {
+        seenAll.add(n)
+        allNotes.push(n)
+      }
+    }
+
+    const latestReview =
+      latestSubmittedPeriodRecord.reviews?.[
+      latestSubmittedPeriodRecord.reviews.length - 1
+      ]
+
+    return {
+      recordId: latestSubmittedPeriodRecord.id,
+      actor: latestReview?.actor || "Admin PRP",
+      allNotes,
+      rowNotes,
+    }
+  }, [latestSubmittedPeriodRecord])
 
   const hasSubmittedPeriodOnly =
     isPeriodSubmittedReadonly ||
@@ -617,7 +776,7 @@ export function InputLaporanTriwulan({
           return false
         }
       } else if (gridFilter === "locked") {
-        if (!row.sasaran.isLockedCompleted) return false
+        if (!isRowFullyDone(row.sasaran)) return false
       }
 
       if (qLower) {
@@ -643,7 +802,7 @@ export function InputLaporanTriwulan({
   )
 
   const counts = useMemo(() => {
-    const locked = flatRows.filter((r) => r.sasaran.isLockedCompleted).length
+    const locked = flatRows.filter((r) => isRowFullyDone(r.sasaran)).length
     const late = flatRows.filter(
       (r) =>
         r.sasaran.lateStatus === "Terlambat" ||
@@ -662,8 +821,13 @@ export function InputLaporanTriwulan({
     const s = row.sasaran
     setModalError("")
     setModalState({
+      rowNumber: row.rowNumber,
       pIdx: row.pIdx,
       sIdx: row.sIdx,
+      rowKey: triwulanRowKey(s, {
+        program: displayPrograms[row.pIdx]?.program ?? row.programName,
+        strategicGoal: displayPrograms[row.pIdx]?.strategicGoal,
+      }),
       strategicGoal: row.strategicGoal,
       programName: row.programName,
       target: s.target,
@@ -678,12 +842,7 @@ export function InputLaporanTriwulan({
       stage: s.stage,
       stageTargetTime: s.stageTargetTime ?? "",
       realization: s.realization,
-      percentage:
-        s.percentage !== ""
-          ? s.percentage
-          : (s.priorPercentage ?? 0) > 0
-            ? String(s.priorPercentage)
-            : "",
+      percentage: s.percentage,
       obstacle: s.obstacle,
       solution: s.solution,
       solutionTime: s.solutionTime,
@@ -700,17 +859,16 @@ export function InputLaporanTriwulan({
     }
 
     const pctTrimmed = modalState.percentage.trim()
-    const minPct = modalState.priorPercentage
-    if (pctTrimmed !== "") {
-      const pctVal = Number(pctTrimmed)
-      if (Number.isNaN(pctVal) || pctVal < 0 || pctVal > 100) {
-        setModalError("Persentase realisasi harus berupa angka antara 0 sampai 100.")
-        return
-      }
-      if (pctVal < minPct) {
-        setModalError(
-          `Realisasi bersifat akumulatif dan tidak boleh turun di bawah capaian sebelumnya (${minPct}%).`,
-        )
+    const parsedPct = parsePercentValue(pctTrimmed)
+    if (pctTrimmed !== "" && parsedPct === null) {
+      setModalError("Realisasi Pelaksanaan (%) harus berupa angka 0 sampai 100.")
+      return
+    }
+    const evidenceTrimmed = modalState.evidence.trim()
+    if (evidenceTrimmed !== "") {
+      const evidenceCheck = checkEvidenceLink(evidenceTrimmed)
+      if (!evidenceCheck.ok) {
+        setModalError(evidenceCheck.message)
         return
       }
     }
@@ -720,29 +878,39 @@ export function InputLaporanTriwulan({
         setModalError("Tahap Pelaksanaan (Uraian) wajib diisi.")
         return
       }
+      if (!modalState.stageTargetTime.trim()) {
+        setModalError("Waktu Pelaksanaan Program Kerja wajib diisi.")
+        return
+      }
       if (!modalState.realization.trim()) {
         setModalError("Realisasi Pelaksanaan (Uraian) wajib diisi.")
         return
       }
-      if (pctTrimmed === "") {
+      if (parsedPct === null) {
         setModalError("Realisasi Pelaksanaan (%) wajib diisi.")
         return
       }
       if (
-        Number(pctTrimmed) < 100 &&
+        parsedPct < 100 &&
         (!modalState.obstacle.trim() ||
           !modalState.solution.trim() ||
           !modalState.solutionTime.trim())
       ) {
         setModalError(
-          "Capaian di bawah 100% wajib melengkapi Kendala, Rencana Penyelesaian, dan Waktu Penyelesaian.",
+          "Capaian di bawah 100% wajib melengkapi Kendala, Rencana Penyelesaian, dan Waktu Penyelesaian Kendala.",
+        )
+        return
+      }
+      if (!evidenceTrimmed) {
+        setModalError(
+          "Link Evidence wajib diisi untuk setiap progres capaian, tidak hanya saat 100%.",
         )
         return
       }
     }
 
-    const numericPct =
-      pctTrimmed !== "" ? Number(pctTrimmed) : modalState.priorPercentage
+    const numericPct = parsedPct ?? modalState.priorPercentage
+    const isFull = parsedPct !== null && parsedPct >= 100
     const computedLate = computeLateStatus({
       currentQuarter: quarter,
       targetQuarter: modalState.targetQuarter,
@@ -758,15 +926,15 @@ export function InputLaporanTriwulan({
           if (sIdx !== modalState.sIdx) return sas
           return {
             ...sas,
-            stage: modalState.stage,
-            stageTargetTime: modalState.stageTargetTime,
-            realization: modalState.realization,
-            percentage: pctTrimmed,
-            obstacle: numericPct >= 100 ? "" : modalState.obstacle,
-            solution: numericPct >= 100 ? "" : modalState.solution,
-            solutionTime: numericPct >= 100 ? "" : modalState.solutionTime,
-            notes: modalState.notes,
-            evidence: modalState.evidence,
+            stage: modalState.stage.trim(),
+            stageTargetTime: modalState.stageTargetTime.trim(),
+            realization: modalState.realization.trim(),
+            percentage: pctTrimmed === "" ? "" : normalizePercentString(pctTrimmed),
+            obstacle: isFull ? "" : modalState.obstacle.trim(),
+            solution: isFull ? "" : modalState.solution.trim(),
+            solutionTime: isFull ? "" : modalState.solutionTime.trim(),
+            notes: modalState.notes.trim(),
+            evidence: evidenceTrimmed,
             lateStatus: computedLate,
             draftSavedAt: nowIso,
           }
@@ -836,7 +1004,7 @@ export function InputLaporanTriwulan({
     setAttempted(true)
     if (!prereq.canAccessTriwulan) {
       notify(
-        `Laporan Triwulan terkunci karena Sasaran Kinerja Tahun ${year} belum disetujui (ACC) Admin PRP.`,
+        `Laporan Triwulan terkunci karena Sasaran Kinerja Tahun ${year} belum berstatus Sudah Sesuai dari Admin PRP.`,
         "error",
       )
       return false
@@ -857,20 +1025,12 @@ export function InputLaporanTriwulan({
       setPreviewOpen(false)
       setPrintPreviewRecord(null)
       const firstBad = incompleteRows[0]
-      const missingObstacle =
-        firstBad &&
-        firstBad.sasaran.percentage.trim() !== "" &&
-        Number(firstBad.sasaran.percentage) < 100 &&
-        (!firstBad.sasaran.obstacle.trim() ||
-          !firstBad.sasaran.solution.trim() ||
-          !firstBad.sasaran.solutionTime.trim())
+      const gap = firstBad ? describeRowGap(firstBad.sasaran, quarter) : null
 
       notify(
-        missingObstacle
-          ? `Baris #${firstBad.rowNumber} memiliki realisasi di bawah 100% sehingga wajib mengisi Kendala, Rencana Penyelesaian, dan Waktu Penyelesaian.`
-          : firstBad
-            ? `Lengkapi progres pada Baris #${firstBad.rowNumber} (${firstBad.programName}) terlebih dahulu sebelum mengirim laporan.`
-            : "Tidak ada program kerja yang dapat dikirim.",
+        firstBad
+          ? `Baris #${firstBad.rowNumber} (${firstBad.programName}) belum lengkap: ${gap ?? "progres"} wajib diisi sebelum laporan dikirim.`
+          : "Tidak ada program kerja yang dapat dikirim.",
         "error",
       )
       window.scrollTo({ top: 0, behavior: "smooth" })
@@ -880,7 +1040,7 @@ export function InputLaporanTriwulan({
     setConfirmInfo({
       title: "Konfirmasi Pengiriman Laporan Triwulan",
       description:
-        "Pastikan progres tahapan, persentase realisasi akumulatif, kendala, serta tautan dokumen bukti (evidence) telah akurat.",
+        "Pastikan tahapan, waktu pelaksanaan, capaian riil terakhir (%), kendala, dan tautan bukti dokumen sudah benar.",
       documentTitle: `Laporan Realisasi Triwulan ${quarter}`,
       period: `Triwulan ${quarter} · ${year}`,
       unit: lockedOrg.unitLabel,
@@ -907,8 +1067,22 @@ export function InputLaporanTriwulan({
       }
     }
 
+    const standardizedId = buildTriwulanDocumentCode({
+      quarter,
+      year,
+      subUnit: subUnit || unit,
+      parentUnit: unit,
+    })
+    const priorRevisionRecord = data.records.find(
+      (r) =>
+        r.type === "Laporan Triwulan" &&
+        r.status === "Revisi" &&
+        r.period === `Triwulan ${quarter} · ${year}` &&
+        recordMatchesUnitCode(r, subUnit),
+    )
+
     const submittedRecord: HistoryRecord = {
-      id: `LTR-${year}-${quarter}-${subUnit}-${crypto.randomUUID().slice(0, 6)}`,
+      id: standardizedId,
       author: session?.displayName || "Staf Unit",
       type: "Laporan Triwulan",
       title: `Laporan Realisasi Triwulan ${quarter}`,
@@ -921,6 +1095,20 @@ export function InputLaporanTriwulan({
       progress: 100,
       items: buildTriwulanItems(finalPrograms),
       triwulanPrograms: finalPrograms,
+      ...(priorRevisionRecord?.reviews?.length
+        ? {
+          reviews: [
+            ...priorRevisionRecord.reviews,
+            {
+              id: crypto.randomUUID(),
+              at: new Date().toISOString(),
+              actor: `${session?.displayName || "Staf Unit"} (staf)`,
+              action: "Menunggu",
+              notes: {},
+            },
+          ],
+        }
+        : {}),
       ...(Object.keys(lateNotesMap).length > 0 ? { lateNotes: lateNotesMap } : {}),
     }
 
@@ -944,7 +1132,9 @@ export function InputLaporanTriwulan({
           (r) =>
             !(
               r.type === "Laporan Triwulan" &&
-              r.status === "Draf" &&
+              (r.status === "Draf" ||
+                r.status === "Revisi" ||
+                r.id === standardizedId) &&
               r.period === submittedRecord.period &&
               recordMatchesUnitCode(r, subUnit)
             ),
@@ -999,40 +1189,44 @@ export function InputLaporanTriwulan({
       ? latestSubmittedPeriodRecord?.status === "Disetujui"
         ? "approved"
         : "sent"
-      : activeDraftId !== null
-        ? storageError
-          ? "error"
-          : "draft"
-        : dirtyWithoutDraft
-          ? "idle"
-          : latestSubmittedPeriodRecord?.status === "Revisi"
-            ? "revision"
-            : "idle"
+      : latestSubmittedPeriodRecord?.status === "Revisi"
+        ? "revision"
+        : activeDraftId !== null
+          ? storageError
+            ? "error"
+            : "draft"
+          : "idle"
 
   const statusText = !prereq.canAccessTriwulan
     ? prereq.status === "revision"
       ? "Sasaran Perlu Revisi"
       : prereq.status === "waiting"
-        ? "Menunggu ACC Sasaran"
-        : "Menunggu Sasaran ACC"
+        ? "Menunggu Verifikasi Sasaran"
+        : prereq.status === "incomplete"
+          ? "Sasaran Belum Lengkap"
+          : "Menunggu Sasaran Sudah Sesuai"
     : isPeriodSubmittedReadonly
       ? latestSubmittedPeriodRecord?.status === "Disetujui"
-        ? "Disetujui (ACC)"
+        ? "Sudah Sesuai"
         : "Laporan Terkirim"
-      : activeDraftId !== null
-        ? storageError
-          ? "Draf Belum Tersimpan"
-          : "Draf Tersimpan"
-        : dirtyWithoutDraft
-          ? "Belum Disimpan"
-          : latestSubmittedPeriodRecord?.status === "Revisi"
-            ? "Perlu Revisi"
-            : "Belum Disimpan"
+      : latestSubmittedPeriodRecord?.status === "Revisi"
+        ? activeDraftId !== null
+          ? storageError
+            ? "Perlu Revisi · Gagal Simpan"
+            : "Perlu Revisi · Draf Tersimpan"
+          : dirtyWithoutDraft
+            ? "Perlu Revisi · Belum Disimpan"
+            : "Perlu Revisi"
+        : activeDraftId !== null
+          ? storageError
+            ? "Draf Belum Tersimpan"
+            : "Draf Tersimpan"
+          : "Belum Disimpan"
 
   const workflowSteps: WorkflowStepItem[] = [
     {
       stepNumber: 1,
-      label: "Sasaran Kinerja ACC",
+      label: "Sasaran Sudah Sesuai",
       state: prereq.canAccessTriwulan
         ? "done"
         : prereq.status === "revision"
@@ -1063,7 +1257,7 @@ export function InputLaporanTriwulan({
     },
     {
       stepNumber: 4,
-      label: "Laporan Disetujui",
+      label: "Laporan Sudah Sesuai",
       state:
         hasSubmittedPeriodOnly &&
           latestSubmittedPeriodRecord.status === "Disetujui"
@@ -1102,59 +1296,27 @@ export function InputLaporanTriwulan({
         steps={workflowSteps}
         controls={
           <div className="workflow-select-group">
-            <label
-              className="workflow-select-control"
-              htmlFor="triwulan-quarter"
+            <span
+              className="workflow-select-control is-locked-period"
+              title="Periode triwulan mengikuti jadwal aktif yang dibuka Admin PRP"
             >
-              <Icon name="calendar" size={14} />
-              <span className="sr-only">Triwulan</span>
-              <select
-                id="triwulan-quarter"
-                name="quarter"
-                aria-label="Triwulan"
-                value={quarter}
-                onChange={(e) => switchPeriod(year, e.target.value)}
+              <Icon name="lock" size={14} />
+              <span className="locked-period-text">
+                Triwulan {quarter} ({quarterDescriptions[quarter]}) · {year}
+              </span>
+              <span
+                className={`locked-period-tag is-${periodState.status}`}
               >
-                {(["I", "II", "III", "IV"] as const).map((q) => {
-                  const qState = getPeriodState(
-                    data.periods[`${year}-${q}`],
-                    nowMs,
-                  )
-                  const tag = formatPeriodStatusTag(qState.status)
-                  return (
-                    <option key={q} value={q}>
-                      Triwulan {q} ({quarterDescriptions[q]}) · {tag}
-                    </option>
-                  )
-                })}
-              </select>
-            </label>
-            <label
-              className="workflow-select-control is-year"
-              htmlFor="triwulan-year"
-            >
-              <span className="sr-only">Tahun pelaporan</span>
-              <select
-                id="triwulan-year"
-                name="year"
-                aria-label="Tahun pelaporan"
-                value={year}
-                onChange={(e) => switchPeriod(e.target.value, quarter)}
-              >
-                {yearOptions.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
-            </label>
+                {formatPeriodStatusTag(periodState.status)}
+              </span>
+            </span>
             {(quarter !== data.quarter || year !== data.year) && (
               <button
                 type="button"
                 className="selection-reset-btn"
                 onClick={() => switchPeriod(data.year, data.quarter)}
               >
-                Gunakan periode aktif
+                Kembali ke periode aktif (TW {data.quarter} {data.year})
               </button>
             )}
           </div>
@@ -1216,12 +1378,14 @@ export function InputLaporanTriwulan({
           <h2>Modul Laporan Triwulan Terkunci (Prasyarat Sasaran Kinerja)</h2>
           <p>
             {prereq.status === "missing"
-              ? `Unit ${lockedOrg.unitLabel} belum menginput Sasaran Kinerja Tahun ${year}. Sesuai alur hierarkis sistem, unit wajib mengisi dan merampungkan Sasaran Kinerja terlebih dahulu.`
-              : prereq.status === "draft"
-                ? `Sasaran Kinerja Tahun ${year} unit ${lockedOrg.unitLabel} masih berstatus Draf dan belum dikirim untuk verifikasi Admin PRP.`
-                : prereq.status === "waiting"
-                  ? `Sasaran Kinerja Tahun ${year} (${prereq.latestRecord?.id}) sedang menunggu persetujuan (ACC) dari Admin PRP. Begitu disetujui, seluruh sasaran strategis, program kerja, dan target otomatis tertarik ke halaman ini.`
-                  : `Sasaran Kinerja Tahun ${year} (${prereq.latestRecord?.id}) dikembalikan dengan status Revisi oleh Admin PRP. Tuntaskan perbaikan revisi agar lembar kerja Triwulan terbuka otomatis.`}
+              ? `Unit ${lockedOrg.unitLabel} belum menginput Sasaran Kinerja Tahun ${year}. Sesuai aturan sistem, unit wajib menyelesaikan pemilihan sasaran strategis dan program kerja terlebih dahulu.`
+              : prereq.status === "incomplete"
+                ? `Sasaran Kinerja Tahun ${year} unit ${lockedOrg.unitLabel} belum melengkapi Sasaran Strategis dan Program Kerja. Lengkapi dokumen tersebut hingga berstatus Sudah Sesuai dari Admin PRP.`
+                : prereq.status === "draft"
+                  ? `Sasaran Kinerja Tahun ${year} unit ${lockedOrg.unitLabel} masih berstatus Draf dan belum dikirim untuk verifikasi Admin PRP.`
+                  : prereq.status === "waiting"
+                    ? `Sasaran Kinerja Tahun ${year} (${prereq.latestRecord?.id}) sedang menunggu verifikasi dari Admin PRP. Begitu berstatus Sudah Sesuai, seluruh sasaran strategis, program kerja, dan sasaran otomatis tertarik ke halaman ini.`
+                    : `Sasaran Kinerja Tahun ${year} (${prereq.latestRecord?.id}) dikembalikan dengan status Revisi oleh Admin PRP. Tuntaskan perbaikan revisi hingga berstatus Sudah Sesuai agar lembar kerja Triwulan terbuka otomatis.`}
           </p>
           <div className="prerequisite-locked-actions">
             {(prereq.status === "missing" || prereq.status === "draft") &&
@@ -1253,18 +1417,47 @@ export function InputLaporanTriwulan({
         </section>
       ) : (
         <>
+          {activeRevisionInfo && (
+            <div className="revision-alert triwulan-revision-banner" role="alert">
+              <span>!</span>
+              <div>
+                <strong>
+                  Laporan dikembalikan untuk perbaikan ({activeRevisionInfo.actor})
+                </strong>
+                <p>
+                  {activeRevisionInfo.allNotes.length > 0
+                    ? activeRevisionInfo.allNotes.join(" · ")
+                    : "Data sebelumnya telah dimuat ulang. Perbaiki baris terkait lalu kirim ulang laporan."}
+                </p>
+              </div>
+            </div>
+          )}
+
           {counts.late > 0 && (
             <div className="carryover-alert-banner" role="status">
               <Icon name="alert" size={18} />
               <div className="carryover-alert-copy">
                 <strong>
-                  Terdapat {counts.late} sasaran berstatus Terlambat / Carry-Over
-                  dari Triwulan sebelumnya
+                  {counts.late} sasaran berstatus Terlambat dari triwulan
+                  sebelumnya
                 </strong>
                 <span>
-                  Item yang belum mencapai 100% pada triwulan targetnya otomatis
-                  terbuka kembali untuk dikejar hingga 100% (melanjutkan capaian
-                  akumulatif terakhir).
+                  Program yang belum mencapai 100% tetap terbuka. Isi capaian
+                  riil terakhir pada triwulan ini; riwayat triwulan sebelumnya
+                  tampil di jendela pengisian sebagai acuan.
+                </span>
+              </div>
+            </div>
+          )}
+
+          {quarter === "IV" && (
+            <div className="annual-closing-banner" role="note">
+              <Icon name="archive" size={18} />
+              <div>
+                <strong>Triwulan IV adalah laporan akhir tahun {year}</strong>
+                <span>
+                  Pratinjau dan cetak TW IV memuat seluruh program kerja, baik
+                  yang selesai lebih awal maupun yang baru selesai di TW IV.
                 </span>
               </div>
             </div>
@@ -1297,8 +1490,8 @@ export function InputLaporanTriwulan({
                   <span className="toolbar-mode-note">13 Kolom Resmi</span>
                 </h2>
                 <p>
-                  Klik baris atau ikon aksi pada program untuk mengisi atau
-                  memperbarui progres realisasi.
+                  Klik baris untuk mengisi progres. Program yang sudah 100% di
+                  triwulan sebelumnya terkunci otomatis.
                 </p>
               </div>
               <div className="matrix-filter-bar">
@@ -1341,7 +1534,7 @@ export function InputLaporanTriwulan({
                     className={gridFilter === "locked" ? "is-active" : ""}
                     onClick={() => setGridFilter("locked")}
                   >
-                    Close 100% ({counts.locked})
+                    Selesai 100% ({counts.locked})
                   </button>
                 </div>
                 <label
@@ -1478,6 +1671,10 @@ export function InputLaporanTriwulan({
                             : row.isFutureScheduled
                               ? "0%"
                               : "Belum diisi"
+                          const completionLabel = resolveCompletionLabel(
+                            s,
+                            quarter,
+                          )
 
                           return (
                             <tr
@@ -1537,9 +1734,6 @@ export function InputLaporanTriwulan({
                                     s.monthEnd,
                                   )}
                                 </span>
-                                <small className="cell-sub-meta cell-target-quarter">
-                                  Target TW {row.targetQuarter}
-                                </small>
                               </td>
                               <td className="col-stage">
                                 <span
@@ -1556,7 +1750,7 @@ export function InputLaporanTriwulan({
                                 </span>
                                 {s.stageTargetTime && (
                                   <small className="cell-sub-meta">
-                                    Target: {s.stageTargetTime}
+                                    Waktu: {s.stageTargetTime}
                                   </small>
                                 )}
                               </td>
@@ -1594,11 +1788,6 @@ export function InputLaporanTriwulan({
                                     Belum diisi
                                   </span>
                                 )}
-                                {(s.priorPercentage ?? 0) > 0 && !isLocked && (
-                                  <small className="cell-sub-meta">
-                                    Awal: {s.priorPercentage}%
-                                  </small>
-                                )}
                               </td>
                               <td className="col-obstacle">
                                 <span>{s.obstacle || "-"}</span>
@@ -1613,7 +1802,7 @@ export function InputLaporanTriwulan({
                                 <div className="notes-stack">
                                   {s.lateStatus === "Terlambat" && (
                                     <span className="late-status-text is-overdue">
-                                      Terlambat (Target TW {row.targetQuarter})
+                                      Terlambat
                                     </span>
                                   )}
                                   {s.lateStatus === "Pencapaian Terlambat" && (
@@ -1621,16 +1810,18 @@ export function InputLaporanTriwulan({
                                       Pencapaian Terlambat
                                     </span>
                                   )}
-                                  {isLocked && (
+                                  {completionLabel && (
                                     <span className="late-status-text is-closed-100">
-                                      Close 100% (TW {s.completedInQuarter})
+                                      {completionLabel}
                                     </span>
                                   )}
                                   <span>
-                                    {s.notes ||
+                                    {stripLegacyCompletionNote(s.notes) ||
                                       (row.isFutureScheduled
                                         ? `Mulai TW ${row.startQuarter}`
-                                        : "-")}
+                                        : completionLabel
+                                          ? ""
+                                          : "-")}
                                   </span>
                                 </div>
                               </td>
@@ -1664,8 +1855,8 @@ export function InputLaporanTriwulan({
                                     <>
                                       <span
                                         className={`row-status-text ${isLocked || numericPct >= 100
-                                            ? "is-closed"
-                                            : "is-ready"
+                                          ? "is-closed"
+                                          : "is-ready"
                                           }`}
                                       >
                                         <span
@@ -1673,12 +1864,14 @@ export function InputLaporanTriwulan({
                                           aria-hidden="true"
                                         />
                                         <span>
-                                          {isLocked || numericPct >= 100
-                                            ? "Close 100%"
-                                            : latestSubmittedPeriodRecord?.status ===
-                                              "Disetujui"
-                                              ? "Disetujui"
-                                              : "Terkirim"}
+                                          {isLocked
+                                            ? `Selesai TW ${s.completedInQuarter ?? ""}`.trim()
+                                            : numericPct >= 100
+                                              ? "Selesai 100%"
+                                              : latestSubmittedPeriodRecord?.status ===
+                                                "Disetujui"
+                                                ? "Sudah Sesuai"
+                                                : "Terkirim"}
                                         </span>
                                       </span>
                                       <div className="sticky-action-buttons">
@@ -1696,10 +1889,10 @@ export function InputLaporanTriwulan({
                                           title={
                                             latestSubmittedPeriodRecord?.status ===
                                               "Disetujui"
-                                              ? "Laporan Disetujui (ACC) · Terkunci"
+                                              ? "Laporan Sudah Sesuai · Terkunci"
                                               : isPeriodSubmittedReadonly
                                                 ? "Laporan Terkirim · Terkunci"
-                                                : "Close 100% · Terkunci"
+                                                : "Selesai 100% · Terkunci"
                                           }
                                           aria-label="Terkunci dan tidak dapat diedit"
                                         >
@@ -1711,10 +1904,10 @@ export function InputLaporanTriwulan({
                                     <>
                                       <span
                                         className={`row-status-text ${row.isComplete
-                                            ? "is-ready"
-                                            : hasPartialInput
-                                              ? "is-progress"
-                                              : "is-empty"
+                                          ? "is-ready"
+                                          : hasPartialInput
+                                            ? "is-progress"
+                                            : "is-empty"
                                           }`}
                                       >
                                         <span
@@ -1724,7 +1917,7 @@ export function InputLaporanTriwulan({
                                         <span>
                                           {row.isComplete
                                             ? numericPct >= 100
-                                              ? "Close 100%"
+                                              ? "Selesai 100%"
                                               : "Terisi"
                                             : hasPartialInput
                                               ? "Progres"
@@ -1906,50 +2099,169 @@ export function InputLaporanTriwulan({
                     <strong>{modalState.target}</strong>
                   </div>
                   <div>
-                    <span>Jadwal Pelaksanaan</span>
+                    <span>Bulan Pelaksanaan Program Kerja</span>
                     <strong>
                       {formatBulanPelaksanaan(
                         modalState.monthStart,
                         modalState.monthEnd,
-                      )}{" "}
-                      (Target TW {modalState.targetQuarter})
+                      )}
                     </strong>
                   </div>
                 </div>
+
+                {activeRevisionInfo &&
+                  (() => {
+                    const specificNotes =
+                      activeRevisionInfo.rowNotes.get(modalState.rowNumber) ?? []
+                    const notesToShow =
+                      specificNotes.length > 0
+                        ? specificNotes
+                        : activeRevisionInfo.allNotes
+                    if (notesToShow.length === 0) return null
+                    return (
+                      <div className="triwulan-modal-revision-note" role="note">
+                        <Icon name="alert" size={16} />
+                        <div>
+                          <strong>
+                            Catatan Verifikator ({activeRevisionInfo.actor})
+                          </strong>
+                          <span>{notesToShow.join(" · ")}</span>
+                        </div>
+                      </div>
+                    )
+                  })()}
 
                 {modalState.isLockedCompleted && (
                   <div className="locked-100-callout" role="status">
                     <Icon name="lock" size={18} />
                     <div>
                       <strong>
-                        Status Close / Terkunci Otomatis (Tervalidasi 100% di
-                        Triwulan {modalState.completedInQuarter})
+                        Selesai di Triwulan {modalState.completedInQuarter}
                       </strong>
                       <span>
-                        Program ini sudah mencapai realisasi 100% dan disetujui
-                        Admin PRP pada triwulan sebelumnya sehingga bersifat
-                        read-only pada periode berikutnya.
+                        Program ini sudah mencapai 100% sehingga terkunci dan
+                        tidak dapat diubah pada triwulan berikutnya.
                       </span>
                     </div>
                   </div>
                 )}
 
+                {(() => {
+                  const history = priorTimeline.get(modalState.rowKey) ?? []
+                  const statusSlug = (status: string) =>
+                    status === "Disetujui"
+                      ? "approved"
+                      : status === "Menunggu"
+                        ? "waiting"
+                        : "revision"
+                  return (
+                    <section
+                      className="tw-history-panel"
+                      aria-labelledby="tw-history-title"
+                    >
+                      <div className="tw-history-head">
+                        <h3 id="tw-history-title">
+                          Riwayat capaian triwulan sebelumnya
+                        </h3>
+                        <span>
+                          Hanya acuan. Isian Triwulan {quarter} dimulai dari
+                          kosong.
+                        </span>
+                      </div>
+                      {history.length === 0 ? (
+                        <p className="tw-history-empty">
+                          {quarter === "I"
+                            ? "Triwulan I adalah periode pertama, belum ada riwayat."
+                            : "Belum ada laporan terkirim untuk program ini pada triwulan sebelumnya."}
+                        </p>
+                      ) : (
+                        <ol className="tw-history-list">
+                          {history.map((entry) => {
+                            const pct = entry.percentage
+                            const ev = entry.sasaran.evidence?.trim() ?? ""
+                            return (
+                              <li
+                                key={`${entry.recordId}-${entry.quarter}`}
+                                className="tw-history-item"
+                              >
+                                <div className="tw-history-item-head">
+                                  <strong>Triwulan {entry.quarter}</strong>
+                                  <span
+                                    className={`tw-history-status is-${statusSlug(entry.recordStatus)}`}
+                                  >
+                                    {formatStatusLabel(entry.recordStatus)}
+                                  </span>
+                                  <span
+                                    className={`tw-history-pct${pct !== null && pct >= 100 ? " is-full" : ""}`}
+                                  >
+                                    {pct === null ? "-" : `${pct}%`}
+                                  </span>
+                                </div>
+                                <dl className="tw-history-fields">
+                                  <div>
+                                    <dt>Tahap</dt>
+                                    <dd>{entry.sasaran.stage || "-"}</dd>
+                                  </div>
+                                  {entry.sasaran.stageTargetTime && (
+                                    <div>
+                                      <dt>Waktu pelaksanaan</dt>
+                                      <dd>{entry.sasaran.stageTargetTime}</dd>
+                                    </div>
+                                  )}
+                                  <div>
+                                    <dt>Realisasi</dt>
+                                    <dd>{entry.sasaran.realization || "-"}</dd>
+                                  </div>
+                                  {entry.sasaran.obstacle && (
+                                    <div>
+                                      <dt>Kendala</dt>
+                                      <dd>
+                                        {entry.sasaran.obstacle}
+                                        {entry.sasaran.solution &&
+                                          `. Rencana: ${entry.sasaran.solution}`}
+                                        {entry.sasaran.solutionTime &&
+                                          ` (${entry.sasaran.solutionTime})`}
+                                      </dd>
+                                    </div>
+                                  )}
+                                  <div>
+                                    <dt>Bukti</dt>
+                                    <dd>
+                                      {isValidEvidenceLink(ev) ? (
+                                        <a
+                                          href={ev}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="grid-evidence-link"
+                                        >
+                                          Buka tautan
+                                          <span aria-hidden="true"> ↗</span>
+                                        </a>
+                                      ) : (
+                                        ev || "-"
+                                      )}
+                                    </dd>
+                                  </div>
+                                </dl>
+                              </li>
+                            )
+                          })}
+                        </ol>
+                      )}
+                    </section>
+                  )
+                })()}
+
                 {!modalState.isLockedCompleted &&
-                  modalState.carryOverFromQuarter && (
+                  compareQuarters(quarter, modalState.targetQuarter) > 0 && (
                     <div className="carryover-modal-callout" role="status">
                       <Icon name="alert" size={17} />
                       <div>
-                        <strong>
-                          Carry-Over Akumulatif dari Triwulan{" "}
-                          {modalState.carryOverFromQuarter} (Capaian Terakhir:{" "}
-                          {modalState.priorPercentage}%)
-                        </strong>
+                        <strong>Program melewati jadwal pelaksanaan</strong>
                         <span>
-                          Lanjutkan pengisian progres mulai dari{" "}
-                          {modalState.priorPercentage}% hingga mencapai 100%.
-                          {compareQuarters(quarter, modalState.targetQuarter) >
-                            0 &&
-                            " Karena melewati periode target awal, sistem menandai catatan keterlambatan secara otomatis."}
+                          Status Terlambat tercatat sampai program mencapai
+                          100%. Setelah selesai, status berubah menjadi
+                          Pencapaian Terlambat.
                         </span>
                       </div>
                     </div>
@@ -1972,7 +2284,7 @@ export function InputLaporanTriwulan({
                       name="stage"
                       rows={3}
                       readOnly={modalState.isLockedCompleted}
-                      placeholder="Uraikan tahapan pelaksanaan kegiatan pada triwulan ini..."
+                      placeholder="Uraikan tahapan yang dikerjakan pada triwulan ini"
                       value={modalState.stage}
                       onChange={(e) =>
                         setModalState((prev) =>
@@ -1994,7 +2306,7 @@ export function InputLaporanTriwulan({
                       name="realization"
                       rows={3}
                       readOnly={modalState.isLockedCompleted}
-                      placeholder="Uraikan hasil capaian konkret yang telah terealisasi..."
+                      placeholder="Uraikan hasil yang sudah terealisasi"
                       value={modalState.realization}
                       onChange={(e) =>
                         setModalState((prev) =>
@@ -2005,169 +2317,208 @@ export function InputLaporanTriwulan({
                   </label>
                 </div>
 
-                <div className="modal-form-two-col">
-                  <div className="modal-form-field">
-                    <label htmlFor="tw-modal-percentage">
-                      <span>
-                        Realisasi Pelaksanaan (%) Akumulatif <b>*</b>{" "}
-                        {modalState.priorPercentage > 0 && (
-                          <small>(Min. {modalState.priorPercentage}%)</small>
-                        )}
-                      </span>
-                    </label>
-                    <div className="pct-input-row">
-                      <input
-                        id="tw-modal-percentage"
-                        name="percentage"
-                        type="number"
-                        min={modalState.priorPercentage}
-                        max={100}
-                        readOnly={modalState.isLockedCompleted}
-                        placeholder={`${modalState.priorPercentage} - 100`}
-                        value={modalState.percentage}
-                        onChange={(e) =>
-                          setModalState((prev) =>
-                            prev ? { ...prev, percentage: e.target.value } : prev,
-                          )
-                        }
-                      />
-                      {!modalState.isLockedCompleted && (
-                        <div className="pct-quick-btns">
-                          {[
-                            Math.min(100, Math.max(25, modalState.priorPercentage + 15)),
-                            Math.min(100, Math.max(50, modalState.priorPercentage + 25)),
-                            100,
-                          ]
-                            .filter((v, i, arr) => arr.indexOf(v) === i && v >= modalState.priorPercentage)
-                            .map((preset) => (
-                              <button
-                                key={preset}
-                                type="button"
-                                onClick={() =>
-                                  setModalState((prev) =>
-                                    prev
-                                      ? { ...prev, percentage: String(preset) }
-                                      : prev,
-                                  )
-                                }
-                              >
-                                {preset}%
-                              </button>
-                            ))}
+                {(() => {
+                  const pctRaw = modalState.percentage.trim()
+                  const parsedPct = parsePercentValue(pctRaw)
+                  const pctInvalid = pctRaw !== "" && parsedPct === null
+                  const isBelowPrior =
+                    parsedPct !== null &&
+                    modalState.priorPercentage > 0 &&
+                    parsedPct < modalState.priorPercentage
+                  return (
+                    <div className="modal-form-two-col">
+                      <div className="modal-form-field">
+                        <label htmlFor="tw-modal-percentage">
+                          <span>
+                            Realisasi Pelaksanaan (%) <b>*</b>
+                          </span>
+                        </label>
+                        <div className="pct-input-row">
+                          <div
+                            className={`pct-input-shell${pctInvalid ? " is-invalid" : ""}`}
+                          >
+                            <input
+                              id="tw-modal-percentage"
+                              name="percentage"
+                              type="text"
+                              inputMode="decimal"
+                              autoComplete="off"
+                              maxLength={6}
+                              readOnly={modalState.isLockedCompleted}
+                              placeholder="Contoh: 70"
+                              aria-invalid={pctInvalid}
+                              aria-describedby="tw-modal-percentage-hint"
+                              value={modalState.percentage}
+                              onChange={(e) => {
+                                const next = sanitizePercentInput(e.target.value)
+                                setModalState((prev) =>
+                                  prev ? { ...prev, percentage: next } : prev,
+                                )
+                              }}
+                            />
+                            <em className="pct-input-suffix" aria-hidden="true">
+                              %
+                            </em>
+                          </div>
+                          <div className="pct-live-meter" aria-hidden="true">
+                            <i
+                              className={
+                                parsedPct !== null && parsedPct >= 100
+                                  ? "is-full"
+                                  : undefined
+                              }
+                              style={{ width: `${parsedPct ?? 0}%` }}
+                            />
+                          </div>
                         </div>
-                      )}
-                    </div>
-                  </div>
+                        <small
+                          id="tw-modal-percentage-hint"
+                          className={`modal-field-hint${pctInvalid ? " is-error" : ""}`}
+                        >
+                          {pctInvalid
+                            ? "Masukkan angka 0 sampai 100."
+                            : "Isi progres riil terakhir di triwulan ini. Angka tidak dijumlahkan dengan triwulan sebelumnya."}
+                        </small>
+                        {isBelowPrior && (
+                          <small className="modal-field-hint is-warn">
+                            Lebih rendah dari capaian terakhir (
+                            {modalState.priorPercentage}%). Pastikan angka ini
+                            memang progres riil terbaru.
+                          </small>
+                        )}
+                      </div>
 
-                  <label
-                    className="modal-form-field"
-                    htmlFor="tw-modal-stage-time"
-                  >
-                    <span>
-                      Target Waktu Tahap <small>(Opsional)</small>
-                    </span>
-                    <input
-                      id="tw-modal-stage-time"
-                      name="stageTargetTime"
-                      type="text"
-                      readOnly={modalState.isLockedCompleted}
-                      placeholder="Contoh: Minggu ke-3 Agustus 2026"
-                      value={modalState.stageTargetTime}
-                      onChange={(e) =>
-                        setModalState((prev) =>
-                          prev
-                            ? { ...prev, stageTargetTime: e.target.value }
-                            : prev,
-                        )
-                      }
-                    />
-                  </label>
-                </div>
-
-                {(modalState.percentage.trim() === "" ||
-                  Number(modalState.percentage) < 100) &&
-                  !modalState.isLockedCompleted && (
-                    <div className="modal-obstacle-box">
-                      <div className="modal-obstacle-head">
-                        <strong>
-                          Penanganan Kendala (Wajib diisi jika capaian di bawah
-                          100%)
-                        </strong>
+                      <label
+                        className="modal-form-field"
+                        htmlFor="tw-modal-stage-time"
+                      >
                         <span>
-                          Sesuai kolom merah muda pada tabel resmi Laporan
-                          Triwulan.
+                          Waktu Pelaksanaan Program Kerja <b>*</b>
                         </span>
-                      </div>
-                      <div className="modal-form-three-col">
-                        <label
-                          className="modal-form-field"
-                          htmlFor="tw-modal-obstacle"
+                        <input
+                          id="tw-modal-stage-time"
+                          name="stageTargetTime"
+                          type="text"
+                          maxLength={120}
+                          autoComplete="off"
+                          readOnly={modalState.isLockedCompleted}
+                          placeholder="Contoh: Minggu 2 Februari, 5 s.d. 7 Maret"
+                          aria-describedby="tw-modal-stage-time-hint"
+                          value={modalState.stageTargetTime}
+                          onChange={(e) =>
+                            setModalState((prev) =>
+                              prev
+                                ? { ...prev, stageTargetTime: e.target.value }
+                                : prev,
+                            )
+                          }
+                        />
+                        <small
+                          id="tw-modal-stage-time-hint"
+                          className="modal-field-hint"
                         >
-                          <span>
-                            Kendala <b>*</b>
-                          </span>
-                          <textarea
-                            id="tw-modal-obstacle"
-                            name="obstacle"
-                            rows={2}
-                            placeholder="Jelaskan kendala penyebab program belum 100%..."
-                            value={modalState.obstacle}
-                            onChange={(e) =>
-                              setModalState((prev) =>
-                                prev
-                                  ? { ...prev, obstacle: e.target.value }
-                                  : prev,
-                              )
-                            }
-                          />
-                        </label>
-                        <label
-                          className="modal-form-field"
-                          htmlFor="tw-modal-solution"
-                        >
-                          <span>
-                            Rencana Penyelesaian Kendala <b>*</b>
-                          </span>
-                          <textarea
-                            id="tw-modal-solution"
-                            name="solution"
-                            rows={2}
-                            placeholder="Langkah tindak lanjut untuk mencapai 100%..."
-                            value={modalState.solution}
-                            onChange={(e) =>
-                              setModalState((prev) =>
-                                prev
-                                  ? { ...prev, solution: e.target.value }
-                                  : prev,
-                              )
-                            }
-                          />
-                        </label>
-                        <label
-                          className="modal-form-field"
-                          htmlFor="tw-modal-soltime"
-                        >
-                          <span>
-                            Waktu Penyelesaian Kendala <b>*</b>
-                          </span>
-                          <input
-                            id="tw-modal-soltime"
-                            name="solutionTime"
-                            type="text"
-                            placeholder="Contoh: Akhir Oktober 2026"
-                            value={modalState.solutionTime}
-                            onChange={(e) =>
-                              setModalState((prev) =>
-                                prev
-                                  ? { ...prev, solutionTime: e.target.value }
-                                  : prev,
-                              )
-                            }
-                          />
-                        </label>
-                      </div>
+                          Ketik manual, boleh rentang waktu seperti "Januari
+                          s.d. Maret 2026".
+                        </small>
+                      </label>
                     </div>
-                  )}
+                  )
+                })()}
+
+                {!modalState.isLockedCompleted &&
+                  (() => {
+                    const parsedPct = parsePercentValue(modalState.percentage)
+                    if (parsedPct !== null && parsedPct >= 100) {
+                      return (
+                        <div className="obstacle-cleared-note" role="status">
+                          <Icon name="checkCircle" size={16} />
+                          <span>
+                            Capaian 100%. Kolom kendala tidak perlu diisi dan
+                            dikosongkan otomatis saat disimpan.
+                          </span>
+                        </div>
+                      )
+                    }
+                    return (
+                      <div className="modal-obstacle-box">
+                        <div className="modal-obstacle-head">
+                          <strong>Penanganan kendala</strong>
+                          <span>
+                            Wajib diisi selama capaian belum 100%.
+                          </span>
+                        </div>
+                        <div className="modal-form-three-col">
+                          <label
+                            className="modal-form-field"
+                            htmlFor="tw-modal-obstacle"
+                          >
+                            <span>
+                              Kendala <b>*</b>
+                            </span>
+                            <textarea
+                              id="tw-modal-obstacle"
+                              name="obstacle"
+                              rows={2}
+                              placeholder="Apa yang membuat program belum 100%?"
+                              value={modalState.obstacle}
+                              onChange={(e) =>
+                                setModalState((prev) =>
+                                  prev
+                                    ? { ...prev, obstacle: e.target.value }
+                                    : prev,
+                                )
+                              }
+                            />
+                          </label>
+                          <label
+                            className="modal-form-field"
+                            htmlFor="tw-modal-solution"
+                          >
+                            <span>
+                              Rencana Penyelesaian Kendala <b>*</b>
+                            </span>
+                            <textarea
+                              id="tw-modal-solution"
+                              name="solution"
+                              rows={2}
+                              placeholder="Langkah tindak lanjut sampai 100%"
+                              value={modalState.solution}
+                              onChange={(e) =>
+                                setModalState((prev) =>
+                                  prev
+                                    ? { ...prev, solution: e.target.value }
+                                    : prev,
+                                )
+                              }
+                            />
+                          </label>
+                          <label
+                            className="modal-form-field"
+                            htmlFor="tw-modal-soltime"
+                          >
+                            <span>
+                              Waktu Penyelesaian Kendala <b>*</b>
+                            </span>
+                            <input
+                              id="tw-modal-soltime"
+                              name="solutionTime"
+                              type="text"
+                              maxLength={120}
+                              placeholder="Contoh: Akhir Oktober 2026"
+                              value={modalState.solutionTime}
+                              onChange={(e) =>
+                                setModalState((prev) =>
+                                  prev
+                                    ? { ...prev, solutionTime: e.target.value }
+                                    : prev,
+                                )
+                              }
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    )
+                  })()}
 
                 <div className="modal-form-two-col">
                   <label className="modal-form-field" htmlFor="tw-modal-notes">
@@ -2177,7 +2528,7 @@ export function InputLaporanTriwulan({
                       name="notes"
                       rows={2}
                       readOnly={modalState.isLockedCompleted}
-                      placeholder="Catatan tambahan pelaksanaan..."
+                      placeholder="Catatan tambahan (opsional)"
                       value={modalState.notes}
                       onChange={(e) =>
                         setModalState((prev) =>
@@ -2187,22 +2538,52 @@ export function InputLaporanTriwulan({
                     />
                   </label>
 
-                  <label className="modal-form-field" htmlFor="tw-modal-evidence">
-                    <span>Link Evidence (Tautan Bukti Dokumen)</span>
-                    <input
-                      id="tw-modal-evidence"
-                      name="evidence"
-                      type="url"
-                      readOnly={modalState.isLockedCompleted}
-                      placeholder="https://drive.google.com/..."
-                      value={modalState.evidence}
-                      onChange={(e) =>
-                        setModalState((prev) =>
-                          prev ? { ...prev, evidence: e.target.value } : prev,
-                        )
-                      }
-                    />
-                  </label>
+                  {(() => {
+                    const evidenceRaw = modalState.evidence.trim()
+                    const check = evidenceRaw
+                      ? checkEvidenceLink(evidenceRaw)
+                      : null
+                    const hintTone = !check
+                      ? ""
+                      : check.ok
+                        ? " is-ok"
+                        : " is-error"
+                    return (
+                      <label
+                        className="modal-form-field"
+                        htmlFor="tw-modal-evidence"
+                      >
+                        <span>
+                          Link Evidence <b>*</b>
+                        </span>
+                        <input
+                          id="tw-modal-evidence"
+                          name="evidence"
+                          type="url"
+                          inputMode="url"
+                          autoComplete="off"
+                          readOnly={modalState.isLockedCompleted}
+                          placeholder="https://drive.google.com/..."
+                          aria-invalid={Boolean(check && !check.ok)}
+                          aria-describedby="tw-modal-evidence-hint"
+                          value={modalState.evidence}
+                          onChange={(e) =>
+                            setModalState((prev) =>
+                              prev ? { ...prev, evidence: e.target.value } : prev,
+                            )
+                          }
+                        />
+                        <small
+                          id="tw-modal-evidence-hint"
+                          className={`modal-field-hint${hintTone}`}
+                        >
+                          {check
+                            ? check.message
+                            : "Wajib di setiap progres. Simpan dokumen di Google Drive, OneDrive, atau penyimpanan awan lain, lalu tempel tautannya."}
+                        </small>
+                      </label>
+                    )
+                  })()}
                 </div>
               </div>
 
@@ -2271,8 +2652,11 @@ export function InputLaporanTriwulan({
           )
           let label = "Belum Diisi"
           let tone: RowDetailStatusTone = "idle"
-          if (s.isLockedCompleted || pct >= 100) {
-            label = "Close 100%"
+          if (s.isLockedCompleted) {
+            label = `Selesai di Triwulan ${s.completedInQuarter ?? ""}`.trim()
+            tone = "approved"
+          } else if (pct >= 100) {
+            label = "Selesai 100%"
             tone = "approved"
           } else if (s.lateStatus === "Terlambat") {
             label = `Terlambat (${pct}%)`
@@ -2321,7 +2705,7 @@ export function InputLaporanTriwulan({
                 <p>{detailRow.sasaran.stage || "-"}</p>
                 {detailRow.sasaran.stageTargetTime && (
                   <small className="row-detail-sub">
-                    Target: {detailRow.sasaran.stageTargetTime}
+                    Waktu pelaksanaan: {detailRow.sasaran.stageTargetTime}
                   </small>
                 )}
               </div>
@@ -2365,7 +2749,14 @@ export function InputLaporanTriwulan({
               </div>
               <div className="row-detail-field">
                 <span className="row-detail-label">Keterangan</span>
-                <p>{detailRow.sasaran.notes || "-"}</p>
+                <p>
+                  {[
+                    resolveCompletionLabel(detailRow.sasaran, quarter),
+                    stripLegacyCompletionNote(detailRow.sasaran.notes),
+                  ]
+                    .filter(Boolean)
+                    .join(". ") || "-"}
+                </p>
               </div>
             </div>
           </>

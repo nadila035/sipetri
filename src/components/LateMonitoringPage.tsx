@@ -56,6 +56,7 @@ export function LateMonitoringPage({
   const [scope, setScope] = useState<"all" | "own" | "children">("all")
   const [overdueQuarter, setOverdueQuarter] = useState<string>("Semua")
   const [lateStatusFilter, setLateStatusFilter] = useState<string>("Semua")
+  const [triggerFilter, setTriggerFilter] = useState<string>("Semua")
   const [unitFilter, setUnitFilter] = useState<string>("Semua")
   const [query, setQuery] = useState<string>("")
 
@@ -139,6 +140,7 @@ export function LateMonitoringPage({
       filterLateMonitoringEntries(rawEntries, {
         overdueQuarter,
         lateStatus: lateStatusFilter,
+        triggerFilter,
         unitFilter:
           role === "admin" || (hasMonitoredUnits && scope !== "own")
             ? unitFilter
@@ -149,6 +151,7 @@ export function LateMonitoringPage({
       rawEntries,
       overdueQuarter,
       lateStatusFilter,
+      triggerFilter,
       role,
       hasMonitoredUnits,
       scope,
@@ -275,6 +278,7 @@ export function LateMonitoringPage({
       "Sisa Target (%)",
       "Kendala",
       "Rencana Tindak Lanjut",
+      "Pemicu Keterlambatan",
       "Status",
     ]
     const rows = filteredEntries.map((entry, idx) => [
@@ -289,7 +293,8 @@ export function LateMonitoringPage({
       entry.remainingPercentage,
       entry.obstacle || "-",
       entry.solution || "-",
-      entry.lateStatus === "Terlambat" ? "Carry-Over" : "Tuntas Terlambat",
+      entry.triggerLabel,
+      entry.lateStatus === "Terlambat" ? "Terlambat" : "Pencapaian Terlambat",
     ])
     const csvContent =
       "\uFEFF" +
@@ -515,7 +520,7 @@ export function LateMonitoringPage({
             </span>
             <strong className="kpi-num-red">{stillOverdueCount}</strong>
             <small className="admin-kpi-note-red">
-              &lt;100% (Carry-Over)
+              Belum submit / capaian &lt; 100%
             </small>
           </div>
         </article>
@@ -608,6 +613,19 @@ export function LateMonitoringPage({
                 />
               </label>
               <select
+                id="late-trigger-select"
+                name="lateTriggerFilter"
+                aria-label="Filter Pemicu Keterlambatan"
+                value={triggerFilter}
+                onChange={(e) => setTriggerFilter(e.target.value)}
+              >
+                <option value="Semua">Semua Pemicu</option>
+                <option value="unsubmitted_period">
+                  Belum Submit (Periode Ditutup)
+                </option>
+                <option value="incomplete_target">Capaian Target &lt; 100%</option>
+              </select>
+              <select
                 id="late-status-select"
                 name="lateStatusFilter"
                 aria-label="Status Keterlambatan"
@@ -615,7 +633,9 @@ export function LateMonitoringPage({
                 onChange={(e) => setLateStatusFilter(e.target.value)}
               >
                 <option value="Semua">Semua Status</option>
-                <option value="Terlambat">Carry-Over (&lt;100%)</option>
+                <option value="Terlambat">
+                  Terlambat (Belum Submit / &lt;100%)
+                </option>
                 <option value="Pencapaian Terlambat">
                   Tuntas Terlambat (100%)
                 </option>
@@ -710,6 +730,7 @@ export function LateMonitoringPage({
                             onClick={() => {
                               setOverdueQuarter("Semua")
                               setLateStatusFilter("Semua")
+                              setTriggerFilter("Semua")
                               setUnitFilter("Semua")
                               setQuery("")
                             }}
@@ -844,17 +865,28 @@ export function LateMonitoringPage({
                         </div>
                       </td>
                       <td>
-                        <span
-                          className={
-                            entry.lateStatus === "Terlambat"
-                              ? "late-badge is-overdue"
-                              : "late-badge is-late-done"
-                          }
-                        >
-                          {entry.lateStatus === "Terlambat"
-                            ? "Carry-Over"
-                            : "Tuntas Terlambat"}
-                        </span>
+                        <div className="late-status-cell-stack">
+                          <span
+                            className={
+                              entry.lateStatus === "Terlambat"
+                                ? "late-badge is-overdue"
+                                : "late-badge is-late-done"
+                            }
+                          >
+                            {entry.lateStatus === "Terlambat"
+                              ? entry.lateTrigger === "unsubmitted_period"
+                                ? "Belum Submit"
+                                : "Terlambat (<100%)"
+                              : "Tuntas Terlambat"}
+                          </span>
+                          <small className="late-trigger-caption">
+                            {entry.lateTrigger === "unsubmitted_period"
+                              ? "Periode ditutup Admin"
+                              : entry.lateStatus === "Terlambat"
+                                ? "Target periode belum 100%"
+                                : "Tuntas melewati periode target"}
+                          </small>
+                        </div>
                       </td>
                       <td>
                         <div className="history-actions">

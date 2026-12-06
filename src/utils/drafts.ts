@@ -592,7 +592,11 @@ export function buildSasaranKinerjaItems(
   })
 }
 
-const STAGE_TARGET_TIME_PREFIX = "Target/Waktu Selesai:"
+const STAGE_TARGET_TIME_PREFIX = "Waktu Pelaksanaan:"
+const LEGACY_STAGE_TARGET_TIME_PREFIXES = [
+  STAGE_TARGET_TIME_PREFIX,
+  "Target/Waktu Selesai:",
+]
 
 export function formatStageWithTargetTime(
   stage: string,
@@ -601,7 +605,9 @@ export function formatStageWithTargetTime(
   const base = stage.trim()
   const time = stageTargetTime?.trim()
   if (!time) return stage
-  if (base.includes(STAGE_TARGET_TIME_PREFIX)) return stage
+  if (LEGACY_STAGE_TARGET_TIME_PREFIXES.some((p) => base.includes(p))) {
+    return stage
+  }
   return base
     ? `${base}\n${STAGE_TARGET_TIME_PREFIX} ${time}`
     : `${STAGE_TARGET_TIME_PREFIX} ${time}`
@@ -612,13 +618,18 @@ export function splitStageTargetTime(value: string): {
   stageTargetTime: string
 } {
   const lines = value.split(/\r?\n/)
-  const targetIdx = lines.findIndex((line) =>
-    line.trim().startsWith(STAGE_TARGET_TIME_PREFIX),
-  )
+  let matchedPrefix = ""
+  const targetIdx = lines.findIndex((line) => {
+    const found = LEGACY_STAGE_TARGET_TIME_PREFIXES.find((p) =>
+      line.trim().startsWith(p),
+    )
+    if (found) matchedPrefix = found
+    return Boolean(found)
+  })
   if (targetIdx < 0) return { stage: value, stageTargetTime: "" }
   const extractedTime = lines[targetIdx]
     .trim()
-    .slice(STAGE_TARGET_TIME_PREFIX.length)
+    .slice(matchedPrefix.length)
     .trim()
   const remaining = [
     ...lines.slice(0, targetIdx),

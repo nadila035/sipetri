@@ -1,4 +1,5 @@
 import type { HistoryRecord } from "../types"
+import { formatStatusLabel } from "../utils/workflow"
 
 export function AnnualSourceSummary({ record }: { record: HistoryRecord }) {
   const linked =
@@ -10,19 +11,24 @@ export function AnnualSourceSummary({ record }: { record: HistoryRecord }) {
 
   return (
     <section
+      className="annual-source-summary"
       aria-label="Keterkaitan sasaran tahunan"
-      style={{ overflowWrap: "anywhere" }}
     >
-      <h3>Sumber sasaran tahunan</h3>
-      <p>Salinan saat impor, bukan status persetujuan terkini.</p>
-      {linked.map((s) => (
-        <p key={s.id}>
-          <strong>{s.target}</strong>: {s.annualSource!.recordId},{" "}
-          {s.annualSource!.year}, {s.annualSource!.unit}. Status saat impor:{" "}
-          {s.annualSource!.status}. Sasaran sumber: {s.annualSource!.target}.
-          Catatan sumber: {s.annualSource!.notes || "Tidak ada"}.
-        </p>
-      ))}
+      <div className="annual-source-summary-head">
+        <h3>Sumber Sasaran Tahunan</h3>
+        <span>Salinan saat impor, bukan status verifikasi terkini.</span>
+      </div>
+      <div className="annual-source-summary-list">
+        {linked.map((s) => (
+          <p key={s.id}>
+            <strong>{s.target}</strong>: {s.annualSource!.recordId},{" "}
+            {s.annualSource!.year}, {s.annualSource!.unit}. Status saat impor:{" "}
+            {formatStatusLabel(s.annualSource!.status)}. Sasaran sumber:{" "}
+            {s.annualSource!.target}. Catatan sumber:{" "}
+            {s.annualSource!.notes || "Tidak ada"}.
+          </p>
+        ))}
+      </div>
     </section>
   )
 }

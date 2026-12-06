@@ -1,0 +1,211 @@
+import type { HistoryRecord } from "../types/index.ts"
+import {
+  formatDisplayDocumentCode,
+  getTriwulanDisplayRows,
+  resolveRecordQuarter,
+} from "./format.ts"
+import {
+  matchesOrganization,
+  parseSentAtTimestamp,
+  resolveOrganization,
+} from "./organizations.ts"
+import { checkEvidenceLink } from "./triwulanInput.ts"
+import { formatStatusLabel } from "./workflow.ts"
+
+export type VerifiedEvidenceEntry = {
+  id: string
+  recordId: string
+  documentCode: string
+  year: string
+  quarter: string
+  period: string
+  unit: string
+  parentUnit: string
+  subUnit: string
+  strategicGoal: string
+  program: string
+  target: string
+  percentage: string
+  evidenceUrl: string
+  providerLabel: string
+  statusLabel: string
+  approvedAt: string
+  completionLabel?: string
+}
+
+/**
+ * Mengumpulkan seluruh tautan eviden secara otomatis dari Laporan Triwulan
+ * yang telah disahkan berstatus "Sudah Sesuai" (Disetujui) oleh Admin PRP.
+ */
+export function collectVerifiedEvidenceArchive(
+  records: HistoryRecord[],
+  filters?: {
+    year?: string
+    quarter?: string
+    unit?: string
+    query?: string
+  },
+): VerifiedEvidenceEntry[] {
+  const yearFilter = filters?.year?.trim() ?? ""
+  const quarterFilter = filters?.quarter?.trim().toUpperCase() ?? ""
+  const unitFilter = filters?.unit?.trim() ?? ""
+  const queryLower = filters?.query?.trim().toLowerCase() ?? ""
+
+  const approvedTriwulan = records
+    .filter((rec) => {
+      if (rec.type !== "Laporan Triwulan" || rec.status !== "Disetujui") {
+        return false
+      }
+      if (yearFilter && !rec.period.includes(yearFilter)) return false
+      if (quarterFilter && resolveRecordQuarter(rec) !== quarterFilter) {
+        return false
+      }
+      if (unitFilter && !matchesOrganization(rec, unitFilter)) return false
+      return true
+    })
+    .sort((a, b) => {
+      const aTs =
+        (a.updatedAt ? Date.parse(a.updatedAt) : 0) ||
+        parseSentAtTimestamp(a.sentAt)
+      const bTs =
+        (b.updatedAt ? Date.parse(b.updatedAt) : 0) ||
+        parseSentAtTimestamp(b.sentAt)
+      return bTs - aTs
+    })
+
+  // Simpan dokumen terbaru per (unit, periode) bila terdapat duplikat lama
+  const dedupedRecords: HistoryRecord[] = []
+  const seenPeriodUnit = new Set<string>()
+  for (const rec of approvedTriwulan) {
+    const org = resolveOrganization(rec)
+    const subUnit = org?.subUnit ?? rec.subUnit ?? rec.unit
+    const key = `${subUnit.toLowerCase()}::${rec.period.toLowerCase()}`
+    if (seenPeriodUnit.has(key)) continue
+    seenPeriodUnit.add(key)
+    dedupedRecords.push(rec)
+  }
+
+  const entries: VerifiedEvidenceEntry[] = []
+
+  for (const rec of dedupedRecords) {
+    const org = resolveOrganization(rec)
+    const subUnit = org?.subUnit ?? rec.subUnit ?? rec.unit
+    const parentUnit = org?.parentUnit ?? rec.parentUnit ?? subUnit
+    const recYear = rec.period.match(/\b(\d{4})\b/)?.[1] ?? ""
+    const recQuarter = resolveRecordQuarter(rec)
+    const docCode = formatDisplayDocumentCode(rec)
+    const latestApproveReview = [...(rec.reviews ?? [])]
+      .reverse()
+      .find((rev) => rev.action === "Disetujui")
+    const approvedAt = latestApproveReview?.at
+      ? new Date(latestApproveReview.at).toLocaleString("id-ID")
+      : rec.sentAt
+
+    const rows = getTriwulanDisplayRows(rec)
+    for (const row of rows) {
+      const url = (row.sasaran.evidence ?? "").trim()
+      const linkCheck = checkEvidenceLink(url)
+      if (!linkCheck.ok) continue
+
+      const entry: VerifiedEvidenceEntry = {
+        id: `${rec.id}::${row.sasaranId || row.rowNumber}`,
+        recordId: rec.id,
+        documentCode: docCode,
+        year: recYear,
+        quarter: recQuarter,
+        period: rec.period,
+        unit: subUnit,
+        parentUnit,
+        subUnit,
+        strategicGoal: row.strategicGoal,
+        program: row.programName,
+        target: row.sasaran.target,
+        percentage: row.sasaran.percentage,
+        evidenceUrl: url,
+        providerLabel: linkCheck.provider || "Tautan Cloud",
+        statusLabel: formatStatusLabel(rec.status),
+        approvedAt,
+        completionLabel: row.sasaran.completionLabel,
+      }
+
+      if (queryLower) {
+        const hay = [
+          entry.documentCode,
+          entry.subUnit,
+          entry.parentUnit,
+          entry.strategicGoal,
+          entry.program,
+          entry.target,
+          entry.evidenceUrl,
+          entry.providerLabel,
+        ]
+          .join(" ")
+          .toLowerCase()
+        if (!hay.includes(queryLower)) continue
+      }
+
+      entries.push(entry)
+    }
+  }
+
+  return entries
+}
+
+export function exportVerifiedEvidenceCsv(
+  entries: VerifiedEvidenceEntry[],
+  yearFilter = "",
+  quarterFilter = "",
+): string {
+  const csvEscape = (val: string | number) => {
+    const str = String(val ?? "")
+    return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str
+  }
+  const header = [
+    "No",
+    "Kode Dokumen",
+    "Periode",
+    "Unit / Prodi",
+    "Fakultas / Induk",
+    "Sasaran Strategis",
+    "Program Kerja",
+    "Sasaran",
+    "Capaian (%)",
+    "Status",
+    "Penyedia Cloud",
+    "Link Evidence",
+    "Waktu Disahkan",
+  ]
+  const rows = entries.map((e, idx) => [
+    idx + 1,
+    e.documentCode,
+    e.period,
+    e.subUnit,
+    e.parentUnit,
+    e.strategicGoal,
+    e.program,
+    e.target,
+    e.percentage,
+    e.statusLabel,
+    e.providerLabel,
+    e.evidenceUrl,
+    e.approvedAt,
+  ])
+  const content =
+    "\uFEFF" +
+    [header, ...rows].map((row) => row.map(csvEscape).join(",")).join("\r\n")
+
+  if (typeof document !== "undefined") {
+    const blob = new Blob([content], { type: "text/csv;charset=utf-8;" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    const suffix = [yearFilter || "Semua", quarterFilter ? `TW_${quarterFilter}` : ""]
+      .filter(Boolean)
+      .join("_")
+    link.download = `Arsip_Eviden_Triwulan_SIPETRI_${suffix}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  return `Arsip eviden berstatus Sudah Sesuai (${entries.length} berkas tautan, .csv) berhasil diunduh.`
+}

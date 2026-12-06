@@ -2,6 +2,20 @@ export type Period = {
   startDate?: string
   deadline: string
   open: boolean
+  closedByAdmin?: boolean
+}
+
+export function formatStatusLabel(status?: string): string {
+  if (!status) return "-"
+  const trimmed = status.trim()
+  if (
+    trimmed === "Disetujui" ||
+    trimmed === "Disetujui (ACC)" ||
+    trimmed === "Tervalidasi"
+  ) {
+    return "Sudah Sesuai"
+  }
+  return trimmed
 }
 
 export type PeriodStatus =
@@ -233,7 +247,7 @@ export function formatJakartaDate(dateStr?: string): string {
 }
 
 export function formatPeriodWindow(period?: Period): string {
-  if (!period) return "Belum dijadwalkan"
+  if (!period) return "Belum Dijadwalkan"
   const start = period.startDate?.trim()
     ? formatJakartaDate(period.startDate)
     : ""
@@ -241,7 +255,7 @@ export function formatPeriodWindow(period?: Period): string {
   if (start && end) return `${start} s.d. ${end}`
   if (start) return `Mulai ${start}`
   if (end) return `s.d. ${end}, 23:59 WIB`
-  return period.open ? "Dibuka (Tanpa Batas Waktu)" : "Belum dijadwalkan"
+  return "Belum Dijadwalkan"
 }
 
 export function formatDeadlineSummary(
@@ -253,15 +267,8 @@ export function formatDeadlineSummary(
   if (deadlineStr && state.status !== "invalid" && state.deadlineAt !== null) {
     return `${formatJakartaDate(deadlineStr)}${state.canSubmit ? "" : " (Terkunci)"}`
   }
-  if (state.status === "open") return "Tanpa batas tanggal"
-  if (state.status === "upcoming") {
-    const startStr = period?.startDate?.trim() ?? ""
-    return startStr && state.startAt !== null
-      ? `Dibuka ${formatJakartaDate(startStr)}`
-      : "Belum dibuka"
-  }
   if (state.status === "invalid") return "Jadwal tidak valid"
-  return "Terkunci"
+  return "Belum Dijadwalkan"
 }
 
 export function todayJakartaDateString(now = Date.now()): string {
@@ -358,10 +365,10 @@ export function getDeadlineCardModel(
 
     return {
       title: "Batas pengumpulan",
-      headline: "Terbuka",
-      countdownHighlight: "Tanpa batas",
-      countdownSuffix: "tanggal (WIB)",
-      progressPercent: 100,
+      headline: "Belum Dijadwalkan",
+      countdownHighlight: "",
+      countdownSuffix: "Periode dibuka · Tenggat belum diatur",
+      progressPercent: 0,
       tone: "open",
     }
   }
@@ -372,7 +379,7 @@ export function getDeadlineCardModel(
       headline:
         deadlineStr && state.deadlineAt !== null
           ? formatJakartaDate(deadlineStr)
-          : formatJakartaDate(startStr) || "Belum dibuka",
+          : "Belum Dijadwalkan",
       countdownHighlight:
         daysUntilStart !== null && daysUntilStart > 0
           ? String(daysUntilStart)
@@ -418,7 +425,7 @@ export function getDeadlineCardModel(
     headline:
       deadlineStr && deadlineDayMs !== null
         ? formatJakartaDate(deadlineStr)
-        : "Belum dijadwalkan",
+        : "Belum Dijadwalkan",
     countdownHighlight: "",
     countdownSuffix:
       state.status === "unscheduled"

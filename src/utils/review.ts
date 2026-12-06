@@ -1,5 +1,9 @@
-import type { HistoryRecord } from "../types/index.ts"
-import { detectTriwulanItemStride } from "./format.ts"
+import type { HistoryItem, HistoryRecord } from "../types/index.ts"
+import {
+  detectTriwulanItemStride,
+  getSasaranKinerjaDisplayRows,
+  getTriwulanDisplayRows,
+} from "./format.ts"
 
 export type ReviewSasaran = {
   id: string
@@ -603,4 +607,147 @@ export function getSasaranKinerjaReviewCriteria(
   })
 
   return criteriaSlots
+}
+
+export type ReviewRowTarget = {
+  rowNumber: number
+  key: string
+  anchorIndex: number
+  editableItemIndexes: number[]
+  allItemIndexes: number[]
+  strategicGoal: string
+  programName: string
+  targetLabel: string
+}
+
+/**
+ * Membangun daftar target ulasan per baris kegiatan (bukan per kotak isian)
+ * untuk dokumen Sasaran Kinerja maupun Laporan Triwulan.
+ */
+export function getReviewRowTargets(record: HistoryRecord): ReviewRowTarget[] {
+  if (record.type === "Sasaran Kinerja") {
+    const rows = getSasaranKinerjaDisplayRows(record)
+    return rows.map((row) => {
+      const all = [
+        row.stratItemIdx,
+        row.progItemIdx,
+        row.sasaranItemIdx,
+        row.bulanItemIdx,
+        row.keteranganItemIdx,
+      ].filter((idx) => idx >= 0 && idx < record.items.length)
+      const anchor =
+        row.sasaranItemIdx >= 0 && row.sasaranItemIdx < record.items.length
+          ? row.sasaranItemIdx
+          : (all[0] ?? -1)
+      return {
+        rowNumber: row.rowNumber,
+        key: row.key,
+        anchorIndex: anchor,
+        editableItemIndexes: all,
+        allItemIndexes: all,
+        strategicGoal: row.strategicGoal,
+        programName: row.programName,
+        targetLabel: row.sasaran,
+      }
+    })
+  }
+
+  const rows = getTriwulanDisplayRows(record)
+  return rows.map((row) => {
+    const editable = [
+      row.stageItemIdx,
+      row.realizationItemIdx,
+      row.pctItemIdx,
+      row.obstacleItemIdx,
+      row.solutionItemIdx,
+      row.solutionTimeItemIdx,
+      row.notesItemIdx,
+      row.evidenceItemIdx,
+    ].filter((idx) => idx >= 0 && idx < record.items.length)
+    const all = [
+      row.goalItemIdx,
+      row.progItemIdx,
+      row.sasaranItemIdx,
+      row.monthItemIdx,
+      ...editable,
+    ].filter((idx) => idx >= 0 && idx < record.items.length)
+    const anchor =
+      row.sasaranItemIdx >= 0 && row.sasaranItemIdx < record.items.length
+        ? row.sasaranItemIdx
+        : (editable[0] ?? all[0] ?? -1)
+    return {
+      rowNumber: row.rowNumber,
+      key: row.key,
+      anchorIndex: anchor,
+      editableItemIndexes: editable.length > 0 ? editable : all,
+      allItemIndexes: all,
+      strategicGoal: row.strategicGoal,
+      programName: row.programName,
+      targetLabel: row.sasaran.target,
+    }
+  })
+}
+
+/**
+ * Menerapkan catatan revisi per baris kegiatan ke array items dokumen:
+ * catatan disimpan 1 kali pada anchor baris, dan seluruh sel isian baris
+ * ditandai needsRevision agar unit dapat memperbaiki baris tersebut.
+ */
+export function applyRowReviewNotesToItems(
+  record: HistoryRecord,
+  rowNotes: Record<string, string>,
+): HistoryItem[] {
+  const targets = getReviewRowTargets(record)
+  const noteByAnchor = new Map<number, string>()
+  const flaggedIndexes = new Set<number>()
+
+  for (const target of targets) {
+    const rawNote =
+      target.anchorIndex >= 0
+        ? (rowNotes[String(target.anchorIndex)] ?? "").trim()
+        : ""
+    if (!rawNote) continue
+    noteByAnchor.set(target.anchorIndex, rawNote)
+    flaggedIndexes.add(target.anchorIndex)
+    for (const idx of target.editableItemIndexes) {
+      flaggedIndexes.add(idx)
+    }
+  }
+
+  // Fallback for any direct item notes not covered by row targets
+  for (const [k, v] of Object.entries(rowNotes)) {
+    const trimmed = v.trim()
+    const idx = Number(k)
+    if (!trimmed || !Number.isInteger(idx) || idx < 0) continue
+    if (!noteByAnchor.has(idx)) {
+      noteByAnchor.set(idx, trimmed)
+      flaggedIndexes.add(idx)
+    }
+  }
+
+  return record.items.map((item, idx) => ({
+    ...item,
+    note: noteByAnchor.get(idx) || undefined,
+    needsRevision: flaggedIndexes.has(idx),
+  }))
+}
+
+export function formatReviewRowLocation(
+  record: HistoryRecord,
+  rowTargets: ReviewRowTarget[],
+  itemIndex: number,
+): string {
+  const byAnchor = rowTargets.find((r) => r.anchorIndex === itemIndex)
+  if (byAnchor) {
+    return `Baris #${byAnchor.rowNumber} · ${byAnchor.programName}`
+  }
+  const byMember = rowTargets.find((r) => r.allItemIndexes.includes(itemIndex))
+  if (byMember) {
+    const label = record.items[itemIndex]?.label
+    return label
+      ? `Baris #${byMember.rowNumber} · ${byMember.programName} (${label})`
+      : `Baris #${byMember.rowNumber} · ${byMember.programName}`
+  }
+  const fallback = record.items[itemIndex]?.label ?? "Kegiatan"
+  return `Baris #${itemIndex + 1} (${fallback})`
 }

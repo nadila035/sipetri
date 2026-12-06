@@ -24,14 +24,21 @@ import {
   canReview,
   formatPeriodStatusTag,
   formatPeriodWindow,
+  formatStatusLabel,
   getDeadlineCardModel,
   getPeriodState,
 } from "../utils/workflow"
 import {
-  formatReviewItemLocation,
+  applyRowReviewNotesToItems,
+  formatReviewRowLocation,
   getReviewPrograms,
-  getSasaranKinerjaReviewCriteria,
+  getReviewRowTargets,
 } from "../utils/review"
+import { undoRecordValidation } from "../utils/revision"
+import {
+  collectVerifiedEvidenceArchive,
+  exportVerifiedEvidenceCsv,
+} from "../utils/archive"
 import {
   appendNotifications,
   buildPeriodNotification,
@@ -44,7 +51,12 @@ import {
   exportArchiveUnitZip,
   exportRecordExcel,
 } from "../utils/exportExcel"
-import { formatBulanPelaksanaan, getTriwulanData } from "../utils/format"
+import {
+  computeTableMergeSpans,
+  formatDisplayDocumentCode,
+  getSasaranKinerjaDisplayRows,
+  getTriwulanDisplayRows,
+} from "../utils/format"
 import { useDialog } from "../utils/useDialog"
 
 import {
@@ -133,6 +145,11 @@ export function Admin({
 
   const [preview, setPreview] = useState<HistoryRecord | null>(null)
   const [detailRecord, setDetailRecord] = useState<HistoryRecord | null>(null)
+  const [undoTarget, setUndoTarget] = useState<HistoryRecord | null>(null)
+  const [undoReason, setUndoReason] = useState("")
+  const [archiveView, setArchiveView] = useState<"evidence" | "documents">(
+    "evidence",
+  )
   const [masterExportOpen, setMasterExportOpen] = useState(false)
   const [selectedArchiveIds, setSelectedArchiveIds] = useState<string[]>([])
   const masterExportRef = useRef<HTMLDivElement>(null)
@@ -216,6 +233,7 @@ export function Admin({
     startDate: draft.startDate,
     deadline: draft.deadline,
     open: draft.open,
+    closedByAdmin: !draft.open,
   })
 
   const [periodDrafts, setPeriodDrafts] = useState<
@@ -277,7 +295,8 @@ export function Admin({
     )
 
   const reviewPrograms = selected ? getReviewPrograms(selected) : []
-  const totalSasaranCount = reviewPrograms.reduce(
+  const reviewRowTargets = selected ? getReviewRowTargets(selected) : []
+  const totalSasaranCount = reviewRowTargets.length || reviewPrograms.reduce(
     (sum, program) => sum + program.sasaranList.length,
     0,
   )
@@ -334,6 +353,14 @@ export function Admin({
   }
 
   useDialog(!!selected, handleDialogEscape, ".admin-review-overlay")
+  useDialog(
+    !!undoTarget,
+    () => {
+      setUndoTarget(null)
+      setUndoReason("")
+    },
+    ".admin-undo-overlay",
+  )
 
   const effectiveQuarter =
     active === "Verifikasi Sasaran Kinerja" ? "" : quarter
@@ -422,25 +449,21 @@ export function Admin({
     }
   })
   const trendBounds = { left: 56, right: 584, top: 28, bottom: 186 }
-  const trendCoordinates = trendPeriods.map((point, index) => ({
-    ...point,
-    x:
-      trendBounds.left +
-      (index / (quarterLabels.length - 1)) *
-        (trendBounds.right - trendBounds.left),
-    y:
-      trendBounds.bottom -
+  const trendCoordinates = trendPeriods.map((point, index) => {
+    const slotWidth =
+      (trendBounds.right - trendBounds.left) / quarterLabels.length
+    const centerX = trendBounds.left + slotWidth * index + slotWidth / 2
+    const barHeight = Math.max(
+      point.percent > 0 ? 6 : 3,
       (point.percent / 100) * (trendBounds.bottom - trendBounds.top),
-  }))
-  const trendLinePath = trendCoordinates.reduce(
-    (path, point, index) =>
-      index === 0 ? `M ${point.x} ${point.y}` : `${path} L ${point.x} ${point.y}`,
-    "",
-  )
-  const trendAreaPath =
-    trendCoordinates.length > 1
-      ? `${trendLinePath} L ${trendCoordinates[trendCoordinates.length - 1].x} ${trendBounds.bottom} L ${trendCoordinates[0].x} ${trendBounds.bottom} Z`
-      : ""
+    )
+    return {
+      ...point,
+      x: centerX,
+      y: trendBounds.bottom - barHeight,
+      barHeight,
+    }
+  })
   const reportedTrendPoints = trendPeriods.filter((point) => point.submitted > 0)
   const trendDelta =
     reportedTrendPoints.length >= 2
@@ -520,7 +543,7 @@ export function Admin({
           ? "Belum Melapor"
           : rec.status === "Revisi"
             ? "Perlu Revisi"
-            : rec.status
+            : formatStatusLabel(rec.status)
       return [
         idx + 1,
         u.parentUnit,
@@ -567,13 +590,13 @@ export function Admin({
 
     if (!canReview(selected.status, action, notes))
       return notify(
-        "Isi setidaknya satu catatan indikator sebelum meminta revisi.",
+        "Isi setidaknya satu catatan revisi pada baris kegiatan sebelum meminta revisi.",
         "error",
       )
 
     if (action === "Revisi" && !Object.values(notes).some((n) => n.trim()))
       return notify(
-        "Isi setidaknya satu catatan indikator sebelum meminta revisi.",
+        "Isi setidaknya satu catatan revisi pada baris kegiatan sebelum meminta revisi.",
         "error",
       )
 
@@ -599,11 +622,11 @@ export function Admin({
       message:
         action === "Revisi"
           ? noteCount > 0
-            ? `${noteCount} catatan indikator perlu diperbaiki`
-            : "Periksa catatan indikator dari Admin PRP"
+            ? `${noteCount} baris kegiatan perlu diperbaiki`
+            : "Periksa catatan revisi dari Admin PRP"
           : isApprovingSasaranKinerja
-            ? `${unitLabel} · ${selected.period} disetujui (ACC). Modul Laporan Triwulan kini terbuka dan terisi otomatis.`
-            : `${unitLabel} · ${selected.period} selesai diverifikasi`,
+            ? `${unitLabel} · ${selected.period} berstatus Sudah Sesuai. Modul Laporan Triwulan kini terbuka dan terisi otomatis.`
+            : `${unitLabel} · ${selected.period} berstatus Sudah Sesuai`,
       actor: review.actor,
       createdAt: review.at,
       targetMenu:
@@ -649,6 +672,15 @@ export function Admin({
             }))
             : r.triwulanPrograms
 
+        const nextItems =
+          action === "Revisi"
+            ? applyRowReviewNotesToItems(r, review.notes)
+            : r.items.map((item) => ({
+              ...item,
+              note: undefined,
+              needsRevision: false,
+            }))
+
         return {
           ...r,
           status: action,
@@ -659,17 +691,13 @@ export function Admin({
           ...(nextTriwulanPrograms
             ? { triwulanPrograms: nextTriwulanPrograms }
             : {}),
-          items: r.items.map((item, i) => ({
-            ...item,
-            note: review.notes[String(i)]?.trim() || undefined,
-            needsRevision: !!review.notes[String(i)]?.trim(),
-          })),
+          items: nextItems,
         }
       })
 
       let finalRecords = updatedRecords
 
-      // Refresh any existing active Triwulan drafts when Admin approves Sasaran Kinerja
+      // Refresh any existing active Triwulan drafts when Admin validates Sasaran Kinerja
       if (isApprovingSasaranKinerja && targetUnit) {
         const docYear =
           selected.period.match(/\b(\d{4})\b/)?.[1] ?? current.year
@@ -714,11 +742,72 @@ export function Admin({
 
     notify(
       isApprovingSasaranKinerja
-        ? `${selected.title} disetujui (ACC). Data otomatis disinkronkan ke Laporan Triwulan ${targetUnit}.`
-        : `${selected.title}: ${action}.`,
+        ? `${selected.title} berstatus Sudah Sesuai. Data otomatis disinkronkan ke Laporan Triwulan ${targetUnit}.`
+        : action === "Disetujui"
+          ? `${selected.title}: Sudah Sesuai.`
+          : `${selected.title}: dikembalikan untuk revisi.`,
     )
 
     resetReviewSelection()
+  }
+
+  const handleCommitUndoValidation = () => {
+    if (!undoTarget || undoTarget.status !== "Disetujui") {
+      setUndoTarget(null)
+      setUndoReason("")
+      return
+    }
+    const nowIso = new Date().toISOString()
+    const actorName = session?.displayName || "Admin PRP"
+    const reverted = undoRecordValidation(
+      undoTarget,
+      undoReason,
+      actorName,
+      nowIso,
+    )
+    const unitLabel = formatRecordUnitLabel(reverted)
+    const targetUnit =
+      resolveOrganization(reverted)?.subUnit || reverted.subUnit || reverted.unit
+    const reasonSummary = undoReason.trim()
+      ? ` Alasan: ${undoReason.trim()}`
+      : " Silakan perbaiki data dan kirim ulang."
+
+    const staffNotif = createAppNotification({
+      recipient: "staff",
+      category: "validation_cancelled",
+      title: reverted.title,
+      message: `Validasi ${unitLabel} · ${reverted.period} dibatalkan oleh Admin PRP.${reasonSummary}`,
+      actor: actorName,
+      createdAt: nowIso,
+      targetMenu: "Riwayat",
+      recordId: reverted.id,
+      openRevision: true,
+      unitLabel,
+      periodLabel: reverted.period,
+      targetUnit,
+    })
+
+    setData((current) => ({
+      ...current,
+      records: current.records.map((r) =>
+        r.id === reverted.id ? reverted : r,
+      ),
+      notifications: appendNotifications(current.notifications, staffNotif),
+    }))
+
+    if (selected?.id === reverted.id) {
+      resetReviewSelection()
+    }
+    if (detailRecord?.id === reverted.id) {
+      setDetailRecord(reverted)
+    }
+    const docCode = formatDisplayDocumentCode(reverted)
+    setUndoTarget(null)
+    setUndoReason("")
+    notify(
+      `Validasi ${docCode} dibatalkan. Dokumen kembali berstatus Revisi agar unit dapat memperbaiki data.`,
+      "info",
+    )
   }
 
   const openPeriodSettings = () => {
@@ -815,7 +904,12 @@ export function Admin({
     openNow: boolean,
   ) => {
     const draft = getSlotDraft(slotKey)
-    let nextPeriod: { startDate: string; deadline: string; open: boolean }
+    let nextPeriod: {
+      startDate: string
+      deadline: string
+      open: boolean
+      closedByAdmin?: boolean
+    }
     let feedbackMessage: string
 
     if (!openNow) {
@@ -823,6 +917,7 @@ export function Admin({
         startDate: draft.startDate,
         deadline: draft.deadline,
         open: false,
+        closedByAdmin: true,
       }
       feedbackMessage = `${slotLabel} (${periodYear}) dikunci untuk seluruh unit.`
     } else {
@@ -830,6 +925,7 @@ export function Admin({
         startDate: draft.startDate,
         deadline: draft.deadline,
         open: true,
+        closedByAdmin: false,
       }
       const hasScheduleDates = Boolean(
         draft.startDate.trim() || draft.deadline.trim(),
@@ -850,7 +946,12 @@ export function Admin({
         ) {
           return
         }
-        nextPeriod = { startDate: "", deadline: "", open: true }
+        nextPeriod = {
+          startDate: "",
+          deadline: "",
+          open: true,
+          closedByAdmin: false,
+        }
         feedbackMessage = `${slotLabel} (${periodYear}) dibuka bebas tanpa batas tanggal untuk seluruh unit.`
       }
     }
@@ -1254,7 +1355,9 @@ export function Admin({
       >
         <option value="">Semua Status</option>
         {counts.map((c) => (
-          <option key={c.label}>{c.label}</option>
+          <option key={c.label} value={c.label}>
+            {formatStatusLabel(c.label)}
+          </option>
         ))}
       </select>
     </div>
@@ -1276,12 +1379,12 @@ export function Admin({
       yearTag: year || data.year,
       leftLabel: "Tahap 1 · Perencanaan Tahunan (RKA Unit)",
       rightLabel:
-        "Dokumen yang disetujui (ACC) otomatis membuka lembar Laporan Triwulan unit terkait.",
+        "Dokumen berstatus Sudah Sesuai otomatis membuka lembar Laporan Triwulan unit terkait.",
     },
     "Arsip dan Rekapitulasi": {
       title: "Arsip & Rekapitulasi Dokumen",
       leftLabel:
-        "Arsip resmi dokumen Sasaran Kinerja & Laporan Triwulan lintas tahun.",
+        "Mengumpulkan otomatis berkas eviden dari Laporan Triwulan berstatus Sudah Sesuai serta arsip dokumen resmi.",
       rightLabel: `Total ${reportingUnits.length} Unit Pelapor ITPLN`,
     },
     "Periode dan Tenggat Waktu": {
@@ -1296,6 +1399,19 @@ export function Admin({
     Disetujui: queue.filter((r) => r.status === "Disetujui").length,
     Revisi: queue.filter((r) => r.status === "Revisi").length,
   }
+
+  const verifiedEvidenceEntries = useMemo(
+    () =>
+      isArchivePage
+        ? collectVerifiedEvidenceArchive(data.records, {
+            year,
+            quarter: effectiveQuarter,
+            unit,
+            query,
+          })
+        : [],
+    [isArchivePage, data.records, year, effectiveQuarter, unit, query],
+  )
 
   const visibleArchiveIds = isArchivePage ? queue.map((r) => r.id) : []
   const selectedArchiveSet = new Set(selectedArchiveIds)
@@ -1703,6 +1819,8 @@ export function Admin({
                 <div className="admin-monitoring-toolbar">
                   <div className="admin-monitoring-selects">
                     <select
+                      id="admin-monitoring-year"
+                      name="monitoringYear"
                       aria-label="Pilih tahun monitoring"
                       value={monitoringYear}
                       onChange={(e) => setYear(e.target.value)}
@@ -1714,6 +1832,8 @@ export function Admin({
                       ))}
                     </select>
                     <select
+                      id="admin-monitoring-quarter"
+                      name="monitoringQuarter"
                       aria-label="Pilih triwulan monitoring"
                       value={monitoringQuarter}
                       onChange={(e) => setQuarter(e.target.value)}
@@ -1791,7 +1911,7 @@ export function Admin({
                   <article className="panel admin-dash-kpi-card">
                     <div className="admin-dash-kpi-head">
                       <span className="admin-kpi-label">
-                        Dokumen Disetujui (ACC)
+                        Dokumen Sudah Sesuai
                       </span>
                       <span className="admin-kpi-icon admin-kpi-icon-green">
                         <Icon name="check" size={17} />
@@ -1902,33 +2022,24 @@ export function Admin({
                             </g>
                           )
                         })}
-                        {trendAreaPath && (
-                          <path
-                            d={trendAreaPath}
-                            fill="url(#admin-trend-area)"
-                          />
-                        )}
-                        {trendLinePath && (
-                          <path
-                            className="admin-trend-line"
-                            d={trendLinePath}
-                          />
-                        )}
                         {trendCoordinates.map((point) => (
                           <g key={point.key}>
                             <title>
                               {`TW ${point.quarter}: ${formatPercent(point.percent)} (${point.submitted} pelapor mengirim dari ${point.total} wajib lapor)`}
                             </title>
-                            <circle
-                              className="admin-trend-point"
-                              cx={point.x}
-                              cy={point.y}
-                              r="5.5"
+                            <rect
+                              className="admin-trend-bar"
+                              x={point.x - 24}
+                              y={point.y}
+                              width={48}
+                              height={point.barHeight}
+                              rx={6}
+                              fill={point.percent >= 100 ? "#16a34a" : "#245ec0"}
                             />
                             <text
                               className="admin-trend-point-label"
                               x={point.x}
-                              y={point.y - 11}
+                              y={Math.max(16, point.y - 8)}
                             >
                               {Math.round(point.percent)}%
                             </text>
@@ -1989,7 +2100,7 @@ export function Admin({
                           const statusText =
                             record.status === "Revisi"
                               ? "Perlu Revisi"
-                              : record.status
+                              : formatStatusLabel(record.status)
                           return (
                             <li
                               className="admin-recent-row is-clean-row"
@@ -2059,7 +2170,7 @@ export function Admin({
                     </div>
                     <div>
                       <p>
-                        Disetujui (ACC)
+                        Sudah Sesuai
                         <strong className="stat-num-green">
                           {queueCounts.Disetujui}
                         </strong>
@@ -2085,49 +2196,104 @@ export function Admin({
                         <div
                           className="history-tabs"
                           role="tablist"
-                          aria-label="Jenis dokumen arsip"
+                          aria-label="Tampilan arsip dokumen"
                         >
-                          {(
-                            [
-                              "Semua",
-                              "Laporan Triwulan",
-                              "Sasaran Kinerja",
-                            ] as const
-                          ).map((tabOption) => (
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={docTypeTab === tabOption}
-                              className={
-                                docTypeTab === tabOption ? "active" : ""
-                              }
-                              key={tabOption}
-                              onClick={() => setDocTypeTab(tabOption)}
-                            >
-                              {tabOption}
-                            </button>
-                          ))}
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={archiveView === "evidence"}
+                            className={
+                              archiveView === "evidence" ? "active" : ""
+                            }
+                            onClick={() => setArchiveView("evidence")}
+                          >
+                            Arsip Eviden Triwulan ({verifiedEvidenceEntries.length})
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={archiveView === "documents"}
+                            className={
+                              archiveView === "documents" ? "active" : ""
+                            }
+                            onClick={() => setArchiveView("documents")}
+                          >
+                            Daftar Dokumen ({queue.length})
+                          </button>
                         </div>
-                        {selectedArchiveRecords.length > 0 && (
+                        {archiveView === "evidence" ? (
                           <div className="admin-batch-bar">
                             <span className="admin-batch-count">
-                              {selectedArchiveRecords.length} dokumen dipilih
+                              Otomatis dari Laporan Triwulan berstatus Sudah Sesuai
                             </span>
                             <button
                               type="button"
-                              className="primary-button admin-batch-csv-btn"
+                              className="secondary-button"
+                              disabled={verifiedEvidenceEntries.length === 0}
                               onClick={() =>
                                 notify(
-                                  exportArchiveRecapExcel(
-                                    selectedArchiveRecords,
+                                  exportVerifiedEvidenceCsv(
+                                    verifiedEvidenceEntries,
                                     year,
                                     effectiveQuarter,
                                   ),
                                 )
                               }
                             >
-                              Unduh Terpilih (CSV)
+                              <Icon name="download" size={14} />
+                              <span>Unduh Eviden (.csv)</span>
                             </button>
+                          </div>
+                        ) : (
+                          <div className="admin-archive-subtabs-wrap">
+                            <div
+                              className="history-tabs is-sub-tabs"
+                              role="tablist"
+                              aria-label="Jenis dokumen arsip"
+                            >
+                              {(
+                                [
+                                  "Semua",
+                                  "Laporan Triwulan",
+                                  "Sasaran Kinerja",
+                                ] as const
+                              ).map((tabOption) => (
+                                <button
+                                  type="button"
+                                  role="tab"
+                                  aria-selected={docTypeTab === tabOption}
+                                  className={
+                                    docTypeTab === tabOption ? "active" : ""
+                                  }
+                                  key={tabOption}
+                                  onClick={() => setDocTypeTab(tabOption)}
+                                >
+                                  {tabOption}
+                                </button>
+                              ))}
+                            </div>
+                            {selectedArchiveRecords.length > 0 && (
+                              <div className="admin-batch-bar">
+                                <span className="admin-batch-count">
+                                  {selectedArchiveRecords.length} dokumen dipilih
+                                </span>
+                                <button
+                                  type="button"
+                                  className="primary-button admin-batch-csv-btn"
+                                  onClick={() =>
+                                    notify(
+                                      exportArchiveRecapExcel(
+                                        selectedArchiveRecords,
+                                        year,
+                                        effectiveQuarter,
+                                      ),
+                                    )
+                                  }
+                                >
+                                  Unduh Terpilih (CSV)
+                                </button>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -2141,10 +2307,14 @@ export function Admin({
                             id="admin-filter-query"
                             name="query"
                             type="search"
-                            aria-label="Cari dokumen, kode, atau unit"
+                            aria-label="Cari dokumen, kode, program, atau tautan eviden"
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
-                            placeholder="Cari dokumen, kode, atau unit..."
+                            placeholder={
+                              archiveView === "evidence"
+                                ? "Cari kode LTW, unit, program kerja, atau tautan eviden..."
+                                : "Cari dokumen, kode, atau unit..."
+                            }
                           />
                         </label>
                         {filters}
@@ -2171,6 +2341,125 @@ export function Admin({
                     </div>
                   )}
 
+                  {isArchivePage && archiveView === "evidence" ? (
+                    <div className="admin-table-wrap">
+                      <table className="admin-evidence-archive-table">
+                        <thead>
+                          <tr>
+                            <th>KODE &amp; PERIODE</th>
+                            <th>UNIT PELAPOR</th>
+                            <th>PROGRAM KERJA &amp; SASARAN</th>
+                            <th>CAPAIAN</th>
+                            <th>TAUTAN EVIDEN</th>
+                            <th>STATUS</th>
+                            <th>AKSI</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {verifiedEvidenceEntries.length > 0 ? (
+                            verifiedEvidenceEntries.map((ev) => {
+                              const parentRec = submittedRecords.find(
+                                (rec) => rec.id === ev.recordId,
+                              )
+                              return (
+                                <tr key={ev.id}>
+                                  <td>
+                                    <div className="admin-doc-summary">
+                                      <strong>{ev.period}</strong>
+                                      <span className="admin-doc-id-pill">
+                                        {ev.documentCode}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <strong className="admin-unit-main">
+                                      {ev.subUnit}
+                                    </strong>
+                                    <small className="admin-unit-parent">
+                                      {ev.parentUnit}
+                                    </small>
+                                  </td>
+                                  <td>
+                                    <div className="admin-ev-program-cell">
+                                      <strong>{ev.program}</strong>
+                                      <span>{ev.target}</span>
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <strong className="admin-program-count">
+                                      {ev.percentage}
+                                    </strong>
+                                  </td>
+                                  <td>
+                                    <a
+                                      href={ev.evidenceUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="grid-evidence-link"
+                                    >
+                                      <span>{ev.providerLabel}</span>
+                                      <span aria-hidden="true">↗</span>
+                                    </a>
+                                  </td>
+                                  <td>
+                                    <span className="status-chip disetujui">
+                                      {ev.statusLabel}
+                                    </span>
+                                  </td>
+                                  <td>
+                                    <div className="admin-row-icon-actions">
+                                      {parentRec && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            className="admin-row-icon-btn"
+                                            title="Lihat Dokumen"
+                                            aria-label={`Lihat dokumen ${ev.documentCode}`}
+                                            onClick={() =>
+                                              setDetailRecord(parentRec)
+                                            }
+                                          >
+                                            <Icon name="eye" size={16} />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="admin-row-icon-btn"
+                                            title="Pratinjau & Cetak PDF"
+                                            aria-label={`Pratinjau cetak PDF ${ev.documentCode}`}
+                                            onClick={() => setPreview(parentRec)}
+                                          >
+                                            <Icon name="printer" size={16} />
+                                          </button>
+                                        </>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              )
+                            })
+                          ) : (
+                            <tr className="admin-empty-row">
+                              <td colSpan={7} className="admin-empty-cell">
+                                <div
+                                  className="empty-history is-archive-empty"
+                                  role="status"
+                                >
+                                  <strong>
+                                    Belum ada berkas eviden berstatus Sudah Sesuai
+                                  </strong>
+                                  <span>
+                                    Tautan eviden akan terkumpul otomatis dari
+                                    setiap Laporan Triwulan yang disahkan
+                                    berstatus Sudah Sesuai oleh Admin.
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
                   <div className="admin-table-wrap">
                     <table>
                       <thead>
@@ -2178,6 +2467,8 @@ export function Admin({
                           {isArchivePage && (
                             <th className="col-select">
                               <input
+                                id="admin-archive-select-all"
+                                name="adminArchiveSelectAll"
                                 type="checkbox"
                                 className="admin-row-checkbox"
                                 aria-label="Pilih semua dokumen terlihat"
@@ -2213,15 +2504,18 @@ export function Admin({
                               r.type === "Sasaran Kinerja" && archiveYear
                                 ? `Tahunan ${archiveYear}`
                                 : r.period
+                            const displayDocCode = formatDisplayDocumentCode(r)
 
                             return (
                               <tr key={r.id}>
                                 {isArchivePage && (
                                   <td className="col-select">
                                     <input
+                                      id={`admin-archive-row-${r.id}`}
+                                      name="adminArchiveSelectedRows"
                                       type="checkbox"
                                       className="admin-row-checkbox"
-                                      aria-label={`Pilih ${r.id}`}
+                                      aria-label={`Pilih ${displayDocCode}`}
                                       checked={selectedArchiveSet.has(r.id)}
                                       onChange={() => toggleArchiveRow(r.id)}
                                     />
@@ -2231,7 +2525,7 @@ export function Admin({
                                   <div className="admin-doc-summary">
                                     <strong>{r.title}</strong>
                                     <span className="admin-doc-id-pill">
-                                      {r.id}
+                                      {displayDocCode}
                                     </span>
                                   </div>
                                 </td>
@@ -2271,7 +2565,7 @@ export function Admin({
                                   <span
                                     className={`status-chip ${r.status.toLowerCase()}`}
                                   >
-                                    {r.status}
+                                    {formatStatusLabel(r.status)}
                                   </span>
                                 </td>
                                 <td>
@@ -2281,7 +2575,7 @@ export function Admin({
                                         type="button"
                                         className="admin-row-icon-btn"
                                         title="Unduh Excel (.xlsx)"
-                                        aria-label={`Unduh Excel ${r.title} (${r.id})`}
+                                        aria-label={`Unduh Excel ${r.title} (${displayDocCode})`}
                                         onClick={() =>
                                           notify(exportRecordExcel(r))
                                         }
@@ -2292,18 +2586,32 @@ export function Admin({
                                       <button
                                         type="button"
                                         className="admin-row-icon-btn"
-                                        title="Lihat Detail & Verifikasi"
-                                        aria-label={`Periksa ${r.title} (${r.id})`}
+                                        title="Periksa & Validasi Dokumen"
+                                        aria-label={`Periksa ${r.title} (${displayDocCode})`}
                                         onClick={() => setDetailRecord(r)}
                                       >
-                                        <Icon name="note" size={16} />
+                                        <Icon name="eye" size={16} />
+                                      </button>
+                                    )}
+                                    {r.status === "Disetujui" && (
+                                      <button
+                                        type="button"
+                                        className="admin-row-icon-btn is-undo-btn"
+                                        title="Batal Validasi"
+                                        aria-label={`Batal validasi ${r.title} (${displayDocCode})`}
+                                        onClick={() => {
+                                          setUndoReason("")
+                                          setUndoTarget(r)
+                                        }}
+                                      >
+                                        <Icon name="rotateCcw" size={15} />
                                       </button>
                                     )}
                                     <button
                                       type="button"
                                       className="admin-row-icon-btn"
                                       title="Pratinjau & Cetak PDF"
-                                      aria-label={`Pratinjau & cetak PDF ${r.title} (${r.id})`}
+                                      aria-label={`Pratinjau & cetak PDF ${r.title} (${displayDocCode})`}
                                       onClick={() => setPreview(r)}
                                     >
                                       <Icon name="printer" size={16} />
@@ -2344,169 +2652,161 @@ export function Admin({
                       </tbody>
                     </table>
                   </div>
+                  )}
                 </section>
               </>
             )}
             {selected &&
               (() => {
-                const savedRevisionTotal = selected.items.filter(
-                  (item) => item.needsRevision || item.note?.trim(),
+                const rowTargets = reviewRowTargets
+                const getRowSavedNotes = (target?: (typeof rowTargets)[number]) => {
+                  if (!target) return []
+                  const list = target.allItemIndexes
+                    .map((idx) => selected.items[idx]?.note?.trim())
+                    .filter((v): v is string => Boolean(v))
+                  return Array.from(new Set(list))
+                }
+                const savedRevisionRowCount = rowTargets.filter(
+                  (t) => getRowSavedNotes(t).length > 0,
                 ).length
                 const backLabel =
                   reviewReturnTarget === "detail"
                     ? "Kembali ke detail dokumen"
                     : "Kembali ke halaman sebelumnya"
-                const activeNoteItem =
-                  activeNoteIndex !== null ? selected.items[activeNoteIndex] : undefined
+                const activeRowTarget =
+                  activeNoteIndex !== null
+                    ? rowTargets.find((t) => t.anchorIndex === activeNoteIndex)
+                    : undefined
 
-                const getCellState = (
-                  itemIndex: number,
-                  extraNoteIndexes?: number[],
-                ) => {
-                  const item = itemIndex >= 0 ? selected.items[itemIndex] : undefined
-                  const extraSavedNote = extraNoteIndexes
-                    ?.map((idx) => selected.items[idx]?.note?.trim())
-                    .find(Boolean)
-                  const savedNote = item?.note?.trim() || extraSavedNote || ""
-                  const draftNote =
-                    itemIndex >= 0 ? (notes[String(itemIndex)] ?? "").trim() : ""
-                  const hasSavedRevision = Boolean(item?.needsRevision || savedNote)
-                  const isSelectedCell =
-                    canEditReview &&
-                    itemIndex >= 0 &&
-                    Boolean(item) &&
-                    activeNoteIndex === itemIndex
-                  const isFlagged = canEditReview
-                    ? Boolean(draftNote)
-                    : hasSavedRevision
-
-                  return {
-                    item,
-                    savedNote,
-                    draftNote,
-                    isSelectedCell,
-                    isFlagged,
-                    tdStateClass: [
-                      isFlagged && "is-flagged",
-                      isSelectedCell && "is-editing-note",
-                    ]
-                      .filter(Boolean)
-                      .join(" "),
-                  }
-                }
-
-                const renderReviewCell = (
-                  itemIndex: number,
+                const renderReadonlyValue = (
                   displayValue: string,
-                  label: string,
                   options?: {
                     isStrategicGoal?: boolean
                     isLink?: boolean
-                    extraNoteIndexes?: number[]
                     centerText?: boolean
                   },
                 ) => {
-                  const state = getCellState(itemIndex, options?.extraNoteIndexes)
-                  const canComment =
-                    canEditReview && itemIndex >= 0 && Boolean(state.item)
-                  const trimmedVal = displayValue.trim()
+                  const trimmedVal = (displayValue || "").trim()
                   const isUrl =
                     Boolean(options?.isLink) && /^https?:\/\/\S+$/i.test(trimmedVal)
                   const goalCode = options?.isStrategicGoal
                     ? resolveGoalCode(goalCodeMap, undefined, trimmedVal)
                     : ""
-
                   return (
                     <div
-                      className={`admin-review-cell${options?.centerText ? " is-centered" : ""
-                        }`}
+                      className={`admin-review-cell is-readonly${
+                        options?.centerText ? " is-centered" : ""
+                      }`}
                     >
-                      <div className="admin-review-cell-main">
-                        {isUrl ? (
-                          <a
-                            href={trimmedVal}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="admin-evidence-link"
-                          >
-                            {trimmedVal}
-                          </a>
-                        ) : (
-                          <div className="admin-review-cell-text">
-                            {goalCode && (
-                              <span className="cell-goal-code">{goalCode}</span>
-                            )}
-                            <p>{trimmedVal || "-"}</p>
-                          </div>
-                        )}
-                        {canComment && (
+                      {isUrl ? (
+                        <a
+                          href={trimmedVal}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="admin-evidence-link"
+                        >
+                          {trimmedVal}
+                        </a>
+                      ) : (
+                        <div className="admin-review-cell-text">
+                          {goalCode && (
+                            <span className="cell-goal-code">{goalCode}</span>
+                          )}
+                          <p>{trimmedVal || "-"}</p>
+                        </div>
+                      )}
+                    </div>
+                  )
+                }
+
+                const renderRowActionCell = (
+                  target: (typeof rowTargets)[number] | undefined,
+                ) => {
+                  if (!target || target.anchorIndex < 0) {
+                    return <span className="cell-sub-meta">-</span>
+                  }
+                  const draftNote = (notes[String(target.anchorIndex)] ?? "").trim()
+                  const savedNotes = getRowSavedNotes(target)
+                  const isActiveRow =
+                    canEditReview && activeNoteIndex === target.anchorIndex
+                  return (
+                    <div className="admin-row-note-stack">
+                      {canEditReview ? (
+                        <>
                           <button
                             type="button"
                             className={[
-                              "admin-cell-note-btn",
-                              state.draftNote && "has-note",
-                              state.isSelectedCell && "is-editing",
+                              "admin-row-review-btn",
+                              draftNote && "has-note",
+                              isActiveRow && "is-editing",
                             ]
                               .filter(Boolean)
                               .join(" ")}
+                            aria-pressed={isActiveRow}
                             aria-label={
-                              state.draftNote
-                                ? `Ubah catatan revisi untuk ${label}`
-                                : `Tambah catatan revisi untuk ${label}`
+                              draftNote
+                                ? `Ubah catatan revisi baris ${target.rowNumber}`
+                                : `Beri catatan revisi baris ${target.rowNumber}`
                             }
-                            title={
-                              state.draftNote
-                                ? "Ubah catatan revisi"
-                                : "Beri catatan revisi"
-                            }
-                            aria-pressed={state.isSelectedCell}
                             onClick={() =>
                               setActiveNoteIndex((current) =>
-                                current === itemIndex ? null : itemIndex,
+                                current === target.anchorIndex
+                                  ? null
+                                  : target.anchorIndex,
                               )
                             }
                           >
-                            <Icon name="note" size={14} />
+                            <Icon name="message" size={14} />
+                            <span>
+                              {draftNote ? "Ubah Catatan" : "Beri Catatan"}
+                            </span>
                           </button>
-                        )}
-                      </div>
-                      {canEditReview && state.draftNote ? (
-                        <button
-                          type="button"
-                          className="admin-review-cell-note"
-                          onClick={() => setActiveNoteIndex(itemIndex)}
-                        >
-                          <strong>Catatan:</strong>
-                          <span>{state.draftNote}</span>
-                        </button>
-                      ) : canEditReview && state.savedNote ? (
-                        <div className="admin-review-cell-prior">
-                          <strong>Catatan sebelumnya:</strong>
-                          <span>{state.savedNote}</span>
-                        </div>
-                      ) : !canEditReview && state.savedNote ? (
+                          {draftNote ? (
+                            <button
+                              type="button"
+                              className="admin-review-cell-note"
+                              onClick={() =>
+                                setActiveNoteIndex(target.anchorIndex)
+                              }
+                            >
+                              <strong>Catatan baris:</strong>
+                              <span>{draftNote}</span>
+                            </button>
+                          ) : savedNotes.length > 0 ? (
+                            <div className="admin-review-cell-prior">
+                              <strong>Catatan sebelumnya:</strong>
+                              <span>{savedNotes.join(" · ")}</span>
+                            </div>
+                          ) : null}
+                        </>
+                      ) : savedNotes.length > 0 ? (
                         <div className="cell-note admin-review-cell-saved">
                           <strong>Catatan:</strong>
-                          <span>{state.savedNote}</span>
+                          <span>{savedNotes.join(" · ")}</span>
                         </div>
-                      ) : null}
+                      ) : (
+                        <span className="admin-row-ok-tag">
+                          {selected.status === "Disetujui" ? "Sudah Sesuai" : "-"}
+                        </span>
+                      )}
                     </div>
                   )
                 }
 
                 const renderTargetsTable = () => {
-                  const criteriaSlots = getSasaranKinerjaReviewCriteria(selected)
-                  let rowCounter = 0
+                  const displayRows = getSasaranKinerjaDisplayRows(selected)
+                  const spans = computeTableMergeSpans(displayRows)
                   return (
                     <div className="admin-review-table-wrap target-table-wrap">
                       <table className="detail-target-table admin-review-target-table sasaran-green-table">
                         <colgroup>
-                          <col style={{ width: "52px" }} />
+                          <col style={{ width: "48px" }} />
+                          <col style={{ width: "20%" }} />
+                          <col style={{ width: "18%" }} />
                           <col style={{ width: "22%" }} />
-                          <col style={{ width: "22%" }} />
-                          <col style={{ width: "24%" }} />
-                          <col style={{ width: "16%" }} />
-                          <col style={{ width: "16%" }} />
+                          <col style={{ width: "14%" }} />
+                          <col style={{ width: "13%" }} />
+                          <col style={{ width: "170px" }} />
                         </colgroup>
                         <thead>
                           <tr>
@@ -2518,125 +2818,76 @@ export function Admin({
                               BULAN PELAKSANAAN PROGRAM KERJA
                             </th>
                             <th>KETERANGAN</th>
+                            <th className="th-action admin-review-row-note-th">
+                              CATATAN REVISI
+                            </th>
                           </tr>
                         </thead>
                         <tbody>
-                          {criteriaSlots.map((crit) =>
-                            crit.stratSlots.map((strat) => {
-                              const stratState = getCellState(strat.stratItemIdx)
-                              const stratVal =
-                                stratState.item?.value ??
-                                strat.name ??
-                                crit.name ??
-                                "-"
-                              const totalStratRows = strat.programSlots.reduce(
-                                (acc, p) =>
-                                  acc + Math.max(1, p.sasaranSlots.length),
-                                0,
-                              )
+                          {displayRows.map((row, idx) => {
+                            const span = spans[idx]
+                            const target = rowTargets[idx]
+                            const hasDraft = Boolean(
+                              target &&
+                                target.anchorIndex >= 0 &&
+                                (notes[String(target.anchorIndex)] ?? "").trim(),
+                            )
+                            const hasSaved = getRowSavedNotes(target).length > 0
+                            const isFlagged = canEditReview ? hasDraft : hasSaved
+                            const isEditingRow =
+                              canEditReview &&
+                              target &&
+                              activeNoteIndex === target.anchorIndex
 
-                              return strat.programSlots.map((prog, pIdx) => {
-                                const progState = getCellState(prog.progItemIdx)
-                                const progVal =
-                                  progState.item?.value ?? prog.name ?? "-"
-                                const rows = prog.sasaranSlots.length
-                                  ? prog.sasaranSlots
-                                  : [
-                                    {
-                                      id: `${prog.id}-empty`,
-                                      sasaran: "-",
-                                      bulanMulai: "-",
-                                      bulanSelesai: "",
-                                      keterangan: "-",
-                                      sasaranItemIdx: -1,
-                                      bulanItemIdx: -1,
-                                      keteranganItemIdx: -1,
-                                    },
-                                  ]
-                                const progRows = rows.length
-
-                                return rows.map((sas, sasIdx) => {
-                                  rowCounter += 1
-                                  const isFirstSasOfProg = sasIdx === 0
-                                  const isFirstProgOfStrat =
-                                    pIdx === 0 && isFirstSasOfProg
-                                  const sasState = getCellState(
-                                    sas.sasaranItemIdx,
-                                  )
-                                  const bulanState = getCellState(
-                                    sas.bulanItemIdx,
-                                  )
-                                  const ketState = getCellState(
-                                    sas.keteranganItemIdx,
-                                  )
-                                  const sasVal =
-                                    sasState.item?.value ?? sas.sasaran
-                                  const bulanVal =
-                                    bulanState.item?.value ??
-                                    formatBulanPelaksanaan(
-                                      sas.bulanMulai,
-                                      sas.bulanSelesai,
-                                    )
-                                  const ketVal =
-                                    ketState.item?.value ?? sas.keterangan
-
-                                  return (
-                                    <tr key={`${prog.id}-${sas.id}`}>
-                                      <td className="admin-review-num-cell">
-                                        {rowCounter}
-                                      </td>
-                                      {isFirstProgOfStrat && (
-                                        <td
-                                          rowSpan={totalStratRows}
-                                          className={stratState.tdStateClass}
-                                        >
-                                          {renderReviewCell(
-                                            strat.stratItemIdx,
-                                            stratVal,
-                                            `Sasaran Strategis #${rowCounter}`,
-                                            { isStrategicGoal: true },
-                                          )}
-                                        </td>
-                                      )}
-                                      {isFirstSasOfProg && (
-                                        <td
-                                          rowSpan={progRows}
-                                          className={progState.tdStateClass}
-                                        >
-                                          {renderReviewCell(
-                                            prog.progItemIdx,
-                                            progVal,
-                                            `Program Kerja #${rowCounter}`,
-                                          )}
-                                        </td>
-                                      )}
-                                      <td className={sasState.tdStateClass}>
-                                        {renderReviewCell(
-                                          sas.sasaranItemIdx,
-                                          sasVal,
-                                          `Sasaran Kinerja #${rowCounter}`,
-                                        )}
-                                      </td>
-                                      <td className={bulanState.tdStateClass}>
-                                        {renderReviewCell(
-                                          sas.bulanItemIdx,
-                                          bulanVal,
-                                          `Bulan Pelaksanaan #${rowCounter}`,
-                                        )}
-                                      </td>
-                                      <td className={ketState.tdStateClass}>
-                                        {renderReviewCell(
-                                          sas.keteranganItemIdx,
-                                          ketVal,
-                                          `Keterangan #${rowCounter}`,
-                                        )}
-                                      </td>
-                                    </tr>
-                                  )
-                                })
-                              })
-                            }),
-                          )}
+                            return (
+                              <tr
+                                key={row.key}
+                                className={[
+                                  isFlagged && "is-row-flagged",
+                                  isEditingRow && "is-row-editing-note",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" ")}
+                              >
+                                {span.noSpan > 0 && (
+                                  <td
+                                    rowSpan={span.noSpan}
+                                    className="admin-review-num-cell is-merged-cell"
+                                  >
+                                    {span.groupNumber}
+                                  </td>
+                                )}
+                                {span.goalSpan > 0 && (
+                                  <td
+                                    rowSpan={span.goalSpan}
+                                    className="is-merged-cell"
+                                  >
+                                    {renderReadonlyValue(row.strategicGoal, {
+                                      isStrategicGoal: true,
+                                    })}
+                                  </td>
+                                )}
+                                {span.programSpan > 0 && (
+                                  <td
+                                    rowSpan={span.programSpan}
+                                    className="is-merged-cell"
+                                  >
+                                    {renderReadonlyValue(row.programName)}
+                                  </td>
+                                )}
+                                <td>{renderReadonlyValue(row.sasaran)}</td>
+                                <td>
+                                  {renderReadonlyValue(row.bulanFormatted, {
+                                    centerText: true,
+                                  })}
+                                </td>
+                                <td>{renderReadonlyValue(row.keterangan)}</td>
+                                <td className="admin-review-row-note-cell">
+                                  {renderRowActionCell(target)}
+                                </td>
+                              </tr>
+                            )
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -2644,16 +2895,19 @@ export function Admin({
                 }
 
                 const renderTriwulanTable = () => {
-                  const triwulanPrograms = getTriwulanData(selected)
+                  const displayRows = getTriwulanDisplayRows(selected)
+                  const spans = computeTableMergeSpans(displayRows)
                   const docYear =
                     selected.period.match(/\b(\d{4})\b/)?.[1] ?? data.year
-                  let rowCounter = 0
                   return (
                     <div className="admin-review-table-wrap target-table-wrap">
                       <table className="detail-triwulan-table admin-review-triwulan-table triwulan-grid-table">
                         <thead>
                           <tr>
-                            <th className="th-blue sticky-no" style={{ width: "46px", textAlign: "center" }}>
+                            <th
+                              className="th-blue sticky-no"
+                              style={{ width: "46px", textAlign: "center" }}
+                            >
                               No
                             </th>
                             <th className="th-blue">Sasaran Strategis</th>
@@ -2661,251 +2915,175 @@ export function Admin({
                               Program Kerja {docYear}
                             </th>
                             <th className="th-blue">Sasaran</th>
-                            <th className="th-blue" style={{ textAlign: "center" }}>
+                            <th
+                              className="th-blue"
+                              style={{ textAlign: "center" }}
+                            >
                               BULAN PELAKSANAAN PROGRAM KERJA
                             </th>
-                            <th className="th-blue">Tahap Pelaksanaan (Uraian)</th>
-                            <th className="th-blue">Realisasi Pelaksanaan (Uraian)</th>
-                            <th className="th-blue" style={{ textAlign: "center" }}>
+                            <th className="th-blue">
+                              Tahap Pelaksanaan (Uraian)
+                            </th>
+                            <th className="th-blue">
+                              Realisasi Pelaksanaan (Uraian)
+                            </th>
+                            <th
+                              className="th-blue"
+                              style={{ textAlign: "center" }}
+                            >
                               Realisasi Pelaksanaan (%)
                             </th>
                             <th className="th-pink">
                               Kendala (diisi jika program kerja belum terlaksana)
                             </th>
                             <th className="th-pink">
-                              Rencana Penyelesaian Kendala (diisi jika pencapaian program kerja tidak sesuai dengan rencana)
+                              Rencana Penyelesaian Kendala (diisi jika pencapaian
+                              program kerja tidak sesuai dengan rencana)
                             </th>
                             <th className="th-pink">
-                              Waktu Penyelesaian kendala (diisi jika pencapaian program kerja tidak sesuai dengan rencana)
+                              Waktu Penyelesaian kendala (diisi jika pencapaian
+                              program kerja tidak sesuai dengan rencana)
                             </th>
                             <th className="th-green">KETERANGAN</th>
                             <th className="th-yellow">Link Evidence</th>
+                            <th className="th-action col-sticky-action admin-review-row-note-th">
+                              Catatan Revisi
+                            </th>
                           </tr>
                         </thead>
                         <tbody>
-                          {triwulanPrograms.map((prog, pIdx) => {
-                            const totalSasRows = Math.max(
-                              1,
-                              prog.sasaranList.length,
+                          {displayRows.map((row, idx) => {
+                            const span = spans[idx]
+                            const sas = row.sasaran
+                            const target = rowTargets[idx]
+                            const hasDraft = Boolean(
+                              target &&
+                                target.anchorIndex >= 0 &&
+                                (notes[String(target.anchorIndex)] ?? "").trim(),
                             )
-                            return prog.sasaranList.map((sas, sIdx) => {
-                              rowCounter += 1
-                              const isFirstSas = sIdx === 0
-                              const stride = sas.stride ?? 12
-                              const baseIdx =
-                                sas.baseIdx ?? (rowCounter - 1) * stride
-                              const goalOff = stride === 12 ? 0 : -1
-                              const progOff = stride === 12 ? 1 : 0
-                              const sasOff = stride === 12 ? 2 : 1
-                              const monthOff = stride === 12 ? 3 : 2
-                              const stageOff = stride === 12 ? 4 : 3
-                              const realOff = stride === 12 ? 5 : 4
-                              const pctOff = stride === 12 ? 6 : 5
-                              const obsOff = stride === 12 ? 7 : 6
-                              const solOff = stride === 12 ? 8 : 7
-                              const solTimeOff = stride === 12 ? 9 : 8
-                              const noteOff = stride === 12 ? 10 : 9
-                              const evOff = stride === 12 ? 11 : 10
+                            const hasSaved = getRowSavedNotes(target).length > 0
+                            const isFlagged = canEditReview ? hasDraft : hasSaved
+                            const isEditingRow =
+                              canEditReview &&
+                              target &&
+                              activeNoteIndex === target.anchorIndex
+                            const currentLateStatus =
+                              lateOverrides[sas.id] ??
+                              sas.lateStatus ??
+                              "Tepat Waktu"
 
-                              const valAt = (offset: number, fallback: string) =>
-                                offset >= 0
-                                  ? (selected.items[baseIdx + offset]?.value ??
-                                    fallback)
-                                  : fallback
-
-                              const extraProgIndexes = prog.sasaranList
-                                .slice(1)
-                                .map((s) => s.baseIdx + progOff)
-
-                              const goalState = getCellState(
-                                goalOff >= 0 ? baseIdx + goalOff : -1,
-                              )
-                              const progState = getCellState(
-                                baseIdx + progOff,
-                                extraProgIndexes,
-                              )
-                              const sasState = getCellState(baseIdx + sasOff)
-                              const monthState = getCellState(baseIdx + monthOff)
-                              const stageState = getCellState(baseIdx + stageOff)
-                              const realState = getCellState(baseIdx + realOff)
-                              const pctState = getCellState(baseIdx + pctOff)
-                              const obsState = getCellState(baseIdx + obsOff)
-                              const solState = getCellState(baseIdx + solOff)
-                              const solTimeState = getCellState(
-                                baseIdx + solTimeOff,
-                              )
-                              const noteState = getCellState(baseIdx + noteOff)
-                              const evState = getCellState(baseIdx + evOff)
-
-                              const rawMonth = valAt(monthOff, sas.month)
-                              const formattedMonth = /^\d{4}-\d{2}$/.test(
-                                rawMonth.trim(),
-                              )
-                                ? formatBulanPelaksanaan(rawMonth.trim())
-                                : rawMonth
-
-                              const currentLateStatus =
-                                lateOverrides[sas.id] ??
-                                sas.lateStatus ??
-                                "Tepat Waktu"
-
-                              return (
-                                <tr key={`${prog.id}-${sas.id || sIdx}`}>
-                                  <td className="sticky-no admin-review-num-cell">
-                                    {rowCounter}
-                                  </td>
-                                  {isFirstSas && (
-                                    <>
-                                      <td
-                                        rowSpan={totalSasRows}
-                                        className={goalState.tdStateClass}
-                                      >
-                                        {renderReviewCell(
-                                          goalOff >= 0 ? baseIdx + goalOff : -1,
-                                          valAt(goalOff, prog.strategicGoal),
-                                          `Sasaran Strategis #${pIdx + 1}`,
-                                          { isStrategicGoal: true },
-                                        )}
-                                      </td>
-                                      <td
-                                        rowSpan={totalSasRows}
-                                        className={[
-                                          "sticky-program",
-                                          progState.tdStateClass,
-                                        ]
-                                          .filter(Boolean)
-                                          .join(" ")}
-                                      >
-                                        {renderReviewCell(
-                                          baseIdx + progOff,
-                                          valAt(progOff, prog.program),
-                                          `Program Kerja #${pIdx + 1}`,
-                                          {
-                                            extraNoteIndexes: extraProgIndexes,
-                                          },
-                                        )}
-                                      </td>
-                                    </>
-                                  )}
-                                  <td className={sasState.tdStateClass}>
-                                    {renderReviewCell(
-                                      baseIdx + sasOff,
-                                      valAt(sasOff, sas.target),
-                                      `Sasaran #${pIdx + 1}.${sIdx + 1}`,
-                                    )}
-                                  </td>
-                                  <td className={monthState.tdStateClass}>
-                                    {renderReviewCell(
-                                      baseIdx + monthOff,
-                                      formattedMonth,
-                                      `Bulan Pelaksanaan #${pIdx + 1}.${sIdx + 1}`,
-                                    )}
-                                  </td>
-                                  <td className={stageState.tdStateClass}>
-                                    {renderReviewCell(
-                                      baseIdx + stageOff,
-                                      valAt(stageOff, sas.stage),
-                                      `Tahap Pelaksanaan #${pIdx + 1}.${sIdx + 1}`,
-                                    )}
-                                  </td>
-                                  <td className={realState.tdStateClass}>
-                                    {renderReviewCell(
-                                      baseIdx + realOff,
-                                      valAt(realOff, sas.realization),
-                                      `Realisasi Pelaksanaan #${pIdx + 1}.${sIdx + 1}`,
-                                    )}
-                                  </td>
+                            return (
+                              <tr
+                                key={row.key}
+                                className={[
+                                  isFlagged && "is-row-flagged",
+                                  isEditingRow && "is-row-editing-note",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" ")}
+                              >
+                                {span.noSpan > 0 && (
                                   <td
-                                    className={pctState.tdStateClass}
-                                    style={{ fontWeight: 600 }}
+                                    rowSpan={span.noSpan}
+                                    className="sticky-no admin-review-num-cell is-merged-cell"
                                   >
-                                    {renderReviewCell(
-                                      baseIdx + pctOff,
-                                      valAt(pctOff, sas.percentage),
-                                      `Realisasi (%) #${pIdx + 1}.${sIdx + 1}`,
-                                      { centerText: true },
-                                    )}
+                                    {span.groupNumber}
                                   </td>
-                                  <td className={obsState.tdStateClass}>
-                                    {renderReviewCell(
-                                      baseIdx + obsOff,
-                                      valAt(obsOff, sas.obstacle),
-                                      `Kendala #${pIdx + 1}.${sIdx + 1}`,
-                                    )}
+                                )}
+                                {span.goalSpan > 0 && (
+                                  <td
+                                    rowSpan={span.goalSpan}
+                                    className="is-merged-cell"
+                                  >
+                                    {renderReadonlyValue(row.strategicGoal, {
+                                      isStrategicGoal: true,
+                                    })}
                                   </td>
-                                  <td className={solState.tdStateClass}>
-                                    {renderReviewCell(
-                                      baseIdx + solOff,
-                                      valAt(solOff, sas.solution),
-                                      `Rencana Penyelesaian #${pIdx + 1}.${sIdx + 1}`,
-                                    )}
+                                )}
+                                {span.programSpan > 0 && (
+                                  <td
+                                    rowSpan={span.programSpan}
+                                    className="sticky-program is-merged-cell"
+                                  >
+                                    {renderReadonlyValue(row.programName)}
                                   </td>
-                                  <td className={solTimeState.tdStateClass}>
-                                    {renderReviewCell(
-                                      baseIdx + solTimeOff,
-                                      valAt(solTimeOff, sas.solutionTime),
-                                      `Waktu Penyelesaian #${pIdx + 1}.${sIdx + 1}`,
-                                    )}
-                                  </td>
-                                  <td className={noteState.tdStateClass}>
-                                    {renderReviewCell(
-                                      baseIdx + noteOff,
-                                      valAt(noteOff, sas.notes),
-                                      `Keterangan #${pIdx + 1}.${sIdx + 1}`,
-                                    )}
-                                    {canEditReview ? (
-                                      <select
-                                        id={`admin-late-status-${sas.id || rowCounter}`}
-                                        name={`lateStatus[${sas.id || rowCounter}]`}
-                                        className="admin-late-status-select"
-                                        aria-label={`Status keterlambatan sasaran ${rowCounter}`}
-                                        value={currentLateStatus}
-                                        onChange={(e) =>
-                                          setLateOverrides((prev) => ({
-                                            ...prev,
-                                            [sas.id]:
-                                              e.target.value as LateStatus,
-                                          }))
+                                )}
+                                <td>{renderReadonlyValue(sas.target)}</td>
+                                <td>
+                                  {renderReadonlyValue(sas.month, {
+                                    centerText: true,
+                                  })}
+                                </td>
+                                <td>{renderReadonlyValue(sas.stage)}</td>
+                                <td>{renderReadonlyValue(sas.realization)}</td>
+                                <td style={{ fontWeight: 700 }}>
+                                  {renderReadonlyValue(sas.percentage, {
+                                    centerText: true,
+                                  })}
+                                </td>
+                                <td>{renderReadonlyValue(sas.obstacle)}</td>
+                                <td>{renderReadonlyValue(sas.solution)}</td>
+                                <td>
+                                  {renderReadonlyValue(sas.solutionTime, {
+                                    centerText: true,
+                                  })}
+                                </td>
+                                <td>
+                                  {sas.completionLabel && (
+                                    <span className="late-badge is-closed-100">
+                                      {sas.completionLabel}
+                                    </span>
+                                  )}
+                                  {renderReadonlyValue(sas.notes)}
+                                  {canEditReview ? (
+                                    <select
+                                      id={`admin-late-status-${sas.id || row.rowNumber}`}
+                                      name={`lateStatus[${sas.id || row.rowNumber}]`}
+                                      className="admin-late-status-select"
+                                      aria-label={`Status keterlambatan baris ${row.rowNumber}`}
+                                      value={currentLateStatus}
+                                      onChange={(e) =>
+                                        setLateOverrides((prev) => ({
+                                          ...prev,
+                                          [sas.id]:
+                                            e.target.value as LateStatus,
+                                        }))
+                                      }
+                                    >
+                                      <option value="Tepat Waktu">
+                                        Status: Tepat Waktu
+                                      </option>
+                                      <option value="Terlambat">
+                                        Status: Terlambat
+                                      </option>
+                                      <option value="Pencapaian Terlambat">
+                                        Status: Pencapaian Terlambat
+                                      </option>
+                                    </select>
+                                  ) : (
+                                    currentLateStatus !== "Tepat Waktu" && (
+                                      <span
+                                        className={
+                                          currentLateStatus === "Terlambat"
+                                            ? "late-badge is-overdue"
+                                            : "late-badge is-late-done"
                                         }
                                       >
-                                        <option value="Tepat Waktu">
-                                          Status: Tepat Waktu
-                                        </option>
-                                        <option value="Terlambat">
-                                          Status: Terlambat
-                                        </option>
-                                        <option value="Pencapaian Terlambat">
-                                          Status: Pencapaian Terlambat
-                                        </option>
-                                      </select>
-                                    ) : (
-                                      currentLateStatus !== "Tepat Waktu" && (
-                                        <span
-                                          className={
-                                            currentLateStatus === "Terlambat"
-                                              ? "late-badge is-overdue"
-                                              : "late-badge is-late-done"
-                                          }
-                                        >
-                                          {currentLateStatus}
-                                        </span>
-                                      )
-                                    )}
-                                  </td>
-                                  <td
-                                    className={evState.tdStateClass}
-                                    style={{ wordBreak: "break-all" }}
-                                  >
-                                    {renderReviewCell(
-                                      baseIdx + evOff,
-                                      valAt(evOff, sas.evidence),
-                                      `Link Evidence #${pIdx + 1}.${sIdx + 1}`,
-                                      { isLink: true },
-                                    )}
-                                  </td>
-                                </tr>
-                              )
-                            })
+                                        {currentLateStatus}
+                                      </span>
+                                    )
+                                  )}
+                                </td>
+                                <td style={{ overflowWrap: "anywhere" }}>
+                                  {renderReadonlyValue(sas.evidence, {
+                                    isLink: true,
+                                  })}
+                                </td>
+                                <td className="col-sticky-action admin-review-row-note-cell">
+                                  {renderRowActionCell(target)}
+                                </td>
+                              </tr>
+                            )
                           })}
                         </tbody>
                       </table>
@@ -2931,6 +3109,14 @@ export function Admin({
                         >
                           <Icon name="arrowLeft" size={19} />
                         </button>
+                        <div className="admin-review-head-copy">
+                          <strong>{selected.title}</strong>
+                          <span>
+                            {formatDisplayDocumentCode(selected)} ·{" "}
+                            {selected.period} ·{" "}
+                            {formatStatusLabel(selected.status)}
+                          </span>
+                        </div>
                         <button
                           type="button"
                           className="admin-review-close"
@@ -2945,18 +3131,18 @@ export function Admin({
                       <div className="admin-review-table-toolbar">
                         <p>
                           {canEditReview
-                            ? "Klik ikon catatan kecil pada sel tabel untuk menulis atau mengubah catatan revisi."
-                            : "Menampilkan tabel dokumen beserta catatan hasil pemeriksaan."}
+                            ? "Mode pemeriksaan baca-saja. Klik tombol Beri Catatan di ujung kanan setiap baris kegiatan untuk menulis catatan revisi, atau validasi dokumen menjadi Sudah Sesuai."
+                            : "Menampilkan dokumen secara baca-saja beserta riwayat catatan pemeriksaan."}
                         </p>
                         <div className="admin-review-table-badges">
                           <span>
                             {reviewPrograms.length} program · {totalSasaranCount}{" "}
-                            sasaran
+                            baris kegiatan
                           </span>
                           <span>
                             {selected.type === "Sasaran Kinerja"
-                              ? "6 kolom"
-                              : "13 kolom"}
+                              ? "6 kolom + Catatan Revisi"
+                              : "13 kolom + Catatan Revisi"}
                           </span>
                         </div>
                       </div>
@@ -2975,14 +3161,15 @@ export function Admin({
                               {selected.reviews.map((review) => (
                                 <li key={review.id}>
                                   {new Date(review.at).toLocaleString("id-ID")} ·{" "}
-                                  {review.actor} · {review.action}
+                                  {review.actor} ·{" "}
+                                  {formatStatusLabel(review.action)}
                                   <ul>
                                     {Object.entries(review.notes).map(
                                       ([index, note]) => (
                                         <li key={index}>
-                                          {formatReviewItemLocation(
+                                          {formatReviewRowLocation(
                                             selected,
-                                            reviewPrograms,
+                                            rowTargets,
                                             Number(index),
                                           )}
                                           : {note}
@@ -3001,53 +3188,41 @@ export function Admin({
 
                       {canEditReview &&
                         activeNoteIndex !== null &&
-                        activeNoteItem && (
+                        activeRowTarget && (
                           <div
                             className="admin-review-note-dock"
                             role="region"
-                            aria-label="Editor catatan revisi indikator"
+                            aria-label="Editor catatan revisi baris kegiatan"
                           >
                             <div className="admin-review-note-dock-head">
                               <div className="admin-review-note-dock-info">
                                 <strong>
-                                  {formatReviewItemLocation(
-                                    selected,
-                                    reviewPrograms,
-                                    activeNoteIndex,
-                                  )}
+                                  Baris #{activeRowTarget.rowNumber} ·{" "}
+                                  {activeRowTarget.programName}
                                 </strong>
                                 <span>
-                                  Isi laporan:{" "}
-                                  {(activeNoteItem.label.includes("Bulan") &&
-                                    /^\d{4}-\d{2}$/.test(
-                                      (activeNoteItem.value ?? "").trim(),
-                                    )
-                                    ? formatBulanPelaksanaan(
-                                      (activeNoteItem.value ?? "").trim(),
-                                    )
-                                    : activeNoteItem.value?.trim()) ||
-                                    "Belum diisi"}
+                                  Sasaran: {activeRowTarget.targetLabel || "-"}
                                 </span>
                               </div>
                               <div className="admin-review-note-dock-actions">
                                 {Boolean(
                                   notes[String(activeNoteIndex)]?.trim(),
                                 ) && (
-                                    <button
-                                      type="button"
-                                      className="admin-review-note-clear"
-                                      onClick={() => {
-                                        setNotes((current) => {
-                                          const next = { ...current }
-                                          delete next[String(activeNoteIndex)]
-                                          return next
-                                        })
-                                        setActiveNoteIndex(null)
-                                      }}
-                                    >
-                                      Hapus Catatan
-                                    </button>
-                                  )}
+                                  <button
+                                    type="button"
+                                    className="admin-review-note-clear"
+                                    onClick={() => {
+                                      setNotes((current) => {
+                                        const next = { ...current }
+                                        delete next[String(activeNoteIndex)]
+                                        return next
+                                      })
+                                      setActiveNoteIndex(null)
+                                    }}
+                                  >
+                                    Hapus Catatan
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="admin-review-note-done"
@@ -3062,8 +3237,8 @@ export function Admin({
                               id={`admin-review-note-${activeNoteIndex}`}
                               name={`reviewNotes[${activeNoteIndex}]`}
                               rows={2}
-                              placeholder="Tuliskan catatan perbaikan untuk indikator ini..."
-                              aria-label={`Catatan revisi ${formatReviewItemLocation(selected, reviewPrograms, activeNoteIndex)}`}
+                              placeholder="Tuliskan catatan revisi untuk baris kegiatan ini..."
+                              aria-label={`Catatan revisi Baris ${activeRowTarget.rowNumber} (${activeRowTarget.programName})`}
                               value={notes[String(activeNoteIndex)] ?? ""}
                               onChange={(e) =>
                                 setNotes((current) => ({
@@ -3080,15 +3255,15 @@ export function Admin({
                           <strong>{reviewPrograms.length}</strong>
                           <span> program · </span>
                           <strong>{totalSasaranCount}</strong>
-                          <span> sasaran · </span>
+                          <span> baris · </span>
                           <strong>
                             {canEditReview
                               ? revisionNoteCount
-                              : savedRevisionTotal}
+                              : savedRevisionRowCount}
                           </strong>
-                          <span> catatan revisi</span>
+                          <span> baris diberi catatan</span>
                         </p>
-                        {canEditReview && (
+                        {canEditReview ? (
                           <div className="admin-review-footer-actions">
                             <button
                               type="button"
@@ -3103,10 +3278,24 @@ export function Admin({
                               onClick={() => decide("Disetujui")}
                             >
                               <Icon name="check" size={16} />
-                              <span>Setujui Dokumen</span>
+                              <span>Validasi (Sudah Sesuai)</span>
                             </button>
                           </div>
-                        )}
+                        ) : selected.status === "Disetujui" ? (
+                          <div className="admin-review-footer-actions">
+                            <button
+                              type="button"
+                              className="admin-undo-validation-btn"
+                              onClick={() => {
+                                setUndoReason("")
+                                setUndoTarget(selected)
+                              }}
+                            >
+                              <Icon name="rotateCcw" size={15} />
+                              <span>Batal Validasi</span>
+                            </button>
+                          </div>
+                        ) : null}
                       </footer>
                     </section>
                   </div>
@@ -3125,8 +3314,81 @@ export function Admin({
           setDetailRecord(null)
           openReviewModal(rec, "detail")
         }}
+        onUndoValidation={(rec) => {
+          setUndoReason("")
+          setUndoTarget(rec)
+        }}
       />
       <PrintPreviewModal record={preview} onClose={() => setPreview(null)} />
+      {undoTarget && (
+        <div
+          className="submit-success-overlay admin-undo-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-undo-title"
+        >
+          <div className="admin-undo-dialog">
+            <header className="admin-undo-head">
+              <span className="admin-undo-icon" aria-hidden="true">
+                <Icon name="rotateCcw" size={20} />
+              </span>
+              <div>
+                <h2 id="admin-undo-title">Batalkan Validasi Dokumen?</h2>
+                <p>
+                  {formatDisplayDocumentCode(undoTarget)} · {undoTarget.unit} ·{" "}
+                  {undoTarget.period}
+                </p>
+              </div>
+            </header>
+            <p className="admin-undo-copy">
+              Status dokumen akan dikembalikan dari{" "}
+              <strong>Sudah Sesuai</strong> menjadi <strong>Revisi</strong>{" "}
+              sehingga unit dapat memperbaiki data dan mengirim ulang untuk
+              diverifikasi kembali.
+            </p>
+            <label className="modal-form-field" htmlFor="admin-undo-reason">
+              <span>Alasan pembatalan validasi (opsional)</span>
+              <textarea
+                id="admin-undo-reason"
+                name="undoReason"
+                rows={3}
+                placeholder="Contoh: Ditemukan kekeliruan tautan eviden atau capaian persen belum sesuai bukti."
+                value={undoReason}
+                onChange={(e) => setUndoReason(e.target.value)}
+              />
+            </label>
+            <footer className="admin-undo-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setUndoTarget(null)
+                  setUndoReason("")
+                }}
+              >
+                Kembali
+              </button>
+              <button
+                type="button"
+                className="admin-undo-confirm-btn"
+                onClick={handleCommitUndoValidation}
+              >
+                <Icon name="rotateCcw" size={15} />
+                <span>Ya, Batalkan Validasi</span>
+              </button>
+            </footer>
+          </div>
+          <button
+            type="button"
+            className="overlay-close"
+            aria-label="Tutup dialog batal validasi"
+            onClick={() => {
+              setUndoTarget(null)
+              setUndoReason("")
+            }}
+          />
+        </div>
+      )}
     </>
   )
 }

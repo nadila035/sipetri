@@ -1,6 +1,74 @@
 import type { HistoryRecord, LateStatus } from "../types/index.ts"
 import { formatStageWithTargetTime } from "./drafts.ts"
+import { resolveOrganization } from "./organizations.ts"
 import { getSasaranKinerjaReviewCriteria } from "./review.ts"
+
+/**
+ * Standar baku kode dokumen Laporan Triwulan:
+ * LTW-[Periode]-[Tahun]-[Program Studi/Unit]-[Fakultas/Induk]
+ * Contoh: LTW-I-2026-PRODI S1-TI-FTEN
+ */
+export function buildTriwulanDocumentCode({
+  quarter,
+  year,
+  subUnit,
+  parentUnit,
+  isDraft = false,
+}: {
+  quarter: string
+  year: string
+  subUnit: string
+  parentUnit?: string
+  isDraft?: boolean
+}): string {
+  const q = quarter.trim().toUpperCase() || "I"
+  const y = year.trim() || "2026"
+  const org = resolveOrganization({
+    unit: subUnit || parentUnit || "",
+    subUnit,
+    parentUnit,
+  })
+  const unitPart = (org?.subUnit || subUnit || parentUnit || "UNIT").trim()
+  const parentPart = (org?.parentUnit || parentUnit || "").trim()
+  const hasDistinctParent =
+    Boolean(parentPart) &&
+    parentPart.toUpperCase() !== unitPart.toUpperCase()
+  const prefix = isDraft ? "DRAF-LTW" : "LTW"
+  return hasDistinctParent
+    ? `${prefix}-${q}-${y}-${unitPart}-${parentPart}`
+    : `${prefix}-${q}-${y}-${unitPart}`
+}
+
+const LEGACY_RANDOM_LTR_REGEX = /^LTR-\d{4}-(IV|III|II|I)-.+-[0-9a-f]{6}$/i
+const LEGACY_RANDOM_DRAF_LTR_REGEX =
+  /^DRAF-LTR-\d{4}-(IV|III|II|I)-.+-[0-9a-f]{6}$/i
+
+/**
+ * Menampilkan kode dokumen baku; otomatis menormalisasi ID lama berakhiran hash acak
+ * (misal LTR-2026-I-PRODI S1-TI-b29509) menjadi format LTW-I-2026-PRODI S1-TI-FTEN.
+ */
+export function formatDisplayDocumentCode(
+  record: Pick<
+    HistoryRecord,
+    "id" | "type" | "period" | "unit" | "subUnit" | "parentUnit" | "status"
+  >,
+): string {
+  if (record.type !== "Laporan Triwulan") return record.id
+  const isLegacySubmitted = LEGACY_RANDOM_LTR_REGEX.test(record.id)
+  const isLegacyDraft = LEGACY_RANDOM_DRAF_LTR_REGEX.test(record.id)
+  if (!isLegacySubmitted && !isLegacyDraft) return record.id
+  const quarter =
+    record.period.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ??
+    "I"
+  const year = record.period.match(/\b(\d{4})\b/)?.[1] ?? "2026"
+  return buildTriwulanDocumentCode({
+    quarter,
+    year,
+    subUnit: record.subUnit || record.unit,
+    parentUnit: record.parentUnit,
+    isDraft: isLegacyDraft || record.status === "Draf",
+  })
+}
 
 export const formatBulanPelaksanaan = (
   mulai?: string,
@@ -230,6 +298,7 @@ export type TriwulanDisplaySasaran = {
   carryOverFromQuarter?: string
   priorPercentage?: number
   targetQuarter?: string
+  completionLabel?: string
   stride: 11 | 12
   baseIdx: number
 }
@@ -282,10 +351,50 @@ export function detectTriwulanItemStride(record: HistoryRecord): 11 | 12 {
   return 12
 }
 
+export function resolveRecordQuarter(record: Pick<HistoryRecord, "period">): string {
+  return (
+    record.period.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ?? ""
+  )
+}
+
+export function isAnnualClosingQuarter(record: Pick<HistoryRecord, "type" | "period">): boolean {
+  return record.type === "Laporan Triwulan" && resolveRecordQuarter(record) === "IV"
+}
+
+/** "Selesai di Triwulan II" for rows that reached 100%, else undefined. */
+export function resolveCompletionLabel(
+  sas: { percentage?: string; isLockedCompleted?: boolean; completedInQuarter?: string },
+  recordQuarter: string,
+): string | undefined {
+  const pct = Number.parseFloat((sas.percentage ?? "").replace("%", "").replace(",", "."))
+  const isDone = Boolean(sas.isLockedCompleted) || (Number.isFinite(pct) && pct >= 100)
+  if (!isDone) return undefined
+  const quarter = sas.completedInQuarter || recordQuarter
+  return quarter ? `Selesai di Triwulan ${quarter}` : undefined
+}
+
+const LEGACY_COMPLETION_NOTE = /Selesai (100% pada|di) Triwulan (IV|III|II|I)\.?/gi
+
+/** Keterangan text for print/Excel: completion label, late tag, then unit notes. */
+export function buildTriwulanNotesText(sas: {
+  notes?: string
+  lateStatus?: LateStatus
+  completionLabel?: string
+}): string {
+  const base = (sas.notes ?? "").replace(LEGACY_COMPLETION_NOTE, "").trim()
+  const parts = [
+    sas.completionLabel,
+    sas.lateStatus && sas.lateStatus !== "Tepat Waktu" ? `[${sas.lateStatus}]` : "",
+    base && base !== "-" ? base : "",
+  ].filter((p): p is string => Boolean(p))
+  return parts.length > 0 ? parts.join("\n") : "-"
+}
+
 export function getTriwulanData(
   record: HistoryRecord,
 ): TriwulanDisplayProgram[] {
   const stride = detectTriwulanItemStride(record)
+  const recordQuarter = resolveRecordQuarter(record)
 
   if (record.triwulanPrograms && record.triwulanPrograms.length > 0) {
     let globalSasIdx = 0
@@ -334,6 +443,7 @@ export function getTriwulanData(
             carryOverFromQuarter: sas.carryOverFromQuarter,
             priorPercentage: sas.priorPercentage,
             targetQuarter: sas.targetQuarter,
+            completionLabel: resolveCompletionLabel(sas, recordQuarter),
             stride,
             baseIdx,
           }
@@ -390,6 +500,10 @@ export function getTriwulanData(
       solutionTime: solTimeVal,
       notes: noteVal,
       evidence: evVal,
+      completionLabel: resolveCompletionLabel(
+        { percentage: pctVal },
+        recordQuarter,
+      ),
       stride,
       baseIdx: i,
     }

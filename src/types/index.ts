@@ -40,6 +40,8 @@ export type IconName =
   | "x"
   | "power"
   | "building"
+  | "message"
+  | "rotateCcw"
 
 export type NavItem = {
   label: string
@@ -259,6 +261,7 @@ export type NotificationCategory =
   | "revision_resubmitted"
   | "deadline_reminder"
   | "master_strategy_updated"
+  | "validation_cancelled"
 
 export type AppNotification = {
   id: string

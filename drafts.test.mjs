@@ -217,6 +217,6 @@ test("normalizeTriwulanPrograms preserves carry-over, lock, lateStatus, and stag
   assert.equal(items[4].label, "Tahap Pelaksanaan")
   assert.equal(
     items[4].value,
-    "Sosialisasi dan pendampingan unit.\nTarget/Waktu Selesai: Minggu ke-2 Mei 2026",
+    "Sosialisasi dan pendampingan unit.\nWaktu Pelaksanaan: Minggu ke-2 Mei 2026",
   )
 })
