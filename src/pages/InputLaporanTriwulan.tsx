@@ -47,6 +47,7 @@ import {
   buildTriwulanDocumentCode,
   computeTableMergeSpans,
   formatBulanPelaksanaan,
+  formatDisplayDocumentCode,
   resolveCompletionLabel,
 } from "../utils/format"
 import { getTriwulanColumnHeaders } from "../utils/tableColumns"
@@ -1330,7 +1331,9 @@ export function InputLaporanTriwulan({
                 <span>
                   Sumber RKA:{" "}
                   <strong className="workflow-source-text">
-                    {prereq.approvedRecord?.id ?? "-"}
+                    {prereq.approvedRecord
+                      ? formatDisplayDocumentCode(prereq.approvedRecord)
+                      : "-"}
                   </strong>
                 </span>
               </span>

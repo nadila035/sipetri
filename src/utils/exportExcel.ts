@@ -685,7 +685,7 @@ export function buildSingleRecordWorkbookBytes(
 
 export function exportRecordExcel(record: HistoryRecord): string {
   const bytes = buildSingleRecordWorkbookBytes(record)
-  const safeId = sanitizePathSegment(record.id)
+  const safeId = sanitizePathSegment(formatDisplayDocumentCode(record))
   const suffix =
     record.type === "Sasaran Kinerja" ? "Sasaran_Kinerja" : "Laporan_Triwulan"
   triggerBlobDownload(
@@ -1135,7 +1135,7 @@ export function buildUnitPackageZipBytes(
         : `${parentSegment}/${subSegment}`
     const docTag =
       rec.type === "Sasaran Kinerja" ? "Sasaran_Kinerja" : "Laporan_Triwulan"
-    const baseName = `${sanitizePathSegment(rec.id)}_${docTag}`
+    const baseName = `${sanitizePathSegment(formatDisplayDocumentCode(rec))}_${docTag}`
     let candidatePath = `${folder}/${baseName}.xlsx`
     let suffix = 2
     while (seenPaths.has(candidatePath)) {

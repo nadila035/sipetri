@@ -7,6 +7,7 @@ import { StaffNotifications } from "./StaffNotifications"
 type HeaderProps = {
   active: string
   session: AuthSession
+  onOpenCommandPalette?: () => void
   onOpenHistory: () => void
   onSelectStaffNotification?: (notification: AppNotification) => void
   onOpenAdminRecord?: (menu: string, recordId: string) => void
@@ -19,6 +20,7 @@ type HeaderProps = {
 export function Header({
   active,
   session,
+  onOpenCommandPalette,
   onOpenHistory,
   onSelectStaffNotification,
   onOpenAdminRecord,
@@ -72,6 +74,21 @@ export function Header({
         </div>
       </div>
       <div className="topbar-actions">
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            className="topbar-search-btn"
+            aria-label="Pencarian cepat (Ctrl+K)"
+            title="Pencarian cepat menu, unit, dan dokumen (Ctrl+K)"
+            onClick={onOpenCommandPalette}
+          >
+            <Icon name="search" size={16} />
+            <span className="topbar-search-label">Cari cepat...</span>
+            <kbd className="topbar-search-kbd" aria-hidden="true">
+              Ctrl K
+            </kbd>
+          </button>
+        )}
         {role === "admin" && onOpenBroadcast && (
           <button
             type="button"

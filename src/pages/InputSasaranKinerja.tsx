@@ -46,8 +46,10 @@ import {
   type FlatSasaranInputRow,
 } from "../utils/drafts"
 import {
+  buildSasaranDocumentCode,
   computeTableMergeSpans,
   formatBulanPelaksanaan,
+  formatDisplayDocumentCode,
   getSasaranKinerjaDisplayRows,
 } from "../utils/format"
 import { SASARAN_KINERJA_HEADERS } from "../utils/tableColumns"
@@ -254,7 +256,12 @@ export function InputSasaranKinerja({
     const nowIso = new Date().toISOString()
     const draftId =
       stateRef.current.activeDraftId ??
-      `DRAF-SK-${targetYear}-${subUnit.toLowerCase()}-${crypto.randomUUID().slice(0, 6)}`
+      buildSasaranDocumentCode({
+        year: targetYear,
+        subUnit: subUnit || unit,
+        parentUnit: unit,
+        isDraft: true,
+      })
     const draftRecord = buildDraft(
       draftId,
       { criteria: nextCriteria, draftYear: targetYear },
@@ -692,8 +699,21 @@ export function InputSasaranKinerja({
     setPrintPreviewRecord(null)
 
     const sentAt = new Date().toLocaleString("id-ID")
+    const standardizedId = buildSasaranDocumentCode({
+      year: draftYear,
+      subUnit: subUnit || unit,
+      parentUnit: unit,
+    })
+    const priorRevisionRecord = data.records.find(
+      (r) =>
+        r.type === "Sasaran Kinerja" &&
+        r.status === "Revisi" &&
+        r.period === `Tahun ${draftYear}` &&
+        recordMatchesUnitCode(r, subUnit),
+    )
+
     const submittedRecord: HistoryRecord = {
-      id: `SK-${draftYear}-${subUnit}-${crypto.randomUUID().slice(0, 6)}`,
+      id: standardizedId,
       author: session?.displayName || "Staf Unit",
       type: "Sasaran Kinerja",
       title: `Sasaran Kinerja Tahun ${draftYear}`,
@@ -706,6 +726,20 @@ export function InputSasaranKinerja({
       progress: 100,
       criteriaData: criteria,
       items: buildSasaranKinerjaItems(criteria),
+      ...(priorRevisionRecord?.reviews?.length
+        ? {
+            reviews: [
+              ...priorRevisionRecord.reviews,
+              {
+                id: crypto.randomUUID(),
+                at: new Date().toISOString(),
+                actor: `${session?.displayName || "Staf Unit"} (staf)`,
+                action: "Menunggu",
+                notes: {},
+              },
+            ],
+          }
+        : {}),
     }
 
     const unitLabel = formatRecordUnitLabel(submittedRecord)
@@ -729,7 +763,9 @@ export function InputSasaranKinerja({
           (r) =>
             !(
               r.type === "Sasaran Kinerja" &&
-              r.status === "Draf" &&
+              (r.status === "Draf" ||
+                r.status === "Revisi" ||
+                r.id === standardizedId) &&
               r.period === submittedRecord.period &&
               recordMatchesUnitCode(r, subUnit)
             ),
@@ -1014,7 +1050,7 @@ export function InputSasaranKinerja({
                 ? "Seluruh program kerja telah disinkronisasi otomatis ke lembar kerja Laporan Triwulan unit Anda."
                 : annualPrereq.status === "revision"
                   ? "Buka menu Riwayat untuk memperbaiki sel indikator yang ditandai oleh Admin PRP."
-                  : `Dokumen (${annualPrereq.latestRecord.id}) sedang dalam antrean pemeriksaan Admin PRP.`}
+                  : `Dokumen (${formatDisplayDocumentCode(annualPrereq.latestRecord)}) sedang dalam antrean pemeriksaan Admin PRP.`}
             </span>
           </div>
           <div className="prerequisite-banner-actions">

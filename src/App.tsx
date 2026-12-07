@@ -11,6 +11,8 @@ import { Icon } from "./components/Icon"
 import { Sidebar } from "./components/Sidebar"
 import { Header } from "./components/Header"
 import { AccountInfoModal, HelpGuideModal } from "./components/AccountModals"
+import { CommandPaletteModal } from "./components/CommandPaletteModal"
+import type { CommandPaletteItem } from "./utils/commandPalette"
 import { Dashboard } from "./pages/Dashboard"
 import { InputLaporanTriwulan } from "./pages/InputLaporanTriwulan"
 import { InputSasaranKinerja } from "./pages/InputSasaranKinerja"
@@ -95,11 +97,20 @@ function AppWorkspace({
     id: string
     seq: number
   } | null>(null)
+  const [adminUnitRequest, setAdminUnitRequest] = useState<{
+    unit: string
+    seq: number
+  } | null>(null)
   const [staffRecordRequest, setStaffRecordRequest] = useState<{
     id: string
     seq: number
     revise?: boolean
   } | null>(null)
+  const [staffUnitRequest, setStaffUnitRequest] = useState<{
+    unit: string
+    seq: number
+  } | null>(null)
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
   const [accountInfoOpen, setAccountInfoOpen] = useState(false)
   const [helpGuideOpen, setHelpGuideOpen] = useState(false)
   const [broadcastOpen, setBroadcastOpen] = useState(false)
@@ -393,6 +404,85 @@ function AppWorkspace({
     setBroadcastOpen(true)
   }
 
+  useEffect(() => {
+    const handleGlobalShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault()
+        setCommandPaletteOpen((prev) => !prev)
+      }
+    }
+    window.addEventListener("keydown", handleGlobalShortcut)
+    return () => window.removeEventListener("keydown", handleGlobalShortcut)
+  }, [])
+
+  const handleSelectCommandPaletteItem = (item: CommandPaletteItem) => {
+    setCommandPaletteOpen(false)
+    const { payload } = item
+    if (payload.kind === "menu") {
+      selectMenu(payload.menu)
+      return
+    }
+    if (payload.kind === "action") {
+      if (payload.action === "broadcast") {
+        openAdminBroadcast()
+      } else if (payload.action === "help") {
+        setHelpGuideOpen(true)
+      } else if (payload.action === "account") {
+        setAccountInfoOpen(true)
+      }
+      return
+    }
+    if (payload.kind === "document") {
+      const rec = payload.record
+      if (role === "admin") {
+        if (!confirmNavigation()) return
+        setTabletDrawerOpen(false)
+        const targetMenu =
+          rec.status === "Menunggu"
+            ? rec.type === "Sasaran Kinerja"
+              ? "Verifikasi Sasaran Kinerja"
+              : "Verifikasi Laporan Triwulan"
+            : "Arsip dan Rekapitulasi"
+        if (targetMenu !== active) {
+          setActive(targetMenu)
+          setNotice(null)
+        }
+        setAdminRecordRequest((current) => ({
+          id: rec.id,
+          seq: (current?.seq ?? 0) + 1,
+        }))
+        return
+      }
+      if (rec.status === "Draf") {
+        if (!confirmNavigation()) return
+        continueDraft(rec)
+        return
+      }
+      openStaffDocument(rec.id)
+      return
+    }
+    if (payload.kind === "unit") {
+      if (!confirmNavigation()) return
+      setTabletDrawerOpen(false)
+      if (role === "admin") {
+        setActive("Arsip dan Rekapitulasi")
+        setNotice(null)
+        setAdminUnitRequest((current) => ({
+          unit: payload.unitId,
+          seq: (current?.seq ?? 0) + 1,
+        }))
+        return
+      }
+      setHistoryStatusFilter("Semua")
+      setActive("Riwayat")
+      setNotice(null)
+      setStaffUnitRequest((current) => ({
+        unit: payload.unitId,
+        seq: (current?.seq ?? 0) + 1,
+      }))
+    }
+  }
+
   return (
     <div
       className={`app-shell${isSidebarCollapsed ? " is-sidebar-collapsed" : ""}${viewportMode === "tablet" && tabletDrawerOpen
@@ -431,6 +521,7 @@ function AppWorkspace({
         <Header
           active={active}
           session={session}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onOpenHistory={() => selectMenu("Riwayat")}
           onOpenAccountInfo={() => setAccountInfoOpen(true)}
           onOpenHelp={() => setHelpGuideOpen(true)}
@@ -522,6 +613,7 @@ function AppWorkspace({
               active={active}
               notify={notify}
               openRecordRequest={adminRecordRequest}
+              unitFilterRequest={adminUnitRequest}
               onSelectMenu={selectMenu}
               onOpenBroadcast={openAdminBroadcast}
             />
@@ -556,6 +648,7 @@ function AppWorkspace({
               onContinueDraft={continueDraft}
               onOpenMenu={selectMenu}
               openRecordRequest={staffRecordRequest}
+              unitFilterRequest={staffUnitRequest}
             />
           ) : (
             <Dashboard
@@ -572,6 +665,14 @@ function AppWorkspace({
         </div>
       </main>
 
+      <CommandPaletteModal
+        open={commandPaletteOpen}
+        session={session}
+        records={data.records}
+        activeMenu={active}
+        onClose={() => setCommandPaletteOpen(false)}
+        onSelectItem={handleSelectCommandPaletteItem}
+      />
       <AccountInfoModal
         open={accountInfoOpen}
         session={session}

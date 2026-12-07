@@ -788,52 +788,60 @@ export function DetailModal({
               </div>
             </>
           ) : isAdmin ? (
-            <>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={onClose}
-              >
-                Tutup
-              </button>
-              <div className="detail-actions-right">
-                {onExportExcel && (
+            (() => {
+              const hasPrimaryReview =
+                record.status === "Menunggu" && Boolean(onOpenReview && canReview)
+              return (
+                <>
                   <button
                     type="button"
                     className="secondary-button"
-                    onClick={() => onExportExcel(record)}
+                    onClick={onClose}
                   >
-                    Unduh Excel (.xlsx) <Icon name="download" size={15} />
+                    Tutup
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => onPrintPreview(record)}
-                >
-                  Cetak PDF <Icon name="report" size={15} />
-                </button>
-                {record.status === "Disetujui" && onUndoValidation && (
-                  <button
-                    type="button"
-                    className="admin-undo-validation-btn"
-                    onClick={() => onUndoValidation(record)}
-                  >
-                    <Icon name="rotateCcw" size={15} />
-                    <span>Batal Validasi</span>
-                  </button>
-                )}
-                {record.status === "Menunggu" && onOpenReview && canReview && (
-                  <button
-                    type="button"
-                    className="primary-button"
-                    onClick={() => onOpenReview(record)}
-                  >
-                    Periksa & Verifikasi <Icon name="check" size={15} />
-                  </button>
-                )}
-              </div>
-            </>
+                  <div className="detail-actions-right">
+                    {onExportExcel && (
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => onExportExcel(record)}
+                      >
+                        Unduh Excel (.xlsx) <Icon name="download" size={15} />
+                      </button>
+                    )}
+                    {record.status === "Disetujui" && onUndoValidation && (
+                      <button
+                        type="button"
+                        className="admin-undo-validation-btn"
+                        onClick={() => onUndoValidation(record)}
+                      >
+                        <Icon name="rotateCcw" size={15} />
+                        <span>Batal Validasi</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={
+                        hasPrimaryReview ? "secondary-button" : "primary-button"
+                      }
+                      onClick={() => onPrintPreview(record)}
+                    >
+                      Cetak PDF <Icon name="report" size={15} />
+                    </button>
+                    {hasPrimaryReview && onOpenReview && (
+                      <button
+                        type="button"
+                        className="primary-button"
+                        onClick={() => onOpenReview(record)}
+                      >
+                        Periksa & Verifikasi <Icon name="check" size={15} />
+                      </button>
+                    )}
+                  </div>
+                </>
+              )
+            })()
           ) : (
             <>
               <button

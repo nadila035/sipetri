@@ -19,6 +19,11 @@ import {
 import { reviseRecord, undoRecordValidation } from "./src/utils/revision.ts"
 
 import {
+  buildCommandPaletteItems,
+  filterCommandPaletteItems,
+} from "./src/utils/commandPalette.ts"
+
+import {
   buildSasaranKinerjaItems,
   buildTriwulanItems,
   createEmptyTriwulanSasaran,
@@ -29,6 +34,7 @@ import {
 } from "./src/utils/drafts.ts"
 
 import {
+  buildSasaranDocumentCode,
   buildTriwulanDocumentCode,
   buildTriwulanNotesText,
   computeTableMergeSpans,
@@ -2460,6 +2466,60 @@ test("Req 17 & 18: Standardized LTW document codes and isolated A4 Landscape PDF
   })
   assert.equal(normalized, "LTW-I-2026-PRODI S1-TI-FTEN")
 
+  assert.equal(
+    buildSasaranDocumentCode({
+      year: "2026",
+      subUnit: "PRODI S1-TI",
+      parentUnit: "FTEN",
+    }),
+    "SK-2026-PRODI S1-TI-FTEN",
+  )
+  assert.equal(
+    buildSasaranDocumentCode({
+      year: "2026",
+      subUnit: "PRODI S1-TI",
+      parentUnit: "FTEN",
+      isDraft: true,
+    }),
+    "DRAF-SK-2026-PRODI S1-TI-FTEN",
+  )
+  assert.equal(
+    formatDisplayDocumentCode({
+      id: "SK-2026-PRODI S1-TI-a9afd0",
+      type: "Sasaran Kinerja",
+      period: "Tahun 2026",
+      unit: "PRODI S1-TI",
+      subUnit: "PRODI S1-TI",
+      parentUnit: "FTEN",
+      status: "Disetujui",
+    }),
+    "SK-2026-PRODI S1-TI-FTEN",
+  )
+  assert.equal(
+    formatDisplayDocumentCode({
+      id: "DRAF-SK-2026-prodi s1-ti-a9afd0",
+      type: "Sasaran Kinerja",
+      period: "Tahun 2026",
+      unit: "PRODI S1-TI",
+      subUnit: "PRODI S1-TI",
+      parentUnit: "FTEN",
+      status: "Draf",
+    }),
+    "DRAF-SK-2026-PRODI S1-TI-FTEN",
+  )
+  assert.equal(
+    formatDisplayDocumentCode({
+      id: "SK-2026-FKET",
+      type: "Sasaran Kinerja",
+      period: "Tahun 2026",
+      unit: "FKET",
+      subUnit: "FKET",
+      parentUnit: "Rektor",
+      status: "Disetujui",
+    }),
+    "SK-2026-FKET",
+  )
+
   const sk = buildRevisionSk()
   const tw4Progs = structuredClone(
     syncTriwulanFromApprovedAnnual({
@@ -2737,4 +2797,72 @@ test("Batal Validasi preserves prior row values on reload and counts explicit ve
   )
   assert.equal(reloaded[1].sasaranList[0].percentage, "100")
   assert.equal(reloaded[1].sasaranList[0].isLockedCompleted, false)
+})
+
+test("Command Palette isolates items by role and ranks multi-token searches cleanly", () => {
+  const sampleRecords = [
+    {
+      id: "SK-2026-PRODI S1-TI-a9afd0",
+      type: "Sasaran Kinerja",
+      title: "Sasaran Kinerja Tahun 2026",
+      period: "Tahun 2026",
+      unit: "PRODI S1-TI",
+      subUnit: "PRODI S1-TI",
+      parentUnit: "FTEN",
+      sentAt: "06/12/2026, 10.00.00",
+      status: "Disetujui",
+      progress: 100,
+      items: [],
+    },
+    {
+      id: "DRAF-SK-2026-FKET-Rektor",
+      type: "Sasaran Kinerja",
+      title: "Sasaran Kinerja Tahun 2026",
+      period: "Tahun 2026",
+      unit: "FKET",
+      subUnit: "FKET",
+      parentUnit: "Rektor",
+      sentAt: "Belum dikirim",
+      status: "Draf",
+      progress: 50,
+      items: [],
+    },
+  ]
+
+  const adminSession = {
+    userId: "admin-1",
+    username: "admin",
+    displayName: "Admin PRP",
+    role: "admin",
+    parentUnit: "PRP",
+    subUnit: "PRP",
+    loggedInAt: "2026-12-06T00:00:00Z",
+  }
+  const adminItems = buildCommandPaletteItems({
+    session: adminSession,
+    records: sampleRecords,
+    activeMenu: "Dashboard Monitoring",
+  })
+  assert.ok(adminItems.some((i) => i.category === "unit" && i.title === "PRODI S1-TI"))
+  assert.ok(!adminItems.some((i) => i.id === "doc:DRAF-SK-2026-FKET-Rektor"))
+  const tiHits = filterCommandPaletteItems(adminItems, "sk 2026 s1-ti")
+  assert.equal(tiHits[0]?.title, "SK-2026-PRODI S1-TI-FTEN")
+
+  const staffSession = {
+    userId: "u-fket",
+    username: "fket",
+    displayName: "Staf FKET",
+    role: "staff",
+    parentUnit: "Rektor",
+    subUnit: "FKET",
+    loggedInAt: "2026-12-06T00:00:00Z",
+  }
+  const staffItems = buildCommandPaletteItems({
+    session: staffSession,
+    records: sampleRecords,
+    activeMenu: "Dashboard",
+  })
+  assert.equal(staffItems.filter((i) => i.category === "unit").length, 0)
+  assert.ok(staffItems.some((i) => i.id === "doc:DRAF-SK-2026-FKET-Rektor"))
+  assert.ok(!staffItems.some((i) => i.id === "doc:SK-2026-PRODI S1-TI-a9afd0"))
 })

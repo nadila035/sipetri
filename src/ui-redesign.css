@@ -3393,10 +3393,10 @@ footer {
   max-height: 90dvh;
   display: flex;
   flex-direction: column;
-  border: 1px solid #e2e8f0;
-  border-radius: 16px;
+  border: 1px solid #d5dfed;
+  border-radius: 14px;
   background: #ffffff;
-  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.22);
+  box-shadow: 0 22px 52px rgba(15, 23, 42, 0.22);
   overflow: hidden;
 }
 
@@ -3409,74 +3409,90 @@ footer {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 18px 22px 14px;
-  border-bottom: 1px solid #edf2f7;
+  padding: 16px 22px;
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
 }
 
 #root .app-shell .row-detail-title-group {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 12px;
+  align-items: center;
+  gap: 6px 10px;
   min-width: 0;
 }
 
 #root .app-shell .row-detail-title-group h2 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 16.5px;
+  font-size: 17px;
   font-weight: 700;
-  color: var(--sip-navy);
+  color: #0f172a;
   line-height: 1.3;
 }
 
 #root .app-shell .row-detail-status {
-  padding: 0;
-  border: 0;
-  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
   font-family: var(--font-body);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
+  line-height: 1.25;
 }
 
 #root .app-shell .row-detail-status.is-approved {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
   color: #047857;
 }
 
 #root .app-shell .row-detail-status.is-progress {
+  background: #eff6ff;
+  border-color: #bfdbfe;
   color: #1d4ed8;
 }
 
 #root .app-shell .row-detail-status.is-draft {
+  background: #fffbeb;
+  border-color: #fde68a;
   color: #b45309;
 }
 
 #root .app-shell .row-detail-status.is-late {
+  background: #fef2f2;
+  border-color: #fecaca;
   color: #b91c1c;
 }
 
 #root .app-shell .row-detail-status.is-idle {
-  color: #526176;
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+  color: #475569;
 }
 
 #root .app-shell .row-detail-icon-close {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   flex: none;
   display: inline-grid;
   place-items: center;
-  border: 0;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
-  background: transparent;
-  color: #526176;
-  font-size: 20px;
+  background: #ffffff;
+  color: #475569;
+  font-size: 19px;
   line-height: 1;
   cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 #root .app-shell .row-detail-icon-close:hover {
   background: #f1f5f9;
-  color: var(--sip-navy);
+  border-color: #cbd5e1;
+  color: #0f172a;
 }
 
 #root .app-shell .row-detail-icon-close:focus-visible,
@@ -3561,25 +3577,29 @@ footer {
 #root .app-shell .row-detail-foot {
   display: flex;
   justify-content: flex-end;
-  padding: 12px 22px 18px;
+  padding: 13px 22px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
 }
 
 #root .app-shell .row-detail-close-btn {
   min-height: 38px;
-  padding: 0 20px;
-  border: 0;
-  border-radius: 9px;
-  background: #0f2347;
-  color: #ffffff;
+  padding: 0 18px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #334155;
   font-family: var(--font-body);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 140ms ease;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 #root .app-shell .row-detail-close-btn:hover {
-  background: #162f5c;
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #0f172a;
 }
 
 /* Sticky bottom footer bar */
@@ -7868,7 +7888,7 @@ footer {
   color: #1e3a8a;
 }
 
-#root .app-shell .report-page .annual-closing-banner > div {
+#root .app-shell .report-page .annual-closing-banner>div {
   display: grid;
   gap: 2px;
 }
@@ -7999,7 +8019,7 @@ footer {
   margin: 0;
 }
 
-#root .app-shell .tw-history-fields > div {
+#root .app-shell .tw-history-fields>div {
   min-width: 0;
 }
 
@@ -8121,7 +8141,7 @@ footer {
   font-weight: 600;
 }
 
-#root .app-shell .late-badge.is-closed-100 + .late-badge {
+#root .app-shell .late-badge.is-closed-100+.late-badge {
   margin-left: 4px;
 }
 
@@ -8474,7 +8494,18 @@ footer {
   }
 }
 
-#root .app-shell .content > :not(.admin-page) .annual-realization.is-pure-percent > strong.annual-pure-pct {
+#root .app-shell .realization-panel-card .realization-content.is-ss-bar-layout {
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 22px;
+  padding-top: 4px;
+}
+
+#root .app-shell .realization-panel-card .ss-bar-caption-list {
+  margin-top: auto;
+}
+
+#root .app-shell .content> :not(.admin-page) .annual-realization.is-pure-percent>strong.annual-pure-pct {
   font-family: var(--font-display);
   font-size: 40px;
   font-weight: 800;
@@ -8483,7 +8514,7 @@ footer {
   font-variant-numeric: tabular-nums;
 }
 
-#root .app-shell .content > :not(.admin-page) .annual-realization.is-pure-percent > strong.annual-pure-pct.is-full {
+#root .app-shell .content> :not(.admin-page) .annual-realization.is-pure-percent>strong.annual-pure-pct.is-full {
   color: #15803d;
 }
 
@@ -8524,4 +8555,635 @@ footer {
   font-size: 12.5px;
   line-height: 1.45;
   color: #9f1239;
+}
+
+
+/* Topbar global search trigger */
+.topbar-search-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid #d5dfed;
+  border-radius: 10px;
+  background: #f8fafd;
+  color: #475569;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.topbar-search-btn:hover {
+  background: #eef4fc;
+  border-color: #93b4e6;
+  color: #1e293b;
+}
+
+.topbar-search-btn:focus-visible {
+  outline: 2px solid #245ec0;
+  outline-offset: 2px;
+}
+
+.topbar-search-label {
+  white-space: nowrap;
+}
+
+.topbar-search-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #475569;
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+/* Command Palette modal */
+.command-palette-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(11vh, 92px) 16px 24px;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(2px);
+}
+
+.command-palette-dialog {
+  position: relative;
+  z-index: 2;
+  width: min(640px, 100%);
+  max-height: min(76dvh, 580px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #d5dfed;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 22px 48px rgba(15, 23, 42, 0.22);
+}
+
+.command-palette-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.command-palette-search-icon {
+  display: inline-flex;
+  color: #245ec0;
+  flex: none;
+}
+
+.command-palette-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #0f172a;
+  font-family: var(--font-body);
+  font-size: 14.5px;
+  font-weight: 500;
+}
+
+.command-palette-search input::placeholder {
+  color: #64748b;
+  font-weight: 400;
+}
+
+.command-palette-search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.command-palette-clear {
+  padding: 4px 8px;
+  border: 1px solid #dbe4f0;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #475569;
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.command-palette-clear:hover {
+  background: #eef2f7;
+  color: #0f172a;
+}
+
+.command-palette-esc {
+  padding: 3px 7px;
+  border: 1px solid #dbe4f0;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #64748b;
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.command-palette-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+  display: grid;
+  gap: 10px;
+}
+
+.command-palette-group {
+  display: grid;
+  gap: 3px;
+}
+
+.command-palette-group-title {
+  padding: 4px 10px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #64748b;
+}
+
+.command-palette-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.command-palette-item.is-active,
+.command-palette-item:hover {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+
+.command-palette-item-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  color: #334155;
+  flex: none;
+}
+
+.command-palette-item.is-active .command-palette-item-icon {
+  background: #245ec0;
+  color: #ffffff;
+}
+
+.command-palette-item-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.command-palette-item-copy strong {
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-palette-item-copy small {
+  font-family: var(--font-body);
+  font-size: 12px;
+  color: #475569;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-palette-badge {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.command-palette-badge.is-blue {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.command-palette-badge.is-green {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.command-palette-badge.is-amber {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.command-palette-badge.is-red {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.command-palette-empty {
+  padding: 28px 18px;
+  text-align: center;
+  display: grid;
+  gap: 6px;
+}
+
+.command-palette-empty strong {
+  font-family: var(--font-display);
+  font-size: 14px;
+  color: #0f172a;
+}
+
+.command-palette-empty span {
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  color: #64748b;
+}
+
+.command-palette-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.command-palette-hints {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.command-palette-hints kbd {
+  padding: 1px 5px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #334155;
+  font-family: var(--font-body);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.command-palette-count {
+  font-weight: 600;
+  color: #475569;
+}
+
+@media (max-width: 760px) {
+  .topbar-search-btn {
+    width: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .topbar-search-label,
+  .topbar-search-kbd {
+    display: none;
+  }
+
+  .command-palette-overlay {
+    padding: 12px 10px 16px;
+  }
+
+  .command-palette-dialog {
+    max-height: 86dvh;
+  }
+}
+
+
+/* Unified Clean White Institutional Modal System */
+#root .app-shell :is(.detail-drawer, .admin-review-modal, .triwulan-row-modal, .admin-reminder-modal, .sop-guide-dialog, .submit-success-dialog, .admin-undo-dialog) {
+  border: 1px solid #d5dfed;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 22px 52px rgba(15, 23, 42, 0.22);
+}
+
+/* 1. DetailModal header & footer */
+#root .app-shell .detail-drawer .detail-head {
+  padding: 16px 22px;
+  background: #ffffff;
+  color: #0f172a;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+#root .app-shell .detail-drawer .detail-head-tag {
+  color: #245ec0;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+#root .app-shell .detail-drawer .detail-head strong {
+  color: #0f172a;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+#root .app-shell .detail-drawer .detail-head p {
+  color: #64748b;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+}
+
+#root .app-shell .detail-drawer .detail-close-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #475569;
+  font-size: 18px;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+#root .app-shell .detail-drawer .detail-close-btn:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+#root .app-shell .detail-drawer .detail-actions,
+#root .app-shell .detail-drawer .detail-actions.is-admin {
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 22px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+/* 2. Admin Review Modal header & footer */
+#root .app-shell .admin-page .admin-review-modal-header,
+#root .app-shell .admin-page .admin-review-modal-header.is-minimal {
+  min-height: 60px;
+  padding: 13px 20px;
+  background: #ffffff;
+  color: #0f172a;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+#root .app-shell .admin-page .admin-review-head-copy strong {
+  color: #0f172a;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+#root .app-shell .admin-page .admin-review-head-copy span {
+  color: #64748b;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+}
+
+#root .app-shell .admin-page :is(button.admin-review-back, button.admin-review-close) {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #334155;
+}
+
+#root .app-shell .admin-page :is(button.admin-review-back, button.admin-review-close):hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+#root .app-shell .admin-page :is(button.admin-review-back, button.admin-review-close):focus-visible {
+  outline: 2px solid #245ec0 !important;
+  outline-offset: 2px;
+}
+
+#root .app-shell .admin-page .admin-review-table-toolbar {
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+#root .app-shell .admin-page .admin-review-modal-footer {
+  padding: 13px 20px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+#root .app-shell .admin-page .admin-review-modal-footer button {
+  min-height: 38px;
+  height: auto;
+  padding: 7px 15px;
+  border-radius: 8px;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-page .admin-review-modal-footer .admin-review-revision {
+  border: 1px solid #fecdd3;
+  background: #fff1f2;
+  color: #be123c;
+}
+
+#root .app-shell .admin-page .admin-review-modal-footer .admin-review-revision:hover {
+  background: #ffe4e6;
+  border-color: #fda4af;
+}
+
+#root .app-shell .admin-page .admin-review-modal-footer .admin-review-approve {
+  border: 1px solid #166534;
+  background: #15803d;
+  color: #ffffff;
+}
+
+#root .app-shell .admin-page .admin-review-modal-footer .admin-review-approve:hover {
+  background: #166534;
+}
+
+/* 3. Form Modals (InputLaporanTriwulan, InputSasaranKinerja, AdminMasterIndicators) */
+#root .app-shell .triwulan-row-modal .triwulan-row-modal-head {
+  padding: 16px 22px;
+  background: #ffffff;
+  color: #0f172a;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+#root .app-shell .triwulan-row-modal .triwulan-modal-kicker {
+  color: #245ec0;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+#root .app-shell .triwulan-row-modal .triwulan-row-modal-head h2 {
+  margin: 3px 0 0;
+  color: #0f172a;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+#root .app-shell .triwulan-row-modal .triwulan-modal-close,
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-modal-close {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #475569;
+  font-size: 19px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+#root .app-shell .triwulan-row-modal .triwulan-modal-close:hover,
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-modal-close:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+#root .app-shell .triwulan-row-modal .triwulan-row-modal-foot,
+#root .app-shell :is(.sasaran-row-modal-overlay, .master-goal-modal-overlay) .triwulan-row-modal.is-clean-form-modal .triwulan-row-modal-foot {
+  justify-content: space-between;
+  padding: 13px 22px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+/* 4. Consistent 4-role button palette across all modal footers */
+#root .app-shell :is(.detail-actions, .triwulan-row-modal-foot, .submit-success-actions, .admin-undo-actions, .admin-reminder-modal-foot, .sop-guide-footer) :is(.secondary-button, .primary-button, .admin-undo-validation-btn) {
+  min-height: 38px;
+  height: auto;
+  padding: 7px 15px;
+  border-radius: 8px;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+#root .app-shell :is(.detail-actions, .triwulan-row-modal-foot, .submit-success-actions, .admin-undo-actions, .admin-reminder-modal-foot, .sop-guide-footer) .secondary-button {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+}
+
+#root .app-shell :is(.detail-actions, .triwulan-row-modal-foot, .submit-success-actions, .admin-undo-actions, .admin-reminder-modal-foot, .sop-guide-footer) .secondary-button:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+#root .app-shell :is(.detail-actions, .triwulan-row-modal-foot, .submit-success-actions, .admin-reminder-modal-foot, .sop-guide-footer) .primary-button {
+  border: 1px solid #1d4ed8;
+  background: #2563eb;
+  color: #ffffff;
+}
+
+#root .app-shell :is(.detail-actions, .triwulan-row-modal-foot, .submit-success-actions, .admin-reminder-modal-foot, .sop-guide-footer) .primary-button:hover {
+  background: #1d4ed8;
+}
+
+#root .app-shell :is(.detail-actions, .admin-review-modal-footer) .admin-undo-validation-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #fecdd3;
+  background: #fff1f2;
+  color: #be123c;
+}
+
+#root .app-shell :is(.detail-actions, .admin-review-modal-footer) .admin-undo-validation-btn:hover {
+  background: #ffe4e6;
+  border-color: #fda4af;
+}
+
+#root .app-shell :is(.admin-reminder-close.is-icon-close, .sop-guide-close) {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #475569;
+}
+
+#root .app-shell :is(.admin-reminder-close.is-icon-close, .sop-guide-close):hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+@media (max-width: 760px) {
+
+  #root .app-shell .detail-drawer .detail-head,
+  #root .app-shell .triwulan-row-modal .triwulan-row-modal-head,
+  #root .app-shell .row-detail-head {
+    padding: 13px 16px;
+  }
+
+  #root .app-shell .detail-drawer .detail-actions,
+  #root .app-shell .detail-drawer .detail-actions.is-admin,
+  #root .app-shell .triwulan-row-modal .triwulan-row-modal-foot,
+  #root .app-shell .row-detail-foot {
+    padding: 11px 16px;
+  }
 }

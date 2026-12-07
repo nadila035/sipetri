@@ -39,13 +39,46 @@ export function buildTriwulanDocumentCode({
     : `${prefix}-${q}-${y}-${unitPart}`
 }
 
+/**
+ * Standar baku kode dokumen Sasaran Kinerja:
+ * SK-[Tahun]-[Program Studi/Unit]-[Fakultas/Induk]
+ */
+export function buildSasaranDocumentCode({
+  year,
+  subUnit,
+  parentUnit,
+  isDraft = false,
+}: {
+  year: string
+  subUnit: string
+  parentUnit?: string
+  isDraft?: boolean
+}): string {
+  const y = year.trim() || "2026"
+  const org = resolveOrganization({
+    unit: subUnit || parentUnit || "",
+    subUnit,
+    parentUnit,
+  })
+  const unitPart = (org?.subUnit || subUnit || parentUnit || "UNIT").trim()
+  const parentPart = (org?.parentUnit || parentUnit || "").trim()
+  const hasDistinctParent =
+    Boolean(parentPart) &&
+    parentPart.toUpperCase() !== unitPart.toUpperCase()
+  const prefix = isDraft ? "DRAF-SK" : "SK"
+  return hasDistinctParent
+    ? `${prefix}-${y}-${unitPart}-${parentPart}`
+    : `${prefix}-${y}-${unitPart}`
+}
+
 const LEGACY_RANDOM_LTR_REGEX = /^LTR-\d{4}-(IV|III|II|I)-.+-[0-9a-f]{6}$/i
 const LEGACY_RANDOM_DRAF_LTR_REGEX =
   /^DRAF-LTR-\d{4}-(IV|III|II|I)-.+-[0-9a-f]{6}$/i
+const LEGACY_RANDOM_SK_REGEX = /^SK-\d{4}-.+-[0-9a-f]{6}$/i
+const LEGACY_RANDOM_DRAF_SK_REGEX = /^DRAF-SK-\d{4}-.+-[0-9a-f]{6}$/i
 
 /**
- * Menampilkan kode dokumen baku; otomatis menormalisasi ID lama berakhiran hash acak
- * (misal LTR-2026-I-PRODI S1-TI-b29509) menjadi format LTW-I-2026-PRODI S1-TI-FTEN.
+ * Menormalisasi kode dokumen lama berakhiran hash 6 karakter ke format baku SK / LTW.
  */
 export function formatDisplayDocumentCode(
   record: Pick<
@@ -53,6 +86,18 @@ export function formatDisplayDocumentCode(
     "id" | "type" | "period" | "unit" | "subUnit" | "parentUnit" | "status"
   >,
 ): string {
+  if (record.type === "Sasaran Kinerja") {
+    const isLegacySubmitted = LEGACY_RANDOM_SK_REGEX.test(record.id)
+    const isLegacyDraft = LEGACY_RANDOM_DRAF_SK_REGEX.test(record.id)
+    if (!isLegacySubmitted && !isLegacyDraft) return record.id
+    const year = record.period.match(/\b(\d{4})\b/)?.[1] ?? "2026"
+    return buildSasaranDocumentCode({
+      year,
+      subUnit: record.subUnit || record.unit,
+      parentUnit: record.parentUnit,
+      isDraft: isLegacyDraft || record.status === "Draf",
+    })
+  }
   if (record.type !== "Laporan Triwulan") return record.id
   const isLegacySubmitted = LEGACY_RANDOM_LTR_REGEX.test(record.id)
   const isLegacyDraft = LEGACY_RANDOM_DRAF_LTR_REGEX.test(record.id)
@@ -353,7 +398,9 @@ export function detectTriwulanItemStride(record: HistoryRecord): 11 | 12 {
 
 export function resolveRecordQuarter(record: Pick<HistoryRecord, "period">): string {
   return (
-    record.period.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ?? ""
+    (record.period ?? "")
+      .match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]
+      ?.toUpperCase() ?? ""
   )
 }
 

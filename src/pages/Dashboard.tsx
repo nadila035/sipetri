@@ -641,17 +641,26 @@ export function Dashboard({
                 <div className="ss-chart-scroll" data-lenis-prevent>
                   <div className="ss-chart-stage">
                     <div className="ss-chart-gridlines" aria-hidden="true">
-                      <span>100%</span>
-                      <span>50%</span>
-                      <span>0%</span>
+                      <div className="ss-grid-tick is-top">
+                        <span>100%</span>
+                        <i />
+                      </div>
+                      <div className="ss-grid-tick is-mid">
+                        <span>50%</span>
+                        <i />
+                      </div>
+                      <div className="ss-grid-tick is-base">
+                        <span>0%</span>
+                        <i />
+                      </div>
                     </div>
                     <div className="ss-bar-columns">
                       {annualDynamicAchievement.bars.map((bar) => {
                         const isFull = bar.percentage >= 100
-                        const barHeight = Math.max(
-                          bar.percentage > 0 ? 8 : 4,
-                          Math.round((bar.percentage / 100) * 136),
-                        )
+                        const barHeight =
+                          bar.percentage > 0
+                            ? Math.max(6, Math.round((bar.percentage / 100) * 148))
+                            : 3
                         return (
                           <div
                             className="ss-bar-column"
@@ -659,13 +668,14 @@ export function Dashboard({
                             title={`${bar.xLabel} · ${bar.programName} (${bar.strategicGoal}) : ${formatCapaianPercent(bar.percentage)}`}
                           >
                             <div className="ss-bar-slot">
-                              <b className={isFull ? "is-full" : undefined}>
-                                {formatCapaianPercent(bar.percentage)}
-                              </b>
                               <div
-                                className={`ss-bar-fill${isFull ? " is-full" : ""}`}
+                                className={`ss-bar-fill${isFull ? " is-full" : ""}${bar.percentage === 0 ? " is-zero" : ""}`}
                                 style={{ height: `${barHeight}px` }}
-                              />
+                              >
+                                <b className={isFull ? "is-full" : undefined}>
+                                  {formatCapaianPercent(bar.percentage)}
+                                </b>
+                              </div>
                             </div>
                             <span className="ss-bar-x-label">{bar.xLabel}</span>
                           </div>
@@ -689,12 +699,27 @@ export function Dashboard({
               >
                 {formatCapaianPercent(annualDynamicAchievement.capaianPercent)}
               </strong>
+              <div
+                className="annual-pure-progress"
+                aria-hidden="true"
+              >
+                <span
+                  className={
+                    annualDynamicAchievement.capaianPercent >= 100
+                      ? "is-full"
+                      : undefined
+                  }
+                  style={{
+                    width: `${Math.min(100, Math.max(0, annualDynamicAchievement.capaianPercent))}%`,
+                  }}
+                />
+              </div>
               <span className="annual-pure-meta">
-                Mengacu hasil Triwulan {latestOpenedQuarter} {year}
+                Hasil Triwulan {latestOpenedQuarter} · {year}
               </span>
               <small className="annual-pure-sub">
                 {annualDynamicAchievement.completedSasaran} dari{" "}
-                {annualDynamicAchievement.totalSasaran} sasaran tuntas 100%
+                {annualDynamicAchievement.totalSasaran} sasaran tuntas
               </small>
             </div>
           </div>
@@ -706,8 +731,10 @@ export function Dashboard({
               {annualDynamicAchievement.bars.map((bar) => (
                 <li key={`cap-${bar.key}`}>
                   <code>{bar.xLabel}</code>
-                  <span>{bar.programName}</span>
-                  <b>{formatCapaianPercent(bar.percentage)}</b>
+                  <span title={bar.programName}>{bar.programName}</span>
+                  <b className={bar.percentage >= 100 ? "is-full" : undefined}>
+                    {formatCapaianPercent(bar.percentage)}
+                  </b>
                 </li>
               ))}
             </ul>

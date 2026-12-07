@@ -61,6 +61,7 @@ type RiwayatLaporanProps = {
   onOpenMenu?: (label: string) => void
   initialStatus?: "Semua" | HistoryStatus
   openRecordRequest?: { id: string; seq: number; revise?: boolean } | null
+  unitFilterRequest?: { unit: string; seq: number } | null
 }
 
 function historyPeriod(period: string) {
@@ -76,6 +77,7 @@ export function RiwayatLaporan({
   onOpenMenu: _onOpenMenu,
   initialStatus = "Semua",
   openRecordRequest,
+  unitFilterRequest,
 }: RiwayatLaporanProps) {
   const { data, setData } = useReporting()
   const { session } = useAuth()
@@ -191,6 +193,18 @@ export function RiwayatLaporan({
   }
 
   const [lastRecordSeq, setLastRecordSeq] = useState(0)
+  const [lastUnitSeq, setLastUnitSeq] = useState(0)
+  useEffect(() => {
+    if (!unitFilterRequest || unitFilterRequest.seq === lastUnitSeq) return
+    setLastUnitSeq(unitFilterRequest.seq)
+    if (isPimpinan) {
+      setScope("children")
+      setChildUnitFilter(unitFilterRequest.unit)
+      setTab("Semua")
+      setStatus("Semua")
+    }
+  }, [unitFilterRequest, lastUnitSeq, isPimpinan])
+
   useEffect(() => {
     if (!openRecordRequest || openRecordRequest.seq === lastRecordSeq) return
     setLastRecordSeq(openRecordRequest.seq)

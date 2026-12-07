@@ -36,10 +36,6 @@ import {
 } from "../utils/review"
 import { undoRecordValidation } from "../utils/revision"
 import {
-  collectVerifiedEvidenceArchive,
-  exportVerifiedEvidenceCsv,
-} from "../utils/archive"
-import {
   appendNotifications,
   buildPeriodNotification,
   createAppNotification,
@@ -99,12 +95,14 @@ export function Admin({
   active,
   notify,
   openRecordRequest,
+  unitFilterRequest,
   onSelectMenu,
   onOpenBroadcast,
 }: {
   active: string
   notify: NotifyFn
   openRecordRequest?: { id: string; seq: number } | null
+  unitFilterRequest?: { unit: string; seq: number } | null
   onSelectMenu?: (label: string) => void
   onOpenBroadcast?: (
     preset?: NotificationTargetScope | BroadcastPresetOptions,
@@ -147,9 +145,6 @@ export function Admin({
   const [detailRecord, setDetailRecord] = useState<HistoryRecord | null>(null)
   const [undoTarget, setUndoTarget] = useState<HistoryRecord | null>(null)
   const [undoReason, setUndoReason] = useState("")
-  const [archiveView, setArchiveView] = useState<"evidence" | "documents">(
-    "evidence",
-  )
   const [masterExportOpen, setMasterExportOpen] = useState(false)
   const [selectedArchiveIds, setSelectedArchiveIds] = useState<string[]>([])
   const masterExportRef = useRef<HTMLDivElement>(null)
@@ -202,6 +197,15 @@ export function Admin({
       setActiveNoteIndex(null)
       setReviewReturnTarget("page")
     }
+  }
+
+  const [lastUnitSeq, setLastUnitSeq] = useState(0)
+  if (unitFilterRequest && unitFilterRequest.seq !== lastUnitSeq) {
+    setLastUnitSeq(unitFilterRequest.seq)
+    setDocTypeTab("Semua")
+    setUnit(unitFilterRequest.unit)
+    setQuery("")
+    setStatus("")
   }
 
   const allYears = collectReportingYears(data)
@@ -368,7 +372,7 @@ export function Admin({
   const records = submittedRecords.filter((r) => {
     const org = resolveOrganization(r)
     const searchable =
-      `${r.title} ${r.id} ${r.unit} ${org?.parentUnit ?? ""} ${org?.subUnit ?? ""} ${r.author ?? ""}`.toLowerCase()
+      `${r.title} ${r.id} ${formatDisplayDocumentCode(r)} ${r.unit} ${org?.parentUnit ?? ""} ${org?.subUnit ?? ""} ${r.author ?? ""}`.toLowerCase()
     return (
       (!year || r.period.includes(year)) &&
       (!effectiveQuarter ||
@@ -1384,7 +1388,7 @@ export function Admin({
     "Arsip dan Rekapitulasi": {
       title: "Arsip & Rekapitulasi Dokumen",
       leftLabel:
-        "Mengumpulkan otomatis berkas eviden dari Laporan Triwulan berstatus Sudah Sesuai serta arsip dokumen resmi.",
+        "Arsip resmi dokumen Sasaran Kinerja & Laporan Triwulan lintas tahun.",
       rightLabel: `Total ${reportingUnits.length} Unit Pelapor ITPLN`,
     },
     "Periode dan Tenggat Waktu": {
@@ -1399,19 +1403,6 @@ export function Admin({
     Disetujui: queue.filter((r) => r.status === "Disetujui").length,
     Revisi: queue.filter((r) => r.status === "Revisi").length,
   }
-
-  const verifiedEvidenceEntries = useMemo(
-    () =>
-      isArchivePage
-        ? collectVerifiedEvidenceArchive(data.records, {
-            year,
-            quarter: effectiveQuarter,
-            unit,
-            query,
-          })
-        : [],
-    [isArchivePage, data.records, year, effectiveQuarter, unit, query],
-  )
 
   const visibleArchiveIds = isArchivePage ? queue.map((r) => r.id) : []
   const selectedArchiveSet = new Set(selectedArchiveIds)
@@ -2196,104 +2187,49 @@ export function Admin({
                         <div
                           className="history-tabs"
                           role="tablist"
-                          aria-label="Tampilan arsip dokumen"
+                          aria-label="Jenis dokumen arsip"
                         >
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={archiveView === "evidence"}
-                            className={
-                              archiveView === "evidence" ? "active" : ""
-                            }
-                            onClick={() => setArchiveView("evidence")}
-                          >
-                            Arsip Eviden Triwulan ({verifiedEvidenceEntries.length})
-                          </button>
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={archiveView === "documents"}
-                            className={
-                              archiveView === "documents" ? "active" : ""
-                            }
-                            onClick={() => setArchiveView("documents")}
-                          >
-                            Daftar Dokumen ({queue.length})
-                          </button>
+                          {(
+                            [
+                              "Semua",
+                              "Laporan Triwulan",
+                              "Sasaran Kinerja",
+                            ] as const
+                          ).map((tabOption) => (
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={docTypeTab === tabOption}
+                              className={
+                                docTypeTab === tabOption ? "active" : ""
+                              }
+                              key={tabOption}
+                              onClick={() => setDocTypeTab(tabOption)}
+                            >
+                              {tabOption}
+                            </button>
+                          ))}
                         </div>
-                        {archiveView === "evidence" ? (
+                        {selectedArchiveRecords.length > 0 && (
                           <div className="admin-batch-bar">
                             <span className="admin-batch-count">
-                              Otomatis dari Laporan Triwulan berstatus Sudah Sesuai
+                              {selectedArchiveRecords.length} dokumen dipilih
                             </span>
                             <button
                               type="button"
-                              className="secondary-button"
-                              disabled={verifiedEvidenceEntries.length === 0}
+                              className="primary-button admin-batch-csv-btn"
                               onClick={() =>
                                 notify(
-                                  exportVerifiedEvidenceCsv(
-                                    verifiedEvidenceEntries,
+                                  exportArchiveRecapExcel(
+                                    selectedArchiveRecords,
                                     year,
                                     effectiveQuarter,
                                   ),
                                 )
                               }
                             >
-                              <Icon name="download" size={14} />
-                              <span>Unduh Eviden (.csv)</span>
+                              Unduh Terpilih (CSV)
                             </button>
-                          </div>
-                        ) : (
-                          <div className="admin-archive-subtabs-wrap">
-                            <div
-                              className="history-tabs is-sub-tabs"
-                              role="tablist"
-                              aria-label="Jenis dokumen arsip"
-                            >
-                              {(
-                                [
-                                  "Semua",
-                                  "Laporan Triwulan",
-                                  "Sasaran Kinerja",
-                                ] as const
-                              ).map((tabOption) => (
-                                <button
-                                  type="button"
-                                  role="tab"
-                                  aria-selected={docTypeTab === tabOption}
-                                  className={
-                                    docTypeTab === tabOption ? "active" : ""
-                                  }
-                                  key={tabOption}
-                                  onClick={() => setDocTypeTab(tabOption)}
-                                >
-                                  {tabOption}
-                                </button>
-                              ))}
-                            </div>
-                            {selectedArchiveRecords.length > 0 && (
-                              <div className="admin-batch-bar">
-                                <span className="admin-batch-count">
-                                  {selectedArchiveRecords.length} dokumen dipilih
-                                </span>
-                                <button
-                                  type="button"
-                                  className="primary-button admin-batch-csv-btn"
-                                  onClick={() =>
-                                    notify(
-                                      exportArchiveRecapExcel(
-                                        selectedArchiveRecords,
-                                        year,
-                                        effectiveQuarter,
-                                      ),
-                                    )
-                                  }
-                                >
-                                  Unduh Terpilih (CSV)
-                                </button>
-                              </div>
-                            )}
                           </div>
                         )}
                       </div>
@@ -2307,14 +2243,10 @@ export function Admin({
                             id="admin-filter-query"
                             name="query"
                             type="search"
-                            aria-label="Cari dokumen, kode, program, atau tautan eviden"
+                            aria-label="Cari dokumen, kode, atau unit"
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
-                            placeholder={
-                              archiveView === "evidence"
-                                ? "Cari kode LTW, unit, program kerja, atau tautan eviden..."
-                                : "Cari dokumen, kode, atau unit..."
-                            }
+                            placeholder="Cari dokumen, kode, atau unit..."
                           />
                         </label>
                         {filters}
@@ -2341,125 +2273,6 @@ export function Admin({
                     </div>
                   )}
 
-                  {isArchivePage && archiveView === "evidence" ? (
-                    <div className="admin-table-wrap">
-                      <table className="admin-evidence-archive-table">
-                        <thead>
-                          <tr>
-                            <th>KODE &amp; PERIODE</th>
-                            <th>UNIT PELAPOR</th>
-                            <th>PROGRAM KERJA &amp; SASARAN</th>
-                            <th>CAPAIAN</th>
-                            <th>TAUTAN EVIDEN</th>
-                            <th>STATUS</th>
-                            <th>AKSI</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {verifiedEvidenceEntries.length > 0 ? (
-                            verifiedEvidenceEntries.map((ev) => {
-                              const parentRec = submittedRecords.find(
-                                (rec) => rec.id === ev.recordId,
-                              )
-                              return (
-                                <tr key={ev.id}>
-                                  <td>
-                                    <div className="admin-doc-summary">
-                                      <strong>{ev.period}</strong>
-                                      <span className="admin-doc-id-pill">
-                                        {ev.documentCode}
-                                      </span>
-                                    </div>
-                                  </td>
-                                  <td>
-                                    <strong className="admin-unit-main">
-                                      {ev.subUnit}
-                                    </strong>
-                                    <small className="admin-unit-parent">
-                                      {ev.parentUnit}
-                                    </small>
-                                  </td>
-                                  <td>
-                                    <div className="admin-ev-program-cell">
-                                      <strong>{ev.program}</strong>
-                                      <span>{ev.target}</span>
-                                    </div>
-                                  </td>
-                                  <td>
-                                    <strong className="admin-program-count">
-                                      {ev.percentage}
-                                    </strong>
-                                  </td>
-                                  <td>
-                                    <a
-                                      href={ev.evidenceUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="grid-evidence-link"
-                                    >
-                                      <span>{ev.providerLabel}</span>
-                                      <span aria-hidden="true">↗</span>
-                                    </a>
-                                  </td>
-                                  <td>
-                                    <span className="status-chip disetujui">
-                                      {ev.statusLabel}
-                                    </span>
-                                  </td>
-                                  <td>
-                                    <div className="admin-row-icon-actions">
-                                      {parentRec && (
-                                        <>
-                                          <button
-                                            type="button"
-                                            className="admin-row-icon-btn"
-                                            title="Lihat Dokumen"
-                                            aria-label={`Lihat dokumen ${ev.documentCode}`}
-                                            onClick={() =>
-                                              setDetailRecord(parentRec)
-                                            }
-                                          >
-                                            <Icon name="eye" size={16} />
-                                          </button>
-                                          <button
-                                            type="button"
-                                            className="admin-row-icon-btn"
-                                            title="Pratinjau & Cetak PDF"
-                                            aria-label={`Pratinjau cetak PDF ${ev.documentCode}`}
-                                            onClick={() => setPreview(parentRec)}
-                                          >
-                                            <Icon name="printer" size={16} />
-                                          </button>
-                                        </>
-                                      )}
-                                    </div>
-                                  </td>
-                                </tr>
-                              )
-                            })
-                          ) : (
-                            <tr className="admin-empty-row">
-                              <td colSpan={7} className="admin-empty-cell">
-                                <div
-                                  className="empty-history is-archive-empty"
-                                  role="status"
-                                >
-                                  <strong>
-                                    Belum ada berkas eviden berstatus Sudah Sesuai
-                                  </strong>
-                                  <span>
-                                    Tautan eviden akan terkumpul otomatis dari
-                                    setiap Laporan Triwulan yang disahkan
-                                    berstatus Sudah Sesuai oleh Admin.
-                                  </span>
-                                </div>
-                              </td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  ) : (
                   <div className="admin-table-wrap">
                     <table>
                       <thead>
@@ -2593,20 +2406,6 @@ export function Admin({
                                         <Icon name="eye" size={16} />
                                       </button>
                                     )}
-                                    {r.status === "Disetujui" && (
-                                      <button
-                                        type="button"
-                                        className="admin-row-icon-btn is-undo-btn"
-                                        title="Batal Validasi"
-                                        aria-label={`Batal validasi ${r.title} (${displayDocCode})`}
-                                        onClick={() => {
-                                          setUndoReason("")
-                                          setUndoTarget(r)
-                                        }}
-                                      >
-                                        <Icon name="rotateCcw" size={15} />
-                                      </button>
-                                    )}
                                     <button
                                       type="button"
                                       className="admin-row-icon-btn"
@@ -2652,7 +2451,6 @@ export function Admin({
                       </tbody>
                     </table>
                   </div>
-                  )}
                 </section>
               </>
             )}
