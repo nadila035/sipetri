@@ -10,7 +10,7 @@ import {
   getPeriodState,
   quarterFromMonth,
 } from "../utils/workflow"
-import { useReporting } from "../ReportingContext"
+import { collectReportingYears, useReporting } from "../ReportingContext"
 import { DetailModal } from "../components/DetailModal"
 import { Icon } from "../components/Icon"
 import { formatUnitHierarchyDisplay } from "../components/LockedUnitIdentityCard"
@@ -35,7 +35,10 @@ import {
   type SubmitSuccessInfo,
 } from "../components/SubmitSuccessModal"
 import { useDialog } from "../utils/useDialog"
-import { useConfirmableUnsavedChanges } from "../utils/useUnsavedChanges"
+import {
+  confirmNavigation,
+  useConfirmableUnsavedChanges,
+} from "../utils/useUnsavedChanges"
 import {
   buildTriwulanItems,
   formatUpdatedAtLabel,
@@ -561,6 +564,16 @@ export function InputLaporanTriwulan({
     }
   }
 
+  const yearOptions = collectReportingYears(data)
+
+  const handleSelectPeriod = (nextYear: string, nextQuarter: string) => {
+    if (nextYear === year && nextQuarter === quarter) return
+    if (activeDraftId === null && dirtyWithoutDraft && !confirmNavigation()) {
+      return
+    }
+    switchPeriod(nextYear, nextQuarter)
+  }
+
   useConfirmableUnsavedChanges(
     activeDraftId === null && dirtyWithoutDraft,
     "Perubahan progres triwulan belum disimpan sebagai draf. Tetap tinggalkan halaman?",
@@ -819,6 +832,10 @@ export function InputLaporanTriwulan({
   }, [flatRows])
 
   const openRowModal = (row: FlatTriwulanRow) => {
+    if (isLockedForNewInput) {
+      setDetailRow(row)
+      return
+    }
     const s = row.sasaran
     setModalError("")
     setModalState({
@@ -854,6 +871,15 @@ export function InputLaporanTriwulan({
 
   const applyRowModal = (action: "saveDraft" | "apply" | "nextRow") => {
     if (!modalState) return
+    if (isLockedForNewInput) {
+      notify(
+        `${lockReason} Pilih periode yang sedang dibuka untuk memperbarui progres.`,
+        "error",
+      )
+      setModalState(null)
+      setModalError("")
+      return
+    }
     if (modalState.isLockedCompleted) {
       setModalState(null)
       return
@@ -1297,29 +1323,52 @@ export function InputLaporanTriwulan({
         steps={workflowSteps}
         controls={
           <div className="workflow-select-group">
-            <span
-              className="workflow-select-control is-locked-period"
-              title="Periode triwulan mengikuti jadwal aktif yang dibuka Admin PRP"
+            <label
+              className="workflow-select-control"
+              htmlFor="triwulan-quarter"
             >
-              <Icon name="lock" size={14} />
-              <span className="locked-period-text">
-                Triwulan {quarter} ({quarterDescriptions[quarter]}) · {year}
-              </span>
-              <span
-                className={`locked-period-tag is-${periodState.status}`}
+              <Icon name="calendar" size={14} />
+              <span className="sr-only">Triwulan pelaporan</span>
+              <select
+                id="triwulan-quarter"
+                name="quarter"
+                aria-label="Triwulan pelaporan"
+                value={quarter}
+                onChange={(e) => handleSelectPeriod(year, e.target.value)}
               >
-                {formatPeriodStatusTag(periodState.status)}
-              </span>
-            </span>
-            {(quarter !== data.quarter || year !== data.year) && (
-              <button
-                type="button"
-                className="selection-reset-btn"
-                onClick={() => switchPeriod(data.year, data.quarter)}
+                {(["I", "II", "III", "IV"] as const).map((q) => {
+                  const qState = getPeriodState(
+                    data.periods[`${year}-${q}`],
+                    nowMs,
+                  )
+                  const tag = formatPeriodStatusTag(qState.status)
+                  return (
+                    <option key={q} value={q}>
+                      Triwulan {q} ({quarterDescriptions[q]}) · {tag}
+                    </option>
+                  )
+                })}
+              </select>
+            </label>
+            <label
+              className="workflow-select-control is-year"
+              htmlFor="triwulan-year"
+            >
+              <span className="sr-only">Tahun pelaporan</span>
+              <select
+                id="triwulan-year"
+                name="year"
+                aria-label="Tahun pelaporan"
+                value={year}
+                onChange={(e) => handleSelectPeriod(e.target.value, quarter)}
               >
-                Kembali ke periode aktif (TW {data.quarter} {data.year})
-              </button>
-            )}
+                {yearOptions.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         }
         metaExtraLeft={
@@ -1493,8 +1542,9 @@ export function InputLaporanTriwulan({
                   <span className="toolbar-mode-note">13 Kolom Resmi</span>
                 </h2>
                 <p>
-                  Klik baris untuk mengisi progres. Program yang sudah 100% di
-                  triwulan sebelumnya terkunci otomatis.
+                  {isLockedForNewInput
+                    ? "Periode ini sedang terkunci (mode baca-saja). Klik baris untuk melihat detail progres."
+                    : "Klik baris untuk mengisi progres. Program yang sudah 100% di triwulan sebelumnya terkunci otomatis."}
                 </p>
               </div>
               <div className="matrix-filter-bar">
@@ -1641,7 +1691,9 @@ export function InputLaporanTriwulan({
                           const s = row.sasaran
                           const isLocked = Boolean(s.isLockedCompleted)
                           const isRowReadonly =
-                            isLocked || isPeriodSubmittedReadonly
+                            isLocked ||
+                            isPeriodSubmittedReadonly ||
+                            isLockedForNewInput
                           const rowInvalid =
                             !isPeriodSubmittedReadonly &&
                             attempted &&
@@ -1741,13 +1793,15 @@ export function InputLaporanTriwulan({
                               <td className="col-stage">
                                 <span
                                   className={
-                                    !s.stage && !row.isFutureScheduled
+                                    !s.stage &&
+                                    !row.isFutureScheduled &&
+                                    !isRowReadonly
                                       ? "cell-placeholder-text"
                                       : undefined
                                   }
                                 >
                                   {s.stage ||
-                                    (row.isFutureScheduled
+                                    (row.isFutureScheduled || isRowReadonly
                                       ? "-"
                                       : "Klik untuk isi...")}
                                 </span>
@@ -1857,10 +1911,13 @@ export function InputLaporanTriwulan({
                                   {isRowReadonly ? (
                                     <>
                                       <span
-                                        className={`row-status-text ${isLocked || numericPct >= 100
-                                          ? "is-closed"
-                                          : "is-ready"
-                                          }`}
+                                        className={`row-status-text ${
+                                          isLocked || numericPct >= 100
+                                            ? "is-closed"
+                                            : isPeriodSubmittedReadonly
+                                              ? "is-ready"
+                                              : "is-empty"
+                                        }`}
                                       >
                                         <span
                                           className="row-status-dot"
@@ -1871,10 +1928,12 @@ export function InputLaporanTriwulan({
                                             ? `Selesai TW ${s.completedInQuarter ?? ""}`.trim()
                                             : numericPct >= 100
                                               ? "Selesai 100%"
-                                              : latestSubmittedPeriodRecord?.status ===
-                                                "Disetujui"
-                                                ? "Sudah Sesuai"
-                                                : "Terkirim"}
+                                              : isPeriodSubmittedReadonly
+                                                ? latestSubmittedPeriodRecord?.status ===
+                                                  "Disetujui"
+                                                  ? "Sudah Sesuai"
+                                                  : "Terkirim"
+                                                : "Terkunci"}
                                         </span>
                                       </span>
                                       <div className="sticky-action-buttons">
@@ -1890,12 +1949,14 @@ export function InputLaporanTriwulan({
                                         <span
                                           className="row-lock-glyph"
                                           title={
-                                            latestSubmittedPeriodRecord?.status ===
-                                              "Disetujui"
-                                              ? "Laporan Sudah Sesuai · Terkunci"
-                                              : isPeriodSubmittedReadonly
-                                                ? "Laporan Terkirim · Terkunci"
-                                                : "Selesai 100% · Terkunci"
+                                            isLocked
+                                              ? "Selesai 100% · Terkunci"
+                                              : latestSubmittedPeriodRecord?.status ===
+                                                  "Disetujui"
+                                                ? "Laporan Sudah Sesuai · Terkunci"
+                                                : isPeriodSubmittedReadonly
+                                                  ? "Laporan Terkirim · Terkunci"
+                                                  : "Periode Terkunci · Baca-saja"
                                           }
                                           aria-label="Terkunci dan tidak dapat diedit"
                                         >

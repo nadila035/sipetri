@@ -22,11 +22,13 @@ import { buildTriwulanItems, upsertDraftRecord } from "../utils/drafts"
 
 import {
   canReview,
+  formatPeriodCardStatusNote,
   formatPeriodStatusTag,
   formatPeriodWindow,
   formatStatusLabel,
   getDeadlineCardModel,
   getPeriodState,
+  resolveActivePeriodAfterChange,
 } from "../utils/workflow"
 import {
   applyRowReviewNotesToItems,
@@ -212,8 +214,7 @@ export function Admin({
   const [newYearInput, setNewYearInput] = useState(() =>
     String(Math.max(...allYears.map(Number), Number(data.year)) + 1),
   )
-  const [activeYearInput, setActiveYearInput] = useState(data.year)
-  const [activeQuarterInput, setActiveQuarterInput] = useState(data.quarter)
+  const [showAddYear, setShowAddYear] = useState(false)
 
   const [periodYear, setPeriodYear] = useState(data.year)
 
@@ -960,7 +961,31 @@ export function Admin({
       }
     }
 
+    const previewPeriods = {
+      ...data.periods,
+      [slotKey]: nextPeriod,
+    }
+    const previewResolved = resolveActivePeriodAfterChange({
+      currentYear: data.year,
+      currentQuarter: data.quarter,
+      changedSlotKey: slotKey,
+      periods: previewPeriods,
+    })
+    const syncedMessage = previewResolved.changed
+      ? ` Tampilan unit otomatis pindah ke Triwulan ${previewResolved.quarter} · ${previewResolved.year}.`
+      : ""
+
     setData((current) => {
+      const nextPeriods = {
+        ...current.periods,
+        [slotKey]: nextPeriod,
+      }
+      const resolved = resolveActivePeriodAfterChange({
+        currentYear: current.year,
+        currentQuarter: current.quarter,
+        changedSlotKey: slotKey,
+        periods: nextPeriods,
+      })
       const periodNotif = buildPeriodNotification({
         previousPeriod: current.periods[slotKey],
         nextPeriod,
@@ -969,19 +994,34 @@ export function Admin({
         isAnnual: slotKey.endsWith("-annual"),
         actor: `${session?.displayName || "Admin PRP"} (Admin PRP)`,
       })
+      const syncNotif = resolved.changed
+        ? createAppNotification({
+            recipient: "staff",
+            category: "default_period_changed",
+            title: `Triwulan ${resolved.quarter} · Tahun ${resolved.year}`,
+            message: `Tampilan aktif unit otomatis diarahkan ke jadwal yang dibuka Admin PRP.`,
+            actor: `${session?.displayName || "Admin PRP"} (Admin PRP)`,
+            targetMenu: "Dashboard",
+            periodLabel: `Triwulan ${resolved.quarter} · ${resolved.year}`,
+          })
+        : null
+      let nextNotifications = current.notifications
+      if (periodNotif) {
+        nextNotifications = appendNotifications(nextNotifications, periodNotif)
+      }
+      if (syncNotif) {
+        nextNotifications = appendNotifications(nextNotifications, syncNotif)
+      }
       return {
         ...current,
-        periods: {
-          ...current.periods,
-          [slotKey]: nextPeriod,
-        },
-        notifications: periodNotif
-          ? appendNotifications(current.notifications, periodNotif)
-          : current.notifications,
+        year: resolved.year,
+        quarter: resolved.quarter,
+        periods: nextPeriods,
+        notifications: nextNotifications,
       }
     })
     clearSlotDraft(slotKey)
-    notify(feedbackMessage)
+    notify(`${feedbackMessage}${syncedMessage}`)
   }
 
   const handleCardDateChange = (
@@ -1021,7 +1061,30 @@ export function Admin({
     }
     const nextPeriod = draftToPeriodObj(draft)
     const nextState = getPeriodState(nextPeriod)
+    const previewPeriods = {
+      ...data.periods,
+      [slotKey]: nextPeriod,
+    }
+    const previewResolved = resolveActivePeriodAfterChange({
+      currentYear: data.year,
+      currentQuarter: data.quarter,
+      changedSlotKey: slotKey,
+      periods: previewPeriods,
+    })
+    const syncedMessage = previewResolved.changed
+      ? ` Tampilan unit otomatis diarahkan ke Triwulan ${previewResolved.quarter} · ${previewResolved.year}.`
+      : ""
     setData((current) => {
+      const nextPeriods = {
+        ...current.periods,
+        [slotKey]: nextPeriod,
+      }
+      const resolved = resolveActivePeriodAfterChange({
+        currentYear: current.year,
+        currentQuarter: current.quarter,
+        changedSlotKey: slotKey,
+        periods: nextPeriods,
+      })
       const periodNotif = buildPeriodNotification({
         previousPeriod: current.periods[slotKey],
         nextPeriod,
@@ -1030,20 +1093,35 @@ export function Admin({
         isAnnual: slotKey.endsWith("-annual"),
         actor: `${session?.displayName || "Admin PRP"} (Admin PRP)`,
       })
+      const syncNotif = resolved.changed
+        ? createAppNotification({
+            recipient: "staff",
+            category: "default_period_changed",
+            title: `Triwulan ${resolved.quarter} · Tahun ${resolved.year}`,
+            message: `Tampilan aktif unit otomatis diarahkan ke jadwal yang dibuka Admin PRP.`,
+            actor: `${session?.displayName || "Admin PRP"} (Admin PRP)`,
+            targetMenu: "Dashboard",
+            periodLabel: `Triwulan ${resolved.quarter} · ${resolved.year}`,
+          })
+        : null
+      let nextNotifications = current.notifications
+      if (periodNotif) {
+        nextNotifications = appendNotifications(nextNotifications, periodNotif)
+      }
+      if (syncNotif) {
+        nextNotifications = appendNotifications(nextNotifications, syncNotif)
+      }
       return {
         ...current,
-        periods: {
-          ...current.periods,
-          [slotKey]: nextPeriod,
-        },
-        notifications: periodNotif
-          ? appendNotifications(current.notifications, periodNotif)
-          : current.notifications,
+        year: resolved.year,
+        quarter: resolved.quarter,
+        periods: nextPeriods,
+        notifications: nextNotifications,
       }
     })
     clearSlotDraft(slotKey)
     notify(
-      `Jadwal ${slotLabel} ${periodYear} tersimpan (${formatPeriodStatusTag(nextState.status)}).`,
+      `Jadwal ${slotLabel} ${periodYear} tersimpan (${formatPeriodStatusTag(nextState.status)}).${syncedMessage}`,
     )
   }
 
@@ -1092,10 +1170,46 @@ export function Admin({
       }
     })
     selectPeriodYear(candidate)
+    setShowAddYear(false)
     const highestYear = Math.max(...allYears.map(Number), Number(candidate))
     setNewYearInput(String(highestYear + 1))
     notify(
-      `Tahun pelaporan ${candidate} ditambahkan. Data tahun lain tetap tersimpan; atur akses tiap periode di kartu bawah ini.`,
+      `Tahun pelaporan ${candidate} ditambahkan. Nyalakan switch periode di bawah untuk membuka akses unit.`,
+    )
+  }
+
+  const handleSetPrimaryUnitPeriod = (
+    targetYear: string,
+    targetQuarter: string,
+  ) => {
+    setData((current) => {
+      const changed =
+        current.year !== targetYear || current.quarter !== targetQuarter
+      const activeNotif = changed
+        ? createAppNotification({
+            recipient: "staff",
+            category: "default_period_changed",
+            title: `Triwulan ${targetQuarter} · Tahun ${targetYear}`,
+            message: `Tampilan utama beranda dan input unit diarahkan ke jadwal ini.`,
+            actor: `${session?.displayName || "Admin PRP"} (Admin PRP)`,
+            targetMenu: "Dashboard",
+            periodLabel: `Triwulan ${targetQuarter} · ${targetYear}`,
+          })
+        : null
+      return {
+        ...current,
+        year: targetYear,
+        quarter: targetQuarter,
+        availableYears: Array.from(
+          new Set([...(current.availableYears ?? []), targetYear]),
+        ).sort((a, b) => Number(b) - Number(a)),
+        notifications: activeNotif
+          ? appendNotifications(current.notifications, activeNotif)
+          : current.notifications,
+      }
+    })
+    notify(
+      `Tampilan utama unit diarahkan ke Triwulan ${targetQuarter} Tahun ${targetYear}.`,
     )
   }
 
@@ -1112,19 +1226,17 @@ export function Admin({
     const previewState = getPeriodState(previewObj)
     const isDirty = isSlotDirty(slotKey)
     const isLiveOpen = savedState.canSubmit
+    const isPrimaryUnitPeriod =
+      !slot.isAnnual &&
+      periodYear === data.year &&
+      slot.key === data.quarter
 
-    const statusLabel =
-      previewState.status === "open"
-        ? "Akses Dibuka"
-        : previewState.status === "closed" ||
-          previewState.status === "unscheduled"
-          ? "Akses Dikunci"
-          : formatPeriodStatusTag(previewState.status)
+    const statusLabel = formatPeriodCardStatusNote(previewObj)
 
     return (
       <form
         key={slotKey}
-        className={`panel admin-panel admin-slot-card${slot.isAnnual ? " is-annual-card" : ""}${previewState.status === "open" ? " is-active" : ""}${isDirty ? " is-dirty" : ""}`}
+        className={`panel admin-panel admin-slot-card${slot.isAnnual ? " is-annual-card" : ""}${previewState.status === "open" ? " is-active" : ""}${isPrimaryUnitPeriod ? " is-unit-primary" : ""}${isDirty ? " is-dirty" : ""}`}
         onSubmit={(e) => handleCardSave(e, slotKey, slot.label)}
       >
         <div className="admin-slot-head">
@@ -1148,7 +1260,7 @@ export function Admin({
             title={
               isLiveOpen
                 ? "Klik untuk mengunci periode sekarang"
-                : "Klik untuk langsung membuka periode sekarang"
+                : "Klik untuk membuka periode dan mengarahkan tampilan unit ke jadwal ini"
             }
             className={`admin-switch${isLiveOpen ? " is-on" : ""}`}
             onClick={() =>
@@ -1161,13 +1273,31 @@ export function Admin({
 
         <div className="admin-slot-body">
           <div className="admin-slot-status-row">
-            <span className={`admin-slot-status is-${previewState.status}`}>
-              <span className="admin-slot-dot" aria-hidden="true" />
-              {statusLabel}
-            </span>
-            {isDirty && (
-              <span className="admin-slot-dirty-tag">Belum disimpan</span>
-            )}
+            <div className="admin-slot-status-group">
+              <span className={`admin-slot-status is-${previewState.status}`}>
+                <span className="admin-slot-dot" aria-hidden="true" />
+                {statusLabel}
+              </span>
+              {isPrimaryUnitPeriod && (
+                <span className="admin-slot-unit-badge">Tampil di Unit</span>
+              )}
+            </div>
+            <div className="admin-slot-status-actions">
+              {isDirty && (
+                <span className="admin-slot-dirty-tag">Belum disimpan</span>
+              )}
+              {!slot.isAnnual && isLiveOpen && !isPrimaryUnitPeriod && (
+                <button
+                  type="button"
+                  className="admin-slot-make-primary-btn"
+                  onClick={() =>
+                    handleSetPrimaryUnitPeriod(periodYear, slot.key)
+                  }
+                >
+                  Jadikan Utama di Unit
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="admin-slot-dates">
@@ -1232,50 +1362,6 @@ export function Admin({
           )}
         </div>
       </form>
-    )
-  }
-
-  const handleSaveActivePeriod = (e: React.FormEvent) => {
-    e.preventDefault()
-    const targetKey = `${activeYearInput}-${activeQuarterInput}`
-    const targetState = getPeriodState(data.periods[targetKey])
-    if (
-      !targetState.canSubmit &&
-      !window.confirm(
-        `Periode Triwulan ${activeQuarterInput} ${activeYearInput} saat ini berstatus "${formatPeriodStatusTag(targetState.status)}" (staf belum dapat mengirim laporan baru). Tetap jadikan default beranda staf?`,
-      )
-    ) {
-      return
-    }
-    setData((current) => {
-      const changed =
-        current.year !== activeYearInput ||
-        current.quarter !== activeQuarterInput
-      const activeNotif = changed
-        ? createAppNotification({
-          recipient: "staff",
-          category: "default_period_changed",
-          title: `Triwulan ${activeQuarterInput} · Tahun ${activeYearInput}`,
-          message: `Periode default beranda staf diarahkan ke jadwal ini.`,
-          actor: `${session?.displayName || "Admin PRP"} (Admin PRP)`,
-          targetMenu: "Dashboard",
-          periodLabel: `Triwulan ${activeQuarterInput} · ${activeYearInput}`,
-        })
-        : null
-      return {
-        ...current,
-        year: activeYearInput,
-        quarter: activeQuarterInput,
-        availableYears: Array.from(
-          new Set([...(current.availableYears ?? []), activeYearInput]),
-        ).sort((a, b) => Number(b) - Number(a)),
-        notifications: activeNotif
-          ? appendNotifications(current.notifications, activeNotif)
-          : current.notifications,
-      }
-    })
-    notify(
-      `Periode aktif diperbarui ke Triwulan ${activeQuarterInput} Tahun ${activeYearInput}.`,
     )
   }
 
@@ -1393,8 +1479,9 @@ export function Admin({
     },
     "Periode dan Tenggat Waktu": {
       title: `Periode & Tenggat ${periodYear}`,
-      leftLabel: `Jadwal Aktif: Tahun ${periodYear}`,
-      rightLabel: "Atur jendela pengisian dan jadwal tenggat per periode.",
+      leftLabel: `Aktif di Unit: Triwulan ${data.quarter} · ${data.year}`,
+      rightLabel:
+        "Nyalakan switch periode untuk membuka akses sekaligus mengarahkan tampilan unit.",
     },
   }
 
@@ -1434,9 +1521,15 @@ export function Admin({
     )
   }
 
-  const staffTargetPeriodState = getPeriodState(
-    data.periods[`${activeYearInput}-${activeQuarterInput}`],
+  const activeUnitPeriodState = getPeriodState(
+    data.periods[`${data.year}-${data.quarter}`],
   )
+  const openQuarterCountForYear = (["I", "II", "III", "IV"] as const).filter(
+    (q) => getPeriodState(data.periods[`${periodYear}-${q}`]).canSubmit,
+  ).length
+  const annualOpenForYear = getPeriodState(
+    data.periods[`${periodYear}-annual`],
+  ).canSubmit
 
   return (
     <>
@@ -1582,153 +1675,122 @@ export function Admin({
           />
         ) : active === "Periode dan Tenggat Waktu" ? (
           <div className="admin-period-stack">
-            <div className="admin-period-topbar">
-              <section className="panel admin-panel admin-period-panel">
-                <div className="admin-period-panel-head">
-                  <span
-                    className="admin-kpi-icon admin-kpi-icon-blue"
-                    aria-hidden="true"
-                  >
-                    <Icon name="calendar" size={18} />
-                  </span>
-                  <div>
-                    <h2>Tahun Pelaporan</h2>
-                    <p>Pilih atau tambahkan tahun jadwal yang dikelola.</p>
-                  </div>
-                </div>
-                <div className="admin-filters">
-                  <label htmlFor="admin-period-year">
-                    Kelola tahun
-                    <select
-                      id="admin-period-year"
-                      name="periodYear"
-                      value={periodYear}
-                      onChange={(e) => {
-                        if (!hasDirtyPeriodCards || confirmNavigation()) {
-                          selectPeriodYear(e.target.value)
-                        }
-                      }}
-                    >
-                      {allYears.map((y) => (
-                        <option key={y} value={y}>
-                          Tahun {y}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <form className="admin-year-form" onSubmit={handleAddNewYear}>
-                  <label htmlFor="admin-new-year">
-                    Tambah tahun baru (2020-2100)
-                    <div className="admin-inline-form">
-                      <input
-                        id="admin-new-year"
-                        name="newYearInput"
-                        type="number"
-                        min="2020"
-                        max="2100"
-                        value={newYearInput}
-                        onChange={(e) => setNewYearInput(e.target.value)}
-                        aria-label="Tahun pelaporan baru"
-                      />
-                      <button className="admin-secondary-btn" type="submit">
-                        + Buat Tahun Baru
-                      </button>
-                    </div>
-                  </label>
-                </form>
-              </section>
-
-              <section className="panel admin-panel admin-period-panel">
-                <div className="admin-period-panel-head">
-                  <span
-                    className="admin-kpi-icon admin-kpi-icon-green"
-                    aria-hidden="true"
-                  >
-                    <Icon name="clock" size={18} />
-                  </span>
-                  <div>
-                    <h2>Periode Default Beranda Staf</h2>
-                    <p>
-                      Aktif saat ini:{" "}
-                      <strong>
-                        Triwulan {data.quarter} · {data.year}
-                      </strong>
-                      .
-                    </p>
-                  </div>
-                </div>
-                <form
-                  className="admin-year-form"
-                  onSubmit={handleSaveActivePeriod}
+            <section className="panel admin-panel admin-period-controlbar">
+              <div className="admin-period-live-summary">
+                <span
+                  className="admin-kpi-icon admin-kpi-icon-blue"
+                  aria-hidden="true"
                 >
-                  <div className="admin-filters">
-                    <label htmlFor="admin-default-year">
-                      Tahun beranda staf
-                      <select
-                        id="admin-default-year"
-                        name="activeYearInput"
-                        value={activeYearInput}
-                        onChange={(e) => setActiveYearInput(e.target.value)}
-                      >
-                        {allYears.map((y) => (
-                          <option key={y} value={y}>
-                            {y}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label htmlFor="admin-default-quarter">
-                      Triwulan beranda staf
-                      <select
-                        id="admin-default-quarter"
-                        name="activeQuarterInput"
-                        value={activeQuarterInput}
-                        onChange={(e) => setActiveQuarterInput(e.target.value)}
-                      >
-                        {["I", "II", "III", "IV"].map((q) => (
-                          <option key={q} value={q}>
-                            Triwulan {q}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                  <p className="admin-hint">
-                    Status periode pilihan:{" "}
+                  <Icon name="clock" size={18} />
+                </span>
+                <div className="admin-period-live-copy">
+                  <span className="admin-period-live-kicker">
+                    Aktif di Beranda &amp; Input Unit
+                  </span>
+                  <div className="admin-period-live-value">
                     <strong>
-                      {formatPeriodStatusTag(staffTargetPeriodState.status)}
+                      Triwulan {data.quarter} · {data.year}
                     </strong>
-                    .
-                  </p>
-                  <div className="admin-period-form-actions">
-                    <button className="admin-primary" type="submit">
-                      Terapkan ke Beranda Staf
-                    </button>
+                    <span
+                      className={`admin-slot-status is-${activeUnitPeriodState.status}`}
+                    >
+                      <span className="admin-slot-dot" aria-hidden="true" />
+                      {formatPeriodStatusTag(activeUnitPeriodState.status)}
+                    </span>
+                    {periodYear !== data.year && (
+                      <button
+                        type="button"
+                        className="admin-period-jump-btn"
+                        onClick={() => {
+                          if (!hasDirtyPeriodCards || confirmNavigation()) {
+                            selectPeriodYear(data.year)
+                          }
+                        }}
+                      >
+                        Lihat Tahun {data.year}
+                      </button>
+                    )}
                   </div>
-                </form>
-              </section>
-            </div>
-
-            <div className="admin-period-section-head">
-              <div>
-                <h2>Jadwal Periode Tahun {periodYear}</h2>
-                <p>Atur akses pengisian dan rentang tanggal tiap periode.</p>
+                  <p className="admin-period-live-sub">
+                    Tahun {periodYear}:{" "}
+                    {annualOpenForYear
+                      ? "Sasaran Kinerja dibuka"
+                      : "Sasaran Kinerja dikunci"}{" "}
+                    · {openQuarterCountForYear} dari 4 triwulan dibuka.
+                  </p>
+                </div>
               </div>
-            </div>
 
-            <div className="admin-access-callout" role="note">
-              <span className="admin-access-callout-icon" aria-hidden="true">
-                <Icon name="help" size={17} />
-              </span>
-              <div>
-                <strong>Kontrol akses pengisian</strong>
-                <p>
-                  Staf hanya dapat mengisi laporan pada periode yang berstatus
-                  Dibuka dan sebelum tenggat berakhir.
-                </p>
+              <div className="admin-period-year-controls">
+                <label
+                  className="admin-period-year-picker"
+                  htmlFor="admin-period-year"
+                >
+                  <span>Tahun dikelola</span>
+                  <select
+                    id="admin-period-year"
+                    name="periodYear"
+                    value={periodYear}
+                    onChange={(e) => {
+                      if (!hasDirtyPeriodCards || confirmNavigation()) {
+                        selectPeriodYear(e.target.value)
+                      }
+                    }}
+                  >
+                    {allYears.map((y) => (
+                      <option key={y} value={y}>
+                        Tahun {y}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="admin-secondary-btn admin-period-add-trigger"
+                  aria-expanded={showAddYear}
+                  onClick={() => setShowAddYear((prev) => !prev)}
+                >
+                  <Icon name="plus" size={14} />
+                  <span>Tambah Tahun</span>
+                </button>
               </div>
-            </div>
+            </section>
+
+            {showAddYear && (
+              <form
+                className="panel admin-panel admin-add-year-bar"
+                onSubmit={handleAddNewYear}
+              >
+                <div className="admin-add-year-copy">
+                  <strong>Tambah Tahun Pelaporan Baru</strong>
+                  <span>
+                    Membuat slot Sasaran Kinerja &amp; Triwulan I-IV (2020-2100).
+                  </span>
+                </div>
+                <div className="admin-add-year-inputs">
+                  <input
+                    id="admin-new-year"
+                    name="newYearInput"
+                    type="number"
+                    min="2020"
+                    max="2100"
+                    value={newYearInput}
+                    onChange={(e) => setNewYearInput(e.target.value)}
+                    aria-label="Tahun pelaporan baru"
+                  />
+                  <button className="admin-primary" type="submit">
+                    Simpan Tahun
+                  </button>
+                  <button
+                    type="button"
+                    className="admin-secondary-btn"
+                    onClick={() => setShowAddYear(false)}
+                  >
+                    Batal
+                  </button>
+                </div>
+              </form>
+            )}
 
             {renderPeriodCard(periodSlots[0])}
 

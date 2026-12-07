@@ -271,6 +271,101 @@ export function formatDeadlineSummary(
   return "Belum Dijadwalkan"
 }
 
+export function formatPeriodCardStatusNote(
+  period?: Period,
+  now = Date.now(),
+): string {
+  const state = getPeriodState(period, now)
+  const startStr = period?.startDate?.trim() ?? ""
+  const deadlineStr = period?.deadline?.trim() ?? ""
+
+  if (state.status === "open") {
+    if (deadlineStr) return `Dibuka · s.d. ${formatJakartaDate(deadlineStr)}`
+    if (startStr) return `Dibuka · Mulai ${formatJakartaDate(startStr)}`
+    return "Dibuka · Tanpa batas tanggal"
+  }
+  if (state.status === "upcoming") {
+    return startStr
+      ? `Terjadwal · Mulai ${formatJakartaDate(startStr)}`
+      : "Belum Dibuka"
+  }
+  if (state.status === "expired") {
+    return deadlineStr
+      ? `Lewat tenggat · ${formatJakartaDate(deadlineStr)}`
+      : "Lewat Tenggat"
+  }
+  if (state.status === "invalid") {
+    return "Rentang tanggal tidak valid"
+  }
+  if (state.status === "closed") {
+    return "Dikunci Admin"
+  }
+  return "Belum dibuka"
+}
+
+const QUARTER_KEYS = ["I", "II", "III", "IV"] as const
+
+export function resolveActivePeriodAfterChange(params: {
+  currentYear: string
+  currentQuarter: string
+  changedSlotKey: string
+  periods: Record<string, Period>
+  now?: number
+}): { year: string; quarter: string; changed: boolean } {
+  const { currentYear, currentQuarter, changedSlotKey, periods } = params
+  const now = params.now ?? Date.now()
+  const match = changedSlotKey.match(/^(\d{4})-(annual|I|II|III|IV)$/)
+  if (!match) {
+    return { year: currentYear, quarter: currentQuarter, changed: false }
+  }
+
+  const [, slotYear, slotPart] = match
+  const changedState = getPeriodState(periods[changedSlotKey], now)
+
+  if (slotPart === "annual") {
+    if (changedState.canSubmit && slotYear !== currentYear) {
+      const openQuarter =
+        [...QUARTER_KEYS]
+          .reverse()
+          .find((q) => getPeriodState(periods[`${slotYear}-${q}`], now).canSubmit) ??
+        "I"
+      return {
+        year: slotYear,
+        quarter: openQuarter,
+        changed: slotYear !== currentYear || openQuarter !== currentQuarter,
+      }
+    }
+    return { year: currentYear, quarter: currentQuarter, changed: false }
+  }
+
+  if (changedState.canSubmit) {
+    return {
+      year: slotYear,
+      quarter: slotPart,
+      changed: slotYear !== currentYear || slotPart !== currentQuarter,
+    }
+  }
+
+  if (slotYear === currentYear && slotPart === currentQuarter) {
+    const fallbackOpenQuarter = [...QUARTER_KEYS]
+      .reverse()
+      .find(
+        (q) =>
+          q !== slotPart &&
+          getPeriodState(periods[`${currentYear}-${q}`], now).canSubmit,
+      )
+    if (fallbackOpenQuarter) {
+      return {
+        year: currentYear,
+        quarter: fallbackOpenQuarter,
+        changed: fallbackOpenQuarter !== currentQuarter,
+      }
+    }
+  }
+
+  return { year: currentYear, quarter: currentQuarter, changed: false }
+}
+
 export function todayJakartaDateString(now = Date.now()): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: deadlineTimezone,

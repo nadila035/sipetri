@@ -9,11 +9,13 @@ import {
   getPeriodState,
   addDaysToDateString,
   resolveRecordPeriodKey,
+  formatPeriodCardStatusNote,
   formatPeriodStatusTag,
   formatDeadlineSummary,
   formatStatusLabel,
   getDeadlineCardModel,
   canReview,
+  resolveActivePeriodAfterChange,
 } from "./src/utils/workflow.ts"
 
 import { reviseRecord, undoRecordValidation } from "./src/utils/revision.ts"
@@ -2865,4 +2867,79 @@ test("Command Palette isolates items by role and ranks multi-token searches clea
   assert.equal(staffItems.filter((i) => i.category === "unit").length, 0)
   assert.ok(staffItems.some((i) => i.id === "doc:DRAF-SK-2026-FKET-Rektor"))
   assert.ok(!staffItems.some((i) => i.id === "doc:SK-2026-PRODI S1-TI-a9afd0"))
+})
+
+test("Mode A auto-sync switches active unit period when Admin opens or closes schedules", () => {
+  const now = Date.parse("2026-06-15T05:00:00Z")
+  const basePeriods = {
+    "2026-annual": { startDate: "", deadline: "", open: true },
+    "2026-I": { startDate: "", deadline: "", open: true },
+    "2026-II": { startDate: "", deadline: "", open: false, closedByAdmin: true },
+    "2026-III": { startDate: "", deadline: "", open: false },
+    "2026-IV": { startDate: "", deadline: "", open: false },
+  }
+
+  // Opening TW II switches active unit period to TW II while keeping TW I open (Mode A)
+  const openedTW2 = {
+    ...basePeriods,
+    "2026-II": { startDate: "", deadline: "2026-06-30", open: true },
+  }
+  const afterOpenTW2 = resolveActivePeriodAfterChange({
+    currentYear: "2026",
+    currentQuarter: "I",
+    changedSlotKey: "2026-II",
+    periods: openedTW2,
+    now,
+  })
+  assert.deepEqual(afterOpenTW2, { year: "2026", quarter: "II", changed: true })
+  assert.equal(openedTW2["2026-I"].open, true)
+
+  // Closing active TW II falls back to still-open TW I
+  const closedTW2 = {
+    ...openedTW2,
+    "2026-II": { startDate: "", deadline: "2026-06-30", open: false, closedByAdmin: true },
+  }
+  const afterCloseTW2 = resolveActivePeriodAfterChange({
+    currentYear: "2026",
+    currentQuarter: "II",
+    changedSlotKey: "2026-II",
+    periods: closedTW2,
+    now,
+  })
+  assert.deepEqual(afterCloseTW2, { year: "2026", quarter: "I", changed: true })
+
+  // Opening Sasaran Kinerja for a new year moves active unit year to 2027
+  const opened2027Annual = {
+    ...basePeriods,
+    "2027-annual": { startDate: "", deadline: "", open: true },
+    "2027-I": { startDate: "", deadline: "", open: false },
+  }
+  const afterOpen2027 = resolveActivePeriodAfterChange({
+    currentYear: "2026",
+    currentQuarter: "I",
+    changedSlotKey: "2027-annual",
+    periods: opened2027Annual,
+    now,
+  })
+  assert.deepEqual(afterOpen2027, { year: "2027", quarter: "I", changed: true })
+
+  // Card status labels stay concise and explicit
+  assert.equal(
+    formatPeriodCardStatusNote({ startDate: "", deadline: "", open: true }, now),
+    "Dibuka · Tanpa batas tanggal",
+  )
+  assert.equal(
+    formatPeriodCardStatusNote(
+      { startDate: "", deadline: "2026-06-30", open: true },
+      now,
+    ),
+    "Dibuka · s.d. 30 Juni 2026",
+  )
+  assert.equal(
+    formatPeriodCardStatusNote(
+      { startDate: "", deadline: "", open: false, closedByAdmin: true },
+      now,
+    ),
+    "Dikunci Admin",
+  )
 })

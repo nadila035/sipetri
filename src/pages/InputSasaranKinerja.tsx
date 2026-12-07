@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import type { SetStateAction } from "react"
 import { AnimatePresence, motion } from "motion/react"
 import {
@@ -29,7 +29,10 @@ import {
   type SubmitSuccessInfo,
 } from "../components/SubmitSuccessModal"
 import { useDialog } from "../utils/useDialog"
-import { useConfirmableUnsavedChanges } from "../utils/useUnsavedChanges"
+import {
+  confirmNavigation,
+  useConfirmableUnsavedChanges,
+} from "../utils/useUnsavedChanges"
 import {
   buildSasaranKinerjaItems,
   calculateSasaranKinerjaCompleteness,
@@ -303,7 +306,7 @@ export function InputSasaranKinerja({
     }
   }
 
-  const handleChangeYear = (nextYear: string) => {
+  const switchYear = (nextYear: string) => {
     const existingDraft = findDraftForYear(nextYear)
     setDraftYearState(nextYear)
     setAttempted(false)
@@ -333,12 +336,37 @@ export function InputSasaranKinerja({
     }
   }
 
-  useConfirmableUnsavedChanges(
+  const hasUnsavedWithoutDraft =
     activeDraftId === null &&
     criteria.length > 0 &&
-    hasCriteriaContent(criteria, "", ""),
+    hasCriteriaContent(criteria, "", "")
+
+  const handleChangeYear = (nextYear: string) => {
+    if (nextYear === draftYear) return
+    if (hasUnsavedWithoutDraft && !confirmNavigation()) {
+      return
+    }
+    switchYear(nextYear)
+  }
+
+  useConfirmableUnsavedChanges(
+    hasUnsavedWithoutDraft,
     "Isian sasaran kinerja belum disimpan sebagai draf. Tetap tinggalkan halaman?",
   )
+
+  // Follow the active reporting year whenever Admin PRP opens or shifts a period
+  const lastActiveYearRef = useRef(data.year)
+  useEffect(() => {
+    if (lastActiveYearRef.current === data.year) return
+    if (modalState || hasUnsavedWithoutDraft) return
+    lastActiveYearRef.current = data.year
+    if (data.year === draftYear) return
+    switchYear(data.year)
+    notify(
+      `Admin PRP mengaktifkan Tahun Pelaporan ${data.year}. Lembar kerja disesuaikan otomatis.`,
+      "info",
+    )
+  }, [data.year, draftYear, modalState, hasUnsavedWithoutDraft])
 
   const flatRows = useMemo<FlatSasaranRow[]>(() => {
     const rawRows = extractFlatSasaranRows(criteria)
@@ -404,6 +432,13 @@ export function InputSasaranKinerja({
     row: FlatSasaranRow,
     groupNumber: number,
   ) => {
+    if (isLockedForNewInput) {
+      notify(
+        `${lockReason} Pilih tahun periode yang terbuka atau hubungi Admin PRP.`,
+        "error",
+      )
+      return
+    }
     const matchedGoal = strategicGoals.find(
       (g) =>
         (row.strategicGoalId && g.id === row.strategicGoalId) ||
@@ -425,6 +460,10 @@ export function InputSasaranKinerja({
   }
 
   const openEditRowModal = (row: FlatSasaranRow, groupNumber: number) => {
+    if (isLockedForNewInput) {
+      setDetailRow(row)
+      return
+    }
     const matchedGoal = strategicGoals.find(
       (g) =>
         (row.strategicGoalId && g.id === row.strategicGoalId) ||
@@ -448,6 +487,15 @@ export function InputSasaranKinerja({
 
   const applyModalChanges = (saveAsPersistentDraft: boolean) => {
     if (!modalState) return
+    if (isLockedForNewInput) {
+      notify(
+        `${lockReason} Pilih tahun periode yang terbuka atau hubungi Admin PRP.`,
+        "error",
+      )
+      setModalState(null)
+      setModalError("")
+      return
+    }
     const goalName = modalState.strategicGoal.trim()
     const progName = modalState.programName.trim()
     const sasText = modalState.sasaranText.trim()
@@ -612,6 +660,13 @@ export function InputSasaranKinerja({
   }
 
   const removeFlatRow = (row: FlatSasaranRow) => {
+    if (isLockedForNewInput) {
+      notify(
+        `${lockReason} Pilih tahun periode yang terbuka atau hubungi Admin PRP.`,
+        "error",
+      )
+      return
+    }
     const currentRows = extractFlatSasaranRows(criteria)
     const remaining = currentRows.filter((_, idx) => idx !== row.rowIndex)
     setCriteria(rebuildCriteriaFromFlatRows(remaining))
@@ -1203,7 +1258,7 @@ export function InputSasaranKinerja({
                         .filter(Boolean)
                         .join(" ")}
                       onClick={() =>
-                        isShowingApprovedView
+                        isShowingApprovedView || isLockedForNewInput
                           ? setDetailRow(row)
                           : openEditRowModal(row, span.groupNumber)
                       }
@@ -1254,7 +1309,7 @@ export function InputSasaranKinerja({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="matrix-row-actions">
-                          {isShowingApprovedView ? (
+                          {isShowingApprovedView || isLockedForNewInput ? (
                             <>
                               <button
                                 type="button"
@@ -1268,9 +1323,11 @@ export function InputSasaranKinerja({
                               <span
                                 className="row-lock-glyph"
                                 title={
-                                  annualPrereq.status === "approved"
-                                    ? "Sudah Sesuai · Terkunci"
-                                    : "Terkirim · Terkunci"
+                                  isShowingApprovedView
+                                    ? annualPrereq.status === "approved"
+                                      ? "Sudah Sesuai · Terkunci"
+                                      : "Terkirim · Terkunci"
+                                    : "Periode Terkunci · Baca-saja"
                                 }
                                 aria-label="Terkunci dan tidak dapat diedit"
                               >
