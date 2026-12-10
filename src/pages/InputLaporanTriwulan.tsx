@@ -869,7 +869,7 @@ export function InputLaporanTriwulan({
     })
   }
 
-  const applyRowModal = (action: "saveDraft" | "apply" | "nextRow") => {
+  const applyRowModal = (action: "saveDraft" | "apply") => {
     if (!modalState) return
     if (isLockedForNewInput) {
       notify(
@@ -970,38 +970,14 @@ export function InputLaporanTriwulan({
     })
 
     setPrograms(nextPrograms)
-
-    if (action === "saveDraft") {
-      persistDraftImmediate(
-        nextPrograms,
-        year,
-        quarter,
-        "Draf progres baris berhasil disimpan.",
-      )
-      setModalState(null)
-      setModalError("")
-      return
-    }
-
-    if (action === "nextRow") {
-      persistDraftImmediate(nextPrograms, year, quarter)
-      const currentFlatIndex = flatRows.findIndex(
-        (r) => r.pIdx === modalState.pIdx && r.sIdx === modalState.sIdx,
-      )
-      const nextEditable = flatRows
-        .slice(currentFlatIndex + 1)
-        .find((r) => !r.sasaran.isLockedCompleted)
-      if (nextEditable) {
-        const updatedSas =
-          nextPrograms[nextEditable.pIdx]?.sasaranList[nextEditable.sIdx] ??
-          nextEditable.sasaran
-        openRowModal({ ...nextEditable, sasaran: updatedSas })
-        notify("Baris disimpan ke draf. Melanjutkan ke baris berikutnya.")
-        return
-      }
-      notify("Seluruh baris aktif telah selesai diperbarui dan disimpan ke draf.")
-    }
-
+    persistDraftImmediate(
+      nextPrograms,
+      year,
+      quarter,
+      action === "saveDraft"
+        ? "Draf progres baris berhasil disimpan."
+        : "Progres baris berhasil disimpan ke draf.",
+    )
     setModalState(null)
     setModalError("")
   }
@@ -1793,15 +1769,13 @@ export function InputLaporanTriwulan({
                               <td className="col-stage">
                                 <span
                                   className={
-                                    !s.stage &&
-                                    !row.isFutureScheduled &&
-                                    !isRowReadonly
+                                    !s.stage && !row.isFutureScheduled
                                       ? "cell-placeholder-text"
                                       : undefined
                                   }
                                 >
                                   {s.stage ||
-                                    (row.isFutureScheduled || isRowReadonly
+                                    (row.isFutureScheduled
                                       ? "-"
                                       : "Klik untuk isi...")}
                                 </span>
@@ -1911,13 +1885,10 @@ export function InputLaporanTriwulan({
                                   {isRowReadonly ? (
                                     <>
                                       <span
-                                        className={`row-status-text ${
-                                          isLocked || numericPct >= 100
-                                            ? "is-closed"
-                                            : isPeriodSubmittedReadonly
-                                              ? "is-ready"
-                                              : "is-empty"
-                                        }`}
+                                        className={`row-status-text ${isLocked || numericPct >= 100
+                                          ? "is-closed"
+                                          : "is-ready"
+                                          }`}
                                       >
                                         <span
                                           className="row-status-dot"
@@ -1928,12 +1899,10 @@ export function InputLaporanTriwulan({
                                             ? `Selesai TW ${s.completedInQuarter ?? ""}`.trim()
                                             : numericPct >= 100
                                               ? "Selesai 100%"
-                                              : isPeriodSubmittedReadonly
-                                                ? latestSubmittedPeriodRecord?.status ===
-                                                  "Disetujui"
-                                                  ? "Sudah Sesuai"
-                                                  : "Terkirim"
-                                                : "Terkunci"}
+                                              : latestSubmittedPeriodRecord?.status ===
+                                                "Disetujui"
+                                                ? "Sudah Sesuai"
+                                                : "Terkirim"}
                                         </span>
                                       </span>
                                       <div className="sticky-action-buttons">
@@ -1949,14 +1918,12 @@ export function InputLaporanTriwulan({
                                         <span
                                           className="row-lock-glyph"
                                           title={
-                                            isLocked
-                                              ? "Selesai 100% · Terkunci"
-                                              : latestSubmittedPeriodRecord?.status ===
-                                                  "Disetujui"
-                                                ? "Laporan Sudah Sesuai · Terkunci"
-                                                : isPeriodSubmittedReadonly
-                                                  ? "Laporan Terkirim · Terkunci"
-                                                  : "Periode Terkunci · Baca-saja"
+                                            latestSubmittedPeriodRecord?.status ===
+                                              "Disetujui"
+                                              ? "Laporan Sudah Sesuai · Terkunci"
+                                              : isPeriodSubmittedReadonly
+                                                ? "Laporan Terkirim · Terkunci"
+                                                : "Selesai 100% · Terkunci"
                                           }
                                           aria-label="Terkunci dan tidak dapat diedit"
                                         >
@@ -2424,16 +2391,6 @@ export function InputLaporanTriwulan({
                               %
                             </em>
                           </div>
-                          <div className="pct-live-meter" aria-hidden="true">
-                            <i
-                              className={
-                                parsedPct !== null && parsedPct >= 100
-                                  ? "is-full"
-                                  : undefined
-                              }
-                              style={{ width: `${parsedPct ?? 0}%` }}
-                            />
-                          </div>
                         </div>
                         <small
                           id="tw-modal-percentage-hint"
@@ -2670,13 +2627,6 @@ export function InputLaporanTriwulan({
                       onClick={() => applyRowModal("saveDraft")}
                     >
                       Simpan Draf
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      onClick={() => applyRowModal("nextRow")}
-                    >
-                      Simpan & Baris Berikutnya
                     </button>
                     <button
                       type="button"

@@ -11,7 +11,7 @@ import {
 } from "./annualSources.ts"
 import { parseSentAtTimestamp } from "./organizations.ts"
 import { parsePercentValue } from "./triwulanInput.ts"
-import { QUARTER_ORDER, type Period } from "./workflow.ts"
+import { getPeriodState, QUARTER_ORDER, type Period } from "./workflow.ts"
 
 export type DashboardProgramBar = {
   key: string
@@ -110,9 +110,10 @@ export function computeQuarterCapaianPercent(
 }
 
 /**
- * Menentukan triwulan terakhir yang sedang dibuka oleh Admin pada tahun pelaporan.
- * Jika tidak ada yang berstatus open, fallback ke triwulan terakhir yang memiliki laporan
- * atau periode aktif default.
+ * Menentukan triwulan terakhir yang sedang benar-benar dibuka (canSubmit) oleh Admin
+ * pada tahun pelaporan. Periode yang belum masuk tanggal mulai, lewat tenggat, atau
+ * invalid diabaikan. Jika tidak ada yang sedang dibuka, fallback ke triwulan terakhir
+ * yang memiliki laporan atau periode aktif default.
  */
 export function resolveLatestOpenedQuarter({
   periods,
@@ -120,18 +121,20 @@ export function resolveLatestOpenedQuarter({
   year,
   unitCode,
   fallbackQuarter,
+  now = Date.now(),
 }: {
   periods: Record<string, Period>
   records: HistoryRecord[]
   year: string
   unitCode: string
   fallbackQuarter: string
+  now?: number
 }): string {
   const reversed = [...QUARTER_ORDER].reverse()
 
   for (const q of reversed) {
     const p = periods[`${year}-${q}`]
-    if (p?.open) return q
+    if (getPeriodState(p, now).canSubmit) return q
   }
 
   for (const q of reversed) {

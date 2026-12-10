@@ -2700,7 +2700,8 @@ test("Req 22 & 23: Dashboard Capaian uses (S1+...+SN)/N, dynamic latest opened q
     [["SS01-1", 100]],
   )
 
-  // Dynamic latest opened quarter picks the latest open quarter
+  // Dynamic latest opened quarter picks the latest actively open (canSubmit) quarter
+  const refNow = Date.parse("2026-06-15T05:00:00Z")
   const latestQ = resolveLatestOpenedQuarter({
     periods: {
       "2026-I": { startDate: "", deadline: "", open: false },
@@ -2712,8 +2713,25 @@ test("Req 22 & 23: Dashboard Capaian uses (S1+...+SN)/N, dynamic latest opened q
     year: "2026",
     unitCode: "FKET",
     fallbackQuarter: "I",
+    now: refNow,
   })
   assert.equal(latestQ, "III")
+
+  // Upcoming or expired periods with open:true must NOT be treated as currently opened
+  const activeOnlyQ = resolveLatestOpenedQuarter({
+    periods: {
+      "2026-I": { startDate: "2026-01-01", deadline: "2026-03-31", open: true },
+      "2026-II": { startDate: "2026-06-01", deadline: "2026-06-30", open: true },
+      "2026-III": { startDate: "2026-09-01", deadline: "2026-09-30", open: true },
+      "2026-IV": { startDate: "2026-12-31", deadline: "2026-12-01", open: true },
+    },
+    records: [],
+    year: "2026",
+    unitCode: "FKET",
+    fallbackQuarter: "I",
+    now: refNow,
+  })
+  assert.equal(activeOnlyQ, "II")
 
   // End-to-end computeUnitQuarterAchievement check
   const sk = buildRevisionSk()
