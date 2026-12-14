@@ -60,7 +60,7 @@ export const PORTAL_NAV_LINKS: PortalNavItem[] = [
 export const PORTAL_FEATURED_ACCESS: PortalLinkCard = {
   id: "sipetri-login",
   title: "Gerbang Masuk SIPETRI",
-  description: `Masuk ke ruang kerja pelaporan bagi ${PORTAL_UNIT_COUNT} unit kerja & prodi atau pusat kendali verifikasi Admin PRP.`,
+  description: `Masuk ke ruang kerja pelaporan bagi ${PORTAL_UNIT_COUNT} unit kerja & prodi atau pusat kendali verifikasi Admin.`,
   delayMs: 50,
   kind: "login",
   icon: "lock",
@@ -114,7 +114,7 @@ export const PORTAL_FAQ_CATEGORIES: PortalFaqCategory[] = [
         id: "faq-apa-itu-sipetri",
         question: "Apa itu aplikasi SIPETRI?",
         answer:
-          "SIPETRI (Sistem Pelaporan Triwulan) adalah portal pelaporan kinerja unit kerja di Institut Teknologi PLN. Melalui aplikasi ini, setiap unit menyusun Sasaran Kinerja Tahunan (RKA), melaporkan realisasi Triwulan I hingga Triwulan IV, serta memantau status verifikasi dari Admin PRP.",
+          "SIPETRI (Sistem Pelaporan Triwulan) adalah portal pelaporan kinerja unit kerja di Institut Teknologi PLN. Melalui aplikasi ini, setiap unit menyusun Sasaran Kinerja Tahunan (RKA), melaporkan realisasi Triwulan I hingga Triwulan IV, serta memantau status verifikasi dari Admin.",
       },
       {
         id: "faq-unit-pelapor",
@@ -136,15 +136,15 @@ export const PORTAL_FAQ_CATEGORIES: PortalFaqCategory[] = [
       {
         id: "faq-cara-masuk",
         question:
-          "Bagaimana cara masuk ke SIPETRI untuk unit kerja dan Admin PRP / Renbang?",
+          "Bagaimana cara masuk ke SIPETRI untuk unit kerja, Pimpinan, dan Admin?",
         answer:
-          'Klik tombol Masuk Aplikasi pada halaman ini untuk menuju gerbang login. Gunakan kode unit kerja Anda (contoh: "fket", "ftik", "baum", "bpk") untuk masuk ke ruang kerja unit yang terkunci otomatis, atau gunakan "admin" / "renbang" untuk membuka pusat kendali Admin PRP dan Renbang.',
+          'Klik tombol Masuk Aplikasi pada halaman ini untuk menuju gerbang login. Gunakan kode unit/prodi Anda (contoh: "baum", "bpk", "s1-ti"), kode Pimpinan (contoh: "rektor", "wr1", "fket"), atau "admin" / "renbang" untuk pusat kendali Admin.',
       },
       {
         id: "faq-isolasi-data",
         question: "Mengapa Unit Organisasi pada formulir terkunci otomatis dan menu Laporan Triwulan tidak bisa dibuka di awal?",
         answer:
-          "Nama unit kerja dikunci otomatis sesuai sesi akun unit yang sedang login. Selain itu, alur pelaporan bersifat hierarkis: unit wajib menuntaskan Sasaran Kinerja Tahunan dan memperoleh status Sudah Sesuai dari Admin PRP terlebih dahulu sebelum lembar kerja Laporan Triwulan terbuka otomatis.",
+          "Nama unit kerja dikunci otomatis sesuai sesi akun unit yang sedang login. Selain itu, alur pelaporan bersifat hierarkis: unit wajib menuntaskan Sasaran Kinerja Tahunan dan memperoleh status Sudah Sesuai dari Admin terlebih dahulu sebelum lembar kerja Laporan Triwulan terbuka otomatis.",
       },
     ],
   },

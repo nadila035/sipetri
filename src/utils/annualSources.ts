@@ -248,12 +248,14 @@ export function computeLateStatus({
   percentage,
   completedInQuarter,
   explicitOverride,
+  hasRealInput = false,
 }: {
   currentQuarter: string
   targetQuarter: string
   percentage: number
   completedInQuarter?: string
   explicitOverride?: LateStatus
+  hasRealInput?: boolean
 }): LateStatus {
   if (explicitOverride) return explicitOverride
   if (completedInQuarter) {
@@ -261,8 +263,13 @@ export function computeLateStatus({
       ? "Pencapaian Terlambat"
       : "Tepat Waktu"
   }
-  if (compareQuarters(currentQuarter, targetQuarter) > 0) {
-    return percentage >= 100 ? "Pencapaian Terlambat" : "Terlambat"
+  const qNorm = currentQuarter.trim().toUpperCase()
+  if (compareQuarters(qNorm, targetQuarter) > 0) {
+    if (percentage >= 100) return "Pencapaian Terlambat"
+    return qNorm === "IV" ? "Tidak Terselesaikan" : "Terlambat"
+  }
+  if (qNorm === "IV" && hasRealInput && percentage < 100) {
+    return "Tidak Terselesaikan"
   }
   return "Tepat Waktu"
 }
@@ -599,12 +606,18 @@ export function syncTriwulanFromApprovedAnnual({
 
       const currentPct = parseStoredPercent(working.percentage)
       const isFull = currentPct !== null && currentPct >= 100
+      const hasCurrentInput = Boolean(
+        working.stage.trim() ||
+        working.realization.trim() ||
+        working.percentage.trim() !== "",
+      )
 
       const lateStatus = computeLateStatus({
         currentQuarter: quarter,
         targetQuarter: targetQ,
         percentage: currentPct ?? priorPct,
         explicitOverride: working.adminLateNote ? working.lateStatus : undefined,
+        hasRealInput: hasCurrentInput,
       })
 
       return {

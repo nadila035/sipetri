@@ -10,6 +10,7 @@ import {
   normalizeStrategicGoals,
 } from "./utils/strategicGoals"
 import { localNotificationTransport } from "./utils/notificationTransport"
+import { closeOtherQuarterFlags } from "./utils/periodRules"
 import type { Period } from "./utils/workflow"
 import type {
   AppNotification,
@@ -115,7 +116,7 @@ export function collectReportingYears(data: {
 
 export function defaultInitialPeriods(
   year = "2026",
-  activeQuarter = "III",
+  activeQuarter = "I",
 ): Record<string, Period> {
   return {
     [`${year}-annual`]: { startDate: "", deadline: "", open: true },
@@ -168,10 +169,14 @@ function parseStoredReportingData(
             }),
           )
         : rawPeriods
-      const periods =
+      const basePeriods =
         Object.keys(prunedPeriods).length > 0
           ? prunedPeriods
           : defaultInitialPeriods(safeYear, saved.quarter)
+      const periods = closeOtherQuarterFlags(
+        basePeriods,
+        `${safeYear}-${saved.quarter}`,
+      )
       const shouldClearDefaults = !saved.defaultHistoryCleared
       const cleanedRecords = shouldClearDefaults
         ? saved.records.filter((record) => !DEFAULT_HISTORY_IDS.has(record.id))
@@ -233,6 +238,14 @@ function parseStoredReportingData(
   }
 }
 
+function readStoredReportingRaw(): string | null {
+  try {
+    return localStorage.getItem(storageKey)
+  } catch {
+    return null
+  }
+}
+
 export function ReportingProvider({
   records,
   children,
@@ -240,17 +253,27 @@ export function ReportingProvider({
   records: HistoryRecord[]
   children: ReactNode
 }) {
-  const [loadError, setLoadError] = useState(false)
+  const [initialStored] = useState(() =>
+    parseStoredReportingData(readStoredReportingRaw()),
+  )
+  const [loadError, setLoadError] = useState(
+    () => initialStored.status === "invalid",
+  )
   const skipNextPersistRef = useRef(false)
+  const remoteReadyRef = useRef(false)
+  const skipNextRemotePersistRef = useRef(false)
   const lastPersistedRawRef = useRef<string | null>(null)
   const senderTabId = getRealtimeTabId()
   const [nowMs, setNowMs] = useState<number>(() => Date.now())
 
   const [data, setData] = useState<ReportingData>(() => {
+    if (initialStored.status === "ok") {
+      return initialStored.data
+    }
     const year = "2026"
-    const initial: ReportingData = {
+    return {
       year,
-      quarter: "III",
+      quarter: "I",
       availableYears: ["2026", "2025", "2024"],
       yearsReset2026: true,
       defaultHistoryCleared: true,
@@ -259,23 +282,82 @@ export function ReportingProvider({
       notifications: [],
       drafts: {},
       targetDraft: false,
-      periods: defaultInitialPeriods(year, "III"),
+      periods: defaultInitialPeriods(year, "I"),
       criteria: [],
     }
-    const parsed = parseStoredReportingData(localStorage.getItem(storageKey))
-    if (parsed.status === "ok") {
-      return parsed.data
-    }
-    if (parsed.status === "invalid") {
-      setLoadError(true)
-    }
-    return initial
   })
   const [storageError, setStorageError] = useState("")
   const [savedDraftUpdatedAt, setSavedDraftUpdatedAt] = useState<
     Record<string, string>
   >({})
+  const latestDataRef = useRef(data)
+  latestDataRef.current = data
+  const remoteVersionRef = useRef<number | null>(null)
   useUnsavedChanges(!!storageError)
+
+  useEffect(() => {
+    let cancelled = false
+    const controller = new AbortController()
+
+    fetch("/api/state", {
+      method: "GET",
+      credentials: "include",
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return
+        const body = (await res.json()) as {
+          ok?: boolean
+          hasState?: boolean
+          version?: number
+          data?: unknown
+        }
+        if (cancelled || !body?.ok) return
+        if (typeof body.version === "number") {
+          remoteVersionRef.current = body.version
+        }
+
+        if (body.hasState && body.data) {
+          const raw = JSON.stringify(body.data)
+          const parsed = parseStoredReportingData(raw)
+          if (parsed.status === "ok") {
+            remoteReadyRef.current = true
+            skipNextRemotePersistRef.current = true
+            setLoadError(false)
+            setData(parsed.data)
+          }
+        } else {
+          remoteReadyRef.current = true
+          const putRes = await fetch("/api/state", {
+            method: "PUT",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              data: latestDataRef.current,
+              baseVersion: remoteVersionRef.current,
+            }),
+            signal: controller.signal,
+          }).catch(() => null)
+          if (putRes?.ok) {
+            const putBody = (await putRes.json().catch(() => null)) as {
+              version?: number
+            } | null
+            if (typeof putBody?.version === "number") {
+              remoteVersionRef.current = putBody.version
+            }
+          }
+        }
+      })
+      .catch(() => {
+        // Fallback to localStorage when backend API is offline.
+      })
+
+    return () => {
+      cancelled = true
+      controller.abort()
+    }
+  }, [])
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -291,6 +373,7 @@ export function ReportingProvider({
       if (parsed.status === "ok") {
         lastPersistedRawRef.current = raw
         skipNextPersistRef.current = true
+        skipNextRemotePersistRef.current = true
         setLoadError(false)
         setData(parsed.data)
       }
@@ -374,6 +457,53 @@ export function ReportingProvider({
       )
     }
   }, [data, loadError, senderTabId])
+
+  useEffect(() => {
+    if (loadError || !remoteReadyRef.current) return
+    if (skipNextRemotePersistRef.current) {
+      skipNextRemotePersistRef.current = false
+      return
+    }
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      fetch("/api/state", {
+        method: "PUT",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          data,
+          baseVersion: remoteVersionRef.current,
+        }),
+        signal: controller.signal,
+      })
+        .then(async (res) => {
+          if (!res.ok) return
+          const body = (await res.json().catch(() => null)) as {
+            ok?: boolean
+            version?: number
+            merged?: boolean
+            data?: unknown
+          } | null
+          if (!body?.ok) return
+          if (typeof body.version === "number") {
+            remoteVersionRef.current = body.version
+          }
+          if (body.merged && body.data) {
+            const parsed = parseStoredReportingData(JSON.stringify(body.data))
+            if (parsed.status === "ok") {
+              skipNextRemotePersistRef.current = true
+              setData(parsed.data)
+            }
+          }
+        })
+        .catch(() => {})
+    }, 350)
+
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [data, loadError])
 
   return (
     <ReportingContext.Provider

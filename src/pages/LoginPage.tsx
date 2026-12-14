@@ -194,8 +194,8 @@ export function LoginPage({
                 onClick={() => selectRoleCard("admin")}
               >
                 <div className="login-access-card-top">
-                  <strong>Admin PRP</strong>
-                  <span className="login-access-count">PRP</span>
+                  <strong>Admin</strong>
+                  <span className="login-access-count">Pusat</span>
                 </div>
                 <small>Verifikasi dokumen &amp; master data</small>
               </button>
@@ -242,7 +242,7 @@ export function LoginPage({
 
               <p className="login-role-scope-note">
                 {roleTab === "pimpinan"
-                  ? "Akses Pimpinan dapat mengisi Sasaran Kinerja & Triwulan unit sendiri sekaligus memantau dokumen unit bawahan."
+                  ? "Akses Pimpinan dapat mengisi Sasaran Kinerja & Triwulan secara mandiri sekaligus memantau dokumen unit naungan."
                   : "Akses Unit & Prodi terkunci otomatis pada unit kerja masing-masing untuk pengisian RKA dan Laporan Triwulan."}
               </p>
 
@@ -361,7 +361,7 @@ export function LoginPage({
                   />
                   <span>
                     {matchedPreview.role === "admin"
-                      ? "Akses Admin PRP / Renbang"
+                      ? "Akses Admin"
                       : matchedPreview.role === "pimpinan"
                         ? "Akses Pimpinan / Induk Unit"
                         : "Akses Staf Unit / Prodi"}

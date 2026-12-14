@@ -69,6 +69,7 @@ export type LateStatus =
   | "Tepat Waktu"
   | "Terlambat"
   | "Pencapaian Terlambat"
+  | "Tidak Terselesaikan"
 
 export type ReportRow = {
   strategicGoal?: string
@@ -208,6 +209,7 @@ export type HistoryRecord = {
   sentAt: string
   updatedAt?: string
   status: HistoryStatus
+  unsubmittedClosed?: boolean
   progress: number
   items: HistoryItem[]
   author?: string

@@ -36,7 +36,7 @@ export function StaffReminderBanner({
     <section
       className={`staff-reminder-banner is-${tone}`}
       role={tone === "urgent" ? "alert" : "status"}
-      aria-label="Pengingat dari Admin PRP"
+      aria-label="Pengingat dari Admin"
     >
       <div className="staff-reminder-icon" aria-hidden="true">
         {tone === "urgent" ? "!" : <Icon name="bell" size={18} />}

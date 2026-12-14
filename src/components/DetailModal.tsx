@@ -24,6 +24,7 @@ type DetailModalProps = {
   edits?: Record<number, string>
   revisionLocked?: boolean
   revisionLockReason?: string
+  revisionError?: string
   isDraftPreview?: boolean
   isAdmin?: boolean
   canReview?: boolean
@@ -43,6 +44,7 @@ export function DetailModal({
   edits = {},
   revisionLocked = false,
   revisionLockReason = "",
+  revisionError = "",
   isDraftPreview = false,
   isAdmin = false,
   canReview = true,
@@ -65,7 +67,9 @@ export function DetailModal({
   const displayCode = formatDisplayDocumentCode(record)
   const statusDisplay = isUnsavedTemp
     ? "Belum Disimpan"
-    : formatStatusLabel(record.status)
+    : record.unsubmittedClosed
+      ? "Tidak Terlaporkan"
+      : formatStatusLabel(record.status)
   const showRowNoteCol =
     record.status === "Revisi" ||
     record.items.some((item) => Boolean(item.note?.trim()))
@@ -646,7 +650,8 @@ export function DetailModal({
                                 sas.lateStatus !== "Tepat Waktu" && (
                                   <span
                                     className={
-                                      sas.lateStatus === "Terlambat"
+                                      sas.lateStatus === "Terlambat" ||
+                                      sas.lateStatus === "Tidak Terselesaikan"
                                         ? "late-badge is-overdue"
                                         : "late-badge is-late-done"
                                     }
@@ -726,6 +731,17 @@ export function DetailModal({
               <strong>Pengiriman Ulang Revisi Terkunci</strong>
               <span>{revisionLockReason}</span>
             </div>
+          </div>
+        )}
+
+        {editing && !revisionLocked && revisionError && (
+          <div
+            className="notice is-error"
+            role="alert"
+            style={{ margin: "0 20px 10px" }}
+          >
+            <span aria-hidden="true">!</span>
+            <p className="notice-text">{revisionError}</p>
           </div>
         )}
 
@@ -810,7 +826,9 @@ export function DetailModal({
                         Unduh Excel (.xlsx) <Icon name="download" size={15} />
                       </button>
                     )}
-                    {record.status === "Disetujui" && onUndoValidation && (
+                    {record.status === "Disetujui" &&
+                      !record.unsubmittedClosed &&
+                      onUndoValidation && (
                       <button
                         type="button"
                         className="admin-undo-validation-btn"

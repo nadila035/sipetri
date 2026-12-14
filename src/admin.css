@@ -1254,6 +1254,7 @@
   border: 1px solid #ffffff28;
   border-radius: 13px;
   background: #ffffff12;
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
 
@@ -1826,6 +1827,7 @@
   justify-content: center;
   padding: 24px;
   background: rgba(21, 33, 59, 0.45);
+  -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
 }
 
@@ -3701,6 +3703,7 @@
   display: -webkit-box;
   overflow: hidden;
   -webkit-line-clamp: 3;
+  line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
 }
@@ -3992,6 +3995,7 @@
   justify-content: center;
   padding: 24px;
   background: rgba(21, 33, 59, 0.45);
+  -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
 }
 

@@ -88,10 +88,18 @@ function AppWorkspace({
   )
   const [notice, setNotice] = useState<NoticeState | null>(null)
   const [resumeDraftId, setResumeDraftId] = useState<string | null>(null)
+  const [requestedTriwulanPeriod, setRequestedTriwulanPeriod] = useState<{
+    year: string
+    quarter: string
+    seq: number
+  } | null>(null)
   const [formSession, setFormSession] = useState(0)
   const [historyStatusFilter, setHistoryStatusFilter] = useState<
     "Semua" | HistoryStatus
   >("Semua")
+  const [historyScopeFilter, setHistoryScopeFilter] = useState<
+    "all" | "own" | "children"
+  >("all")
   const [historySession, setHistorySession] = useState(0)
   const [adminRecordRequest, setAdminRecordRequest] = useState<{
     id: string
@@ -246,7 +254,7 @@ function AppWorkspace({
       latest.category === "admin_reminder"
         ? incoming.length === 1
           ? `${latest.priority === "urgent" ? "Pengingat mendesak" : latest.priority === "important" ? "Pengingat penting" : "Pengingat baru"}: ${latest.title}`
-          : `${incoming.length} pengingat baru dari Admin PRP (${latest.title})`
+          : `${incoming.length} pengingat baru dari Admin (${latest.title})`
         : incoming.length === 1
           ? `Notifikasi baru dari ${senderLabel}: ${categoryLabel} - ${latest.title}`
           : `${incoming.length} notifikasi baru dari ${senderLabel} (terbaru: ${categoryLabel} - ${latest.title})`
@@ -302,6 +310,7 @@ function AppWorkspace({
       if (label === "Isi Laporan Triwulan" || label === "Isi Sasaran Kinerja") {
         if (!confirmNavigation()) return
         setResumeDraftId(null)
+        setRequestedTriwulanPeriod(null)
         setStaffRecordRequest(null)
         setFormSession((value) => value + 1)
         setNotice(null)
@@ -311,11 +320,28 @@ function AppWorkspace({
     }
     if (!confirmNavigation()) return
     setResumeDraftId(null)
+    setRequestedTriwulanPeriod(null)
     setStaffRecordRequest(null)
     setFormSession((value) => value + 1)
     setHistoryStatusFilter("Semua")
+    setHistoryScopeFilter("all")
     setHistorySession((value) => value + 1)
     setActive(label)
+    setNotice(null)
+    setTabletDrawerOpen(false)
+  }
+
+  const openTriwulanPeriod = (targetYear: string, targetQuarter: string) => {
+    if (!confirmNavigation()) return
+    setResumeDraftId(null)
+    setStaffRecordRequest(null)
+    setRequestedTriwulanPeriod((prev) => ({
+      year: targetYear,
+      quarter: targetQuarter,
+      seq: (prev?.seq ?? 0) + 1,
+    }))
+    setFormSession((value) => value + 1)
+    setActive("Isi Laporan Triwulan")
     setNotice(null)
     setTabletDrawerOpen(false)
   }
@@ -326,6 +352,20 @@ function AppWorkspace({
     setStaffRecordRequest(null)
     setFormSession((value) => value + 1)
     setHistoryStatusFilter("Revisi")
+    setHistoryScopeFilter("own")
+    setHistorySession((value) => value + 1)
+    setActive("Riwayat")
+    setNotice(null)
+    setTabletDrawerOpen(false)
+  }
+
+  const openWaitingHistory = (scope: "all" | "children") => {
+    if (!confirmNavigation()) return
+    setResumeDraftId(null)
+    setStaffRecordRequest(null)
+    setFormSession((value) => value + 1)
+    setHistoryStatusFilter("Menunggu")
+    setHistoryScopeFilter(scope)
     setHistorySession((value) => value + 1)
     setActive("Riwayat")
     setNotice(null)
@@ -347,6 +387,7 @@ function AppWorkspace({
           ? "Revisi"
           : "Semua",
       )
+      setHistoryScopeFilter("all")
       setHistorySession((value) => value + 1)
       setActive("Riwayat")
       if (notification.recordId) {
@@ -380,6 +421,7 @@ function AppWorkspace({
     if (!confirmNavigation()) return
     setTabletDrawerOpen(false)
     setHistoryStatusFilter("Semua")
+    setHistoryScopeFilter("all")
     setHistorySession((value) => value + 1)
     setActive("Riwayat")
     setNotice(null)
@@ -474,6 +516,7 @@ function AppWorkspace({
         return
       }
       setHistoryStatusFilter("Semua")
+      setHistoryScopeFilter("all")
       setActive("Riwayat")
       setNotice(null)
       setStaffUnitRequest((current) => ({
@@ -622,6 +665,7 @@ function AppWorkspace({
               key={`triwulan-${formSession}`}
               notify={notify}
               resumeDraftId={resumeDraftId}
+              requestedPeriod={requestedTriwulanPeriod}
               onViewHistory={() => selectMenu("Riwayat")}
               onOpenSasaranKinerja={() => selectMenu("Isi Sasaran Kinerja")}
             />
@@ -637,24 +681,29 @@ function AppWorkspace({
             <LateMonitoringPage
               role={role}
               notify={notify}
-              onOpenTriwulan={() => selectMenu("Isi Laporan Triwulan")}
+              onOpenTriwulan={openTriwulanPeriod}
               onOpenDocument={openStaffDocument}
             />
           ) : active === "Riwayat" ? (
             <RiwayatLaporan
               key={`riwayat-${historySession}`}
               initialStatus={historyStatusFilter}
+              initialScope={historyScopeFilter}
               notify={notify}
               onContinueDraft={continueDraft}
               onOpenMenu={selectMenu}
+              onOpenHelp={() => setHelpGuideOpen(true)}
               openRecordRequest={staffRecordRequest}
               unitFilterRequest={staffUnitRequest}
             />
           ) : (
             <Dashboard
+              notify={notify}
               onSelectMenu={selectMenu}
               onOpenRevisions={openRevisionHistory}
+              onOpenWaitingHistory={openWaitingHistory}
               onOpenDocument={openStaffDocument}
+              onOpenTriwulanPeriod={openTriwulanPeriod}
             />
           )}
 

@@ -20,14 +20,14 @@ const ADMIN_ACCOUNTS: Record<string, AuthAccountSummary> = {
   admin: {
     userId: "admin",
     username: "admin",
-    displayName: "Admin PRP / Renbang",
+    displayName: "Admin",
     role: "admin",
     parentUnit: "PRP",
     subUnit: "",
     unitCode: "A05",
     tier: 2,
     tierLabel: "Manajemen Atas",
-    positionTitle: "Administrator PRP / Renbang",
+    positionTitle: "Administrator",
     hierarchyPath: ["Rektor", "PRP"],
     monitoredSubUnits: ORGANIZATION_NODES.map((n) => n.id),
   },
@@ -48,14 +48,14 @@ const ADMIN_ACCOUNTS: Record<string, AuthAccountSummary> = {
   "admin.prp": {
     userId: "admin",
     username: "admin",
-    displayName: "Admin PRP / Renbang",
+    displayName: "Admin",
     role: "admin",
     parentUnit: "PRP",
     subUnit: "",
     unitCode: "A05",
     tier: 2,
     tierLabel: "Manajemen Atas",
-    positionTitle: "Administrator PRP / Renbang",
+    positionTitle: "Administrator",
     hierarchyPath: ["Rektor", "PRP"],
     monitoredSubUnits: ORGANIZATION_NODES.map((n) => n.id),
   },
@@ -147,14 +147,14 @@ export function resolveUnitAccountByCode(
 }
 
 export function getRoleDisplayLabel(role: AuthSession["role"]): string {
-  if (role === "admin") return "Admin PRP / Renbang"
+  if (role === "admin") return "Admin"
   if (role === "pimpinan") return "Pimpinan / Induk Unit (Isi & Pantau Bawahan)"
   return "Unit Kerja / Pelaksana"
 }
 
 export function formatSessionUnitLabel(session: AuthSession | null): string {
   if (!session) return "Belum masuk"
-  if (session.role === "admin") return "Admin PRP / Renbang (Semua Unit)"
+  if (session.role === "admin") return "Admin (Semua Unit)"
   if (session.hierarchyPath && session.hierarchyPath.length > 1) {
     return session.hierarchyPath.join(" > ")
   }
@@ -282,7 +282,47 @@ export function parseStoredSession(raw: string | null): AuthSession | null {
 }
 
 export const browserAuthAdapter: AuthAdapter = {
-  login(username: string, password: string): LoginResult {
+  async login(username: string, password: string): Promise<LoginResult> {
+    if (typeof fetch === "function") {
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ username, password }),
+        })
+        if (res.ok) {
+          const body = (await res.json()) as {
+            ok?: boolean
+            session?: AuthSession
+          }
+          if (body?.ok && body.session) {
+            if (!this.saveSession(body.session)) {
+              return {
+                ok: false,
+                error:
+                  "Sesi tidak dapat disimpan karena penyimpanan browser tidak tersedia.",
+              }
+            }
+            return { ok: true, session: body.session }
+          }
+        } else if (res.status === 400 || res.status === 401 || res.status === 403) {
+          const body = (await res.json().catch(() => null)) as {
+            error?: string
+          } | null
+          return {
+            ok: false,
+            error: body?.error || "Username atau kata sandi tidak valid.",
+          }
+        }
+      } catch {
+        // Fallback to local demo authentication when backend API is offline.
+      }
+    }
+
     const result = authenticateCredentials(username, password)
     if (!result.ok) return result
     if (!this.saveSession(result.session)) {
@@ -341,6 +381,12 @@ export const browserAuthAdapter: AuthAdapter = {
     return savedAny
   },
   clearSession(): void {
+    if (typeof fetch === "function") {
+      fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "include",
+      }).catch(() => {})
+    }
     try {
       if (typeof sessionStorage !== "undefined") {
         sessionStorage.removeItem(AUTH_STORAGE_KEY)
@@ -362,7 +408,7 @@ export function getSessionLockedOrganization(session: AuthSession | null): {
   unitLabel: string
 } {
   if (!session || session.role === "admin") {
-    return { unit: "", subUnit: "", unitLabel: "Administrator PRP" }
+    return { unit: "", subUnit: "", unitLabel: "Administrator" }
   }
   const unit = session.parentUnit
   const subUnit = session.subUnit || session.parentUnit
@@ -494,7 +540,7 @@ export function getUserReadStorageKey(session: AuthSession | null): string {
 export function getSessionRoleSubtitle(
   session: Pick<AuthSession, "role" | "subUnit" | "positionTitle">,
 ): string {
-  if (session.role === "admin") return "Administrator PRP"
+  if (session.role === "admin") return "Administrator"
   if (session.role === "pimpinan") {
     const subUnit = session.subUnit.trim()
     if (subUnit === "Rektor") return "Pimpinan Institusi"

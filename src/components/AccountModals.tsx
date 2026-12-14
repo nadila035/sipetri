@@ -34,7 +34,7 @@ export function AccountInfoModal({
     session.role === "admin"
       ? "Seluruh bagian, prodi, dan unit kerja (Verifikasi & Master Data)"
       : session.role === "pimpinan"
-        ? `Isi dan kelola dokumen unit ${session.subUnit}, serta pantau (hanya lihat) ${monitoredList.length} unit bawahan`
+        ? `Isi dan kelola dokumen ${session.subUnit}, serta pantau (hanya lihat) ${monitoredList.length} unit naungan`
         : `Terkunci otomatis pada unit ${session.subUnit || session.parentUnit} sesuai sesi login aktif`
 
   return (

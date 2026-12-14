@@ -7,8 +7,41 @@ import {
   getTriwulanDisplayRows,
   isAnnualClosingQuarter,
 } from "./format.ts"
+import { getOrganizationNode, resolveOrganization } from "./organizations.ts"
 import { isValidEvidenceLink } from "./triwulanInput.ts"
-import { formatStatusLabel } from "./workflow.ts"
+import { deadlineTimezone, formatStatusLabel } from "./workflow.ts"
+
+export function resolveUnitSuperiorLabel(
+  record: Pick<HistoryRecord, "unit" | "parentUnit" | "subUnit">,
+): string {
+  const org = resolveOrganization(record)
+  const subId = org?.subUnit || record.subUnit || record.unit
+  const node = getOrganizationNode(subId)
+  if (node?.parentId) return node.parentId
+  if (org?.parentUnit && org.parentUnit !== org.subUnit) {
+    return org.parentUnit
+  }
+  if (record.parentUnit && record.parentUnit !== record.unit) {
+    return record.parentUnit
+  }
+  return "Rektor"
+}
+
+export function formatPrintDateTime(now = new Date()): string {
+  const datePart = new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: deadlineTimezone,
+  }).format(now)
+  const timePart = new Intl.DateTimeFormat("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: deadlineTimezone,
+  }).format(now)
+  return `${datePart}, ${timePart} WIB`
+}
 
 function escapeHtml(raw?: string | null): string {
   return String(raw ?? "")
@@ -48,8 +81,13 @@ function renderEvidenceHtml(raw?: string | null): string {
  */
 export function buildPrintablePdfHtml(
   record: HistoryRecord,
-  options?: { logoUrl?: string; printedDateText?: string },
+  options?: {
+    logoUrl?: string
+    printedDateText?: string
+    printedAtText?: string
+  },
 ): string {
+  const now = new Date()
   const docYear = record.period.match(/\b(\d{4})\b/)?.[1] ?? "2026"
   const displayCode =
     record.id === "PRATINJAU-SEMENTARA"
@@ -58,7 +96,9 @@ export function buildPrintablePdfHtml(
   const statusDisplay =
     record.id === "PRATINJAU-SEMENTARA"
       ? "Draf Pratinjau"
-      : formatStatusLabel(record.status)
+      : record.unsubmittedClosed
+        ? "Tidak Terlaporkan"
+        : formatStatusLabel(record.status)
   const logoSrc =
     options?.logoUrl ??
     (typeof window !== "undefined" && window.location?.origin
@@ -70,7 +110,10 @@ export function buildPrintablePdfHtml(
       day: "numeric",
       month: "long",
       year: "numeric",
-    }).format(new Date())
+      timeZone: deadlineTimezone,
+    }).format(now)
+  const printedDateTime = options?.printedAtText ?? formatPrintDateTime(now)
+  const superiorLabel = resolveUnitSuperiorLabel(record)
 
   const unitWithParent =
     record.parentUnit && record.parentUnit !== record.unit
@@ -234,38 +277,19 @@ export function buildPrintablePdfHtml(
       </table>`
   }
 
-  const signaturesHtml =
-    record.type === "Sasaran Kinerja"
-      ? `
-        <div class="pdf-signatures">
-          <div>
-            <span>Menyetujui,</span>
-            <b>REKTOR,</b>
-            <i></i>
-            <strong>................................</strong>
-            <small>NIP/NIDN. ................................</small>
-          </div>
-          <div>
-            <span>Jakarta, ${escapeHtml(printedDate)}</span>
-            <b>PIMPINAN UNIT / FAKULTAS,</b>
-            <i></i>
-            <strong>${escapeHtml(record.author || "................................")}</strong>
-            <small>NIP/NIDN. ................................</small>
-          </div>
-        </div>`
-      : `
+  const signaturesHtml = `
         <div class="pdf-signatures">
           <div>
             <span>Mengetahui,</span>
-            <b>Pimpinan Unit / Fakultas</b>
+            <b>${escapeHtml(superiorLabel)}</b>
             <i></i>
             <strong>( ........................................ )</strong>
           </div>
           <div>
             <span>Jakarta, ${escapeHtml(printedDate)}</span>
-            <b>Penanggung Jawab</b>
+            <b>Pembuat Laporan</b>
             <i></i>
-            <strong>${escapeHtml(record.author || "................................")}</strong>
+            <strong>( ........................................ )</strong>
           </div>
         </div>`
 
@@ -451,8 +475,8 @@ export function buildPrintablePdfHtml(
     ${tableHtml}
     ${signaturesHtml}
     <footer class="pdf-footer">
-      <span>${escapeHtml(displayCode)} · Status: ${escapeHtml(statusDisplay)}</span>
-      <span>Dicetak melalui Sistem Pelaporan Triwulan ITPLN</span>
+      <span>${escapeHtml(displayCode)}</span>
+      <span>Dicetak melalui Sistem Pelaporan Triwulan ITPLN · ${escapeHtml(printedDateTime)}</span>
     </footer>
   </article>
 </body>
@@ -463,10 +487,9 @@ export function buildPrintablePdfHtml(
  * Mencetak atau mengekspor PDF melalui iframe terisolasi A4 Landscape
  * agar tata letak tabel, merge sel, dan tautan bukti tercetak rapi tanpa terpotong.
  */
-export function printRecordPdf(record: HistoryRecord): void {
+function launchPrintHtmlInIframe(html: string, pdfFileTitle: string): void {
   if (typeof document === "undefined" || typeof window === "undefined") return
 
-  const html = buildPrintablePdfHtml(record)
   const iframe = document.createElement("iframe")
   iframe.setAttribute("aria-hidden", "true")
   iframe.style.position = "fixed"
@@ -488,11 +511,6 @@ export function printRecordPdf(record: HistoryRecord): void {
   }
 
   const prevTitle = document.title
-  const displayCode =
-    record.id === "PRATINJAU-SEMENTARA"
-      ? `${record.type}_${record.period}`
-      : formatDisplayDocumentCode(record)
-  const pdfFileTitle = displayCode.replace(/[^\w.-]+/g, "_")
 
   let cleaned = false
   const cleanup = () => {
@@ -542,4 +560,312 @@ export function printRecordPdf(record: HistoryRecord): void {
     }
     window.setTimeout(triggerPrint, 800)
   }
+}
+
+export function printRecordPdf(record: HistoryRecord): void {
+  const html = buildPrintablePdfHtml(record)
+  const displayCode =
+    record.id === "PRATINJAU-SEMENTARA"
+      ? `${record.type}_${record.period}`
+      : formatDisplayDocumentCode(record)
+  const pdfFileTitle = displayCode.replace(/[^\w.-]+/g, "_")
+  launchPrintHtmlInIframe(html, pdfFileTitle)
+}
+
+export function buildAdminRecapPdfHtml(
+  records: HistoryRecord[],
+  options?: {
+    year?: string
+    quarter?: string
+    unitFilter?: string
+    docTypeLabel?: string
+    printedBy?: string
+    printedAtText?: string
+    logoUrl?: string
+  },
+): string {
+  const now = new Date()
+  const printedBy = (options?.printedBy || "Admin").trim() || "Admin"
+  const printedDateTime = options?.printedAtText ?? formatPrintDateTime(now)
+  const logoSrc =
+    options?.logoUrl ??
+    (typeof window !== "undefined" && window.location?.origin
+      ? `${window.location.origin}/logo-itpln.png`
+      : "/logo-itpln.png")
+
+  const periodScopeParts: string[] = []
+  if (options?.quarter) periodScopeParts.push(`Triwulan ${options.quarter}`)
+  if (options?.year) periodScopeParts.push(`Tahun ${options.year}`)
+  const periodScope =
+    periodScopeParts.length > 0
+      ? periodScopeParts.join(" · ")
+      : "Seluruh Tahun & Triwulan"
+  const unitScope = options?.unitFilter?.trim() || "Seluruh Unit Kerja ITPLN"
+  const docTypeScope =
+    options?.docTypeLabel && options.docTypeLabel !== "Semua"
+      ? options.docTypeLabel
+      : "Sasaran Kinerja & Laporan Triwulan"
+
+  const approvedCount = records.filter(
+    (r) => r.status === "Disetujui" && !r.unsubmittedClosed,
+  ).length
+  const waitingCount = records.filter(
+    (r) => r.status === "Menunggu" && !r.unsubmittedClosed,
+  ).length
+  const revisionCount = records.filter((r) => r.status === "Revisi").length
+  const unsubmittedCount = records.filter((r) => Boolean(r.unsubmittedClosed)).length
+
+  const summaryRowsHtml = records
+    .map((rec, idx) => {
+      const code = formatDisplayDocumentCode(rec)
+      const org = resolveOrganization(rec)
+      const subUnit = org?.subUnit || rec.subUnit || rec.unit || "-"
+      const parentUnit = org?.parentUnit || rec.parentUnit || "-"
+      const progCount =
+        rec.type === "Sasaran Kinerja"
+          ? getSasaranKinerjaDisplayRows(rec).length
+          : getTriwulanDisplayRows(rec).length
+      const statusText = rec.unsubmittedClosed
+        ? "Tidak Terlaporkan"
+        : formatStatusLabel(rec.status)
+      return `<tr>
+        <td class="c-center c-bold">${idx + 1}</td>
+        <td>${escapeHtml(code)}</td>
+        <td><strong>${escapeHtml(subUnit)}</strong></td>
+        <td class="c-center">${escapeHtml(parentUnit)}</td>
+        <td class="c-center">${escapeHtml(rec.type)}</td>
+        <td class="c-center">${escapeHtml(rec.period)}</td>
+        <td class="c-center">${progCount}</td>
+        <td class="c-center">${escapeHtml(rec.sentAt || "-")}</td>
+        <td class="c-center c-bold">${escapeHtml(statusText)}</td>
+      </tr>`
+    })
+    .join("")
+
+  const safeTitle = `Rekap_Keseluruhan_SIPETRI_${options?.year || "Semua"}_${options?.quarter ? `TW_${options.quarter}` : "Lengkap"}`.replace(
+    /[^\w.-]+/g,
+    "_",
+  )
+
+  return `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8"/>
+  <title>${escapeHtml(safeTitle)}</title>
+  <style>
+    @page {
+      size: A4 landscape;
+      margin: 11mm 12mm;
+    }
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      color: #0f172a;
+      font-family: "Times New Roman", Times, Georgia, serif;
+      font-size: 10pt;
+      line-height: 1.35;
+    }
+    .pdf-sheet { width: 100%; }
+    .pdf-letterhead {
+      display: grid;
+      grid-template-columns: 62px 1fr 62px;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 7px;
+    }
+    .pdf-logo img {
+      width: 54px;
+      height: 54px;
+      object-fit: contain;
+      display: block;
+    }
+    .pdf-letterhead-copy { text-align: center; }
+    .pdf-letterhead-copy h1 {
+      margin: 0 0 2px;
+      font-size: 15pt;
+      font-weight: 700;
+      color: #0b4f88;
+    }
+    .pdf-letterhead-copy p {
+      margin: 1px 0;
+      font-size: 8.8pt;
+      color: #1e293b;
+    }
+    .pdf-rule {
+      border-top: 2.2px solid #0b4f88;
+      border-bottom: 0.8px solid #0b4f88;
+      height: 4px;
+      margin: 2px 0 9px;
+    }
+    .pdf-meta {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 8px 20px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      padding: 7px 11px;
+      margin-bottom: 10px;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 8.4pt;
+    }
+    .pdf-meta p {
+      margin: 2px 0;
+      display: grid;
+      grid-template-columns: 145px 10px 1fr;
+      align-items: baseline;
+    }
+    .pdf-meta b {
+      color: #334155;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .pdf-meta strong {
+      color: #0f172a;
+      font-weight: 700;
+    }
+    .pdf-title {
+      text-align: center;
+      margin: 6px 0 9px;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+    .pdf-title strong {
+      display: block;
+      font-size: 11.5pt;
+      letter-spacing: 0.03em;
+      color: #0f172a;
+    }
+    .pdf-title span {
+      display: block;
+      margin-top: 2px;
+      font-size: 9pt;
+      font-weight: 700;
+      color: #334155;
+    }
+    .pdf-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 8pt;
+      line-height: 1.3;
+    }
+    .pdf-table thead { display: table-header-group; }
+    .pdf-table tr { page-break-inside: avoid; break-inside: avoid; }
+    .pdf-table th, .pdf-table td {
+      border: 1px solid #1e293b;
+      padding: 4px 5px;
+      vertical-align: middle;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .pdf-table th {
+      background: #bdd7ee;
+      font-weight: 700;
+      text-align: center;
+      color: #0f172a;
+    }
+    .c-center { text-align: center; }
+    .c-bold { font-weight: 700; }
+    .pdf-footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      border-top: 1px solid #cbd5e1;
+      margin-top: 12px;
+      padding-top: 5px;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 7.5pt;
+      color: #475569;
+    }
+  </style>
+</head>
+<body>
+  <article class="pdf-sheet">
+    <header class="pdf-letterhead">
+      <div class="pdf-logo">
+        <img src="${escapeHtml(logoSrc)}" alt="Logo ITPLN"/>
+      </div>
+      <div class="pdf-letterhead-copy">
+        <h1>Institut Teknologi Perusahaan Listrik Negara</h1>
+        <p>Menara PLN Jalan Lingkar Luar Barat Duri Kosambi Cengkareng</p>
+        <p>Website : www.itpln.ac.id / e-Mail : rektorat@itpln.ac.id / Telepon : 0215440342</p>
+      </div>
+      <div class="pdf-spacer"></div>
+    </header>
+    <div class="pdf-rule"></div>
+    <section class="pdf-meta">
+      <div class="meta-col">
+        <p><b>CAKUPAN PERIODE</b><span>:</span><strong>${escapeHtml(periodScope)}</strong></p>
+        <p><b>CAKUPAN UNIT</b><span>:</span><strong>${escapeHtml(unitScope)}</strong></p>
+        <p><b>JENIS DOKUMEN</b><span>:</span><strong>${escapeHtml(docTypeScope)}</strong></p>
+      </div>
+      <div class="meta-col">
+        <p><b>TOTAL DOKUMEN</b><span>:</span><strong>${records.length} (${approvedCount} Sudah Sesuai · ${waitingCount} Menunggu · ${revisionCount} Revisi${unsubmittedCount > 0 ? ` · ${unsubmittedCount} Tidak Terlaporkan` : ""})</strong></p>
+        <p><b>DICETAK OLEH</b><span>:</span><strong>${escapeHtml(printedBy)}</strong></p>
+        <p><b>WAKTU CETAK</b><span>:</span><strong>${escapeHtml(printedDateTime)}</strong></p>
+      </div>
+    </section>
+    <section class="pdf-title">
+      <strong>REKAPITULASI KESELURUHAN PELAPORAN KINERJA &amp; TRIWULAN ITPLN</strong>
+      <span>${escapeHtml(periodScope.toUpperCase())}</span>
+    </section>
+    <table class="pdf-table">
+      <colgroup>
+        <col style="width:4%"/>
+        <col style="width:19%"/>
+        <col style="width:15%"/>
+        <col style="width:10%"/>
+        <col style="width:13%"/>
+        <col style="width:12%"/>
+        <col style="width:8%"/>
+        <col style="width:10%"/>
+        <col style="width:9%"/>
+      </colgroup>
+      <thead>
+        <tr>
+          <th>No</th>
+          <th>Kode Dokumen</th>
+          <th>Unit Pelapor</th>
+          <th>Induk Unit</th>
+          <th>Jenis Dokumen</th>
+          <th>Periode</th>
+          <th>Baris</th>
+          <th>Waktu Kirim</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>${summaryRowsHtml || '<tr><td colspan="9" class="c-center">Tidak ada data dokumen pada cakupan ini.</td></tr>'}</tbody>
+    </table>
+    <footer class="pdf-footer">
+      <span>Rekap Keseluruhan Admin · Dicetak oleh: ${escapeHtml(printedBy)}</span>
+      <span>Dicetak melalui Sistem Pelaporan Triwulan ITPLN · ${escapeHtml(printedDateTime)}</span>
+    </footer>
+  </article>
+</body>
+</html>`
+}
+
+export function printAdminRecapPdf(
+  records: HistoryRecord[],
+  options?: {
+    year?: string
+    quarter?: string
+    unitFilter?: string
+    docTypeLabel?: string
+    printedBy?: string
+  },
+): string {
+  const html = buildAdminRecapPdfHtml(records, options)
+  const pdfFileTitle = `Rekap_Keseluruhan_SIPETRI_${options?.year || "Semua"}_${options?.quarter ? `TW_${options.quarter}` : "Lengkap"}`.replace(
+    /[^\w.-]+/g,
+    "_",
+  )
+  launchPrintHtmlInIframe(html, pdfFileTitle)
+  return `Jendela cetak Rekap Keseluruhan PDF (${records.length} dokumen) siap disimpan.`
 }

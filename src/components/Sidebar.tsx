@@ -115,7 +115,11 @@ export function Sidebar({
       ? monitoredSubUnits
       : undefined,
     nowMs,
-  }).filter((item) => item.lateStatus === "Terlambat").length
+  }).filter(
+    (item) =>
+      item.lateStatus === "Terlambat" ||
+      item.lateStatus === "Tidak Terselesaikan",
+  ).length
 
   const menuGroups: Array<{ title: string; items: NavItem[] }> =
     session.role === "admin"
@@ -246,6 +250,13 @@ export function Sidebar({
                   item.label === "Monitoring Keterlambatan" && overdueCount > 0
 
                 const lockTooltip = `Terkunci: Lengkapi pemilihan sasaran strategis & program kerja dan pastikan Sasaran Kinerja Tahun ${data.year} berstatus "Sudah Sesuai" dari Admin terlebih dahulu.`
+                const navTooltip = isLockedTriwulan
+                  ? lockTooltip
+                  : showLateBadge
+                    ? `${item.label} (${overdueCount} item)`
+                    : showIndicatorDot
+                      ? `${item.label} (Ada Draf)`
+                      : item.label
 
                 return (
                   <button
@@ -258,7 +269,7 @@ export function Sidebar({
                         : item.label
                     }
                     aria-current={active === item.label ? "page" : undefined}
-                    title={isLockedTriwulan ? lockTooltip : item.label}
+                    title={navTooltip}
                     className={[
                       "nav-item",
                       active === item.label && "active",
@@ -281,7 +292,7 @@ export function Sidebar({
                     {showLateBadge && (
                       <span
                         className={`nav-count-pill${overdueCount >= 10 ? " is-multi" : ""}`}
-                        aria-label={`${overdueCount} item tertunggak`}
+                        aria-label={`${overdueCount} item terlambat atau tidak terselesaikan`}
                       >
                         {overdueCount}
                       </span>

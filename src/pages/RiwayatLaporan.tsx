@@ -27,7 +27,7 @@ import {
 } from "../utils/archive"
 import { formatDisplayDocumentCode } from "../utils/format"
 import { formatUpdatedAtLabel } from "../utils/drafts"
-import { reviseRecord } from "../utils/revision"
+import { reviseRecord, validateRevisionEdits } from "../utils/revision"
 import {
   canEditRecordForSession,
   filterRecordsForSession,
@@ -59,7 +59,9 @@ type RiwayatLaporanProps = {
   notify: NotifyFn
   onContinueDraft: (record: HistoryRecord) => void
   onOpenMenu?: (label: string) => void
+  onOpenHelp?: () => void
   initialStatus?: "Semua" | HistoryStatus
+  initialScope?: "all" | "own" | "children"
   openRecordRequest?: { id: string; seq: number; revise?: boolean } | null
   unitFilterRequest?: { unit: string; seq: number } | null
 }
@@ -75,11 +77,13 @@ export function RiwayatLaporan({
   notify,
   onContinueDraft,
   onOpenMenu: _onOpenMenu,
+  onOpenHelp,
   initialStatus = "Semua",
+  initialScope = "all",
   openRecordRequest,
   unitFilterRequest,
 }: RiwayatLaporanProps) {
-  const { data, setData } = useReporting()
+  const { data, setData, nowMs } = useReporting()
   const { session } = useAuth()
   const isPimpinan = session?.role === "pimpinan"
   const ownRecords = filterRecordsForSession(data.records, session)
@@ -103,7 +107,7 @@ export function RiwayatLaporan({
     monitoredGroups.length > 1 ||
     (monitoredGroups.length === 1 &&
       monitoredGroups[0].label !== canonicalOwnSubUnit)
-  const [scope, setScope] = useState<"all" | "own" | "children">("all")
+  const [scope, setScope] = useState<"all" | "own" | "children">(initialScope)
   const [childUnitFilter, setChildUnitFilter] = useState("")
   const [tab, setTab] = useState<
     "Semua" | HistoryType | "Arsip Eviden"
@@ -118,6 +122,7 @@ export function RiwayatLaporan({
   const [successInfo, setSuccessInfo] = useState<SubmitSuccessInfo | null>(null)
   const [editing, setEditing] = useState(false)
   const [edits, setEdits] = useState<Record<number, string>>({})
+  const [revisionError, setRevisionError] = useState("")
 
   const scopedRecords = !isPimpinan
     ? ownRecords
@@ -132,13 +137,13 @@ export function RiwayatLaporan({
     ? data.periods[selectedPeriodKey]
     : undefined
   const selectedPeriodState = selectedPeriodKey
-    ? getPeriodState(selectedPeriod)
+    ? getPeriodState(selectedPeriod, nowMs)
     : null
   const revisionLocked = Boolean(
     editing && selectedPeriodState && !selectedPeriodState.canSubmit,
   )
   const revisionLockReason = revisionLocked
-    ? `${describePeriodLockReason(selectedPeriod, "Periode dokumen ini")} Perpanjangan waktu atau pembukaan periode dari Admin PRP diperlukan sebelum perbaikan dapat dikirim ulang.`
+    ? `${describePeriodLockReason(selectedPeriod, "Periode dokumen ini", nowMs)} Perpanjangan waktu atau pembukaan periode dari Admin diperlukan sebelum perbaikan dapat dikirim ulang.`
     : ""
   const hasRevisionEdits = Boolean(
     editing &&
@@ -185,6 +190,7 @@ export function RiwayatLaporan({
     const canEdit = canEditRecordForSession(record, session)
     setSelected(record)
     setEditing(Boolean(revise && canEdit))
+    setRevisionError("")
     setEdits(
       Object.fromEntries(
         record.items.map((item, index) => [index, item.value]),
@@ -230,16 +236,22 @@ export function RiwayatLaporan({
     if (!canEditRecordForSession(selected, session)) return
     if (selected.status !== "Revisi") return
     if (revisionLocked) {
-      return notify(
+      const msg =
         revisionLockReason ||
-        "Periode pengumpulan sedang terkunci. Hubungi Admin PRP untuk perpanjangan waktu.",
-        "error",
-      )
+        "Periode pengumpulan sedang terkunci. Hubungi Admin untuk perpanjangan waktu."
+      setRevisionError(msg)
+      return notify(msg, "error")
     }
+    const validationError = validateRevisionEdits(selected, edits)
+    if (validationError) {
+      setRevisionError(validationError)
+      return notify(validationError, "error")
+    }
+    setRevisionError("")
     setConfirmInfo({
       title: "Konfirmasi Kirim Perbaikan",
       description:
-        "Periksa kembali perubahan revisi Anda. Setelah dikirim ulang, dokumen akan masuk kembali ke antrean verifikasi Admin PRP.",
+        "Periksa kembali perubahan revisi Anda. Setelah dikirim ulang, dokumen akan masuk kembali ke antrean verifikasi Admin.",
       documentTitle: selected.title,
       period: selected.period,
       unit: selected.unit,
@@ -293,7 +305,7 @@ export function RiwayatLaporan({
     setSuccessInfo({
       title: "Perbaikan Revisi Berhasil Dikirim",
       subtitle:
-        "Hasil perbaikan telah dikirim ulang untuk diverifikasi kembali oleh Admin PRP.",
+        "Hasil perbaikan telah dikirim ulang untuk diverifikasi kembali oleh Admin.",
       documentTitle: updated.title,
       period: updated.period,
       unit: updated.unit,
@@ -325,13 +337,17 @@ export function RiwayatLaporan({
           <button
             type="button"
             className="history-help"
-            onClick={() =>
+            onClick={() => {
+              if (onOpenHelp) {
+                onOpenHelp()
+                return
+              }
               notify(
                 isPimpinan
-                  ? "Dokumen unit bawahan tampil dalam mode hanya lihat (draf bawahan tetap privat sampai dikirim)."
+                  ? "Dokumen unit naungan tampil dalam mode hanya lihat (draf lokal tetap privat sampai dikirim)."
                   : "Status diperbarui otomatis setelah proses verifikasi selesai.",
               )
-            }
+            }}
           >
             <Icon name="help" size={16} /> Panduan Status
           </button>
@@ -381,7 +397,7 @@ export function RiwayatLaporan({
                   setChildUnitFilter("")
                 }}
               >
-                Unit Sendiri · {session?.subUnit} ({ownRecords.length})
+                Milik Saya · {session?.subUnit} ({ownRecords.length})
               </button>
               <button
                 type="button"
@@ -412,7 +428,7 @@ export function RiwayatLaporan({
                 </option>
                 {scope === "all" && canonicalOwnSubUnit && (
                   <option value={`unit:${canonicalOwnSubUnit}`}>
-                    {canonicalOwnSubUnit} (Unit Sendiri)
+                    {canonicalOwnSubUnit} (Milik Saya)
                   </option>
                 )}
                 {useMonitoredOptgroup
@@ -454,7 +470,7 @@ export function RiwayatLaporan({
           <p>
             Menunggu Verifikasi
             <strong className="stat-num-blue">{counts.Menunggu}</strong>
-            <small>Antrean Admin PRP</small>
+            <small>Antrean Admin</small>
           </p>
         </div>
         <div>
@@ -481,26 +497,43 @@ export function RiwayatLaporan({
         className={`history-panel${isPimpinan ? " is-pimpinan-history" : ""}`}
       >
         <div className="history-toolbar">
-          <div className="history-tabs">
-            {(
-              [
-                "Semua",
-                "Laporan Triwulan",
-                "Sasaran Kinerja",
-                "Arsip Eviden",
-              ] as const
-            ).map((item) => (
-              <button
-                className={tab === item ? "active" : ""}
-                key={item}
-                onClick={() => setTab(item)}
-              >
-                {item === "Arsip Eviden"
-                  ? `Arsip Eviden (${verifiedEvidenceList.length})`
-                  : item}
-              </button>
-            ))}
-          </div>
+          {isPimpinan ? (
+            <span className="late-toolbar-count">
+              {tab === "Arsip Eviden" ? (
+                <>
+                  Menampilkan <strong>{verifiedEvidenceList.length}</strong>{" "}
+                  tautan eviden terverifikasi
+                </>
+              ) : (
+                <>
+                  Menampilkan <strong>{filtered.length}</strong> dari{" "}
+                  {scopedRecords.length} dokumen
+                </>
+              )}
+            </span>
+          ) : (
+            <div className="history-tabs">
+              {(
+                [
+                  "Semua",
+                  "Laporan Triwulan",
+                  "Sasaran Kinerja",
+                  "Arsip Eviden",
+                ] as const
+              ).map((item) => (
+                <button
+                  type="button"
+                  className={tab === item ? "active" : ""}
+                  key={item}
+                  onClick={() => setTab(item)}
+                >
+                  {item === "Arsip Eviden"
+                    ? `Arsip Eviden (${verifiedEvidenceList.length})`
+                    : item}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="history-filters">
             <label htmlFor="riwayat-search">
               <Icon name="search" size={16} />
@@ -513,6 +546,22 @@ export function RiwayatLaporan({
                 placeholder="Cari dokumen atau kode..."
               />
             </label>
+            {isPimpinan && (
+              <select
+                id="riwayat-doc-type"
+                name="docTypeFilter"
+                aria-label="Filter jenis dokumen"
+                value={tab}
+                onChange={(e) => setTab(e.target.value as typeof tab)}
+              >
+                <option value="Semua">Semua Jenis</option>
+                <option value="Laporan Triwulan">Laporan Triwulan</option>
+                <option value="Sasaran Kinerja">Sasaran Kinerja</option>
+                <option value="Arsip Eviden">
+                  Arsip Eviden ({verifiedEvidenceList.length})
+                </option>
+              </select>
+            )}
             <select
               id="riwayat-year"
               name="yearFilter"
@@ -632,7 +681,7 @@ export function RiwayatLaporan({
                 <span>
                   Tautan eviden dari program kerja akan otomatis muncul di sini
                   setelah Laporan Triwulan disahkan berstatus Sudah Sesuai oleh
-                  Admin PRP.
+                  Admin.
                 </span>
               </div>
             )}
@@ -735,7 +784,7 @@ export function RiwayatLaporan({
                     ) : (
                       <>
                         <strong>{record.subUnit || record.unit}</strong>
-                        <span>Unit Sendiri</span>
+                        <span>Milik Saya</span>
                       </>
                     )}
                   </div>
@@ -753,13 +802,18 @@ export function RiwayatLaporan({
                   )}
                 </div>
                 <div>
-                  <span className={`status-chip ${record.status.toLowerCase()}`}>
-                    {formatStatusLabel(record.status)}
+                  <span
+                    className={`status-chip ${record.unsubmittedClosed ? "revisi" : record.status.toLowerCase()}`}
+                  >
+                    {record.unsubmittedClosed
+                      ? "Tidak Terlaporkan"
+                      : formatStatusLabel(record.status)}
                   </span>
                 </div>
                 <div className="history-actions">
                   {canEdit && record.status === "Draf" ? (
                     <button
+                      type="button"
                       aria-label={`Lanjut Isi ${record.title}`}
                       onClick={() => {
                         if (!confirmNavigation()) return
@@ -770,13 +824,17 @@ export function RiwayatLaporan({
                     </button>
                   ) : canEdit && record.status === "Revisi" ? (
                     <button
+                      type="button"
                       className="revise-button"
                       onClick={() => openDetail(record, true)}
                     >
                       Perbaiki
                     </button>
                   ) : (
-                    <button onClick={() => openDetail(record, false)}>
+                    <button
+                      type="button"
+                      onClick={() => openDetail(record, false)}
+                    >
                       Lihat Detail
                     </button>
                   )}
@@ -830,7 +888,7 @@ export function RiwayatLaporan({
                     </strong>
                     <span>
                       {isPimpinan && scope === "all"
-                        ? "Dokumen unit sendiri dan kiriman resmi unit naungan akan tampil di sini."
+                        ? "Dokumen milik sendiri dan kiriman resmi unit naungan akan tampil di sini."
                         : "Dokumen Sasaran Kinerja dan Laporan Triwulan yang dibuat akan tampil di sini."}
                     </span>
                   </>
@@ -872,6 +930,7 @@ export function RiwayatLaporan({
         edits={edits}
         revisionLocked={revisionLocked}
         revisionLockReason={revisionLockReason}
+        revisionError={revisionError}
         onClose={() => {
           if (
             hasRevisionEdits &&
@@ -882,6 +941,7 @@ export function RiwayatLaporan({
             return
           setSelected(null)
           setEditing(false)
+          setRevisionError("")
           setEdits({})
         }}
         onCancelEditing={() => {
@@ -897,11 +957,13 @@ export function RiwayatLaporan({
               ),
             )
           }
+          setRevisionError("")
           setEditing(false)
         }}
-        onUpdateEdit={(index, value) =>
+        onUpdateEdit={(index, value) => {
+          if (revisionError) setRevisionError("")
           setEdits((current) => ({ ...current, [index]: value }))
-        }
+        }}
         onSaveRevision={requestSaveRevision}
         onExportExcel={exportExcel}
         onPrintPreview={(rec) => setPrintPreview(rec)}

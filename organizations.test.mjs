@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { unitOptions, reportingUnits, resolveOrganization, matchesOrganization, parseSentAtTimestamp, reportingCoverage } from "./src/utils/organizations.ts"
+import { unitOptions, reportingUnits, resolveOrganization, matchesOrganization, parseSentAtTimestamp, reportingCoverage, getDescendantUnitIds } from "./src/utils/organizations.ts"
+import { computeLeaderMonitoringSummary, buildLeaderMonitoringCsv } from "./src/utils/leaderMonitor.ts"
 
 const record = (unit, overrides = {}) => ({ id: unit, unit, type: "Laporan Triwulan", period: "Triwulan I · 2026", sentAt: "11/11/2026, 10.00.00", status: "Menunggu", items: [], ...overrides })
 
@@ -56,4 +57,71 @@ test("parseSentAtTimestamp normalizes numeric and Indonesian month formats for c
     "PRP",
   )
   assert.equal(mixed.rows.find((row) => row.subUnit === "BPK").record.status, "Disetujui")
+})
+
+test("leader monitoring summary scopes Rektor to all 75 units and Dekan/WR to subordinate units only", () => {
+  const ftenSubs = getDescendantUnitIds("FTEN")
+  const wr1Subs = getDescendantUnitIds("WR I")
+  const rektorSubs = getDescendantUnitIds("Rektor")
+  const records = [
+    record("FTEN", { id: "rec-ften-tw", status: "Disetujui", period: "Triwulan IV · 2026" }),
+    record("PRODI S1-TI", { id: "rec-ti-sk", type: "Sasaran Kinerja", status: "Menunggu", period: "Tahun 2026" }),
+    record("PRODI S1-TI", { id: "rec-ti-tw", status: "Disetujui", period: "Triwulan IV · 2026" }),
+    record("PRODI S1-SI", { id: "rec-si-draft", status: "Draf", period: "Triwulan IV · 2026" }),
+    record("BAUM", { id: "rec-baum-rev", status: "Revisi", period: "Triwulan IV · 2026" }),
+  ]
+
+  const rektorSummary = computeLeaderMonitoringSummary({
+    records,
+    periods: {},
+    year: "2026",
+    quarter: "IV",
+    ownerSubUnit: "Rektor",
+    monitoredSubUnits: rektorSubs,
+  })
+  assert.equal(rektorSummary.isInstitutionWide, true)
+  assert.equal(rektorSummary.coverage.expected, 75)
+  assert.equal(rektorSummary.coverage.submitted, 3)
+  assert.equal(rektorSummary.waitingCount, 1)
+  assert.equal(rektorSummary.approvedCount, 2)
+  assert.equal(rektorSummary.revisionCount, 1)
+
+  const ftenSummary = computeLeaderMonitoringSummary({
+    records,
+    periods: {},
+    year: "2026",
+    quarter: "IV",
+    ownerSubUnit: "FTEN",
+    monitoredSubUnits: ftenSubs,
+  })
+  assert.equal(ftenSummary.isInstitutionWide, false)
+  assert.equal(ftenSummary.coverage.expected, ftenSubs.length)
+  assert.equal(ftenSummary.coverage.submitted, 1)
+  assert.equal(ftenSummary.waitingCount, 1)
+  assert.equal(ftenSummary.approvedCount, 1)
+  assert.equal(ftenSummary.revisionCount, 0)
+
+  const wr1Summary = computeLeaderMonitoringSummary({
+    records,
+    periods: {},
+    year: "2026",
+    quarter: "IV",
+    ownerSubUnit: "WR I",
+    monitoredSubUnits: wr1Subs,
+  })
+  assert.equal(wr1Summary.isInstitutionWide, false)
+  assert.equal(wr1Summary.coverage.expected, wr1Subs.length)
+  assert.equal(wr1Summary.coverage.submitted, 0)
+
+  const csv = buildLeaderMonitoringCsv({
+    scopedUnits: ftenSummary.scopedUnits,
+    yearDocs: ftenSummary.yearDocs,
+    year: "2026",
+    quarter: "IV",
+    ownerSubUnit: "FTEN",
+  })
+  assert.equal(csv.unitCount, ftenSubs.length)
+  assert.match(csv.filename, /^Ringkasan_Monitoring_SIPETRI_FTEN_2026_TW_IV\.csv$/)
+  assert.ok(csv.csvContent.includes("PRODI S1-TI"))
+  assert.ok(!csv.csvContent.includes("BAUM"))
 })

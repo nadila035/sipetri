@@ -16,6 +16,14 @@ import {
   collectRecipientNotifications,
   createAppNotification,
 } from "./src/utils/notifications.ts"
+import {
+  extractSessionToken,
+  hashPassword,
+  signSessionToken,
+  verifyPassword,
+  verifySessionToken,
+} from "./server/auth.ts"
+import { mergeReportingStates } from "./server/stateMerge.ts"
 
 const sampleRecord = (overrides = {}) => ({
   id: "LTR-2026-I-1",
@@ -50,7 +58,7 @@ test("authenticateCredentials supports admin, renbang, and all 75 locked unit ac
   if (adminRes.ok) {
     assert.equal(adminRes.session.role, "admin")
     assert.equal(adminRes.session.username, "admin")
-    assert.equal(adminRes.session.displayName, "Admin PRP / Renbang")
+    assert.equal(adminRes.session.displayName, "Admin")
   }
 
   const renbangRes = authenticateCredentials(
@@ -266,4 +274,63 @@ test("notifications route strictly to matching locked unit session or broadcast"
     fketFeed.map((item) => item.notification.id),
     ["notif-period"],
   )
+})
+
+test("server password hashing, signed session tokens, and concurrent state merge work safely", () => {
+  const hashed = hashPassword("SandiKuat#2026")
+  assert.ok(hashed.startsWith("scrypt$"))
+  assert.equal(verifyPassword("SandiKuat#2026", hashed), true)
+  assert.equal(verifyPassword("salah-sandi", hashed), false)
+
+  const loginRes = authenticateCredentials("wr1", "demo", "2026-12-14T00:00:00.000Z")
+  assert.equal(loginRes.ok, true)
+  if (!loginRes.ok) return
+
+  const secret = "test-secret-key-minimum-32-chars-long"
+  const token = signSessionToken(loginRes.session, secret, 1000)
+  assert.equal(verifySessionToken(token, secret, 1010)?.username, "wr1")
+  assert.equal(verifySessionToken(`${token}tampered`, secret, 1010), null)
+  assert.equal(verifySessionToken(token, "wrong-secret", 1010), null)
+  assert.equal(verifySessionToken(token, secret, 1000 + 20 * 3600), null)
+  assert.equal(
+    extractSessionToken(`foo=1; sipetri_session=${encodeURIComponent(token)}`),
+    token,
+  )
+
+  const dbState = {
+    year: "2026",
+    quarter: "IV",
+    availableYears: ["2026"],
+    records: [
+      sampleRecord({
+        id: "rec-bpk-1",
+        unit: "BPK",
+        subUnit: "BPK",
+        parentUnit: "PRP",
+        updatedAt: "2026-12-14T10:05:00.000Z",
+      }),
+    ],
+    notifications: [],
+    strategicGoals: [],
+  }
+  const staleIncoming = {
+    year: "2026",
+    quarter: "IV",
+    availableYears: ["2026", "2027"],
+    records: [
+      sampleRecord({
+        id: "rec-baum-1",
+        unit: "BAUM",
+        subUnit: "BAUM",
+        parentUnit: "Rektorat",
+        updatedAt: "2026-12-14T10:06:00.000Z",
+      }),
+    ],
+    notifications: [],
+    strategicGoals: [],
+  }
+  const merged = mergeReportingStates(dbState, staleIncoming)
+  const mergedIds = (merged.records ?? []).map((r) => r.id).sort()
+  assert.deepEqual(mergedIds, ["rec-baum-1", "rec-bpk-1"])
+  assert.deepEqual(merged.availableYears, ["2027", "2026"])
 })

@@ -1435,6 +1435,7 @@ a.portal-contact-row:hover {
   justify-content: center;
   padding: 16px;
   background: rgba(16, 32, 66, 0.48);
+  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
 }
 

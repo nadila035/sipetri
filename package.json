@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:full": "node server/runFullDev.ts",
+    "server": "node server/index.ts",
+    "db:init": "node server/initDb.ts",
     "build": "vite build",
     "test": "node --test auth.test.mjs drafts.test.mjs notifications.test.mjs organizations.test.mjs workflow.test.mjs",
     "preview": "vite preview",
@@ -14,12 +17,14 @@
     "gsap": "^3.14.2",
     "lenis": "^1.3.29",
     "motion": "^14.14.0",
+    "pg": "^8.23.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",
     "@types/node": "^22.0.0",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.0.0",

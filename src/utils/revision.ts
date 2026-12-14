@@ -1,8 +1,16 @@
 import type { HistoryRecord } from "../types"
 import {
+  buildTriwulanItems,
   formatStageWithTargetTime,
   splitStageTargetTime,
 } from "./drafts.ts"
+import {
+  checkEvidenceLink,
+  normalizePercentString,
+  parsePercentValue,
+} from "./triwulanInput.ts"
+import { computeLateStatus } from "./annualSources.ts"
+import { compareQuarters, quarterFromMonth } from "./workflow.ts"
 
 export function reviseRecord(
   record: HistoryRecord,
@@ -38,6 +46,9 @@ export function reviseRecord(
   }
 
   const dates = (value: string) => value.split(/\s+[–-]\s+/)
+
+  const recordQuarter =
+    record.period?.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ?? ""
 
   const triwulanPrograms = record.triwulanPrograms?.map((p) => {
     let program = p.program
@@ -86,6 +97,31 @@ export function reviseRecord(
 
       program = resolvedProgram
 
+      const rawPct = take("Realisasi (%)", s.percentage).replace("%", "").trim()
+      const parsedPct = parsePercentValue(rawPct)
+      const normalizedPct =
+        parsedPct !== null ? normalizePercentString(rawPct) : rawPct
+      const isFull = parsedPct !== null && parsedPct >= 100
+      const rawObstacle = take("Kendala", s.obstacle).trim()
+      const rawSolution = take("Rencana Penyelesaian", s.solution).trim()
+      const rawSolutionTime = take("Waktu Penyelesaian", s.solutionTime).trim()
+      const startQ = s.startQuarter || quarterFromMonth(monthStart) || "I"
+      const targetQ =
+        s.targetQuarter ||
+        quarterFromMonth(monthEnd || monthStart) ||
+        startQ
+      const computedLate = recordQuarter
+        ? computeLateStatus({
+            currentQuarter: recordQuarter,
+            targetQuarter: targetQ,
+            percentage: parsedPct ?? s.priorPercentage ?? 0,
+            completedInQuarter: s.isLockedCompleted
+              ? s.completedInQuarter
+              : undefined,
+            explicitOverride: s.adminLateNote ? s.lateStatus : undefined,
+          })
+        : s.lateStatus
+
       return {
         ...s,
         strategicGoal: resolvedGoal,
@@ -95,12 +131,13 @@ export function reviseRecord(
         stage: parsedStage.stage,
         stageTargetTime: parsedStage.stageTargetTime,
         realization: take("Realisasi Pelaksanaan", s.realization),
-        percentage: take("Realisasi (%)", s.percentage).replace("%", ""),
-        obstacle: take("Kendala", s.obstacle),
-        solution: take("Rencana Penyelesaian", s.solution),
-        solutionTime: take("Waktu Penyelesaian", s.solutionTime),
+        percentage: normalizedPct,
+        obstacle: isFull ? "" : rawObstacle,
+        solution: isFull ? "" : rawSolution,
+        solutionTime: isFull ? "" : rawSolutionTime,
         notes: take("Keterangan", s.notes),
-        evidence: take("Link Evidence", s.evidence),
+        evidence: take("Link Evidence", s.evidence).trim(),
+        lateStatus: computedLate,
       }
     })
 
@@ -179,9 +216,14 @@ export function reviseRecord(
     }
   })
 
+  const syncedItems =
+    record.type === "Laporan Triwulan" && triwulanPrograms?.length
+      ? buildTriwulanItems(triwulanPrograms)
+      : items
+
   return {
     ...record,
-    items,
+    items: syncedItems,
     criteriaData,
     triwulanPrograms,
     status: "Menunggu",
@@ -199,6 +241,93 @@ export function reviseRecord(
   }
 }
 
+export function validateRevisionEdits(
+  record: HistoryRecord,
+  edits: Record<number, string>,
+): string | null {
+  if (record.status !== "Revisi") return null
+  const preview = reviseRecord(record, edits)
+
+  if (record.type === "Laporan Triwulan" && preview.triwulanPrograms?.length) {
+    const recordQuarter =
+      record.period?.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ?? ""
+    let rowNum = 0
+    for (const prog of preview.triwulanPrograms) {
+      for (const sas of prog.sasaranList) {
+        rowNum += 1
+        if (sas.isLockedCompleted) continue
+        const startQ = sas.startQuarter || quarterFromMonth(sas.monthStart) || "I"
+        const isFuture =
+          Boolean(recordQuarter) && compareQuarters(startQ, recordQuarter) > 0
+        const pct = parsePercentValue(sas.percentage)
+        const hasStartedEarly = Boolean(
+          sas.stage.trim() || sas.realization.trim() || (pct !== null && pct > 0),
+        )
+        if (isFuture && !hasStartedEarly) continue
+        if (!sas.stage.trim()) {
+          return `Baris #${rowNum} (${prog.program || "Program Kerja"}): Tahap Pelaksanaan (Uraian) wajib diisi.`
+        }
+        if (!sas.realization.trim()) {
+          return `Baris #${rowNum} (${prog.program || "Program Kerja"}): Realisasi Pelaksanaan (Uraian) wajib diisi.`
+        }
+        if (pct === null) {
+          return `Baris #${rowNum} (${prog.program || "Program Kerja"}): Realisasi Pelaksanaan (%) harus berupa angka 0 sampai 100.`
+        }
+        if (pct < 100) {
+          if (
+            !sas.obstacle.trim() ||
+            !sas.solution.trim() ||
+            !sas.solutionTime.trim()
+          ) {
+            return `Baris #${rowNum} (${prog.program || "Program Kerja"}): Capaian di bawah 100% wajib melengkapi Kendala, Rencana Penyelesaian, dan Waktu Penyelesaian.`
+          }
+        }
+        const evidenceCheck = checkEvidenceLink(sas.evidence)
+        if (!evidenceCheck.ok) {
+          return `Baris #${rowNum} (${prog.program || "Program Kerja"}): ${evidenceCheck.message}`
+        }
+      }
+    }
+    return null
+  }
+
+  if (record.type === "Sasaran Kinerja" && preview.criteriaData?.length) {
+    let rowNum = 0
+    for (const c of preview.criteriaData) {
+      for (const st of c.strategies ?? [c.strategy]) {
+        for (const prog of st.programs) {
+          const list = prog.sasaranList ?? []
+          for (const sas of list) {
+            rowNum += 1
+            if (!(st.name || c.name || "").trim()) {
+              return `Baris #${rowNum}: Sasaran Strategis wajib diisi.`
+            }
+            if (!prog.name.trim()) {
+              return `Baris #${rowNum}: Program Kerja wajib diisi.`
+            }
+            if (!sas.sasaran.trim()) {
+              return `Baris #${rowNum}: Sasaran Kinerja wajib diisi.`
+            }
+            if (!sas.bulan_mulai?.trim()) {
+              return `Baris #${rowNum}: Bulan Pelaksanaan wajib diisi.`
+            }
+            if (
+              sas.bulan_selesai?.trim() &&
+              /^\d{4}-\d{2}$/.test(sas.bulan_mulai.trim()) &&
+              /^\d{4}-\d{2}$/.test(sas.bulan_selesai.trim()) &&
+              sas.bulan_selesai.trim() < sas.bulan_mulai.trim()
+            ) {
+              return `Baris #${rowNum}: Bulan selesai tidak boleh lebih awal dari bulan mulai.`
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return null
+}
+
 const TRIWULAN_EDITABLE_LABELS = new Set([
   "Tahap Pelaksanaan",
   "Realisasi Pelaksanaan",
@@ -212,24 +341,24 @@ const TRIWULAN_EDITABLE_LABELS = new Set([
 ])
 
 /**
- * Membatalkan validasi ("Sudah Sesuai" / Disetujui) oleh Admin PRP sehingga
+ * Membatalkan validasi ("Sudah Sesuai" / Disetujui) oleh Admin sehingga
  * dokumen kembali berstatus Revisi dan unit dapat memperbaiki serta mengirim ulang.
  */
 export function undoRecordValidation(
   record: HistoryRecord,
   reason = "",
-  actorName = "Admin PRP",
+  actorName = "Admin",
   nowIso = new Date().toISOString(),
 ): HistoryRecord {
   if (record.status !== "Disetujui") return record
 
   const cleanReason =
     reason.trim() ||
-    "Validasi dibatalkan oleh Admin PRP. Silakan periksa kembali dan kirim ulang perbaikan."
+    "Validasi dibatalkan oleh Admin. Silakan periksa kembali dan kirim ulang perbaikan."
   const noteText = `[Batal Validasi] ${cleanReason}`
 
   const recordQuarter =
-    record.period.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ?? ""
+    record.period?.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ?? ""
 
   const firstAnchorIdx = record.items.findIndex((item) =>
     record.type === "Laporan Triwulan"

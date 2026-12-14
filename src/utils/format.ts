@@ -422,6 +422,50 @@ export function resolveCompletionLabel(
 
 const LEGACY_COMPLETION_NOTE = /Selesai (100% pada|di) Triwulan (IV|III|II|I)\.?/gi
 
+/** Effective late status for Triwulan display/export, deriving TW IV < 100% as "Tidak Terselesaikan". */
+export function resolveEffectiveTriwulanLateStatus(
+  sas: {
+    percentage?: string
+    isLockedCompleted?: boolean
+    lateStatus?: LateStatus
+    stage?: string
+    realization?: string
+    obstacle?: string
+    solution?: string
+    notes?: string
+    evidence?: string
+  },
+  recordQuarter: string,
+  options?: {
+    explicitOverride?: LateStatus
+    isSubmitted?: boolean
+  },
+): LateStatus | undefined {
+  if (options?.explicitOverride) return options.explicitOverride
+  const qNorm = recordQuarter.trim().toUpperCase()
+  const pct = Number.parseFloat(
+    (sas.percentage ?? "").replace("%", "").replace(",", "."),
+  )
+  const isDone =
+    Boolean(sas.isLockedCompleted) || (Number.isFinite(pct) && pct >= 100)
+  if (qNorm === "IV" && !isDone) {
+    const hasRealInput = Boolean(
+      options?.isSubmitted ||
+        sas.stage?.trim() ||
+        sas.realization?.trim() ||
+        sas.obstacle?.trim() ||
+        sas.solution?.trim() ||
+        sas.notes?.trim() ||
+        sas.evidence?.trim() ||
+        (Number.isFinite(pct) && pct > 0),
+    )
+    if (hasRealInput) {
+      return "Tidak Terselesaikan"
+    }
+  }
+  return sas.lateStatus
+}
+
 /** Keterangan text for print/Excel: completion label, late tag, then unit notes. */
 export function buildTriwulanNotesText(sas: {
   notes?: string
@@ -463,8 +507,14 @@ export function getTriwulanData(
             ? `${sas.percentage.replace("%", "")}%`
             : "0%"
           const sasId = sas.id || `sas-${pIdx}-${sIdx}`
-          const resolvedLateStatus =
-            record.lateNotes?.[sasId] ?? sas.lateStatus
+          const resolvedLateStatus = resolveEffectiveTriwulanLateStatus(
+            sas,
+            recordQuarter,
+            {
+              explicitOverride: record.lateNotes?.[sasId],
+              isSubmitted: record.status !== "Draf",
+            },
+          )
           return {
             id: sasId,
             strategicGoal:
@@ -547,6 +597,22 @@ export function getTriwulanData(
       solutionTime: solTimeVal,
       notes: noteVal,
       evidence: evVal,
+      lateStatus: resolveEffectiveTriwulanLateStatus(
+        {
+          percentage: pctVal,
+          stage: stageVal === "-" ? "" : stageVal,
+          realization: realVal === "-" ? "" : realVal,
+          obstacle: obsVal === "-" ? "" : obsVal,
+          solution: solVal === "-" ? "" : solVal,
+          notes: noteVal === "-" ? "" : noteVal,
+          evidence: evVal === "-" ? "" : evVal,
+        },
+        recordQuarter,
+        {
+          explicitOverride: record.lateNotes?.[`sas-${i}`],
+          isSubmitted: record.status !== "Draf",
+        },
+      ),
       completionLabel: resolveCompletionLabel(
         { percentage: pctVal },
         recordQuarter,

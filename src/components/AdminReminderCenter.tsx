@@ -315,7 +315,7 @@ export function AdminReminderModal({
     const result = createAdminReminderNotification({
       title,
       message,
-      actor: `${session?.displayName || "Admin PRP"} (Admin PRP)`,
+      actor: `${session?.displayName || "Admin"} (Admin)`,
       priority,
       targetScope,
       targetUnits: resolvedUnits,
@@ -405,7 +405,7 @@ export function AdminReminderModal({
             </span>
             <div>
               <span className="admin-reminder-head-kicker">
-                SIARAN PENGINGAT · ADMIN PRP
+                SIARAN PENGINGAT · ADMIN
               </span>
               <h2 id="admin-reminder-modal-title">
                 Kirim Pengingat Realtime ke Unit
@@ -717,7 +717,7 @@ export function AdminReminderModal({
                     </strong>
                     <p>
                       {message.trim() ||
-                        "Isi pesan instruksi dari Admin PRP akan tampil sebagai banner pengingat di beranda staf unit."}
+                        "Isi pesan instruksi dari Admin akan tampil sebagai banner pengingat di beranda staf unit."}
                     </p>
                   </div>
                 </div>

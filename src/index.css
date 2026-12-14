@@ -931,6 +931,7 @@ button {
   justify-content: center;
   padding: 16px;
   background: rgba(21, 33, 59, 0.45);
+  -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
 }
 
@@ -1535,6 +1536,7 @@ button {
   border: 1px solid #ffffff28;
   border-radius: 13px;
   background: #ffffff12;
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
 
@@ -2647,6 +2649,7 @@ footer {
   border-radius: 11px;
   background: #fffffff2;
   box-shadow: 0 -5px 20px #293c5a10;
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
 
@@ -3747,6 +3750,7 @@ footer {
   justify-content: center;
   padding: 16px;
   background: rgba(21, 33, 59, 0.45);
+  -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
 }
 
@@ -4870,6 +4874,7 @@ footer {
   text-transform: uppercase;
   word-break: normal;
   overflow-wrap: normal;
+  -webkit-hyphens: none;
   hyphens: none;
 }
 
@@ -6453,6 +6458,7 @@ footer {
   justify-content: center;
   padding: 20px;
   background: rgba(21, 33, 59, 0.45);
+  -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
 }
 

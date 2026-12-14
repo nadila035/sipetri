@@ -138,7 +138,7 @@ export function NotificationBell({
     if (storedIds.length > 0) {
       const acknowledgedAt = new Date().toISOString()
       const acknowledgedBy =
-        session?.displayName || (recipient === "admin" ? "Admin PRP" : "Staf Unit")
+        session?.displayName || (recipient === "admin" ? "Admin" : "Staf Unit")
       setData((current) => ({
         ...current,
         notifications: acknowledgeStoredNotifications(

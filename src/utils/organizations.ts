@@ -1319,6 +1319,7 @@ export function reportingCoverage(
   const periodRecords = records.filter(
     (record) =>
       record.type === "Laporan Triwulan" &&
+      !record.unsubmittedClosed &&
       record.period === `Triwulan ${quarter} · ${year}` &&
       record.status !== "Draf",
   )

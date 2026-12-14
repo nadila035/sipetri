@@ -18,7 +18,11 @@ import {
   resolveActivePeriodAfterChange,
 } from "./src/utils/workflow.ts"
 
-import { reviseRecord, undoRecordValidation } from "./src/utils/revision.ts"
+import {
+  reviseRecord,
+  undoRecordValidation,
+  validateRevisionEdits,
+} from "./src/utils/revision.ts"
 
 import {
   buildCommandPaletteItems,
@@ -45,6 +49,7 @@ import {
   getTriwulanDisplayRows,
   isAnnualClosingQuarter,
   resolveCompletionLabel,
+  resolveEffectiveTriwulanLateStatus,
 } from "./src/utils/format.ts"
 
 import {
@@ -57,7 +62,17 @@ import {
 } from "./src/utils/review.ts"
 
 import { collectVerifiedEvidenceArchive } from "./src/utils/archive.ts"
-import { buildPrintablePdfHtml } from "./src/utils/exportPdf.ts"
+import {
+  buildAdminRecapPdfHtml,
+  buildPrintablePdfHtml,
+  resolveUnitSuperiorLabel,
+} from "./src/utils/exportPdf.ts"
+import {
+  closeOtherQuarterFlags,
+  finalizeClosedQuarterRecords,
+  validateQuarterOpenRequest,
+} from "./src/utils/periodRules.ts"
+import { computeIndukReportingSummaries } from "./src/utils/indukReporting.ts"
 import {
   buildProgramAchievementBars,
   computeQuarterCapaianPercent,
@@ -94,6 +109,7 @@ import {
 
 import {
   collectLateTriwulanItems,
+  computeOverallCompletionSummary,
   filterLateMonitoringEntries,
 } from "./src/utils/lateMonitoring.ts"
 
@@ -874,7 +890,7 @@ test("SOP role isolation, chapter structure, and keyword search work accurately"
   )
   assert.deepEqual(
     adminExports?.exportTable?.map((r) => r.extension),
-    [".xlsx", ".zip", ".csv"],
+    [".pdf", ".xlsx", ".zip", ".csv"],
   )
   assert.equal(
     filterSopChapters(SOP_ADMIN_DOC.chapters, "kata-kunci-tidak-ada").length,
@@ -1608,9 +1624,9 @@ test("Sidebar profile labels, role subtitles, and avatar initials are clean acro
   assert.equal(d3tlAuth.session.displayName, "PRODI D3-TL")
   assert.equal(getUserInitials(d3tlAuth.session), "TL")
 
-  assert.equal(adminAuth.session.displayName, "Admin PRP / Renbang")
-  assert.equal(getSessionRoleSubtitle(adminAuth.session), "Administrator PRP")
-  assert.equal(getUserInitials(adminAuth.session), "AP")
+  assert.equal(adminAuth.session.displayName, "Admin")
+  assert.equal(getSessionRoleSubtitle(adminAuth.session), "Administrator")
+  assert.equal(getUserInitials(adminAuth.session), "AD")
 })
 
 test("Pimpinan late monitoring scopes own and submitted subordinate units without leaking drafts", () => {
@@ -2959,5 +2975,425 @@ test("Mode A auto-sync switches active unit period when Admin opens or closes sc
       now,
     ),
     "Dikunci Admin",
+  )
+})
+
+test("Revision validation blocks invalid percentage/evidence and Mode A keeps dashboard KPI & chart quarter synced", () => {
+  const twRec = buildQuarterRecord("II", "Revisi", [
+    {
+      id: "p-1",
+      strategicGoalId: "sg-1",
+      strategicGoal: "Peningkatan Mutu",
+      program: "Prodi Baru",
+      sasaranList: [
+        {
+          id: "s-1",
+          target: "Akreditasi Unggul",
+          monthStart: "2026-01",
+          monthEnd: "2026-06",
+          stage: "Pengajuan borang",
+          realization: "Borang masuk",
+          percentage: "60",
+          obstacle: "Menunggu jadwal",
+          solution: "Koordinasi BAN-PT",
+          solutionTime: "Juni 2026",
+          notes: "",
+          evidence: "https://drive.google.com/file/d/valid123",
+        },
+      ],
+    },
+  ])
+  const pctIdx = twRec.items.findIndex((it) => it.label === "Realisasi (%)")
+  const evIdx = twRec.items.findIndex((it) => it.label === "Link Evidence")
+  const obsIdx = twRec.items.findIndex((it) => it.label === "Kendala")
+
+  assert.ok(validateRevisionEdits(twRec, { [pctIdx]: "150" })?.includes("0 sampai 100"))
+  assert.ok(validateRevisionEdits(twRec, { [evIdx]: "123" })?.includes("tautan"))
+  assert.ok(validateRevisionEdits(twRec, { [obsIdx]: "" })?.includes("Kendala"))
+  assert.equal(validateRevisionEdits(twRec, { [pctIdx]: "100" }), null)
+
+  // Future-scheduled untouched rows (e.g. TW IV inside TW II report) must not block revision submission
+  const twWithFutureRow = buildQuarterRecord("II", "Revisi", [
+    {
+      id: "p-1",
+      strategicGoalId: "sg-1",
+      strategicGoal: "Peningkatan Mutu",
+      program: "Prodi Baru",
+      sasaranList: [
+        ...twRec.triwulanPrograms[0].sasaranList,
+        {
+          id: "s-future",
+          target: "Evaluasi Akhir Tahun",
+          monthStart: "2026-10",
+          monthEnd: "2026-12",
+          startQuarter: "IV",
+          targetQuarter: "IV",
+          stage: "",
+          realization: "",
+          percentage: "0",
+          obstacle: "",
+          solution: "",
+          solutionTime: "",
+          notes: "Jadwal pelaksanaan mulai Triwulan IV",
+          evidence: "",
+        },
+      ],
+    },
+  ])
+  assert.equal(validateRevisionEdits(twWithFutureRow, { [pctIdx]: "80" }), null)
+
+  // Setting percentage to 100% during revision clears obstacles automatically
+  const revisedFull = reviseRecord(twRec, { [pctIdx]: "100" }, "Staf Unit")
+  assert.equal(revisedFull.triwulanPrograms[0].sasaranList[0].percentage, "100")
+  assert.equal(revisedFull.triwulanPrograms[0].sasaranList[0].obstacle, "")
+
+  // Mode A: when both TW II and TW IV are open and Admin sets TW II as active (fallbackQuarter), chart follows TW II
+  const now = Date.parse("2026-06-15T05:00:00Z")
+  const syncedQuarter = resolveLatestOpenedQuarter({
+    periods: {
+      "2026-I": { startDate: "", deadline: "", open: false },
+      "2026-II": { startDate: "", deadline: "", open: true },
+      "2026-III": { startDate: "", deadline: "", open: false },
+      "2026-IV": { startDate: "", deadline: "", open: true },
+    },
+    records: [],
+    year: "2026",
+    unitCode: "PRODI S1-TI",
+    fallbackQuarter: "II",
+    now,
+  })
+  assert.equal(syncedQuarter, "II")
+})
+
+test("Revisi Final 12/10/2026: A2/A3 single active TW & validation gate, B4-B6 closed/TW4 statuses, C3 Rektor vs WR1-4, D1/D2 late monitoring, E1-E4 PDFs", () => {
+  const now = Date.parse("2026-06-15T05:00:00Z")
+
+  // A2: Block opening TW II while TW I is still open
+  const openTw1Periods = {
+    "2026-annual": { startDate: "", deadline: "", open: true },
+    "2026-I": { startDate: "", deadline: "", open: true },
+    "2026-II": { startDate: "", deadline: "", open: false },
+  }
+  const blockConcurrent = validateQuarterOpenRequest({
+    targetSlotKey: "2026-II",
+    nextPeriod: { startDate: "", deadline: "", open: true },
+    periods: openTw1Periods,
+    records: [],
+    now,
+  })
+  assert.equal(blockConcurrent.ok, false)
+
+  // Setup two units with approved Sasaran Kinerja (FKET submits TW I, Perpustakaan leaves TW I empty)
+  const skFket = {
+    id: "SK-2026-FKET-Rektor",
+    type: "Sasaran Kinerja",
+    title: "Sasaran Kinerja Tahun 2026",
+    period: "Tahun 2026",
+    unit: "FKET",
+    subUnit: "FKET",
+    parentUnit: "Rektor",
+    sentAt: "02/01/2026, 09.00.00",
+    status: "Disetujui",
+    progress: 100,
+    items: [],
+    criteriaData: [
+      {
+        id: "c1",
+        name: "K1",
+        strategy: {
+          id: "st1",
+          name: "SS-01",
+          programs: [
+            {
+              id: "p1",
+              name: "Program A",
+              targets: [
+                { id: "t1", target: "Sasaran A", monthStart: "2026-01", monthEnd: "2026-03", notes: "" },
+                { id: "t2", target: "Sasaran B", monthStart: "2026-01", monthEnd: "2026-06", notes: "" },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  }
+  const skPerpus = {
+    ...structuredClone(skFket),
+    id: "SK-2026-Perpustakaan-WR I",
+    unit: "Perpustakaan",
+    subUnit: "Perpustakaan",
+    parentUnit: "WR I",
+  }
+
+  const tw1FketProgs = syncTriwulanFromApprovedAnnual({
+    existingPrograms: [],
+    approvedRecord: skFket,
+    allRecords: [skFket, skPerpus],
+    year: "2026",
+    quarter: "I",
+    unitCode: "FKET",
+  })
+  tw1FketProgs[0].sasaranList[0].stage = "Tahap 1"
+  tw1FketProgs[0].sasaranList[0].realization = "50% berjalan"
+  tw1FketProgs[0].sasaranList[0].percentage = "50"
+  tw1FketProgs[0].sasaranList[0].obstacle = "Kendala TW I"
+  tw1FketProgs[0].sasaranList[0].solution = "Solusi TW I"
+  tw1FketProgs[0].sasaranList[0].solutionTime = "April 2026"
+  tw1FketProgs[0].sasaranList[0].evidence = "https://drive.google.com/file/d/tw1"
+  tw1FketProgs[0].sasaranList[1].stage = "Tahap awal"
+  tw1FketProgs[0].sasaranList[1].realization = "100% selesai lebih cepat"
+  tw1FketProgs[0].sasaranList[1].percentage = "100"
+  tw1FketProgs[0].sasaranList[1].completedInQuarter = "I"
+  tw1FketProgs[0].sasaranList[1].evidence = "https://drive.google.com/file/d/tw1b"
+
+  const tw1FketPending = {
+    id: "LTW-I-2026-FKET-Rektor",
+    type: "Laporan Triwulan",
+    title: "Laporan Realisasi Triwulan I",
+    period: "Triwulan I · 2026",
+    unit: "FKET",
+    subUnit: "FKET",
+    parentUnit: "Rektor",
+    sentAt: "20/03/2026, 10.00.00",
+    status: "Menunggu",
+    progress: 100,
+    triwulanPrograms: tw1FketProgs,
+    items: buildTriwulanItems(tw1FketProgs),
+  }
+
+  // Closing TW I auto-generates 0% empty unsubmittedClosed record for Perpustakaan (B4 & B5)
+  const closedTw1Periods = {
+    ...closeOtherQuarterFlags(openTw1Periods, "none"),
+    "2026-I": { startDate: "", deadline: "", open: false, closedByAdmin: true },
+  }
+  const finalized = finalizeClosedQuarterRecords({
+    records: [skFket, skPerpus, tw1FketPending],
+    year: "2026",
+    quarter: "I",
+    sentAtLabel: "31/03/2026, 23.59.59",
+    nowIso: "2026-03-31T16:59:59.000Z",
+  })
+  assert.equal(finalized.createdCount, 1)
+  const perpusAutoClosed = finalized.nextRecords.find((r) => r.unsubmittedClosed)
+  assert.ok(perpusAutoClosed)
+  assert.equal(perpusAutoClosed.unit, "Perpustakaan")
+  assert.equal(perpusAutoClosed.triwulanPrograms[0].sasaranList[0].percentage, "0")
+  assert.equal(perpusAutoClosed.triwulanPrograms[0].sasaranList[0].obstacle, "")
+
+  // A3: Cannot open TW II while either FKET or empty Perpustakaan record is still Menunggu
+  const gateBeforeValidate = validateQuarterOpenRequest({
+    targetSlotKey: "2026-II",
+    nextPeriod: { startDate: "", deadline: "", open: true },
+    periods: closedTw1Periods,
+    records: finalized.nextRecords,
+    now,
+  })
+  assert.equal(gateBeforeValidate.ok, false)
+
+  // Validate both FKET AND empty Perpustakaan -> now TW II CAN open!
+  const allValidatedRecords = finalized.nextRecords.map((r) =>
+    r.type === "Laporan Triwulan" ? { ...r, status: "Disetujui" } : r,
+  )
+  const gateAfterValidateAll = validateQuarterOpenRequest({
+    targetSlotKey: "2026-II",
+    nextPeriod: { startDate: "", deadline: "", open: true },
+    periods: closedTw1Periods,
+    records: allValidatedRecords,
+    now,
+  })
+  assert.equal(gateAfterValidateAll.ok, true)
+
+  // B3, B4, B5, B6 & D1: Check late monitoring cross-quarter isolation and TW IV Tidak Terselesaikan
+  const tw4FketProgs = structuredClone(tw1FketProgs)
+  tw4FketProgs[0].sasaranList[0].percentage = "80"
+  tw4FketProgs[0].sasaranList[0].obstacle = "Kendala TW IV"
+  tw4FketProgs[0].sasaranList[0].solution = "Solusi TW IV"
+  const tw4FketApproved = {
+    ...tw1FketPending,
+    id: "LTW-IV-2026-FKET-Rektor",
+    title: "Laporan Realisasi Triwulan IV",
+    period: "Triwulan IV · 2026",
+    status: "Disetujui",
+    sentAt: "20/12/2026, 10.00.00",
+    triwulanPrograms: tw4FketProgs,
+    items: buildTriwulanItems(tw4FketProgs),
+  }
+
+  const lateAtTw4 = collectLateTriwulanItems({
+    records: [...allValidatedRecords, tw4FketApproved],
+    periods: {
+      ...closedTw1Periods,
+      "2026-IV": { startDate: "", deadline: "", open: false, closedByAdmin: true },
+    },
+    year: "2026",
+    activeQuarter: "IV",
+    nowMs: now,
+  })
+
+  // Early completion (FKET Sasaran B finished 100% in TW I with target TW II) triggers NO late item (B3)
+  assert.equal(
+    lateAtTw4.some((e) => e.unit === "FKET" && e.target === "Sasaran B"),
+    false,
+  )
+
+  // Unfinished Sasaran A by TW IV gets status "Tidak Terselesaikan" (B6)
+  const fketSasaranA = lateAtTw4.find((e) => e.unit === "FKET" && e.target === "Sasaran A")
+  assert.equal(fketSasaranA?.lateStatus, "Tidak Terselesaikan")
+
+  // D1: Filtering specifically by TW I projects TW I's 50% & LTW-I document ID (not TW IV's 80% / LTW-IV!)
+  const tw1Projected = filterLateMonitoringEntries(lateAtTw4, {
+    overdueQuarter: "I",
+    unitFilter: "FKET",
+  })
+  assert.equal(tw1Projected[0]?.percentage, 50)
+  assert.equal(tw1Projected[0]?.obstacle, "Kendala TW I")
+  assert.equal(tw1Projected[0]?.latestRecordId, "LTW-I-2026-FKET-Rektor")
+
+  // B4 & B5: Unsubmitted Perpustakaan on closed TW I has triggerLabel "Tidak Terlaporkan" & empty obstacle/solution
+  const perpusUnsubTw1 = filterLateMonitoringEntries(lateAtTw4, {
+    overdueQuarter: "I",
+    unitFilter: "Perpustakaan",
+  })
+  const perpusUnsubTrigger1 = perpusUnsubTw1.find(
+    (e) => e.lateTrigger === "unsubmitted_period",
+  )
+  assert.equal(perpusUnsubTrigger1?.triggerLabel, "Tidak Terlaporkan")
+  assert.equal(perpusUnsubTrigger1?.obstacle, "")
+  assert.equal(perpusUnsubTrigger1?.solution, "")
+
+  // D2: Ketuntasan computes overall average across ALL sasaran (80% + 100%) / 2 = 90% for FKET
+  const fketOverall = computeOverallCompletionSummary({
+    records: [...allValidatedRecords, tw4FketApproved],
+    year: "2026",
+    activeQuarter: "IV",
+    allowedSubUnits: ["FKET"],
+  })
+  assert.equal(fketOverall.capaianPercent, 90)
+  assert.equal(fketOverall.totalSasaran, 2)
+
+  // C3: Rektor sees all 75 reporting units across institutional Induks; WR I sees ONLY WR I coordinated units
+  const rektorChart = computeIndukReportingSummaries({
+    records: allValidatedRecords,
+    year: "2026",
+    quarter: "I",
+    leaderUnitId: "Rektor",
+  })
+  const wr1Chart = computeIndukReportingSummaries({
+    records: allValidatedRecords,
+    year: "2026",
+    quarter: "I",
+    leaderUnitId: "WR I",
+  })
+  assert.equal(rektorChart.totalExpected, 75)
+  assert.ok(wr1Chart.totalExpected > 0 && wr1Chart.totalExpected < 20)
+  assert.ok(wr1Chart.summaries.some((s) => s.key === "Perpustakaan"))
+  assert.equal(wr1Chart.summaries.some((s) => s.key === "FTEN"), false)
+
+  // E1, E2, E3: Unit PDF removes "Status:" from footer code line, uses Mengetahui + WR I & Pembuat Laporan with blank names, and prints timestamp
+  const perpusSubmittedDemo = {
+    ...tw4FketApproved,
+    id: "LTW-IV-2026-Perpustakaan-WR I",
+    unit: "Perpustakaan",
+    subUnit: "Perpustakaan",
+    parentUnit: "WR I",
+    author: "Pegawai Lama",
+  }
+  assert.equal(resolveUnitSuperiorLabel(perpusSubmittedDemo), "WR I")
+  const unitPdf = buildPrintablePdfHtml(perpusSubmittedDemo, {
+    printedDateText: "11 Desember 2026",
+    printedAtText: "11 Desember 2026, 01.30 WIB",
+  })
+  assert.equal(unitPdf.includes("LTW-IV-2026-Perpustakaan-WR I · Status:"), false)
+  assert.ok(unitPdf.includes("<span>LTW-IV-2026-Perpustakaan-WR I</span>"))
+  assert.ok(unitPdf.includes("<span>Mengetahui,</span>"))
+  assert.ok(unitPdf.includes("<b>WR I</b>"))
+  assert.ok(unitPdf.includes("<b>Pembuat Laporan</b>"))
+  assert.ok(!unitPdf.includes("<strong>Pegawai Lama</strong>") || unitPdf.includes("<b>PENANGGUNG JAWAB</b><span>:</span><strong>Pegawai Lama</strong>"))
+  assert.equal(unitPdf.includes("<b>Penanggung Jawab</b>"), false)
+  assert.ok(unitPdf.includes("Dicetak melalui Sistem Pelaporan Triwulan ITPLN · 11 Desember 2026, 01.30 WIB"))
+
+  // E4: Admin Recap PDF omits signature block and includes timestamp + printedBy user
+  const adminRecapPdf = buildAdminRecapPdfHtml(allValidatedRecords, {
+    year: "2026",
+    quarter: "I",
+    printedBy: "Admin",
+    printedAtText: "11 Desember 2026, 01.35 WIB",
+  })
+  assert.equal(adminRecapPdf.includes("pdf-signatures"), false)
+  assert.ok(adminRecapPdf.includes("Dicetak oleh: Admin"))
+  assert.ok(adminRecapPdf.includes("11 Desember 2026, 01.35 WIB"))
+})
+
+test("TW IV rows under 100% derive Tidak Terselesaikan across worksheet, detail, and PDF/Excel", () => {
+  // Previously-saved TW IV submitted record with 90% and legacy "Tepat Waktu" lateStatus
+  const legacyTw4Record = {
+    id: "LTW-IV-2026-PRODI S1-TI-FTEN",
+    type: "Laporan Triwulan",
+    title: "Laporan Realisasi Triwulan IV",
+    period: "Triwulan IV · 2026",
+    unit: "PRODI S1-TI",
+    parentUnit: "FTEN",
+    subUnit: "PRODI S1-TI",
+    sentAt: "10/12/2026, 10.00.00",
+    status: "Disetujui",
+    progress: 90,
+    items: [],
+    triwulanPrograms: [
+      {
+        id: "p1",
+        strategicGoal: "Meningkatkan Implementasi SPMI",
+        program: "meningkatkan mutu",
+        sasaranList: [
+          {
+            ...createEmptyTriwulanSasaran("s-90"),
+            target: "kelengkapan dokumen iso",
+            monthStart: "2026-01",
+            monthEnd: "2026-12",
+            stage: "penyusunan dokumen",
+            realization: "draf dokumen",
+            percentage: "90",
+            lateStatus: "Tepat Waktu",
+            evidence: "https://example.com/iso",
+          },
+          {
+            ...createEmptyTriwulanSasaran("s-100"),
+            target: "kerjasama",
+            monthStart: "2026-01",
+            monthEnd: "2026-12",
+            stage: "kerjasama",
+            realization: "sudah",
+            percentage: "100",
+            lateStatus: "Tepat Waktu",
+            evidence: "https://example.com/mou",
+          },
+        ],
+      },
+    ],
+  }
+
+  const rows = getTriwulanDisplayRows(legacyTw4Record)
+  assert.equal(rows[0].sasaran.lateStatus, "Tidak Terselesaikan")
+  assert.equal(buildTriwulanNotesText(rows[0].sasaran), "[Tidak Terselesaikan]")
+  assert.equal(rows[1].sasaran.lateStatus, "Tepat Waktu")
+  assert.equal(buildTriwulanNotesText(rows[1].sasaran), "Selesai di Triwulan IV")
+
+  // Untouched draft row in TW IV with 0% and no real input should not be flagged yet
+  assert.equal(
+    resolveEffectiveTriwulanLateStatus(
+      { percentage: "", stage: "", realization: "", lateStatus: "Tepat Waktu" },
+      "IV",
+      { isSubmitted: false },
+    ),
+    "Tepat Waktu",
+  )
+
+  // Draft row in TW IV with real input < 100% derives Tidak Terselesaikan
+  assert.equal(
+    resolveEffectiveTriwulanLateStatus(
+      { percentage: "90", stage: "draf", realization: "90%", lateStatus: "Tepat Waktu" },
+      "IV",
+      { isSubmitted: false },
+    ),
+    "Tidak Terselesaikan",
   )
 })

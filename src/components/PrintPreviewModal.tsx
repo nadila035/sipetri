@@ -9,9 +9,13 @@ import {
   getTriwulanDisplayRows,
   isAnnualClosingQuarter,
 } from "../utils/format"
-import { printRecordPdf } from "../utils/exportPdf"
+import {
+  formatPrintDateTime,
+  printRecordPdf,
+  resolveUnitSuperiorLabel,
+} from "../utils/exportPdf"
 import { isValidEvidenceLink } from "../utils/triwulanInput"
-import { formatStatusLabel } from "../utils/workflow"
+import { deadlineTimezone, formatStatusLabel } from "../utils/workflow"
 
 function formatPrintText(value?: string | null): string {
   const trimmed = value?.trim() ?? ""
@@ -59,7 +63,9 @@ export function PrintPreviewModal({
   const statusDisplay =
     record.id === "PRATINJAU-SEMENTARA"
       ? "Draf Pratinjau"
-      : formatStatusLabel(record.status)
+      : record.unsubmittedClosed
+        ? "Tidak Terlaporkan"
+        : formatStatusLabel(record.status)
   const modalHeaderTitle =
     headerTitle ??
     (record.type === "Sasaran Kinerja"
@@ -483,56 +489,42 @@ export function PrintPreviewModal({
           )
         })()}
 
-      {record.type === "Sasaran Kinerja" ? (
-        <div className="print-signatures approval-signatures">
-          <div>
-            <span>Menyetujui,</span>
-            <b>REKTOR,</b>
-            <i />
-            <strong>................................</strong>
-            <small>NIP/NIDN. ................................</small>
-          </div>
-          <div>
-            <span>
-              Jakarta,{" "}
-              {new Intl.DateTimeFormat("id-ID", {
-                day: "numeric",
-                month: "long",
-                year: "numeric",
-              }).format(new Date())}
-            </span>
-            <b>PIMPINAN UNIT / FAKULTAS,</b>
-            <i />
-            <strong>
-              {record.author || "................................"}
-            </strong>
-            <small>NIP/NIDN. ................................</small>
-          </div>
-        </div>
-      ) : (
-        <div className="print-signatures">
-          <div>
-            <span>Mengetahui,</span>
-            <span>Pimpinan Unit / Fakultas</span>
-            <i />
-            <strong>( ........................................ )</strong>
-          </div>
-          <div>
-            <span>Jakarta, ................................</span>
-            <span>Penanggung Jawab</span>
-            <i />
-            <strong>
-              {record.author || "................................"}
-            </strong>
-          </div>
-        </div>
-      )}
-      <footer className="print-footer">
-        <span>
-          {footerDocId} · Status: {statusDisplay}
-        </span>
-        <span>Dicetak melalui Sistem Pelaporan Triwulan ITPLN</span>
-      </footer>
+      {(() => {
+        const now = new Date()
+        const superiorLabel = resolveUnitSuperiorLabel(record)
+        const previewPrintedDate = new Intl.DateTimeFormat("id-ID", {
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+          timeZone: deadlineTimezone,
+        }).format(now)
+        const previewPrintedAt = formatPrintDateTime(now)
+        return (
+          <>
+            <div className="print-signatures">
+              <div>
+                <span>Mengetahui,</span>
+                <b>{superiorLabel}</b>
+                <i />
+                <strong>( ........................................ )</strong>
+              </div>
+              <div>
+                <span>Jakarta, {previewPrintedDate}</span>
+                <b>Pembuat Laporan</b>
+                <i />
+                <strong>( ........................................ )</strong>
+              </div>
+            </div>
+            <footer className="print-footer">
+              <span>{footerDocId}</span>
+              <span>
+                Dicetak melalui Sistem Pelaporan Triwulan ITPLN ·{" "}
+                {previewPrintedAt}
+              </span>
+            </footer>
+          </>
+        )
+      })()}
     </article>
   )
 

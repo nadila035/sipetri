@@ -28,7 +28,7 @@ const MAX_STORED_NOTIFICATIONS = 80
 const DEADLINE_REMINDER_DAYS = 3
 
 export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> = {
-  admin_reminder: "Pengingat Admin PRP",
+  admin_reminder: "Pengingat Admin",
   revision_requested: "Laporan perlu revisi",
   document_approved: "Dokumen sudah sesuai",
   period_opened: "Periode dibuka",
@@ -82,7 +82,7 @@ export const ADMIN_REMINDER_TEMPLATES: AdminReminderTemplate[] = [
     targetMenu: "Riwayat",
     title: "Segera Perbaiki Dokumen Berstatus Revisi",
     message:
-      "Terdapat catatan verifikasi Admin PRP pada dokumen Anda. Buka menu Riwayat untuk memperbaiki dan mengirim ulang dokumen.",
+      "Terdapat catatan verifikasi Admin pada dokumen Anda. Buka menu Riwayat untuk memperbaiki dan mengirim ulang dokumen.",
   },
   {
     id: "complete-evidence",
@@ -346,7 +346,7 @@ export function createAdminReminderNotification(input: {
       category: "admin_reminder",
       title,
       message,
-      actor: input.actor?.trim() || "Admin PRP",
+      actor: input.actor?.trim() || "Admin",
       createdAt: input.createdAt,
       targetMenu: input.targetMenu?.trim() || "Dashboard",
       periodLabel: input.periodLabel?.trim() || undefined,
@@ -427,7 +427,7 @@ export function buildPeriodNotification({
   slotLabel,
   year,
   isAnnual,
-  actor = "Admin PRP",
+  actor = "Admin",
   createdAt,
 }: {
   previousPeriod?: Period
@@ -709,9 +709,9 @@ export function collectRecipientNotifications({
           record.status === "Revisi"
             ? revisionCount > 0
               ? `${revisionCount} catatan indikator perlu diperbaiki`
-              : "Periksa catatan indikator dari Admin PRP"
+              : "Periksa catatan indikator dari Admin"
             : `${formatRecordUnitLabel(record)} · ${record.period} selesai diverifikasi`,
-        actor: latestReview?.actor || "Admin PRP",
+        actor: latestReview?.actor || "Admin",
         createdAt: latestReview?.at || record.sentAt,
         targetMenu: "Riwayat",
         recordId: record.id,

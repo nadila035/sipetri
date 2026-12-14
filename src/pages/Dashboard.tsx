@@ -1,9 +1,12 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Icon } from "../components/Icon"
+import { IndukUnitReportingChart } from "../components/MonitoringOverview"
 import {
+  compareQuarters,
   formatStatusLabel,
   getDeadlineCardModel,
   getPeriodState,
+  quarterFromMonth,
 } from "../utils/workflow"
 import { extractDashboardAnnualMetrics } from "../utils/drafts"
 import {
@@ -23,25 +26,38 @@ import {
   getOrganizationNode,
 } from "../utils/organizations"
 import {
+  buildLeaderMonitoringCsv,
   buildLeaderMonitorRows,
+  computeLeaderMonitoringSummary,
   filterLeaderMonitorRows,
   type LeaderMonitorStatusFilter,
 } from "../utils/leaderMonitor"
-import { collectLateTriwulanItems } from "../utils/lateMonitoring"
+import {
+  collectLateTriwulanItems,
+  isQuarterClosedForUnsubmittedTrigger,
+} from "../utils/lateMonitoring"
+import { refreshScrollLayout } from "../utils/useMotion"
 import { useAuth } from "../AuthContext"
-import { useReporting } from "../ReportingContext"
+import { collectReportingYears, useReporting } from "../ReportingContext"
+import type { NotifyFn } from "../types"
 import "../dashboard.css"
 
 type DashboardProps = {
+  notify?: NotifyFn
   onSelectMenu: (label: string) => void
   onOpenRevisions: () => void
+  onOpenWaitingHistory?: (scope: "all" | "children") => void
   onOpenDocument?: (recordId: string) => void
+  onOpenTriwulanPeriod?: (year: string, quarter: string) => void
 }
 
 export function Dashboard({
+  notify,
   onSelectMenu,
   onOpenRevisions,
+  onOpenWaitingHistory,
   onOpenDocument,
+  onOpenTriwulanPeriod,
 }: DashboardProps) {
   const { data, nowMs } = useReporting()
   const { session } = useAuth()
@@ -49,47 +65,92 @@ export function Dashboard({
   const lockedOrg = getSessionLockedOrganization(session)
   const unitRecords = filterRecordsForSession(data.records, session)
   const monitoredSubUnits = session?.monitoredSubUnits ?? []
-  const monitoredChildRecords = isPimpinan
+  const hasLeaderMonitoring = isPimpinan && monitoredSubUnits.length > 0
+  const monitoredChildRecords = hasLeaderMonitoring
     ? filterVisibleRecordsForSession(data.records, session).filter((record) =>
       recordBelongsToMonitoredChild(record, session),
     )
     : []
   const { year, quarter } = data
+  const allYears = collectReportingYears(data)
+  const [leaderViewTab, setLeaderViewTab] = useState<"own" | "monitoring">("own")
+  const [monitoringYearInput, setMonitoringYearInput] = useState("")
+  const [monitoringQuarterInput, setMonitoringQuarterInput] = useState("")
+  const monitoringYear = monitoringYearInput || year
+  const monitoringQuarter = monitoringQuarterInput || quarter
+  const ownTabRef = useRef<HTMLButtonElement>(null)
+  const monitoringTabRef = useRef<HTMLButtonElement>(null)
   const [monitorQuery, setMonitorQuery] = useState("")
   const [monitorStatusFilter, setMonitorStatusFilter] =
     useState<LeaderMonitorStatusFilter>("Semua")
   const [monitorGroupFilter, setMonitorGroupFilter] = useState("Semua")
 
+  useEffect(() => {
+    if (!hasLeaderMonitoring) return
+    const rafId = window.requestAnimationFrame(() => {
+      refreshScrollLayout()
+    })
+    return () => window.cancelAnimationFrame(rafId)
+  }, [hasLeaderMonitoring, leaderViewTab])
+
   const canonicalOwnSubUnit =
     getOrganizationNode(lockedOrg.subUnit)?.id ?? lockedOrg.subUnit
+  const leaderMonitoringSummary = useMemo(
+    () =>
+      hasLeaderMonitoring
+        ? computeLeaderMonitoringSummary({
+          records: data.records,
+          periods: data.periods,
+          year: monitoringYear,
+          quarter: monitoringQuarter,
+          ownerSubUnit: canonicalOwnSubUnit,
+          monitoredSubUnits,
+          nowMs,
+        })
+        : null,
+    [
+      hasLeaderMonitoring,
+      data.records,
+      data.periods,
+      monitoringYear,
+      monitoringQuarter,
+      canonicalOwnSubUnit,
+      monitoredSubUnits,
+      nowMs,
+    ],
+  )
   const monitoredGroups = useMemo(
     () =>
-      isPimpinan && monitoredSubUnits.length > 0
+      hasLeaderMonitoring
         ? getGroupedMonitoredUnitOptions(
           canonicalOwnSubUnit,
           monitoredSubUnits,
         )
         : [],
-    [isPimpinan, canonicalOwnSubUnit, monitoredSubUnits],
+    [hasLeaderMonitoring, canonicalOwnSubUnit, monitoredSubUnits],
   )
   const monitoredRows = useMemo(
     () =>
-      isPimpinan && monitoredSubUnits.length > 0
+      hasLeaderMonitoring
         ? buildLeaderMonitorRows({
           monitoredSubUnits,
           monitoredChildRecords,
-          year,
-          quarter,
+          year: monitoringYear,
+          quarter: monitoringQuarter,
           ownerSubUnit: canonicalOwnSubUnit,
+          periods: data.periods,
+          nowMs,
         })
         : [],
     [
-      isPimpinan,
+      hasLeaderMonitoring,
       monitoredSubUnits,
       monitoredChildRecords,
-      year,
-      quarter,
+      monitoringYear,
+      monitoringQuarter,
       canonicalOwnSubUnit,
+      data.periods,
+      nowMs,
     ],
   )
   const filteredMonitoredRows = useMemo(
@@ -109,7 +170,9 @@ export function Dashboard({
   const childAnnualSubmittedUnits = new Set(
     monitoredChildRecords
       .filter(
-        (r) => r.type === "Sasaran Kinerja" && r.period === `Tahun ${year}`,
+        (r) =>
+          r.type === "Sasaran Kinerja" &&
+          r.period === `Tahun ${monitoringYear}`,
       )
       .map((r) => (r.subUnit || r.unit).toLowerCase()),
   ).size
@@ -118,10 +181,74 @@ export function Dashboard({
       .filter(
         (r) =>
           r.type === "Laporan Triwulan" &&
-          r.period === `Triwulan ${quarter} · ${year}`,
+          !r.unsubmittedClosed &&
+          r.period === `Triwulan ${monitoringQuarter} · ${monitoringYear}`,
       )
       .map((r) => (r.subUnit || r.unit).toLowerCase()),
   ).size
+
+  const handleDownloadLeaderMonitoringCsv = () => {
+    if (!leaderMonitoringSummary) return
+    const { csvContent, filename, unitCount } = buildLeaderMonitoringCsv({
+      scopedUnits: leaderMonitoringSummary.scopedUnits,
+      yearDocs: leaderMonitoringSummary.yearDocs,
+      year: monitoringYear,
+      quarter: monitoringQuarter,
+      ownerSubUnit: canonicalOwnSubUnit || lockedOrg.subUnit || "Pimpinan",
+    })
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = filename
+    link.click()
+    URL.revokeObjectURL(url)
+    notify?.(
+      `Ringkasan monitoring Triwulan ${monitoringQuarter} ${monitoringYear} (${unitCount} unit, .csv) berhasil diunduh.`,
+    )
+  }
+
+  const handleOpenLeaderWaitingDocs = () => {
+    if (!leaderMonitoringSummary) return
+    if (onOpenWaitingHistory) {
+      onOpenWaitingHistory(
+        leaderMonitoringSummary.isInstitutionWide ? "all" : "children",
+      )
+      return
+    }
+    onSelectMenu("Riwayat")
+  }
+
+  const handleLeaderTabKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    current: "own" | "monitoring",
+  ) => {
+    if (
+      event.key !== "ArrowLeft" &&
+      event.key !== "ArrowRight" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return
+    }
+    event.preventDefault()
+    const next: "own" | "monitoring" =
+      event.key === "Home"
+        ? "own"
+        : event.key === "End"
+          ? "monitoring"
+          : current === "own"
+            ? "monitoring"
+            : "own"
+    setLeaderViewTab(next)
+    window.requestAnimationFrame(() => {
+      if (next === "own") {
+        ownTabRef.current?.focus()
+      } else {
+        monitoringTabRef.current?.focus()
+      }
+    })
+  }
 
   const quarters = ["I", "II", "III", "IV"]
   const { currentPrograms } = extractDashboardAnnualMetrics(unitRecords, year)
@@ -142,7 +269,9 @@ export function Dashboard({
     nowMs,
   })
   const overduePendingCount = lateItems.filter(
-    (item) => item.lateStatus === "Terlambat",
+    (item) =>
+      item.lateStatus === "Terlambat" ||
+      item.lateStatus === "Tidak Terselesaikan",
   ).length
 
   const annualRecord = unitRecords.find(
@@ -163,6 +292,7 @@ export function Dashboard({
   const activeQuarterSubmitted = unitRecords.find(
     (record) =>
       record.type === "Laporan Triwulan" &&
+      !record.unsubmittedClosed &&
       record.period === `Triwulan ${quarter} · ${year}` &&
       record.status !== "Draf",
   )
@@ -231,27 +361,95 @@ export function Dashboard({
               : "Status RKA: Belum Diajukan"
 
   const approvedDocCount = unitRecords.filter(
-    (r) => r.status === "Disetujui",
+    (r) => r.status === "Disetujui" && !r.unsubmittedClosed,
   ).length
   const draftDocCount = unitRecords.filter((r) => r.status === "Draf").length
 
-  const documents = [
+  const annualRawStatus =
+    prereq.approvedRecord?.status ??
+    (isAnnualSubmittedLocked
+      ? (annualRecord?.status ?? "Menunggu")
+      : annualDraftRecord
+        ? "Draf / Aktif"
+        : (annualRecord?.status ?? "Belum Dimulai"))
+
+  const summarizeQuarterCondition = (
+    rec: typeof activeQuarterSubmitted,
+    q: string,
+  ): string => {
+    if (!rec?.triwulanPrograms?.length) return ""
+    let unfinishedCount = 0
+    let lateAchievedCount = 0
+    for (const prog of rec.triwulanPrograms) {
+      for (const sas of prog.sasaranList) {
+        const startQ =
+          sas.startQuarter || quarterFromMonth(sas.monthStart) || "I"
+        const targetQ =
+          sas.targetQuarter ||
+          quarterFromMonth(sas.monthEnd || sas.monthStart) ||
+          startQ
+        const pct = sas.isLockedCompleted
+          ? 100
+          : Number.parseFloat((sas.percentage ?? "").replace("%", "")) || 0
+        if (sas.lateStatus === "Pencapaian Terlambat") {
+          lateAchievedCount += 1
+        } else if (
+          pct < 100 &&
+          (q === "IV" ||
+            compareQuarters(q, targetQ) >= 0 ||
+            sas.lateStatus === "Terlambat" ||
+            sas.lateStatus === "Tidak Terselesaikan")
+        ) {
+          unfinishedCount += 1
+        }
+      }
+    }
+    if (q === "IV" && unfinishedCount > 0) {
+      return lateAchievedCount > 0
+        ? `${unfinishedCount} tidak terselesaikan · ${lateAchievedCount} terlambat`
+        : `${unfinishedCount} sasaran tidak terselesaikan`
+    }
+    if (unfinishedCount > 0 && lateAchievedCount > 0) {
+      return `${unfinishedCount} belum selesai · ${lateAchievedCount} terlambat`
+    }
+    if (unfinishedCount > 0) {
+      return `${unfinishedCount} sasaran belum selesai`
+    }
+    if (lateAchievedCount > 0) {
+      return `${lateAchievedCount} pencapaian terlambat`
+    }
+    return ""
+  }
+
+  const documents: Array<{
+    title: string
+    quarterCode?: string
+    status: string
+    displayStatus: string
+    conditionNote: string
+  }> = [
     {
       title: "Sasaran Kinerja",
-      status:
-        prereq.approvedRecord?.status ??
-        (isAnnualSubmittedLocked
-          ? (annualRecord?.status ?? "Menunggu")
-          : annualDraftRecord
-            ? "Draf / Aktif"
-            : (annualRecord?.status ?? "Belum Dimulai")),
+      status: annualRawStatus,
+      displayStatus:
+        annualRawStatus === "Disetujui"
+          ? "Sudah Dilaporkan"
+          : formatStatusLabel(annualRawStatus),
+      conditionNote: "",
     },
     ...quarters.map((q) => {
       const submitted = unitRecords.find(
         (record) =>
           record.type === "Laporan Triwulan" &&
+          !record.unsubmittedClosed &&
           record.period === `Triwulan ${q} · ${year}` &&
           record.status !== "Draf",
+      )
+      const hasAutoClosed = unitRecords.some(
+        (record) =>
+          record.type === "Laporan Triwulan" &&
+          Boolean(record.unsubmittedClosed) &&
+          record.period === `Triwulan ${q} · ${year}`,
       )
       const hasDraft = unitRecords.some(
         (record) =>
@@ -259,18 +457,55 @@ export function Dashboard({
           record.period === `Triwulan ${q} · ${year}` &&
           record.status === "Draf",
       )
+      const qPeriod = data.periods[`${year}-${q}`]
+      const qPeriodState = getPeriodState(qPeriod, nowMs)
+      const isClosedUnsubmitted =
+        !submitted &&
+        (hasAutoClosed ||
+          isQuarterClosedForUnsubmittedTrigger({
+            period: qPeriod,
+            quarter: q,
+            activeQuarter: quarter,
+            nowMs,
+            hasApprovedAnnual: prereq.status === "approved",
+          }))
+
       const isQuarterLocked =
         submitted?.status === "Disetujui" || submitted?.status === "Menunggu"
-      return {
-        title: `Triwulan ${q}`,
-        status: isQuarterLocked
-          ? submitted!.status
-          : hasDraft || (q === quarter && prereq.canAccessTriwulan)
+
+      const rawStatus = isQuarterLocked
+        ? submitted!.status
+        : isClosedUnsubmitted
+          ? "Tidak Terlaporkan"
+          : (hasDraft && qPeriodState.canSubmit) ||
+            (q === quarter && prereq.canAccessTriwulan && qPeriodState.canSubmit)
             ? hasDraft
               ? "Draf / Aktif"
               : submitted?.status ?? "Siap Diisi"
             : (submitted?.status ??
-              (prereq.canAccessTriwulan ? "Siap Diisi" : "Terkunci")),
+              (prereq.canAccessTriwulan
+                ? qPeriodState.canSubmit
+                  ? "Siap Diisi"
+                  : "Terkunci"
+                : "Terkunci"))
+
+      const displayStatus =
+        rawStatus === "Disetujui"
+          ? "Sudah Dilaporkan"
+          : formatStatusLabel(rawStatus)
+
+      const conditionNote = isClosedUnsubmitted
+        ? "Periode sudah tutup"
+        : submitted
+          ? summarizeQuarterCondition(submitted, q)
+          : ""
+
+      return {
+        title: `Triwulan ${q}`,
+        quarterCode: q,
+        status: rawStatus,
+        displayStatus,
+        conditionNote,
       }
     }),
   ]
@@ -279,23 +514,29 @@ export function Dashboard({
   const periodState = getPeriodState(period, nowMs)
   const deadlineCard = getDeadlineCardModel(period, nowMs)
 
+  const ownTargetPhrase = isPimpinan
+    ? lockedOrg.subUnit || lockedOrg.unitLabel
+    : `unit ${lockedOrg.unitLabel}`
+
   const welcomeStatusNote = !prereq.canAccessTriwulan
     ? prereq.status === "waiting"
-      ? `Sasaran Kinerja Tahun ${year} unit ${lockedOrg.unitLabel} sedang menunggu verifikasi Admin PRP. Modul Laporan Triwulan akan terbuka otomatis setelah berstatus Sudah Sesuai.`
+      ? `Sasaran Kinerja Tahun ${year} ${ownTargetPhrase} sedang menunggu verifikasi Admin. Modul Laporan Triwulan akan terbuka otomatis setelah berstatus Sudah Sesuai.`
       : prereq.status === "revision"
         ? `Sasaran Kinerja Tahun ${year} memerlukan perbaikan revisi. Tuntaskan revisi agar Laporan Triwulan dapat dibuka otomatis.`
         : prereq.status === "incomplete"
           ? `Sasaran Kinerja Tahun ${year} belum melengkapi pemilihan Sasaran Strategis dan Program Kerja. Lengkapi dokumen agar Laporan Triwulan terbuka.`
-          : `Langkah wajib tahap pertama: susun dan kirim Sasaran Kinerja Tahun ${year} untuk unit ${lockedOrg.unitLabel}. Setelah berstatus Sudah Sesuai dari Admin PRP, data sasaran otomatis masuk ke Laporan Triwulan.`
+          : `Langkah wajib tahap pertama: susun dan kirim Sasaran Kinerja Tahun ${year} untuk ${ownTargetPhrase}. Setelah berstatus Sudah Sesuai dari Admin, data sasaran otomatis masuk ke Laporan Triwulan.`
     : periodState.status === "upcoming"
       ? "Pengisian baru belum dimulai. Gunakan Riwayat untuk melihat dokumen sebelumnya."
       : periodState.status === "expired"
-        ? "Tenggat pengiriman baru berakhir. Draf dan revisi tetap dapat dibuka."
+        ? activeQuarterSubmitted
+          ? "Periode sudah tutup. Laporan yang telah dikirim tetap tersimpan di Riwayat."
+          : "Periode sudah tutup. Laporan periode ini ditetapkan Tidak Terlaporkan."
         : periodState.status === "closed" ||
           periodState.status === "unscheduled"
-          ? "Pengiriman baru sedang ditutup oleh Admin PRP."
+          ? "Periode sudah tutup untuk pengiriman baru."
           : periodState.status === "invalid"
-            ? "Rentang tanggal periode belum valid. Hubungi Admin PRP."
+            ? "Rentang tanggal periode belum valid. Hubungi Admin."
             : `Sasaran Kinerja ${year} telah berstatus Sudah Sesuai. Data program kerja siap dilaporkan pada Triwulan ${quarter}.`
 
   const revisionRecords = unitRecords.filter(
@@ -352,6 +593,69 @@ export function Dashboard({
 
   return (
     <>
+      {hasLeaderMonitoring && leaderMonitoringSummary && (
+        <section
+          className="leader-dashboard-mode-bar"
+          aria-label="Mode tampilan dashboard pimpinan"
+        >
+          <div
+            className="leader-dashboard-tabs"
+            role="tablist"
+            aria-label="Pilih tampilan dashboard pimpinan"
+          >
+            <button
+              ref={ownTabRef}
+              id="leader-tab-own"
+              type="button"
+              role="tab"
+              aria-selected={leaderViewTab === "own"}
+              aria-controls="leader-panel-own"
+              tabIndex={leaderViewTab === "own" ? 0 : -1}
+              className={leaderViewTab === "own" ? "is-active" : ""}
+              onClick={() => setLeaderViewTab("own")}
+              onKeyDown={(e) => handleLeaderTabKeyDown(e, "own")}
+            >
+              <Icon name="grid" size={15} />
+              <span>Kinerja Saya</span>
+              <span className="leader-tab-meta">
+                {lockedOrg.subUnit || lockedOrg.unitLabel}
+              </span>
+            </button>
+            <button
+              ref={monitoringTabRef}
+              id="leader-tab-monitoring"
+              type="button"
+              role="tab"
+              aria-selected={leaderViewTab === "monitoring"}
+              aria-controls="leader-panel-monitoring"
+              tabIndex={leaderViewTab === "monitoring" ? 0 : -1}
+              className={leaderViewTab === "monitoring" ? "is-active" : ""}
+              onClick={() => setLeaderViewTab("monitoring")}
+              onKeyDown={(e) => handleLeaderTabKeyDown(e, "monitoring")}
+            >
+              <Icon name="chart" size={15} />
+              <span>Pantauan Unit Naungan</span>
+              <span className="leader-tab-meta">
+                {leaderMonitoringSummary.coverage.expected} unit
+              </span>
+            </button>
+          </div>
+          <p className="leader-dashboard-mode-hint">
+            {leaderViewTab === "own"
+              ? `Pengisian dan progres laporan ${lockedOrg.subUnit || lockedOrg.unitLabel} (Triwulan ${quarter} ${year}).`
+              : leaderMonitoringSummary.isInstitutionWide
+                ? `Pantauan ringkas seluruh ${leaderMonitoringSummary.coverage.expected} unit pelapor ITPLN.`
+                : `Mode hanya lihat untuk ${leaderMonitoringSummary.coverage.expected} unit di bawah naungan ${canonicalOwnSubUnit}.`}
+          </p>
+        </section>
+      )}
+
+      {(!hasLeaderMonitoring || leaderViewTab === "own") && (
+        <div
+          id={hasLeaderMonitoring ? "leader-panel-own" : undefined}
+          role={hasLeaderMonitoring ? "tabpanel" : undefined}
+          aria-labelledby={hasLeaderMonitoring ? "leader-tab-own" : undefined}
+        >
       <section className="welcome">
         <div className="welcome-copy">
           <div className="welcome-meta-line">
@@ -459,7 +763,7 @@ export function Dashboard({
 
         <article className="panel kpi-card unit-kpi-card">
           <div className="unit-kpi-head">
-            <span className="kpi-label">Pekerjaan Tertunggak</span>
+            <span className="kpi-label">Pekerjaan Tidak Terselesaikan</span>
             <span
               className={`action-icon ${overduePendingCount === 0 ? "teal" : "amber"}`}
             >
@@ -556,7 +860,8 @@ export function Dashboard({
                 : document.status === "Belum Dimulai" ||
                   document.status === "Terkunci"
                   ? "is-not-started"
-                  : document.status === "Revisi"
+                  : document.status === "Revisi" ||
+                    document.status === "Tidak Terlaporkan"
                     ? "is-revision"
                     : document.status === "Menunggu"
                       ? "is-waiting"
@@ -567,11 +872,15 @@ export function Dashboard({
                   type="button"
                   className={`unit-step-card ${statusToneClass}`}
                   disabled={stepDisabled}
-                  onClick={() =>
-                    onSelectMenu(
-                      isAnnual ? "Isi Sasaran Kinerja" : "Isi Laporan Triwulan",
-                    )
-                  }
+                  onClick={() => {
+                    if (isAnnual) {
+                      onSelectMenu("Isi Sasaran Kinerja")
+                    } else if (document.quarterCode && onOpenTriwulanPeriod) {
+                      onOpenTriwulanPeriod(year, document.quarterCode)
+                    } else {
+                      onSelectMenu("Isi Laporan Triwulan")
+                    }
+                  }}
                 >
                   <div className="unit-step-card-top">
                     <span
@@ -587,12 +896,17 @@ export function Dashboard({
                     <span
                       className={`unit-step-status-text ${statusToneClass}`}
                     >
-                      {formatStatusLabel(document.status)}
+                      {document.displayStatus}
                     </span>
                   </div>
                   <strong className="unit-step-card-title">
                     {document.title}
                   </strong>
+                  {document.conditionNote && (
+                    <small className="unit-step-condition-note">
+                      {document.conditionNote}
+                    </small>
+                  )}
                 </button>
               </li>
             )
@@ -611,16 +925,6 @@ export function Dashboard({
                 Diagram batang capaian riil (%) per program kerja{" "}
                 {lockedOrg.subUnit || lockedOrg.unitLabel}.
               </p>
-            </div>
-            <div className="chart-legend is-capaian-legend">
-              <span>
-                <i className="reported-key" />
-                Berjalan (&lt;100%)
-              </span>
-              <span>
-                <i className="completed-key" />
-                Tuntas 100%
-              </span>
             </div>
           </div>
 
@@ -742,7 +1046,7 @@ export function Dashboard({
                   <div
                     className="annual-donut-visual"
                     role="img"
-                    aria-label={`Realisasi Tahunan Triwulan ${latestOpenedQuarter} ${year}: ${formatCapaianPercent(annualDynamicAchievement.capaianPercent)}, ${annualDynamicAchievement.completedSasaran} dari ${annualDynamicAchievement.totalSasaran} sasaran tuntas`}
+                    aria-label={`Realisasi Tahunan Triwulan ${latestOpenedQuarter} ${year}: ${formatCapaianPercent(annualDynamicAchievement.capaianPercent)}`}
                   >
                     <svg
                       className="annual-donut-svg"
@@ -778,16 +1082,6 @@ export function Dashboard({
                     <span className="annual-pure-kicker">
                       Realisasi Tahunan
                     </span>
-                    <span className="annual-pure-meta">
-                      {annualDynamicAchievement.completedSasaran} dari{" "}
-                      {annualDynamicAchievement.totalSasaran} sasaran tuntas
-                    </span>
-                    <small className="annual-pure-sub">
-                      Hasil TW {latestOpenedQuarter} · {year}
-                      {annualDynamicAchievement.bars.length > 0
-                        ? ` · ${annualDynamicAchievement.bars.length} program`
-                        : ""}
-                    </small>
                   </div>
                 </div>
               )
@@ -840,12 +1134,12 @@ export function Dashboard({
                   ? revisionSummary
                   : !prereq.canAccessTriwulan
                     ? prereq.status === "waiting"
-                      ? "Sasaran Kinerja telah dikirim dan menunggu persetujuan Admin PRP."
+                      ? "Sasaran Kinerja telah dikirim dan menunggu persetujuan Admin."
                       : "Tambahkan program kerja dan sasaran tahunan agar Laporan Triwulan terbuka."
                     : activeQuarterSubmitted &&
                       (activeQuarterSubmitted.status === "Menunggu" ||
                         activeQuarterSubmitted.status === "Disetujui")
-                      ? `Laporan Triwulan ${quarter} berstatus ${formatStatusLabel(activeQuarterSubmitted.status)}.`
+                      ? `Laporan Triwulan ${quarter} berstatus ${activeQuarterSubmitted.status === "Disetujui" ? "Sudah Dilaporkan" : formatStatusLabel(activeQuarterSubmitted.status)}.`
                       : `Masih terdapat ${Math.max(0, activeQuarterTotalRows - activeQuarterFilledRows)} baris program yang belum diisi progresnya.`}
               </p>
               <button
@@ -922,9 +1216,9 @@ export function Dashboard({
               {!unitRecords.some((record) => record.status !== "Draf") && (
                 <div className="dashboard-empty-activity">
                   <p>
-                    Belum ada dokumen terkirim untuk unit {lockedOrg.unitLabel}.
-                    Mulai dari menu Isi Sasaran Kinerja untuk membuka siklus
-                    pelaporan tahunan.
+                    Belum ada dokumen terkirim untuk {ownTargetPhrase}. Mulai
+                    dari menu Isi Sasaran Kinerja untuk membuka siklus pelaporan
+                    tahunan.
                   </p>
                 </div>
               )}
@@ -932,12 +1226,154 @@ export function Dashboard({
           </section>
         </div>
       </div>
+        </div>
+      )}
 
-      {isPimpinan && monitoredSubUnits.length > 0 && (
-        <section
-          className="panel leader-monitor-panel"
-          aria-label="Ringkasan pantauan unit naungan"
+      {hasLeaderMonitoring &&
+        leaderViewTab === "monitoring" &&
+        leaderMonitoringSummary && (
+        <div
+          className="leader-monitoring-view"
+          id="leader-panel-monitoring"
+          role="tabpanel"
+          aria-labelledby="leader-tab-monitoring"
         >
+          <div className="admin-monitoring-toolbar">
+            <div className="admin-monitoring-selects">
+              <select
+                id="leader-monitoring-year"
+                name="leaderMonitoringYear"
+                aria-label="Pilih tahun monitoring"
+                value={monitoringYear}
+                onChange={(e) => setMonitoringYearInput(e.target.value)}
+              >
+                {allYears.map((y) => (
+                  <option key={y} value={y}>
+                    Tahun {y}
+                  </option>
+                ))}
+              </select>
+              <select
+                id="leader-monitoring-quarter"
+                name="leaderMonitoringQuarter"
+                aria-label="Pilih triwulan monitoring"
+                value={monitoringQuarter}
+                onChange={(e) => setMonitoringQuarterInput(e.target.value)}
+              >
+                {quarters.map((q) => (
+                  <option key={q} value={q}>
+                    Monitoring: Triwulan {q}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              className="admin-csv-summary-btn"
+              onClick={handleDownloadLeaderMonitoringCsv}
+            >
+              <Icon name="download" size={15} />
+              <span>Unduh Ringkasan (CSV)</span>
+            </button>
+          </div>
+
+          <div
+            className="admin-dash-kpi-grid"
+            aria-label="Ringkasan monitoring unit naungan"
+          >
+            <article className="panel admin-dash-kpi-card">
+              <div className="admin-dash-kpi-head">
+                <span className="admin-kpi-label">Cakupan Pelaporan Unit</span>
+                <span className="admin-kpi-icon admin-kpi-icon-blue">
+                  <Icon name="users" size={17} />
+                </span>
+              </div>
+              <strong className="admin-dash-kpi-value is-fraction">
+                <span>{leaderMonitoringSummary.coverage.submitted}</span>
+                <small>/ {leaderMonitoringSummary.coverage.expected}</small>
+              </strong>
+              <div className="admin-dash-kpi-progress" aria-hidden="true">
+                <i
+                  style={{
+                    width: `${Math.min(100, Math.max(0, leaderMonitoringSummary.coverage.percent))}%`,
+                  }}
+                />
+              </div>
+              <small className="admin-dash-kpi-note">
+                {Math.round(leaderMonitoringSummary.coverage.percent)}% unit
+                telah melapor
+                {leaderMonitoringSummary.coverage.unmapped > 0
+                  ? ` · ${leaderMonitoringSummary.coverage.unmapped} belum terpetakan`
+                  : ""}
+              </small>
+            </article>
+
+            <article className="panel admin-dash-kpi-card">
+              <div className="admin-dash-kpi-head">
+                <span className="admin-kpi-label">Antrean Verifikasi</span>
+                <span className="admin-kpi-icon admin-kpi-icon-amber">
+                  <Icon name="clock" size={17} />
+                </span>
+              </div>
+              <strong className="admin-dash-kpi-value is-amber">
+                {leaderMonitoringSummary.waitingCount}
+              </strong>
+              <button
+                type="button"
+                className="admin-dash-kpi-link"
+                onClick={handleOpenLeaderWaitingDocs}
+              >
+                <span>Menunggu tinjauan SK &amp; TW</span>
+                <Icon name="arrow" size={13} />
+              </button>
+            </article>
+
+            <article className="panel admin-dash-kpi-card">
+              <div className="admin-dash-kpi-head">
+                <span className="admin-kpi-label">Dokumen Sudah Sesuai</span>
+                <span className="admin-kpi-icon admin-kpi-icon-green">
+                  <Icon name="check" size={17} />
+                </span>
+              </div>
+              <strong className="admin-dash-kpi-value is-green">
+                {leaderMonitoringSummary.approvedCount}
+              </strong>
+              <small className="admin-dash-kpi-note is-green">
+                {leaderMonitoringSummary.approvedPct}% dari total kiriman
+              </small>
+            </article>
+
+            <article className="panel admin-dash-kpi-card">
+              <div className="admin-dash-kpi-head">
+                <span className="admin-kpi-label">Revisi &amp; Tertunggak</span>
+                <span className="admin-kpi-icon admin-kpi-icon-red">
+                  <Icon name="alert" size={17} />
+                </span>
+              </div>
+              <strong className="admin-dash-kpi-value is-red">
+                {leaderMonitoringSummary.revisionCount +
+                  leaderMonitoringSummary.activeCarryOverCount}
+              </strong>
+              <small className="admin-dash-kpi-note">
+                {leaderMonitoringSummary.revisionCount} revisi ·{" "}
+                {leaderMonitoringSummary.activeCarryOverCount} carry-over aktif
+              </small>
+            </article>
+          </div>
+
+          <IndukUnitReportingChart
+            records={data.records}
+            year={monitoringYear}
+            quarter={monitoringQuarter}
+            leaderUnitId={canonicalOwnSubUnit}
+            periods={data.periods}
+            approvedLabel="Sudah Sesuai"
+          />
+
+          <section
+            className="panel leader-monitor-panel"
+            aria-label="Ringkasan pantauan unit naungan"
+          >
           <div className="panel-heading">
             <div>
               <div className="leader-monitor-title-row">
@@ -948,8 +1384,16 @@ export function Dashboard({
                 </span>
               </div>
               <p>
-                Ringkasan progres pelaporan {monitoredSubUnits.length} unit di
-                bawah naungan {session?.subUnit}.
+                Ringkasan progres {monitoredSubUnits.length} unit di bawah
+                naungan {session?.subUnit} · SK {monitoringYear}:{" "}
+                <strong>
+                  {childAnnualSubmittedUnits}/{monitoredSubUnits.length}
+                </strong>{" "}
+                · TW {monitoringQuarter}:{" "}
+                <strong>
+                  {childQuarterSubmittedUnits}/{monitoredSubUnits.length}
+                </strong>
+                .
               </p>
             </div>
             <button
@@ -959,44 +1403,6 @@ export function Dashboard({
             >
               Lihat Semua di Riwayat <Icon name="arrow" size={15} />
             </button>
-          </div>
-
-          <div className="leader-monitor-stats is-unified-strip">
-            <div>
-              <span>Unit Naungan Dipantau</span>
-              <strong>{monitoredSubUnits.length}</strong>
-            </div>
-            <div>
-              <span>Sasaran Kinerja {year} Terkirim</span>
-              <div className="leader-stat-progress-row">
-                <strong className="is-fraction">
-                  <b className="fraction-accent">{childAnnualSubmittedUnits}</b>
-                  <span className="fraction-muted">
-                    /{monitoredSubUnits.length}
-                  </span>
-                </strong>
-                <span className="leader-stat-track" aria-hidden="true">
-                  <i
-                    style={{
-                      width: `${Math.round((childAnnualSubmittedUnits / Math.max(1, monitoredSubUnits.length)) * 100)}%`,
-                    }}
-                  />
-                </span>
-              </div>
-            </div>
-            <div>
-              <span>Triwulan {quarter} · {year} Terkirim</span>
-              <strong className="is-fraction">
-                {childQuarterSubmittedUnits}
-                <span className="fraction-muted">
-                  /{monitoredSubUnits.length}
-                </span>
-              </strong>
-            </div>
-            <div>
-              <span>Total Dokumen Terarsip</span>
-              <strong>{monitoredChildRecords.length}</strong>
-            </div>
           </div>
 
           <div className="leader-monitor-toolbar">
@@ -1035,7 +1441,7 @@ export function Dashboard({
                 <option value="revision">Perlu Revisi</option>
                 <option value="approved">Sasaran Sudah Sesuai</option>
                 <option value="quarter-missing">
-                  Triwulan {quarter} Belum Dikirim
+                  Triwulan {monitoringQuarter} Belum Dikirim
                 </option>
               </select>
               {monitoredGroups.length > 1 && (
@@ -1076,8 +1482,8 @@ export function Dashboard({
               <thead>
                 <tr>
                   <th>UNIT NAUNGAN</th>
-                  <th>SASARAN KINERJA {year}</th>
-                  <th>LAPORAN TRIWULAN {quarter}</th>
+                  <th>SASARAN KINERJA {monitoringYear}</th>
+                  <th>LAPORAN TRIWULAN {monitoringQuarter}</th>
                   <th>TERAKHIR DIPERBARUI</th>
                   <th style={{ textAlign: "center" }}>AKSI</th>
                 </tr>
@@ -1166,7 +1572,8 @@ export function Dashboard({
               </tbody>
             </table>
           </div>
-        </section>
+          </section>
+        </div>
       )}
     </>
   )

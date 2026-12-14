@@ -3,7 +3,6 @@ import type { SetStateAction } from "react"
 import { AnimatePresence, motion } from "motion/react"
 import {
   describePeriodLockReason,
-  formatDeadlineSummary,
   formatPeriodStatusTag,
   getPeriodState,
 } from "../utils/workflow"
@@ -132,6 +131,17 @@ export function InputSasaranKinerja({
     )
   }
 
+  const findRevisionForYear = (targetYear: string) => {
+    if (isYearSubmittedOrApproved(targetYear)) return undefined
+    return data.records.find(
+      (record) =>
+        record.type === "Sasaran Kinerja" &&
+        record.status === "Revisi" &&
+        record.period === `Tahun ${targetYear}` &&
+        recordMatchesUnitCode(record, subUnit),
+    )
+  }
+
   const requestedResumeRecord = resumeDraftId
     ? data.records.find(
       (record) =>
@@ -147,15 +157,19 @@ export function InputSasaranKinerja({
 
   const initialResumeRecord =
     requestedResumeRecord &&
-    (!requestedResumeYear || !isYearSubmittedOrApproved(requestedResumeYear))
+      (!requestedResumeYear || !isYearSubmittedOrApproved(requestedResumeYear))
       ? requestedResumeRecord
       : !resumeDraftId
         ? findDraftForYear(data.year)
         : undefined
 
-  const [draftYear, setDraftYearState] = useState<string>(
-    () => initialResumeRecord?.period.match(/\b\d{4}\b/)?.[0] ?? data.year,
-  )
+  const initialYear =
+    initialResumeRecord?.period.match(/\b\d{4}\b/)?.[0] ?? data.year
+  const initialRevisionRecord = !initialResumeRecord
+    ? findRevisionForYear(initialYear)
+    : undefined
+
+  const [draftYear, setDraftYearState] = useState<string>(() => initialYear)
   const [activeDraftId, setActiveDraftId] = useState<string | null>(
     () => initialResumeRecord?.id ?? null,
   )
@@ -163,12 +177,21 @@ export function InputSasaranKinerja({
     () => initialResumeRecord?.updatedAt ?? "",
   )
   const [lastModifiedAt, setLastModifiedAt] = useState<string>(
-    () => initialResumeRecord?.updatedAt ?? "",
+    () =>
+      initialResumeRecord?.updatedAt ?? initialRevisionRecord?.updatedAt ?? "",
   )
-  const [criteria, setCriteriaState] = useState<CriteriaItem[]>(() =>
-    initialResumeRecord?.criteriaData?.length
-      ? normalizeCriteriaList(initialResumeRecord.criteriaData)
-      : [],
+  const [criteria, setCriteriaState] = useState<CriteriaItem[]>(() => {
+    const source = initialResumeRecord ?? initialRevisionRecord
+    return source?.criteriaData?.length
+      ? normalizeCriteriaList(source.criteriaData)
+      : []
+  })
+  const [revisionBaselineJson, setRevisionBaselineJson] = useState<
+    string | null
+  >(() =>
+    !initialResumeRecord && initialRevisionRecord?.criteriaData?.length
+      ? JSON.stringify(normalizeCriteriaList(initialRevisionRecord.criteriaData))
+      : null,
   )
 
   const [modalState, setModalState] = useState<ModalEditorState | null>(null)
@@ -276,6 +299,7 @@ export function InputSasaranKinerja({
     }))
     stateRef.current.activeDraftId = draftId
     setActiveDraftId(draftId)
+    setRevisionBaselineJson(null)
     setLastSavedAt(nowIso)
     setLastModifiedAt(nowIso)
     if (explicitToast) {
@@ -308,6 +332,9 @@ export function InputSasaranKinerja({
 
   const switchYear = (nextYear: string) => {
     const existingDraft = findDraftForYear(nextYear)
+    const existingRevision = !existingDraft
+      ? findRevisionForYear(nextYear)
+      : undefined
     setDraftYearState(nextYear)
     setAttempted(false)
     if (existingDraft) {
@@ -315,6 +342,7 @@ export function InputSasaranKinerja({
         ? normalizeCriteriaList(existingDraft.criteriaData)
         : []
       setActiveDraftId(existingDraft.id)
+      setRevisionBaselineJson(null)
       setCriteriaState(normalized)
       setLastSavedAt(existingDraft.updatedAt ?? "")
       setLastModifiedAt(existingDraft.updatedAt ?? "")
@@ -323,8 +351,21 @@ export function InputSasaranKinerja({
         draftYear: nextYear,
         activeDraftId: existingDraft.id,
       }
+    } else if (existingRevision?.criteriaData?.length) {
+      const normalized = normalizeCriteriaList(existingRevision.criteriaData)
+      setActiveDraftId(null)
+      setRevisionBaselineJson(JSON.stringify(normalized))
+      setCriteriaState(normalized)
+      setLastSavedAt("")
+      setLastModifiedAt(existingRevision.updatedAt ?? "")
+      stateRef.current = {
+        criteria: normalized,
+        draftYear: nextYear,
+        activeDraftId: null,
+      }
     } else {
       setActiveDraftId(null)
+      setRevisionBaselineJson(null)
       setCriteriaState([])
       setLastSavedAt("")
       setLastModifiedAt("")
@@ -336,10 +377,37 @@ export function InputSasaranKinerja({
     }
   }
 
+  const hydratedRevisionSigRef = useRef<string>(
+    initialRevisionRecord
+      ? `${initialRevisionRecord.id}:${initialRevisionRecord.updatedAt ?? initialRevisionRecord.sentAt}`
+      : "",
+  )
+  useEffect(() => {
+    if (annualPrereq.status !== "revision") return
+    const revRec = annualPrereq.latestRecord
+    if (!revRec?.criteriaData?.length) return
+    const sig = `${revRec.id}:${revRec.updatedAt ?? revRec.sentAt}`
+    if (hydratedRevisionSigRef.current === sig) return
+    if (activeDraftId !== null) return
+    if (criteria.length > 0 && hasCriteriaContent(criteria, "", "")) return
+    hydratedRevisionSigRef.current = sig
+    const normalized = normalizeCriteriaList(revRec.criteriaData)
+    setRevisionBaselineJson(JSON.stringify(normalized))
+    setCriteriaState(normalized)
+    setLastModifiedAt(revRec.updatedAt ?? "")
+    stateRef.current = {
+      criteria: normalized,
+      draftYear,
+      activeDraftId: null,
+    }
+  }, [annualPrereq.status, annualPrereq.latestRecord, activeDraftId, criteria, draftYear])
+
   const hasUnsavedWithoutDraft =
     activeDraftId === null &&
     criteria.length > 0 &&
-    hasCriteriaContent(criteria, "", "")
+    hasCriteriaContent(criteria, "", "") &&
+    (revisionBaselineJson === null ||
+      JSON.stringify(criteria) !== revisionBaselineJson)
 
   const handleChangeYear = (nextYear: string) => {
     if (nextYear === draftYear) return
@@ -354,7 +422,7 @@ export function InputSasaranKinerja({
     "Isian sasaran kinerja belum disimpan sebagai draf. Tetap tinggalkan halaman?",
   )
 
-  // Follow the active reporting year whenever Admin PRP opens or shifts a period
+  // Follow the active reporting year whenever Admin opens or shifts a period
   const lastActiveYearRef = useRef(data.year)
   useEffect(() => {
     if (lastActiveYearRef.current === data.year) return
@@ -363,7 +431,7 @@ export function InputSasaranKinerja({
     if (data.year === draftYear) return
     switchYear(data.year)
     notify(
-      `Admin PRP mengaktifkan Tahun Pelaporan ${data.year}. Lembar kerja disesuaikan otomatis.`,
+      `Admin mengaktifkan Tahun Pelaporan ${data.year}. Lembar kerja disesuaikan otomatis.`,
       "info",
     )
   }, [data.year, draftYear, modalState, hasUnsavedWithoutDraft])
@@ -410,7 +478,7 @@ export function InputSasaranKinerja({
   const openCreateModal = () => {
     if (isLockedForNewInput) {
       notify(
-        `${lockReason} Pilih tahun periode yang terbuka atau hubungi Admin PRP.`,
+        `${lockReason} Pilih tahun periode yang terbuka atau hubungi Admin.`,
         "error",
       )
       return
@@ -434,7 +502,7 @@ export function InputSasaranKinerja({
   ) => {
     if (isLockedForNewInput) {
       notify(
-        `${lockReason} Pilih tahun periode yang terbuka atau hubungi Admin PRP.`,
+        `${lockReason} Pilih tahun periode yang terbuka atau hubungi Admin.`,
         "error",
       )
       return
@@ -489,7 +557,7 @@ export function InputSasaranKinerja({
     if (!modalState) return
     if (isLockedForNewInput) {
       notify(
-        `${lockReason} Pilih tahun periode yang terbuka atau hubungi Admin PRP.`,
+        `${lockReason} Pilih tahun periode yang terbuka atau hubungi Admin.`,
         "error",
       )
       setModalState(null)
@@ -662,7 +730,7 @@ export function InputSasaranKinerja({
   const removeFlatRow = (row: FlatSasaranRow) => {
     if (isLockedForNewInput) {
       notify(
-        `${lockReason} Pilih tahun periode yang terbuka atau hubungi Admin PRP.`,
+        `${lockReason} Pilih tahun periode yang terbuka atau hubungi Admin.`,
         "error",
       )
       return
@@ -685,7 +753,7 @@ export function InputSasaranKinerja({
   const saveDraft = () => {
     if (isLockedForNewInput) {
       notify(
-        `${lockReason} Pilih tahun periode yang terbuka atau hubungi Admin PRP.`,
+        `${lockReason} Pilih tahun periode yang terbuka atau hubungi Admin.`,
         "error",
       )
       return
@@ -705,7 +773,7 @@ export function InputSasaranKinerja({
       setPreviewOpen(false)
       setPrintPreviewRecord(null)
       notify(
-        `${lockReason} Perbaikan revisi tetap dapat dikirim melalui Riwayat.`,
+        `${lockReason} Hubungi Admin untuk membuka atau memperpanjang periode.`,
         "error",
       )
       window.scrollTo({ top: 0, behavior: "smooth" })
@@ -737,7 +805,7 @@ export function InputSasaranKinerja({
     setConfirmInfo({
       title: "Konfirmasi Pengiriman Sasaran Kinerja",
       description:
-        "Setelah dikirim dan berstatus Sudah Sesuai dari Admin PRP, seluruh Sasaran Strategis, Program Kerja, dan Sasaran Kinerja ini akan otomatis tertarik ke lembar kerja Laporan Triwulan unit Anda.",
+        "Setelah dikirim dan berstatus Sudah Sesuai dari Admin, seluruh Sasaran Strategis, Program Kerja, dan Sasaran Kinerja ini akan otomatis tertarik ke lembar kerja Laporan Triwulan unit Anda.",
       documentTitle: `Sasaran Kinerja Tahun ${draftYear}`,
       period: `Tahun ${draftYear}`,
       unit: lockedOrg.unitLabel,
@@ -783,17 +851,17 @@ export function InputSasaranKinerja({
       items: buildSasaranKinerjaItems(criteria),
       ...(priorRevisionRecord?.reviews?.length
         ? {
-            reviews: [
-              ...priorRevisionRecord.reviews,
-              {
-                id: crypto.randomUUID(),
-                at: new Date().toISOString(),
-                actor: `${session?.displayName || "Staf Unit"} (staf)`,
-                action: "Menunggu",
-                notes: {},
-              },
-            ],
-          }
+          reviews: [
+            ...priorRevisionRecord.reviews,
+            {
+              id: crypto.randomUUID(),
+              at: new Date().toISOString(),
+              actor: `${session?.displayName || "Staf Unit"} (staf)`,
+              action: "Menunggu",
+              notes: {},
+            },
+          ],
+        }
         : {}),
     }
 
@@ -802,7 +870,7 @@ export function InputSasaranKinerja({
       recipient: "admin",
       category: "document_submitted",
       title: submittedRecord.title,
-      message: `${unitLabel} · ${submittedRecord.period} menunggu verifikasi Admin PRP.`,
+      message: `${unitLabel} · ${submittedRecord.period} menunggu verifikasi Admin.`,
       actor: `${submittedRecord.author || "Staf Unit"} (${unitLabel})`,
       targetMenu: "Verifikasi Sasaran Kinerja",
       recordId: submittedRecord.id,
@@ -833,18 +901,19 @@ export function InputSasaranKinerja({
     stateRef.current = { criteria: [], draftYear, activeDraftId: null }
     setCriteriaState([])
     setActiveDraftId(null)
+    setRevisionBaselineJson(null)
     setLastSavedAt("")
     setLastModifiedAt("")
     setAttempted(false)
     setSuccessInfo({
       title: "Sasaran Kinerja Berhasil Dikirim",
       subtitle:
-        "Dokumen Sasaran Kinerja telah masuk ke antrean verifikasi Admin PRP. Begitu berstatus Sudah Sesuai, Laporan Triwulan akan terbuka dan terisi otomatis.",
+        "Dokumen Sasaran Kinerja telah masuk ke antrean verifikasi Admin. Begitu berstatus Sudah Sesuai, Laporan Triwulan akan terbuka dan terisi otomatis.",
       documentTitle: submittedRecord.title,
       period: submittedRecord.period,
       unit: lockedOrg.unitLabel,
       sentAt,
-      statusLabel: "Menunggu Verifikasi Admin PRP",
+      statusLabel: "Menunggu Verifikasi Admin",
     })
     return true
   }
@@ -911,7 +980,7 @@ export function InputSasaranKinerja({
     },
     {
       stepNumber: 2,
-      label: "Verifikasi PRP",
+      label: "Verifikasi Admin",
       state:
         annualPrereq.status === "approved"
           ? "done"
@@ -987,8 +1056,8 @@ export function InputSasaranKinerja({
 
   const isShowingApprovedView = Boolean(
     isAnnualLockedByStatus &&
-      lockedAnnualRecord &&
-      lockedAnnualRows.length > 0,
+    lockedAnnualRecord &&
+    lockedAnnualRows.length > 0,
   )
 
   const displayRows = isShowingApprovedView ? lockedAnnualRows : flatRows
@@ -1006,10 +1075,10 @@ export function InputSasaranKinerja({
     ? isShowingApprovedView && lockedAnnualRecord
       ? lockedAnnualRecord
       : buildDraft(
-          activeDraftId ?? "PRATINJAU-SEMENTARA",
-          { criteria, draftYear },
-          lastModifiedAt,
-        )
+        activeDraftId ?? "PRATINJAU-SEMENTARA",
+        { criteria, draftYear },
+        lastModifiedAt,
+      )
     : null
 
   return (
@@ -1060,7 +1129,7 @@ export function InputSasaranKinerja({
             <span>
               Terakhir diperbarui:{" "}
               {isShowingApprovedView ? (
-                <strong>{approvedUpdatedLabel || "Disahkan Admin PRP"}</strong>
+                <strong>{approvedUpdatedLabel || "Disahkan Admin"}</strong>
               ) : activeDraftId !== null ? (
                 storageError ? (
                   <strong className="workflow-error-text">
@@ -1098,14 +1167,14 @@ export function InputSasaranKinerja({
                 ? `Sasaran Kinerja Tahun ${draftYear} Berstatus Sudah Sesuai`
                 : annualPrereq.status === "revision"
                   ? `Sasaran Kinerja Tahun ${draftYear} Perlu Diperbaiki (Revisi)`
-                  : `Sasaran Kinerja Tahun ${draftYear} Menunggu Verifikasi Admin PRP`}
+                  : `Sasaran Kinerja Tahun ${draftYear} Menunggu Verifikasi Admin`}
             </strong>
             <span>
               {annualPrereq.status === "approved"
                 ? "Seluruh program kerja telah disinkronisasi otomatis ke lembar kerja Laporan Triwulan unit Anda."
                 : annualPrereq.status === "revision"
-                  ? "Buka menu Riwayat untuk memperbaiki sel indikator yang ditandai oleh Admin PRP."
-                  : `Dokumen (${formatDisplayDocumentCode(annualPrereq.latestRecord)}) sedang dalam antrean pemeriksaan Admin PRP.`}
+                  ? "Data sebelumnya telah dimuat ulang. Perbaiki baris terkait di bawah lalu kirim ulang dokumen, atau periksa catatan lengkap di Riwayat."
+                  : `Dokumen (${formatDisplayDocumentCode(annualPrereq.latestRecord)}) sedang dalam antrean pemeriksaan Admin.`}
             </span>
           </div>
           <div className="prerequisite-banner-actions">
@@ -1144,8 +1213,8 @@ export function InputSasaranKinerja({
             <span>
               {lockReason}{" "}
               {activeDraftId !== null
-                ? "Draf tersimpan masih dapat ditinjau, namun pengiriman baru menunggu pembukaan jadwal Admin PRP."
-                : "Pilih tahun periode yang berstatus Dibuka atau hubungi Admin PRP."}
+                ? "Draf tersimpan masih dapat ditinjau, namun pengiriman baru menunggu pembukaan jadwal Admin."
+                : "Pilih tahun periode yang berstatus Dibuka atau hubungi Admin."}
             </span>
           </div>
         </div>
@@ -1232,7 +1301,7 @@ export function InputSasaranKinerja({
                             kanan atas hanya jika perlu menambah target baru.
                           </>
                         ) : (
-                          "Tambahkan program kerja dan sasaran kinerja agar dapat diverifikasi PRP serta disinkronkan ke Laporan Triwulan."
+                          "Tambahkan program kerja dan sasaran kinerja agar dapat diverifikasi Admin serta disinkronkan ke Laporan Triwulan."
                         )}
                       </p>
                     </div>
@@ -1383,13 +1452,12 @@ export function InputSasaranKinerja({
       <div className="report-actions">
         <span className="report-actions-status">
           <span
-            className={`actions-dot ${
-              displayRows.length === 0
+            className={`actions-dot ${displayRows.length === 0
                 ? "is-empty"
                 : displayCompleteness === 100
                   ? "is-ready"
                   : "is-partial"
-            }`}
+              }`}
             aria-hidden="true"
           />
           <span>
@@ -1407,10 +1475,10 @@ export function InputSasaranKinerja({
                 isShowingApprovedView && lockedAnnualRecord
                   ? lockedAnnualRecord
                   : buildDraft(
-                      activeDraftId ?? "PRATINJAU-SEMENTARA",
-                      { criteria, draftYear },
-                      lastModifiedAt,
-                    ),
+                    activeDraftId ?? "PRATINJAU-SEMENTARA",
+                    { criteria, draftYear },
+                    lastModifiedAt,
+                  ),
               )
             }
           >

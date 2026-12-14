@@ -1,22 +1,151 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import type { HistoryRecord } from "../types"
+import { refreshScrollLayout } from "../utils/useMotion"
+import {
+  computeIndukReportingSummaries,
+  type IndukSummaryBucket,
+} from "../utils/indukReporting"
 import {
   matchesOrganization,
   parseSentAtTimestamp,
   reportingCoverage,
   resolveOrganization,
 } from "../utils/organizations"
-import { deadlineCutoff, formatStatusLabel } from "../utils/workflow"
+import {
+  deadlineCutoff,
+  formatStatusLabel,
+  getPeriodState,
+  type Period,
+} from "../utils/workflow"
 import { Icon } from "./Icon"
 import "./monitoring-overview.css"
 
 const quarters = ["I", "II", "III", "IV"]
-const legendItems = [
-  { label: "Sudah Sesuai", tone: "approved" },
-  { label: "Menunggu", tone: "waiting" },
-  { label: "Revisi", tone: "revision" },
-  { label: "Belum", tone: "missing" },
-] as const
+
+export { computeIndukReportingSummaries, type IndukSummaryBucket }
+
+export function IndukUnitReportingChart({
+  records,
+  year,
+  quarter,
+  unit = "",
+  leaderUnitId,
+  periods,
+  approvedLabel = "Sudah Sesuai",
+}: {
+  records: HistoryRecord[]
+  year: string
+  quarter: string
+  unit?: string
+  leaderUnitId?: string
+  periods?: Record<string, Period>
+  approvedLabel?: string
+}) {
+  const { summaries, totalExpected } = computeIndukReportingSummaries({
+    records,
+    year,
+    quarter,
+    unit,
+    leaderUnitId,
+  })
+  const periodObj = periods?.[`${year}-${quarter}`]
+  const pState = getPeriodState(periodObj)
+  const isClosedPeriod =
+    pState.status === "expired" ||
+    (pState.status === "closed" &&
+      Boolean(
+        periodObj?.closedByAdmin ||
+          periodObj?.deadline?.trim() ||
+          periodObj?.startDate?.trim(),
+      ))
+  const missingLabel = isClosedPeriod ? "Tidak Terlaporkan" : "Belum"
+  const dynamicLegend = [
+    { label: approvedLabel, tone: "approved" },
+    { label: "Menunggu", tone: "waiting" },
+    { label: "Revisi", tone: "revision" },
+    { label: missingLabel, tone: "missing" },
+  ] as const
+
+  const scopeSubtitle =
+    leaderUnitId && leaderUnitId !== "Rektor"
+      ? `Triwulan ${quarter} · ${year} · Koordinasi ${leaderUnitId} (${totalExpected} unit)`
+      : `Triwulan ${quarter} · ${year}`
+
+  return (
+    <section className="panel admin-panel monitoring-induk-panel">
+      <div className="monitoring-card-head">
+        <div>
+          <h2 className="admin-card-title">Status Pelaporan per Induk Unit</h2>
+          <p className="admin-card-subtitle">{scopeSubtitle}</p>
+        </div>
+        <ul className="monitoring-legend" aria-label="Legenda status pelaporan">
+          {dynamicLegend.map((item) => (
+            <li key={item.label}>
+              <i className={`monitoring-${item.tone}`} />
+              {item.label}
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div
+        className="monitoring-unit-list"
+        tabIndex={0}
+        aria-label="Grafik status pelaporan per induk unit"
+      >
+        {summaries.map((group) => (
+          <div className="monitoring-unit-row" key={group.key}>
+            <div className="monitoring-unit-heading">
+              <strong>{group.label}</strong>
+              <span>
+                {group.submitted}/{group.expected} mengirim ·{" "}
+                <b>{Math.round(group.percent)}%</b>
+              </span>
+            </div>
+            <div
+              className="monitoring-stacked-bar"
+              role="img"
+              aria-label={`${group.label}: ${approvedLabel} ${group.approved}, Menunggu ${group.waiting}, Revisi ${group.revision}, ${missingLabel} ${group.expected - group.submitted}`}
+            >
+              {group.approved > 0 && (
+                <span
+                  className="monitoring-approved"
+                  style={{
+                    width: `${(group.approved / group.expected) * 100}%`,
+                  }}
+                  title={`${approvedLabel}: ${group.approved}`}
+                />
+              )}
+              {group.waiting > 0 && (
+                <span
+                  className="monitoring-waiting"
+                  style={{
+                    width: `${(group.waiting / group.expected) * 100}%`,
+                  }}
+                  title={`Menunggu: ${group.waiting}`}
+                />
+              )}
+              {group.revision > 0 && (
+                <span
+                  className="monitoring-revision"
+                  style={{
+                    width: `${(group.revision / group.expected) * 100}%`,
+                  }}
+                  title={`Revisi: ${group.revision}`}
+                />
+              )}
+            </div>
+          </div>
+        ))}
+        {!totalExpected && (
+          <p className="monitoring-empty-text">
+            Unit ini belum terdaftar sebagai pelapor wajib.
+          </p>
+        )}
+      </div>
+    </section>
+  )
+}
 
 const statusClass = (status: string) =>
   status === "Disetujui"
@@ -47,8 +176,14 @@ export function MonitoringOverview({
   onRemindScope?: (scope: "missing_report" | "revision_only") => void
 }) {
   const [activeTab, setActiveTab] = useState<FollowUpTab>("Belum")
+  const [matrixExpanded, setMatrixExpanded] = useState(false)
   const [matrixQuery, setMatrixQuery] = useState("")
   const [matrixParent, setMatrixParent] = useState("")
+
+  useEffect(() => {
+    const rafId = window.requestAnimationFrame(() => refreshScrollLayout())
+    return () => window.cancelAnimationFrame(rafId)
+  }, [matrixExpanded])
 
   const coverage = reportingCoverage(records, year, quarter, unit)
   const period = periods[`${year}-${quarter}`]
@@ -95,84 +230,6 @@ export function MonitoringOverview({
     .filter((r) => r.status === "Revisi")
     .sort((a, b) => parseSentAtTimestamp(b.sentAt) - parseSentAtTimestamp(a.sentAt))
   const missingRows = coverage.rows.filter((row) => !row.record)
-
-  // Partition all mandatory reporting units cleanly into institutional Induk groups
-  const groupDefs: Array<{
-    key: string
-    label: string
-    match: (row: (typeof coverage.rows)[number]) => boolean
-  }> = [
-    {
-      key: "FTEN",
-      label: "FTEN (Fakultas Telematika Energi)",
-      match: (r) => r.subUnit === "FTEN" || r.parentUnit === "FTEN",
-    },
-    {
-      key: "FTBE",
-      label: "FTBE (Fakultas Teknologi & Bisnis Energi)",
-      match: (r) => r.subUnit === "FTBE" || r.parentUnit === "FTBE",
-    },
-    {
-      key: "FTIK",
-      label: "FTIK (Fakultas Teknologi Infrastruktur)",
-      match: (r) => r.subUnit === "FTIK" || r.parentUnit === "FTIK",
-    },
-    {
-      key: "FKET",
-      label: "FKET (Fakultas Ketenagalistrikan)",
-      match: (r) => r.subUnit === "FKET" || r.parentUnit === "FKET",
-    },
-    {
-      key: "SPS_SVK",
-      label: "SPS & SVK (Pascasarjana & Vokasi)",
-      match: (r) =>
-        r.subUnit === "SPS" ||
-        r.parentUnit === "SPS" ||
-        r.subUnit === "SVK" ||
-        r.parentUnit === "SVK",
-    },
-    {
-      key: "WR",
-      label: "WR I-IV & Unit Bidang",
-      match: (r) => ["WR I", "WR II", "WR III", "WR IV"].includes(r.bidangId),
-    },
-    {
-      key: "REKTORAT",
-      label: "Rektorat, Lembaga & Pusat",
-      match: () => true,
-    },
-  ]
-
-  const groupedBuckets = new Map<string, typeof coverage.rows>(
-    groupDefs.map((g) => [g.key, []]),
-  )
-  for (const row of coverage.rows) {
-    const target = groupDefs.find((g) => g.match(row))
-    if (target) {
-      groupedBuckets.get(target.key)!.push(row)
-    }
-  }
-  const indukSummaries = groupDefs
-    .map((g) => {
-      const rows = groupedBuckets.get(g.key) ?? []
-      const expected = rows.length
-      const approved = rows.filter((r) => r.record?.status === "Disetujui").length
-      const waiting = rows.filter((r) => r.record?.status === "Menunggu").length
-      const revision = rows.filter((r) => r.record?.status === "Revisi").length
-      const submitted = approved + waiting + revision
-      const percent = expected ? (submitted / expected) * 100 : 0
-      return {
-        key: g.key,
-        label: g.label,
-        expected,
-        approved,
-        waiting,
-        revision,
-        submitted,
-        percent,
-      }
-    })
-    .filter((g) => g.expected > 0)
 
   const matrix = quarters.map((q) => reportingCoverage(records, year, q, unit))
   const parentOptions = Array.from(
@@ -228,85 +285,14 @@ export function MonitoringOverview({
   return (
     <>
       <div className="admin-charts monitoring-overview">
-        <section className="panel admin-panel monitoring-induk-panel">
-          <div className="monitoring-card-head">
-            <div>
-              <h2 className="admin-card-title">
-                Status Pelaporan per Induk Unit
-              </h2>
-              <p className="admin-card-subtitle">
-                Triwulan {quarter} · {year}
-              </p>
-            </div>
-            <ul
-              className="monitoring-legend"
-              aria-label="Legenda status pelaporan"
-            >
-              {legendItems.map((item) => (
-                <li key={item.label}>
-                  <i className={`monitoring-${item.tone}`} />
-                  {item.label}
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div
-            className="monitoring-unit-list"
-            tabIndex={0}
-            aria-label="Grafik status pelaporan per induk unit"
-          >
-            {indukSummaries.map((group) => (
-              <div className="monitoring-unit-row" key={group.key}>
-                <div className="monitoring-unit-heading">
-                  <strong>{group.label}</strong>
-                  <span>
-                    {group.submitted}/{group.expected} mengirim ·{" "}
-                    <b>{Math.round(group.percent)}%</b>
-                  </span>
-                </div>
-                <div
-                  className="monitoring-stacked-bar"
-                  role="img"
-                  aria-label={`${group.label}: Sudah Sesuai ${group.approved}, Menunggu ${group.waiting}, Revisi ${group.revision}, Belum ${group.expected - group.submitted}`}
-                >
-                  {group.approved > 0 && (
-                    <span
-                      className="monitoring-approved"
-                      style={{
-                        width: `${(group.approved / group.expected) * 100}%`,
-                      }}
-                      title={`Sudah Sesuai: ${group.approved}`}
-                    />
-                  )}
-                  {group.waiting > 0 && (
-                    <span
-                      className="monitoring-waiting"
-                      style={{
-                        width: `${(group.waiting / group.expected) * 100}%`,
-                      }}
-                      title={`Menunggu: ${group.waiting}`}
-                    />
-                  )}
-                  {group.revision > 0 && (
-                    <span
-                      className="monitoring-revision"
-                      style={{
-                        width: `${(group.revision / group.expected) * 100}%`,
-                      }}
-                      title={`Revisi: ${group.revision}`}
-                    />
-                  )}
-                </div>
-              </div>
-            ))}
-            {!coverage.expected && (
-              <p className="monitoring-empty-text">
-                Unit ini belum terdaftar sebagai pelapor wajib.
-              </p>
-            )}
-          </div>
-        </section>
+        <IndukUnitReportingChart
+          records={records}
+          year={year}
+          quarter={quarter}
+          unit={unit}
+          periods={periods}
+          approvedLabel="Sudah Sesuai"
+        />
 
         <section className="panel admin-panel monitoring-followup-panel">
           <div className="monitoring-followup-head">
@@ -340,7 +326,6 @@ export function MonitoringOverview({
               type="button"
               role="tab"
               aria-selected={activeTab === "Belum"}
-              aria-pressed={activeTab === "Belum"}
               onClick={() => setActiveTab("Belum")}
             >
               Belum ({missingRows.length})
@@ -349,7 +334,6 @@ export function MonitoringOverview({
               type="button"
               role="tab"
               aria-selected={activeTab === "Menunggu"}
-              aria-pressed={activeTab === "Menunggu"}
               onClick={() => setActiveTab("Menunggu")}
             >
               Menunggu ({waitingDocs.length})
@@ -358,7 +342,6 @@ export function MonitoringOverview({
               type="button"
               role="tab"
               aria-selected={activeTab === "Revisi"}
-              aria-pressed={activeTab === "Revisi"}
               onClick={() => setActiveTab("Revisi")}
             >
               Revisi ({revisionDocs.length})
@@ -475,100 +458,123 @@ export function MonitoringOverview({
               Matriks Kepatuhan Pelaporan Tahun {year}
             </h2>
             <p className="admin-card-subtitle">
-              Pantauan ringkas status SK dan Triwulan I-IV per unit pelapor.
+              Pantauan ringkas status SK dan Triwulan I-IV untuk{" "}
+              {coverage.expected} unit pelapor ({coverage.submitted} telah
+              melapor pada TW {quarter}).
             </p>
           </div>
           <div className="monitoring-matrix-filters">
-            <input
-              id="monitoring-matrix-search"
-              name="monitoringMatrixQuery"
-              type="search"
-              value={matrixQuery}
-              onChange={(e) => setMatrixQuery(e.target.value)}
-              placeholder="Cari unit pelapor..."
-              aria-label="Cari unit pelapor"
-            />
-            <select
-              id="monitoring-matrix-parent"
-              name="monitoringMatrixParent"
-              value={matrixParent}
-              onChange={(e) => setMatrixParent(e.target.value)}
-              aria-label="Filter induk unit"
+            {matrixExpanded && (
+              <>
+                <input
+                  id="monitoring-matrix-search"
+                  name="monitoringMatrixQuery"
+                  type="search"
+                  value={matrixQuery}
+                  onChange={(e) => setMatrixQuery(e.target.value)}
+                  placeholder="Cari unit pelapor..."
+                  aria-label="Cari unit pelapor"
+                />
+                <select
+                  id="monitoring-matrix-parent"
+                  name="monitoringMatrixParent"
+                  value={matrixParent}
+                  onChange={(e) => setMatrixParent(e.target.value)}
+                  aria-label="Filter induk unit"
+                >
+                  <option value="">Semua Induk</option>
+                  {parentOptions.map((parent) => (
+                    <option key={parent} value={parent}>
+                      {parent}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+            <button
+              type="button"
+              className="monitoring-matrix-toggle-btn"
+              aria-expanded={matrixExpanded}
+              aria-controls="monitoring-matrix-table-panel"
+              onClick={() => setMatrixExpanded((prev) => !prev)}
             >
-              <option value="">Semua Induk</option>
-              {parentOptions.map((parent) => (
-                <option key={parent} value={parent}>
-                  {parent}
-                </option>
-              ))}
-            </select>
+              <span>
+                {matrixExpanded
+                  ? "Sembunyikan Matriks"
+                  : `Lihat Matriks (${coverage.expected} Unit)`}
+              </span>
+              <Icon name="chevronDown" size={14} />
+            </button>
           </div>
         </div>
 
-        <div
-          className="admin-table-wrap"
-          tabIndex={0}
-          aria-label="Matriks kepatuhan pelaporan unit, dapat digulir"
-        >
-          <table>
-            <thead>
-              <tr>
-                <th>INDUK UNIT</th>
-                <th>UNIT PELAPOR</th>
-                <th className="is-status-col">SK {year}</th>
-                {quarters.map((q) => (
-                  <th key={q} className="is-status-col">
-                    TW {q}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {filteredMatrixRows.length ? (
-                filteredMatrixRows.map((row) => {
-                  const skRecord = annualByUnit.get(row.subUnit)
-                  return (
-                    <tr key={row.subUnit}>
-                      <td className="matrix-parent-cell">{row.parentUnit}</td>
-                      <th scope="row" className="matrix-unit-cell">
-                        {row.subUnit}
-                      </th>
-                      <td className="is-status-col">
-                        {renderMatrixStatusCell(
-                          row.subUnit,
-                          `SK ${year}`,
-                          skRecord,
-                        )}
-                      </td>
-                      {matrix.map((result, index) => {
-                        const qCode = quarters[index]
-                        const twRecord = result.rows.find(
-                          (item) => item.subUnit === row.subUnit,
-                        )?.record
-                        return (
-                          <td key={qCode} className="is-status-col">
-                            {renderMatrixStatusCell(
-                              row.subUnit,
-                              `TW ${qCode}`,
-                              twRecord,
-                            )}
-                          </td>
-                        )
-                      })}
-                    </tr>
-                  )
-                })
-              ) : (
+        {matrixExpanded && (
+          <div
+            id="monitoring-matrix-table-panel"
+            className="admin-table-wrap"
+            tabIndex={0}
+            aria-label="Matriks kepatuhan pelaporan unit, dapat digulir"
+          >
+            <table>
+              <thead>
                 <tr>
-                  <td colSpan={7} className="monitoring-matrix-empty">
-                    Tidak ada unit pelapor yang cocok dengan pencarian atau
-                    filter induk.
-                  </td>
+                  <th>INDUK UNIT</th>
+                  <th>UNIT PELAPOR</th>
+                  <th className="is-status-col">SK {year}</th>
+                  {quarters.map((q) => (
+                    <th key={q} className="is-status-col">
+                      TW {q}
+                    </th>
+                  ))}
                 </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {filteredMatrixRows.length ? (
+                  filteredMatrixRows.map((row) => {
+                    const skRecord = annualByUnit.get(row.subUnit)
+                    return (
+                      <tr key={row.subUnit}>
+                        <td className="matrix-parent-cell">{row.parentUnit}</td>
+                        <th scope="row" className="matrix-unit-cell">
+                          {row.subUnit}
+                        </th>
+                        <td className="is-status-col">
+                          {renderMatrixStatusCell(
+                            row.subUnit,
+                            `SK ${year}`,
+                            skRecord,
+                          )}
+                        </td>
+                        {matrix.map((result, index) => {
+                          const qCode = quarters[index]
+                          const twRecord = result.rows.find(
+                            (item) => item.subUnit === row.subUnit,
+                          )?.record
+                          return (
+                            <td key={qCode} className="is-status-col">
+                              {renderMatrixStatusCell(
+                                row.subUnit,
+                                `TW ${qCode}`,
+                                twRecord,
+                              )}
+                            </td>
+                          )
+                        })}
+                      </tr>
+                    )
+                  })
+                ) : (
+                  <tr>
+                    <td colSpan={7} className="monitoring-matrix-empty">
+                      Tidak ada unit pelapor yang cocok dengan pencarian atau
+                      filter induk.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </>
   )

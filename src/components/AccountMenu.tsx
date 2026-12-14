@@ -52,7 +52,7 @@ export function AccountMenu({
   const accountSubtitle = getSessionRoleSubtitle(session)
 
   const accountLabel =
-    session.role === "admin" ? "Admin PRP" : session.displayName
+    session.role === "admin" ? "Admin" : session.displayName
 
   const sopMenuLabel =
     session.role === "admin"

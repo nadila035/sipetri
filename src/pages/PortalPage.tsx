@@ -573,7 +573,7 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
               >
                 Ruang kerja resmi setiap unit untuk menyusun Sasaran Kinerja
                 Tahunan (RKA), melaporkan capaian Triwulan I hingga IV, dan
-                menindaklanjuti verifikasi Admin PRP.
+                menindaklanjuti verifikasi Admin.
               </motion.p>
 
               <motion.div
@@ -697,7 +697,7 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
             <div className="portal-workflow-bar" data-portal-reveal="section">
               <p>
                 Panduan operasional dan SOP PDF tersedia khusus di menu profil
-                akun Staf Unit maupun Admin PRP setelah login.
+                akun Staf Unit maupun Admin setelah login.
               </p>
               <div className="portal-workflow-bar-actions">
                 <button

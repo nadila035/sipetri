@@ -130,6 +130,14 @@ export function resolveLatestOpenedQuarter({
   fallbackQuarter: string
   now?: number
 }): string {
+  if (
+    fallbackQuarter &&
+    QUARTER_ORDER.includes(fallbackQuarter as (typeof QUARTER_ORDER)[number]) &&
+    getPeriodState(periods[`${year}-${fallbackQuarter}`], now).canSubmit
+  ) {
+    return fallbackQuarter
+  }
+
   const reversed = [...QUARTER_ORDER].reverse()
 
   for (const q of reversed) {

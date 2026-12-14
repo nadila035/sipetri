@@ -1,9 +1,11 @@
 import type { HistoryRecord, LateStatus } from "../types/index.ts"
 import {
   extractAnnualSourcesFromRecord,
+  getUnitAnnualPrerequisiteState,
   logicalTargetKey,
   recordMatchesUnitCode,
 } from "./annualSources.ts"
+import { computeUnitQuarterAchievement } from "./dashboardMetrics.ts"
 import {
   getOrganizationNode,
   matchesScopedUnitFilter,
@@ -20,6 +22,17 @@ import {
 } from "./workflow.ts"
 
 export type LateTriggerType = "unsubmitted_period" | "incomplete_target"
+
+export type LateQuarterSnapshot = {
+  quarter: string
+  recordId?: string
+  recordStatus?: HistoryRecord["status"]
+  percentage: number
+  obstacle: string
+  solution: string
+  solutionTime: string
+  evidence: string
+}
 
 export type LateMonitoringEntry = {
   id: string
@@ -38,7 +51,7 @@ export type LateMonitoringEntry = {
   monthEnd: string
   percentage: number
   remainingPercentage: number
-  lateStatus: "Terlambat" | "Pencapaian Terlambat"
+  lateStatus: "Terlambat" | "Pencapaian Terlambat" | "Tidak Terselesaikan"
   lateTrigger: LateTriggerType
   triggerLabel: string
   adminLateNote?: string
@@ -46,11 +59,14 @@ export type LateMonitoringEntry = {
   solution: string
   solutionTime: string
   evidence: string
+  targetRecordId?: string
+  targetRecordStatus?: HistoryRecord["status"]
   latestRecordId?: string
   latestRecordStatus?: HistoryRecord["status"]
+  quarterSnapshots?: Record<string, LateQuarterSnapshot>
 }
 
-function isQuarterClosedForUnsubmittedTrigger({
+export function isQuarterClosedForUnsubmittedTrigger({
   period,
   quarter,
   activeQuarter,
@@ -67,10 +83,7 @@ function isQuarterClosedForUnsubmittedTrigger({
   const pState = getPeriodState(period, nowMs)
   if (pState.status === "expired") return true
   if (pState.status !== "closed") return false
-  // Periode masa depan belum berjalan sehingga bukan keterlambatan
   if (compareQuarters(quarter, activeQuarter) > 0) return false
-  // Berlaku jika Admin mengunci/menutup periode secara eksplisit, menjadwalkannya,
-  // atau unit sudah memiliki RKA "Sudah Sesuai" di tahun berjalan.
   return Boolean(
     period.closedByAdmin ||
       period.deadline?.trim() ||
@@ -128,6 +141,17 @@ export function collectLateTriwulanItems({
 
   const entries: LateMonitoringEntry[] = []
 
+  const tw4Period = periods[`${year}-IV`]
+  const tw4State = getPeriodState(tw4Period, nowMs)
+  const isTw4Closed =
+    tw4State.status === "expired" ||
+    (tw4State.status === "closed" &&
+      Boolean(
+        tw4Period?.closedByAdmin ||
+          tw4Period?.deadline?.trim() ||
+          tw4Period?.startDate?.trim(),
+      ))
+
   for (const orgUnit of unitsToInspect) {
     const unitCode = orgUnit.subUnit
     const unitLabel =
@@ -144,7 +168,8 @@ export function collectLateTriwulanItems({
           recordMatchesUnitCode(r, unitCode),
       )
       .sort(
-        (a, b) => parseSentAtTimestamp(b.sentAt) - parseSentAtTimestamp(a.sentAt),
+        (a, b) =>
+          parseSentAtTimestamp(b.sentAt) - parseSentAtTimestamp(a.sentAt),
       )[0]
 
     type AggregatedTarget = {
@@ -164,8 +189,11 @@ export function collectLateTriwulanItems({
       solution: string
       solutionTime: string
       evidence: string
+      targetRecordId?: string
+      targetRecordStatus?: HistoryRecord["status"]
       latestRecordId?: string
       latestRecordStatus?: HistoryRecord["status"]
+      quarterSnapshots: Record<string, LateQuarterSnapshot>
     }
 
     const targetMap = new Map<string, AggregatedTarget>()
@@ -200,30 +228,44 @@ export function collectLateTriwulanItems({
           solution: "",
           solutionTime: "",
           evidence: "",
-          latestRecordId: approvedAnnual.id,
-          latestRecordStatus: approvedAnnual.status,
+          quarterSnapshots: {},
         })
       }
     }
 
     const hideDraftsForUnit = draftExcludedSet.has(unitCode.toLowerCase())
     const submittedQuarters = new Set<string>()
+    const autoClosedRecordByQuarter = new Map<string, HistoryRecord>()
 
     for (const q of QUARTER_ORDER) {
-      const hasSubmittedQuarterDoc = records.some(
+      const autoClosedDoc = records.find(
         (r) =>
           r.type === "Laporan Triwulan" &&
-          r.status !== "Draf" &&
+          Boolean(r.unsubmittedClosed) &&
           r.period === `Triwulan ${q} · ${year}` &&
           recordMatchesUnitCode(r, unitCode),
       )
-      if (hasSubmittedQuarterDoc) {
+      if (autoClosedDoc) {
+        autoClosedRecordByQuarter.set(q, autoClosedDoc)
+      }
+
+      const hasManualSubmittedQuarterDoc = records.some(
+        (r) =>
+          r.type === "Laporan Triwulan" &&
+          r.status !== "Draf" &&
+          !r.unsubmittedClosed &&
+          r.period === `Triwulan ${q} · ${year}` &&
+          recordMatchesUnitCode(r, unitCode),
+      )
+      if (hasManualSubmittedQuarterDoc) {
         submittedQuarters.add(q)
       }
+
       const qRecords = records
         .filter(
           (r) =>
             r.type === "Laporan Triwulan" &&
+            !r.unsubmittedClosed &&
             r.period === `Triwulan ${q} · ${year}` &&
             (!hideDraftsForUnit || r.status !== "Draf") &&
             recordMatchesUnitCode(r, unitCode),
@@ -245,7 +287,6 @@ export function collectLateTriwulanItems({
       const rec = qRecords[0]
       if (!rec || !rec.triwulanPrograms) continue
 
-      // Skip untouched auto-seeded 0% drafts that have no user input at all
       if (rec.status === "Draf") {
         const hasAnyRealInput = rec.triwulanPrograms.some((p) =>
           p.sasaranList.some(
@@ -289,7 +330,6 @@ export function collectLateTriwulanItems({
             sas.stage.trim() || sas.realization.trim() || pct > 0,
           )
 
-          // Earliest quarter where 100% was achieved
           let firstCompletedQuarter = existing?.firstCompletedQuarter
           if (sas.completedInQuarter) {
             if (
@@ -307,19 +347,44 @@ export function collectLateTriwulanItems({
             }
           }
 
-          // Latest reported progress, not a running maximum or sum. Once a
-          // quarter reached 100% the row stays complete.
           const bestPct = firstCompletedQuarter
             ? 100
             : rowHasInput
               ? pct
               : (existing?.percentage ?? 0)
 
-          // Only treat explicit Admin review lateNotes on verified records as manual override
           const verifiedAdminOverride =
             rec.status === "Disetujui" && rec.lateNotes?.[sas.id]
               ? rec.lateNotes[sas.id]
               : existing?.adminOverride
+
+          const effectiveTargetQ = existing?.targetQuarter || targetQ
+          const nextSnapshots: Record<string, LateQuarterSnapshot> = {
+            ...(existing?.quarterSnapshots ?? {}),
+            [q]: {
+              quarter: q,
+              recordId: rec.status !== "Draf" ? rec.id : undefined,
+              recordStatus: rec.status,
+              percentage: firstCompletedQuarter && compareQuarters(q, firstCompletedQuarter) >= 0 ? 100 : pct,
+              obstacle: pct >= 100 ? "" : sas.obstacle || "",
+              solution: pct >= 100 ? "" : sas.solution || "",
+              solutionTime: pct >= 100 ? "" : sas.solutionTime || "",
+              evidence: sas.evidence || "",
+            },
+          }
+
+          const isTargetQRecord = q === effectiveTargetQ && rec.status !== "Draf"
+          const targetRecordId = isTargetQRecord
+            ? rec.id
+            : existing?.targetRecordId
+          const targetRecordStatus = isTargetQRecord
+            ? rec.status
+            : existing?.targetRecordStatus
+
+          const latestRecordId =
+            rec.status !== "Draf" ? rec.id : existing?.latestRecordId
+          const latestRecordStatus =
+            rec.status !== "Draf" ? rec.status : existing?.latestRecordStatus
 
           targetMap.set(key, {
             key,
@@ -328,7 +393,7 @@ export function collectLateTriwulanItems({
             target: sas.target || existing?.target || "-",
             monthStart: sas.monthStart || existing?.monthStart || "",
             monthEnd: sas.monthEnd || existing?.monthEnd || "",
-            targetQuarter: existing?.targetQuarter || targetQ,
+            targetQuarter: effectiveTargetQ,
             latestQuarter: q,
             percentage: bestPct,
             firstCompletedQuarter,
@@ -343,12 +408,11 @@ export function collectLateTriwulanItems({
                 ? ""
                 : sas.solutionTime || existing?.solutionTime || "",
             evidence: sas.evidence || existing?.evidence || "",
-            latestRecordId:
-              rec.status !== "Draf" ? rec.id : (existing?.latestRecordId ?? rec.id),
-            latestRecordStatus:
-              rec.status !== "Draf"
-                ? rec.status
-                : (existing?.latestRecordStatus ?? rec.status),
+            targetRecordId,
+            targetRecordStatus,
+            latestRecordId,
+            latestRecordStatus,
+            quarterSnapshots: nextSnapshots,
           })
         }
       }
@@ -360,11 +424,13 @@ export function collectLateTriwulanItems({
       subUnit: orgUnit.subUnit,
     })
 
-    // Pemicu 1: Unit belum mengirimkan (submit) laporan triwulan saat periode dikunci/ditutup Admin.
+    // Pemicu 1: Unit tidak melaporkan kinerja hingga batas waktu periode ditutup -> Tidak Terlaporkan (B4 & B5)
     for (const q of QUARTER_ORDER) {
       if (submittedQuarters.has(q)) continue
+      const autoClosedDoc = autoClosedRecordByQuarter.get(q)
       const qPeriod = periods[`${year}-${q}`]
       if (
+        !autoClosedDoc &&
         !isQuarterClosedForUnsubmittedTrigger({
           period: qPeriod,
           quarter: q,
@@ -386,24 +452,38 @@ export function collectLateTriwulanItems({
         latestReportedQuarter: "-",
         strategicGoal: "Kepatuhan Pelaporan Triwulan",
         program: `Laporan Realisasi Triwulan ${q} Tahun ${year}`,
-        target: `Belum mengirimkan (submit) laporan saat periode Triwulan ${q} ditutup Admin`,
+        target: `Periode Triwulan ${q} sudah tutup tanpa pengiriman laporan`,
         monthStart: "",
         monthEnd: "",
         percentage: 0,
         remainingPercentage: 100,
-        lateStatus: "Terlambat",
+        lateStatus: q === "IV" ? "Tidak Terselesaikan" : "Terlambat",
         lateTrigger: "unsubmitted_period",
-        triggerLabel: "Belum Submit (Periode Ditutup)",
-        obstacle: "Laporan triwulan belum dikirim hingga periode ditutup.",
-        solution: "Hubungi Admin PRP untuk pembukaan periode atau lengkapi laporan segera.",
+        triggerLabel: "Tidak Terlaporkan",
+        obstacle: "",
+        solution: "",
         solutionTime: "",
         evidence: "",
-        latestRecordId: approvedAnnual?.id,
-        latestRecordStatus: approvedAnnual?.status,
+        targetRecordId: autoClosedDoc?.id,
+        targetRecordStatus: autoClosedDoc?.status,
+        latestRecordId: autoClosedDoc?.id,
+        latestRecordStatus: autoClosedDoc?.status,
+        quarterSnapshots: {
+          [q]: {
+            quarter: q,
+            recordId: autoClosedDoc?.id,
+            recordStatus: autoClosedDoc?.status,
+            percentage: 0,
+            obstacle: "",
+            solution: "",
+            solutionTime: "",
+            evidence: "",
+          },
+        },
       })
     }
 
-    // Pemicu 2: Program kerja ditargetkan pada triwulan terkait namun capaian < 100% saat periode berakhir.
+    // Pemicu 2: Program kerja melewati target triwulan atau belum selesai hingga TW IV (B3 & B6)
     for (const item of targetMap.values()) {
       const targetPeriodKey = `${year}-${item.targetQuarter}`
       const targetPeriodState = getPeriodState(periods[targetPeriodKey], nowMs)
@@ -415,10 +495,24 @@ export function collectLateTriwulanItems({
         (item.latestQuarter !== "-" &&
           compareQuarters(item.latestQuarter, item.targetQuarter) > 0)
 
-      let resolvedStatus: "Terlambat" | "Pencapaian Terlambat" | null = null
+      const isYearEndReached =
+        isTw4Closed ||
+        item.latestQuarter === "IV" ||
+        (activeQuarter === "IV" &&
+          (item.targetQuarter === "IV"
+            ? isPastTargetQuarter || item.latestQuarter === "IV"
+            : true))
+
+      let resolvedStatus:
+        | "Terlambat"
+        | "Pencapaian Terlambat"
+        | "Tidak Terselesaikan"
+        | null = null
 
       if (item.adminOverride === "Tepat Waktu") {
         resolvedStatus = null
+      } else if (item.adminOverride === "Tidak Terselesaikan") {
+        resolvedStatus = "Tidak Terselesaikan"
       } else if (item.percentage >= 100) {
         if (
           item.firstCompletedQuarter &&
@@ -432,12 +526,24 @@ export function collectLateTriwulanItems({
         }
       } else if (
         item.adminOverride === "Terlambat" ||
-        (item.percentage < 100 && isPastTargetQuarter)
+        (item.percentage < 100 && (isPastTargetQuarter || (item.targetQuarter === "IV" && item.latestQuarter === "IV")))
       ) {
-        resolvedStatus = "Terlambat"
+        resolvedStatus = isYearEndReached ? "Tidak Terselesaikan" : "Terlambat"
       }
 
       if (!resolvedStatus) continue
+
+      const fallbackTargetDocId =
+        item.targetRecordId ??
+        item.quarterSnapshots[item.targetQuarter]?.recordId ??
+        autoClosedRecordByQuarter.get(item.targetQuarter)?.id ??
+        item.latestRecordId
+
+      const fallbackTargetDocStatus =
+        item.targetRecordStatus ??
+        item.quarterSnapshots[item.targetQuarter]?.recordStatus ??
+        autoClosedRecordByQuarter.get(item.targetQuarter)?.status ??
+        item.latestRecordStatus
 
       entries.push({
         id: `${unitCode}-${year}-${item.key}`,
@@ -459,29 +565,84 @@ export function collectLateTriwulanItems({
         lateStatus: resolvedStatus,
         lateTrigger: "incomplete_target",
         triggerLabel:
-          resolvedStatus === "Terlambat"
-            ? "Capaian Target < 100%"
-            : "Tuntas Melewati Target",
+          resolvedStatus === "Tidak Terselesaikan"
+            ? "Tidak Terselesaikan (Akhir Tahun)"
+            : resolvedStatus === "Terlambat"
+              ? "Capaian Target < 100%"
+              : "Pencapaian Terlambat",
         adminLateNote: item.adminLateNote,
         obstacle: item.obstacle,
         solution: item.solution,
         solutionTime: item.solutionTime,
         evidence: item.evidence,
-        latestRecordId: item.latestRecordId,
-        latestRecordStatus: item.latestRecordStatus,
+        targetRecordId: fallbackTargetDocId,
+        targetRecordStatus: fallbackTargetDocStatus,
+        latestRecordId: item.latestRecordId ?? fallbackTargetDocId,
+        latestRecordStatus: item.latestRecordStatus ?? fallbackTargetDocStatus,
+        quarterSnapshots: item.quarterSnapshots,
       })
     }
   }
 
   return entries.sort((a, b) => {
-    if (a.lateStatus !== b.lateStatus) {
-      return a.lateStatus === "Terlambat" ? -1 : 1
+    const rank = (s: LateMonitoringEntry["lateStatus"]) =>
+      s === "Tidak Terselesaikan" ? 0 : s === "Terlambat" ? 1 : 2
+    if (rank(a.lateStatus) !== rank(b.lateStatus)) {
+      return rank(a.lateStatus) - rank(b.lateStatus)
     }
     const qDiff = compareQuarters(a.targetQuarter, b.targetQuarter)
     if (qDiff !== 0) return qDiff
     if (a.percentage !== b.percentage) return a.percentage - b.percentage
     return a.unitLabel.localeCompare(b.unitLabel, "id-ID")
   })
+}
+
+/**
+ * Memastikan saat filter triwulan spesifik (TW I, II, III, IV) dibuka,
+ * baris dan tombol aksi menampilkan data serta dokumen triwulan terkait
+ * tanpa tertukar/menarik data triwulan lain (D1).
+ */
+export function projectLateEntryForQuarter(
+  entry: LateMonitoringEntry,
+  selectedQuarter?: string,
+): LateMonitoringEntry {
+  const effectiveQ =
+    selectedQuarter && selectedQuarter !== "Semua"
+      ? selectedQuarter
+      : entry.targetQuarter
+  const snap = entry.quarterSnapshots?.[effectiveQ]
+  if (!snap) {
+    return {
+      ...entry,
+      latestRecordId: entry.targetRecordId ?? entry.latestRecordId,
+      latestRecordStatus: entry.targetRecordStatus ?? entry.latestRecordStatus,
+    }
+  }
+  if (selectedQuarter && selectedQuarter !== "Semua") {
+    return {
+      ...entry,
+      percentage: snap.percentage,
+      remainingPercentage: Math.max(0, 100 - snap.percentage),
+      obstacle: snap.obstacle || entry.obstacle,
+      solution: snap.solution || entry.solution,
+      solutionTime: snap.solutionTime || entry.solutionTime,
+      evidence: snap.evidence || entry.evidence,
+      latestRecordId: snap.recordId ?? entry.targetRecordId ?? entry.latestRecordId,
+      latestRecordStatus:
+        snap.recordStatus ?? entry.targetRecordStatus ?? entry.latestRecordStatus,
+    }
+  }
+  return {
+    ...entry,
+    latestRecordId:
+      entry.lateStatus === "Pencapaian Terlambat"
+        ? entry.latestRecordId ?? entry.targetRecordId
+        : entry.targetRecordId ?? snap.recordId ?? entry.latestRecordId,
+    latestRecordStatus:
+      entry.lateStatus === "Pencapaian Terlambat"
+        ? entry.latestRecordStatus ?? entry.targetRecordStatus
+        : entry.targetRecordStatus ?? snap.recordStatus ?? entry.latestRecordStatus,
+  }
 }
 
 export function filterLateMonitoringEntries(
@@ -495,52 +656,154 @@ export function filterLateMonitoringEntries(
   },
 ): LateMonitoringEntry[] {
   const qLower = filters.query?.trim().toLowerCase() ?? ""
-  return entries.filter((entry) => {
-    if (
-      filters.overdueQuarter &&
-      filters.overdueQuarter !== "Semua" &&
-      entry.targetQuarter !== filters.overdueQuarter
-    ) {
-      return false
-    }
-    if (
-      filters.lateStatus &&
-      filters.lateStatus !== "Semua" &&
-      entry.lateStatus !== filters.lateStatus
-    ) {
-      return false
-    }
-    if (
-      filters.triggerFilter &&
-      filters.triggerFilter !== "Semua" &&
-      entry.lateTrigger !== filters.triggerFilter
-    ) {
-      return false
-    }
-    if (filters.unitFilter && filters.unitFilter !== "Semua") {
+  return entries
+    .filter((entry) => {
       if (
-        !matchesScopedUnitFilter(
-          entry.subUnit || entry.unit,
-          filters.unitFilter,
-          entry.parentUnit,
-        )
+        filters.overdueQuarter &&
+        filters.overdueQuarter !== "Semua" &&
+        entry.targetQuarter !== filters.overdueQuarter
       ) {
         return false
       }
+      if (filters.lateStatus && filters.lateStatus !== "Semua") {
+        if (filters.lateStatus === "Tidak Terlaporkan") {
+          if (entry.lateTrigger !== "unsubmitted_period") {
+            return false
+          }
+        } else if (filters.lateStatus === "Tidak Terselesaikan") {
+          if (
+            entry.lateTrigger === "unsubmitted_period" ||
+            (entry.lateStatus !== "Tidak Terselesaikan" &&
+              entry.lateStatus !== "Terlambat")
+          ) {
+            return false
+          }
+        } else if (entry.lateStatus !== filters.lateStatus) {
+          return false
+        }
+      }
+      if (
+        filters.triggerFilter &&
+        filters.triggerFilter !== "Semua" &&
+        entry.lateTrigger !== filters.triggerFilter
+      ) {
+        return false
+      }
+      if (filters.unitFilter && filters.unitFilter !== "Semua") {
+        if (
+          !matchesScopedUnitFilter(
+            entry.subUnit || entry.unit,
+            filters.unitFilter,
+            entry.parentUnit,
+          )
+        ) {
+          return false
+        }
+      }
+      if (qLower) {
+        const hay = [
+          entry.unitLabel,
+          entry.strategicGoal,
+          entry.program,
+          entry.target,
+          entry.obstacle,
+          entry.solution,
+        ]
+          .join(" ")
+          .toLowerCase()
+        if (!hay.includes(qLower)) return false
+      }
+      return true
+    })
+    .map((entry) => projectLateEntryForQuarter(entry, filters.overdueQuarter))
+}
+
+/**
+ * Menghitung persentase Ketuntasan keseluruhan dari seluruh kegiatan/sasaran
+ * pada unit yang berada dalam cakupan filter (bukan hanya item terlambat - D2).
+ */
+export function computeOverallCompletionSummary({
+  records,
+  year,
+  activeQuarter,
+  overdueQuarter,
+  allowedSubUnits,
+  unitFilter,
+}: {
+  records: HistoryRecord[]
+  year: string
+  activeQuarter: string
+  overdueQuarter?: string
+  allowedSubUnits?: string[]
+  unitFilter?: string
+}): {
+  capaianPercent: number
+  totalSasaran: number
+  completedSasaran: number
+  evaluatedUnits: number
+} {
+  const allowedSet =
+    allowedSubUnits && allowedSubUnits.length > 0
+      ? new Set(allowedSubUnits.map((u) => u.trim().toLowerCase()))
+      : null
+
+  const evalQuarter =
+    overdueQuarter && overdueQuarter !== "Semua"
+      ? overdueQuarter
+      : activeQuarter
+
+  let totalSasaran = 0
+  let completedSasaran = 0
+  let weightedPctSum = 0
+  let evaluatedUnits = 0
+
+  for (const orgUnit of reportingUnits) {
+    if (allowedSet && !allowedSet.has(orgUnit.subUnit.toLowerCase())) continue
+    if (
+      unitFilter &&
+      unitFilter !== "Semua" &&
+      !matchesScopedUnitFilter(
+        orgUnit.subUnit,
+        unitFilter,
+        orgUnit.parentUnit,
+      )
+    ) {
+      continue
     }
-    if (qLower) {
-      const hay = [
-        entry.unitLabel,
-        entry.strategicGoal,
-        entry.program,
-        entry.target,
-        entry.obstacle,
-        entry.solution,
-      ]
-        .join(" ")
-        .toLowerCase()
-      if (!hay.includes(qLower)) return false
+
+    const prereq = getUnitAnnualPrerequisiteState(records, year, orgUnit.subUnit)
+    if (prereq.status !== "approved") continue
+
+    const summary = computeUnitQuarterAchievement({
+      records,
+      year,
+      quarter: evalQuarter,
+      unitCode: orgUnit.subUnit,
+      strategicGoals: [],
+    })
+    if (summary.totalSasaran === 0) continue
+
+    evaluatedUnits += 1
+    totalSasaran += summary.totalSasaran
+    completedSasaran += summary.completedSasaran
+    weightedPctSum += summary.capaianPercent * summary.totalSasaran
+  }
+
+  if (totalSasaran === 0) {
+    return {
+      capaianPercent: 0,
+      totalSasaran: 0,
+      completedSasaran: 0,
+      evaluatedUnits: 0,
     }
-    return true
-  })
+  }
+
+  const rawAvg = weightedPctSum / totalSasaran
+  const capaianPercent = Math.round(rawAvg * 10) / 10
+  return {
+    capaianPercent,
+    totalSasaran,
+    completedSasaran,
+    evaluatedUnits,
+  }
 }

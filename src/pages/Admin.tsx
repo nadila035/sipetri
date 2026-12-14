@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   unitOptions,
   reportingUnits,
@@ -18,7 +18,7 @@ import {
   syncTriwulanFromApprovedAnnual,
 } from "../utils/annualSources"
 import { collectLateTriwulanItems } from "../utils/lateMonitoring"
-import { buildTriwulanItems, upsertDraftRecord } from "../utils/drafts"
+import { buildTriwulanItems } from "../utils/drafts"
 
 import {
   canReview,
@@ -30,6 +30,11 @@ import {
   getPeriodState,
   resolveActivePeriodAfterChange,
 } from "../utils/workflow"
+import {
+  closeOtherQuarterFlags,
+  finalizeClosedQuarterRecords,
+  validateQuarterOpenRequest,
+} from "../utils/periodRules"
 import {
   applyRowReviewNotesToItems,
   formatReviewRowLocation,
@@ -49,6 +54,7 @@ import {
   exportArchiveUnitZip,
   exportRecordExcel,
 } from "../utils/exportExcel"
+import { printAdminRecapPdf } from "../utils/exportPdf"
 import {
   computeTableMergeSpans,
   formatDisplayDocumentCode,
@@ -435,7 +441,11 @@ export function Admin({
     periods: data.periods,
     year: monitoringYear,
     activeQuarter: monitoringQuarter,
-  }).filter((item) => item.lateStatus === "Terlambat").length
+  }).filter(
+    (item) =>
+      item.lateStatus === "Terlambat" ||
+      item.lateStatus === "Tidak Terselesaikan",
+  ).length
 
   const quarterLabels = ["I", "II", "III", "IV"]
 
@@ -473,9 +483,9 @@ export function Admin({
   const trendDelta =
     reportedTrendPoints.length >= 2
       ? Math.round(
-          reportedTrendPoints[reportedTrendPoints.length - 1].percent -
-            reportedTrendPoints[0].percent,
-        )
+        reportedTrendPoints[reportedTrendPoints.length - 1].percent -
+        reportedTrendPoints[0].percent,
+      )
       : reportedTrendPoints.length === 1
         ? Math.round(reportedTrendPoints[0].percent)
         : 0
@@ -593,6 +603,13 @@ export function Admin({
   const decide = (action: HistoryStatus) => {
     if (!selected || selected.status !== "Menunggu") return
 
+    if (selected.unsubmittedClosed && action === "Revisi") {
+      return notify(
+        "Unit yang sudah berstatus Tidak Terlaporkan setelah periode tutup tidak dapat direvisi atau diterima lagi.",
+        "error",
+      )
+    }
+
     if (!canReview(selected.status, action, notes))
       return notify(
         "Isi setidaknya satu catatan revisi pada baris kegiatan sebelum meminta revisi.",
@@ -608,7 +625,7 @@ export function Admin({
     const review = {
       id: crypto.randomUUID(),
       at: new Date().toISOString(),
-      actor: session?.displayName || "Admin PRP",
+      actor: session?.displayName || "Admin",
       action,
       notes: action === "Revisi" ? notes : {},
     }
@@ -619,6 +636,8 @@ export function Admin({
       resolveOrganization(selected)?.subUnit || selected.subUnit || selected.unit
     const isApprovingSasaranKinerja =
       action === "Disetujui" && selected.type === "Sasaran Kinerja"
+    const isValidatingUnsubmitted =
+      action === "Disetujui" && Boolean(selected.unsubmittedClosed)
 
     const staffNotif = createAppNotification({
       recipient: "staff",
@@ -628,10 +647,12 @@ export function Admin({
         action === "Revisi"
           ? noteCount > 0
             ? `${noteCount} baris kegiatan perlu diperbaiki`
-            : "Periksa catatan revisi dari Admin PRP"
-          : isApprovingSasaranKinerja
-            ? `${unitLabel} · ${selected.period} berstatus Sudah Sesuai. Modul Laporan Triwulan kini terbuka dan terisi otomatis.`
-            : `${unitLabel} · ${selected.period} berstatus Sudah Sesuai`,
+            : "Periksa catatan revisi dari Admin"
+          : isValidatingUnsubmitted
+            ? `${unitLabel} · ${selected.period} ditetapkan Tidak Terlaporkan karena tidak melapor hingga periode tutup. Laporan periode ini tidak dapat dikirim lagi.`
+            : isApprovingSasaranKinerja
+              ? `${unitLabel} · ${selected.period} berstatus Sudah Sesuai. Modul Laporan Triwulan kini terbuka dan terisi otomatis.`
+              : `${unitLabel} · ${selected.period} berstatus Sudah Sesuai`,
       actor: review.actor,
       createdAt: review.at,
       targetMenu:
@@ -660,6 +681,9 @@ export function Admin({
               ...prog,
               sasaranList: prog.sasaranList.map((sas) => {
                 const chosenLate = mergedLateNotes?.[sas.id] ?? sas.lateStatus
+                const adminLateNoteValue = lateOverrides[sas.id]
+                  ? `Ditetapkan Admin: ${lateOverrides[sas.id]}`
+                  : sas.adminLateNote
                 const pctNum = Number.parseFloat(sas.percentage || "0") || 0
                 const qCode =
                   r.period.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ??
@@ -667,6 +691,7 @@ export function Admin({
                 return {
                   ...sas,
                   ...(chosenLate ? { lateStatus: chosenLate } : {}),
+                  ...(adminLateNoteValue ? { adminLateNote: adminLateNoteValue } : {}),
                   ...(action === "Disetujui" && pctNum >= 100
                     ? {
                       completedInQuarter: sas.completedInQuarter ?? qCode,
@@ -746,24 +771,30 @@ export function Admin({
     })
 
     notify(
-      isApprovingSasaranKinerja
-        ? `${selected.title} berstatus Sudah Sesuai. Data otomatis disinkronkan ke Laporan Triwulan ${targetUnit}.`
-        : action === "Disetujui"
-          ? `${selected.title}: Sudah Sesuai.`
-          : `${selected.title}: dikembalikan untuk revisi.`,
+      isValidatingUnsubmitted
+        ? `${selected.title} (${targetUnit}): divalidasi sebagai Tidak Terlaporkan.`
+        : isApprovingSasaranKinerja
+          ? `${selected.title} berstatus Sudah Sesuai. Data otomatis disinkronkan ke Laporan Triwulan ${targetUnit}.`
+          : action === "Disetujui"
+            ? `${selected.title}: Sudah Sesuai.`
+            : `${selected.title}: dikembalikan untuk revisi.`,
     )
 
     resetReviewSelection()
   }
 
   const handleCommitUndoValidation = () => {
-    if (!undoTarget || undoTarget.status !== "Disetujui") {
+    if (
+      !undoTarget ||
+      undoTarget.status !== "Disetujui" ||
+      undoTarget.unsubmittedClosed
+    ) {
       setUndoTarget(null)
       setUndoReason("")
       return
     }
     const nowIso = new Date().toISOString()
-    const actorName = session?.displayName || "Admin PRP"
+    const actorName = session?.displayName || "Admin"
     const reverted = undoRecordValidation(
       undoTarget,
       undoReason,
@@ -781,7 +812,7 @@ export function Admin({
       recipient: "staff",
       category: "validation_cancelled",
       title: reverted.title,
-      message: `Validasi ${unitLabel} · ${reverted.period} dibatalkan oleh Admin PRP.${reasonSummary}`,
+      message: `Validasi ${unitLabel} · ${reverted.period} dibatalkan oleh Admin.${reasonSummary}`,
       actor: actorName,
       createdAt: nowIso,
       targetMenu: "Riwayat",
@@ -961,25 +992,110 @@ export function Admin({
       }
     }
 
-    const previewPeriods = {
-      ...data.periods,
-      [slotKey]: nextPeriod,
+    const nowIso = new Date().toISOString()
+    const sentAtLabel = new Date().toLocaleString("id-ID")
+    const quarterMatch = slotKey.match(/^(\d{4})-(I|II|III|IV)$/)
+    if (openNow && quarterMatch) {
+      const targetYear = quarterMatch[1]
+      const targetQuarter = quarterMatch[2]
+      const prevOrder = ["I", "II", "III", "IV"]
+      const prevIdx = prevOrder.indexOf(targetQuarter) - 1
+      let recordsForGate = data.records
+      if (prevIdx >= 0) {
+        const prevQ = prevOrder[prevIdx]
+        const prevSlotState = getPeriodState(data.periods[`${targetYear}-${prevQ}`])
+        if (prevSlotState.status === "expired") {
+          const autoExpired = finalizeClosedQuarterRecords({
+            records: data.records,
+            year: targetYear,
+            quarter: prevQ,
+            sentAtLabel,
+            nowIso,
+          })
+          if (autoExpired.createdCount > 0) {
+            recordsForGate = autoExpired.nextRecords
+            setData((current) => ({
+              ...current,
+              records: finalizeClosedQuarterRecords({
+                records: current.records,
+                year: targetYear,
+                quarter: prevQ,
+                sentAtLabel,
+                nowIso,
+              }).nextRecords,
+            }))
+          }
+        }
+      }
+      const gate = validateQuarterOpenRequest({
+        targetSlotKey: slotKey,
+        nextPeriod,
+        periods: data.periods,
+        records: recordsForGate,
+      })
+      if (!gate.ok) {
+        return notify(gate.reason, "error")
+      }
     }
+
+    const baseNextPeriods =
+      openNow && quarterMatch
+        ? closeOtherQuarterFlags(
+            {
+              ...data.periods,
+              [slotKey]: nextPeriod,
+            },
+            slotKey,
+          )
+        : {
+            ...data.periods,
+            [slotKey]: nextPeriod,
+          }
+
     const previewResolved = resolveActivePeriodAfterChange({
       currentYear: data.year,
       currentQuarter: data.quarter,
       changedSlotKey: slotKey,
-      periods: previewPeriods,
+      periods: baseNextPeriods,
     })
     const syncedMessage = previewResolved.changed
       ? ` Tampilan unit otomatis pindah ke Triwulan ${previewResolved.quarter} · ${previewResolved.year}.`
       : ""
 
+    const closedPreview =
+      !openNow && quarterMatch
+        ? finalizeClosedQuarterRecords({
+            records: data.records,
+            year: quarterMatch[1],
+            quarter: quarterMatch[2],
+            sentAtLabel,
+            nowIso,
+          })
+        : null
+    const closedExtraMessage =
+      closedPreview && closedPreview.createdCount > 0
+        ? ` ${closedPreview.createdCount} unit yang belum melapor ditandai Tidak Terlaporkan (0%) di antrean Verifikasi Laporan Triwulan.`
+        : ""
+
     setData((current) => {
-      const nextPeriods = {
+      const rawPeriods = {
         ...current.periods,
         [slotKey]: nextPeriod,
       }
+      const nextPeriods =
+        openNow && quarterMatch
+          ? closeOtherQuarterFlags(rawPeriods, slotKey)
+          : rawPeriods
+      const finalizedRecords =
+        !openNow && quarterMatch
+          ? finalizeClosedQuarterRecords({
+              records: current.records,
+              year: quarterMatch[1],
+              quarter: quarterMatch[2],
+              sentAtLabel,
+              nowIso,
+            }).nextRecords
+          : current.records
       const resolved = resolveActivePeriodAfterChange({
         currentYear: current.year,
         currentQuarter: current.quarter,
@@ -992,18 +1108,18 @@ export function Admin({
         slotLabel,
         year: periodYear,
         isAnnual: slotKey.endsWith("-annual"),
-        actor: `${session?.displayName || "Admin PRP"} (Admin PRP)`,
+        actor: `${session?.displayName || "Admin"} (Admin)`,
       })
       const syncNotif = resolved.changed
         ? createAppNotification({
-            recipient: "staff",
-            category: "default_period_changed",
-            title: `Triwulan ${resolved.quarter} · Tahun ${resolved.year}`,
-            message: `Tampilan aktif unit otomatis diarahkan ke jadwal yang dibuka Admin PRP.`,
-            actor: `${session?.displayName || "Admin PRP"} (Admin PRP)`,
-            targetMenu: "Dashboard",
-            periodLabel: `Triwulan ${resolved.quarter} · ${resolved.year}`,
-          })
+          recipient: "staff",
+          category: "default_period_changed",
+          title: `Triwulan ${resolved.quarter} · Tahun ${resolved.year}`,
+          message: `Tampilan aktif unit otomatis diarahkan ke jadwal yang dibuka Admin.`,
+          actor: `${session?.displayName || "Admin"} (Admin)`,
+          targetMenu: "Dashboard",
+          periodLabel: `Triwulan ${resolved.quarter} · ${resolved.year}`,
+        })
         : null
       let nextNotifications = current.notifications
       if (periodNotif) {
@@ -1014,6 +1130,7 @@ export function Admin({
       }
       return {
         ...current,
+        records: finalizedRecords,
         year: resolved.year,
         quarter: resolved.quarter,
         periods: nextPeriods,
@@ -1021,7 +1138,7 @@ export function Admin({
       }
     })
     clearSlotDraft(slotKey)
-    notify(`${feedbackMessage}${syncedMessage}`)
+    notify(`${feedbackMessage}${syncedMessage}${closedExtraMessage}`)
   }
 
   const handleCardDateChange = (
@@ -1061,24 +1178,61 @@ export function Admin({
     }
     const nextPeriod = draftToPeriodObj(draft)
     const nextState = getPeriodState(nextPeriod)
-    const previewPeriods = {
-      ...data.periods,
-      [slotKey]: nextPeriod,
+    const quarterMatch = slotKey.match(/^(\d{4})-(I|II|III|IV)$/)
+    if (nextPeriod.open && quarterMatch) {
+      const gate = validateQuarterOpenRequest({
+        targetSlotKey: slotKey,
+        nextPeriod,
+        periods: data.periods,
+        records: data.records,
+      })
+      if (!gate.ok) {
+        return notify(gate.reason, "error")
+      }
     }
+    const baseNextPeriods =
+      nextPeriod.open && quarterMatch
+        ? closeOtherQuarterFlags(
+            {
+              ...data.periods,
+              [slotKey]: nextPeriod,
+            },
+            slotKey,
+          )
+        : {
+            ...data.periods,
+            [slotKey]: nextPeriod,
+          }
     const previewResolved = resolveActivePeriodAfterChange({
       currentYear: data.year,
       currentQuarter: data.quarter,
       changedSlotKey: slotKey,
-      periods: previewPeriods,
+      periods: baseNextPeriods,
     })
     const syncedMessage = previewResolved.changed
       ? ` Tampilan unit otomatis diarahkan ke Triwulan ${previewResolved.quarter} · ${previewResolved.year}.`
       : ""
+    const nowIso = new Date().toISOString()
+    const sentAtLabel = new Date().toLocaleString("id-ID")
     setData((current) => {
-      const nextPeriods = {
+      const rawPeriods = {
         ...current.periods,
         [slotKey]: nextPeriod,
       }
+      const nextPeriods =
+        nextPeriod.open && quarterMatch
+          ? closeOtherQuarterFlags(rawPeriods, slotKey)
+          : rawPeriods
+      const finalizedRecords =
+        !nextState.canSubmit && quarterMatch
+          ? finalizeClosedQuarterRecords({
+              records: current.records,
+              year: quarterMatch[1],
+              quarter: quarterMatch[2],
+              sentAtLabel,
+              nowIso,
+            }).nextRecords
+          : current.records
       const resolved = resolveActivePeriodAfterChange({
         currentYear: current.year,
         currentQuarter: current.quarter,
@@ -1091,18 +1245,18 @@ export function Admin({
         slotLabel,
         year: periodYear,
         isAnnual: slotKey.endsWith("-annual"),
-        actor: `${session?.displayName || "Admin PRP"} (Admin PRP)`,
+        actor: `${session?.displayName || "Admin"} (Admin)`,
       })
       const syncNotif = resolved.changed
         ? createAppNotification({
-            recipient: "staff",
-            category: "default_period_changed",
-            title: `Triwulan ${resolved.quarter} · Tahun ${resolved.year}`,
-            message: `Tampilan aktif unit otomatis diarahkan ke jadwal yang dibuka Admin PRP.`,
-            actor: `${session?.displayName || "Admin PRP"} (Admin PRP)`,
-            targetMenu: "Dashboard",
-            periodLabel: `Triwulan ${resolved.quarter} · ${resolved.year}`,
-          })
+          recipient: "staff",
+          category: "default_period_changed",
+          title: `Triwulan ${resolved.quarter} · Tahun ${resolved.year}`,
+          message: `Tampilan aktif unit otomatis diarahkan ke jadwal yang dibuka Admin.`,
+          actor: `${session?.displayName || "Admin"} (Admin)`,
+          targetMenu: "Dashboard",
+          periodLabel: `Triwulan ${resolved.quarter} · ${resolved.year}`,
+        })
         : null
       let nextNotifications = current.notifications
       if (periodNotif) {
@@ -1113,6 +1267,7 @@ export function Admin({
       }
       return {
         ...current,
+        records: finalizedRecords,
         year: resolved.year,
         quarter: resolved.quarter,
         periods: nextPeriods,
@@ -1155,8 +1310,8 @@ export function Admin({
         recipient: "staff",
         category: "year_added",
         title: `Tahun Pelaporan ${candidate}`,
-        message: `Sudah ditambahkan oleh Admin PRP; pengiriman mengikuti jadwal tiap periode.`,
-        actor: `${session?.displayName || "Admin PRP"} (Admin PRP)`,
+        message: `Sudah ditambahkan oleh Admin; pengiriman mengikuti jadwal tiap periode.`,
+        actor: `${session?.displayName || "Admin"} (Admin)`,
         targetMenu: "Dashboard",
         periodLabel: `Tahun ${candidate}`,
       })
@@ -1187,14 +1342,14 @@ export function Admin({
         current.year !== targetYear || current.quarter !== targetQuarter
       const activeNotif = changed
         ? createAppNotification({
-            recipient: "staff",
-            category: "default_period_changed",
-            title: `Triwulan ${targetQuarter} · Tahun ${targetYear}`,
-            message: `Tampilan utama beranda dan input unit diarahkan ke jadwal ini.`,
-            actor: `${session?.displayName || "Admin PRP"} (Admin PRP)`,
-            targetMenu: "Dashboard",
-            periodLabel: `Triwulan ${targetQuarter} · ${targetYear}`,
-          })
+          recipient: "staff",
+          category: "default_period_changed",
+          title: `Triwulan ${targetQuarter} · Tahun ${targetYear}`,
+          message: `Tampilan utama beranda dan input unit diarahkan ke jadwal ini.`,
+          actor: `${session?.displayName || "Admin"} (Admin)`,
+          targetMenu: "Dashboard",
+          periodLabel: `Triwulan ${targetQuarter} · ${targetYear}`,
+        })
         : null
       return {
         ...current,
@@ -1285,17 +1440,6 @@ export function Admin({
             <div className="admin-slot-status-actions">
               {isDirty && (
                 <span className="admin-slot-dirty-tag">Belum disimpan</span>
-              )}
-              {!slot.isAnnual && isLiveOpen && !isPrimaryUnitPeriod && (
-                <button
-                  type="button"
-                  className="admin-slot-make-primary-btn"
-                  onClick={() =>
-                    handleSetPrimaryUnitPeriod(periodYear, slot.key)
-                  }
-                >
-                  Jadikan Utama di Unit
-                </button>
               )}
             </div>
           </div>
@@ -1537,126 +1681,152 @@ export function Admin({
         {active !== "Dashboard Monitoring" &&
           active !== "Monitoring Keterlambatan" &&
           active !== "Master Sasaran Strategis" && (
-          <header className="unit-page-hero-card is-admin-subpage-hero">
-            <div className="unit-page-hero-top">
-              <div className="unit-page-hero-title">
-                <h1 className="report-title">
-                  {pageHeaderMeta[active]?.title ?? active}
-                  {pageHeaderMeta[active]?.yearTag && (
-                    <>
-                      {" "}
-                      <span className="report-title-year">
-                        {pageHeaderMeta[active]?.yearTag}
-                      </span>
-                    </>
-                  )}
-                </h1>
-              </div>
-              {isArchivePage && (
-                <div className="admin-master-export" ref={masterExportRef}>
-                  <button
-                    type="button"
-                    className={`admin-master-export-trigger${queue.length > 0 ? " is-ready" : ""}`}
-                    disabled={queue.length === 0}
-                    aria-haspopup="menu"
-                    aria-expanded={masterExportOpen}
-                    onClick={() => setMasterExportOpen((prev) => !prev)}
-                  >
-                    <span>Unduh Rekap Master</span>
-                    <Icon name="chevronDown" size={14} />
-                  </button>
-                  {masterExportOpen && queue.length > 0 && (
-                    <div
-                      className="admin-master-export-menu"
-                      role="menu"
-                      aria-label="Pilih format unduhan rekap master"
-                    >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="admin-master-export-item"
-                        onClick={() => {
-                          setMasterExportOpen(false)
-                          notify(
-                            exportArchiveMasterXlsx(
-                              queue,
-                              year,
-                              effectiveQuarter,
-                            ),
-                          )
-                        }}
-                      >
-                        <strong>
-                          <span>Rekap Master Excel</span>
-                          <span className="sop-ext-pill">.xlsx</span>
-                        </strong>
-                        <small>
-                          Olah data multi-sheet &amp; ringkasan kepatuhan{" "}
-                          {reportingUnits.length} unit
-                        </small>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="admin-master-export-item"
-                        onClick={() => {
-                          setMasterExportOpen(false)
-                          notify(
-                            exportArchiveUnitZip(queue, year, effectiveQuarter),
-                          )
-                        }}
-                      >
-                        <strong>
-                          <span>Arsip Paket Unit</span>
-                          <span className="sop-ext-pill">.zip</span>
-                        </strong>
-                        <small>
-                          Simpan dokumen terpisah dalam folder per unit kerja
-                        </small>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="admin-master-export-item"
-                        onClick={() => {
-                          setMasterExportOpen(false)
-                          notify(
-                            exportArchiveRecapExcel(
-                              queue,
-                              year,
-                              effectiveQuarter,
-                            ),
-                          )
-                        }}
-                      >
-                        <strong>
-                          <span>Ringkasan Daftar Dokumen</span>
-                          <span className="sop-ext-pill">.csv</span>
-                        </strong>
-                        <small>
-                          Tabel cepat daftar status, waktu kirim, &amp;
-                          kelengkapan
-                        </small>
-                      </button>
-                    </div>
-                  )}
+            <header className="unit-page-hero-card is-admin-subpage-hero">
+              <div className="unit-page-hero-top">
+                <div className="unit-page-hero-title">
+                  <h1 className="report-title">
+                    {pageHeaderMeta[active]?.title ?? active}
+                    {pageHeaderMeta[active]?.yearTag && (
+                      <>
+                        {" "}
+                        <span className="report-title-year">
+                          {pageHeaderMeta[active]?.yearTag}
+                        </span>
+                      </>
+                    )}
+                  </h1>
                 </div>
-              )}
-            </div>
-            <div className="unit-page-hero-meta">
-              <div className="unit-page-meta-left">
-                <span className="workflow-meta-item">
-                  <strong className="admin-hero-stage-label">
-                    {pageHeaderMeta[active]?.leftLabel ?? ""}
-                  </strong>
+                {isArchivePage && (
+                  <div className="admin-master-export" ref={masterExportRef}>
+                    <button
+                      type="button"
+                      className={`admin-master-export-trigger${queue.length > 0 ? " is-ready" : ""}`}
+                      disabled={queue.length === 0}
+                      aria-haspopup="menu"
+                      aria-expanded={masterExportOpen}
+                      onClick={() => setMasterExportOpen((prev) => !prev)}
+                    >
+                      <span>Unduh Rekap Master</span>
+                      <Icon name="chevronDown" size={14} />
+                    </button>
+                    {masterExportOpen && queue.length > 0 && (
+                      <div
+                        className="admin-master-export-menu"
+                        role="menu"
+                        aria-label="Pilih format unduhan rekap master"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="admin-master-export-item"
+                          onClick={() => {
+                            setMasterExportOpen(false)
+                            notify(
+                              printAdminRecapPdf(queue, {
+                                year,
+                                quarter: effectiveQuarter,
+                                unitFilter: unit,
+                                docTypeLabel: docTypeTab,
+                                printedBy: session?.displayName || "Admin",
+                              }),
+                            )
+                          }}
+                        >
+                          <strong>
+                            <span>Rekap Keseluruhan PDF</span>
+                            <span className="sop-ext-pill">.pdf</span>
+                          </strong>
+                          <small>
+                            Cetak rekap resmi tanpa tanda tangan, lengkap waktu
+                            cetak &amp; nama pencetak
+                          </small>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="admin-master-export-item"
+                          onClick={() => {
+                            setMasterExportOpen(false)
+                            notify(
+                              exportArchiveMasterXlsx(
+                                queue,
+                                year,
+                                effectiveQuarter,
+                              ),
+                            )
+                          }}
+                        >
+                          <strong>
+                            <span>Rekap Master Excel</span>
+                            <span className="sop-ext-pill">.xlsx</span>
+                          </strong>
+                          <small>
+                            Olah data multi-sheet &amp; ringkasan kepatuhan{" "}
+                            {reportingUnits.length} unit
+                          </small>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="admin-master-export-item"
+                          onClick={() => {
+                            setMasterExportOpen(false)
+                            notify(
+                              exportArchiveUnitZip(queue, year, effectiveQuarter),
+                            )
+                          }}
+                        >
+                          <strong>
+                            <span>Arsip Paket Unit</span>
+                            <span className="sop-ext-pill">.zip</span>
+                          </strong>
+                          <small>
+                            Simpan dokumen terpisah dalam folder per unit kerja
+                          </small>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="admin-master-export-item"
+                          onClick={() => {
+                            setMasterExportOpen(false)
+                            notify(
+                              exportArchiveRecapExcel(
+                                queue,
+                                year,
+                                effectiveQuarter,
+                              ),
+                            )
+                          }}
+                        >
+                          <strong>
+                            <span>Ringkasan Daftar Dokumen</span>
+                            <span className="sop-ext-pill">.csv</span>
+                          </strong>
+                          <small>
+                            Tabel cepat daftar status, waktu kirim, &amp;
+                            kelengkapan
+                          </small>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="unit-page-hero-meta">
+                <div className="unit-page-meta-left">
+                  <span className="workflow-meta-item">
+                    <strong className="admin-hero-stage-label">
+                      {pageHeaderMeta[active]?.leftLabel ?? ""}
+                    </strong>
+                  </span>
+                </div>
+                <span className="unit-page-meta-right">
+                  {pageHeaderMeta[active]?.rightLabel ?? ""}
                 </span>
               </div>
-              <span className="unit-page-meta-right">
-                {pageHeaderMeta[active]?.rightLabel ?? ""}
-              </span>
-            </div>
-          </header>
-        )}
+            </header>
+          )}
         {active === "Master Sasaran Strategis" ? (
           <AdminMasterSasaranStrategis notify={notify} />
         ) : active === "Monitoring Keterlambatan" ? (
@@ -1809,7 +1979,7 @@ export function Admin({
                       PELAPOR
                     </div>
                     <h1 className="welcome-title">
-                      Selamat datang, Administrator PRP
+                      Selamat datang, Administrator
                     </h1>
                     <p>
                       Pantau kelengkapan pelaporan, antrean verifikasi, dan
@@ -2055,7 +2225,7 @@ export function Admin({
                           const y =
                             trendBounds.bottom -
                             (tick / 100) *
-                              (trendBounds.bottom - trendBounds.top)
+                            (trendBounds.bottom - trendBounds.top)
                           return (
                             <g key={tick}>
                               <line
@@ -2143,7 +2313,7 @@ export function Admin({
                             record.type === "Sasaran Kinerja"
                               ? "Tahunan"
                               : record.period.split("·")[0]?.trim() ||
-                                record.period
+                              record.period
                           const statusTone =
                             record.status === "Disetujui"
                               ? "monitoring-approved"
@@ -2437,11 +2607,24 @@ export function Admin({
                                   )}
                                 </td>
                                 <td>
-                                  <span
-                                    className={`status-chip ${r.status.toLowerCase()}`}
-                                  >
-                                    {formatStatusLabel(r.status)}
-                                  </span>
+                                  <div className="late-status-cell-stack">
+                                    <span
+                                      className={`status-chip ${r.unsubmittedClosed ? (r.status === "Disetujui" ? "revisi" : "menunggu") : r.status.toLowerCase()}`}
+                                    >
+                                      {r.unsubmittedClosed
+                                        ? r.status === "Disetujui"
+                                          ? "Tidak Terlaporkan"
+                                          : "Menunggu"
+                                        : formatStatusLabel(r.status)}
+                                    </span>
+                                    {r.unsubmittedClosed && (
+                                      <small className="late-trigger-caption">
+                                        {r.status === "Disetujui"
+                                          ? "Divalidasi Admin (Kosong 0%)"
+                                          : "Tidak Terlaporkan (Data Kosong 0%)"}
+                                      </small>
+                                    )}
+                                  </div>
                                 </td>
                                 <td>
                                   <div className="admin-row-icon-actions">
@@ -2554,9 +2737,8 @@ export function Admin({
                     : ""
                   return (
                     <div
-                      className={`admin-review-cell is-readonly${
-                        options?.centerText ? " is-centered" : ""
-                      }`}
+                      className={`admin-review-cell is-readonly${options?.centerText ? " is-centered" : ""
+                        }`}
                     >
                       {isUrl ? (
                         <a
@@ -2689,8 +2871,8 @@ export function Admin({
                             const target = rowTargets[idx]
                             const hasDraft = Boolean(
                               target &&
-                                target.anchorIndex >= 0 &&
-                                (notes[String(target.anchorIndex)] ?? "").trim(),
+                              target.anchorIndex >= 0 &&
+                              (notes[String(target.anchorIndex)] ?? "").trim(),
                             )
                             const hasSaved = getRowSavedNotes(target).length > 0
                             const isFlagged = canEditReview ? hasDraft : hasSaved
@@ -2818,8 +3000,8 @@ export function Admin({
                             const target = rowTargets[idx]
                             const hasDraft = Boolean(
                               target &&
-                                target.anchorIndex >= 0 &&
-                                (notes[String(target.anchorIndex)] ?? "").trim(),
+                              target.anchorIndex >= 0 &&
+                              (notes[String(target.anchorIndex)] ?? "").trim(),
                             )
                             const hasSaved = getRowSavedNotes(target).length > 0
                             const isFlagged = canEditReview ? hasDraft : hasSaved
@@ -2919,6 +3101,9 @@ export function Admin({
                                       <option value="Pencapaian Terlambat">
                                         Status: Pencapaian Terlambat
                                       </option>
+                                      <option value="Tidak Terselesaikan">
+                                        Status: Tidak Terselesaikan
+                                      </option>
                                     </select>
                                   ) : (
                                     currentLateStatus !== "Tepat Waktu" && (
@@ -2974,7 +3159,9 @@ export function Admin({
                           <span>
                             {formatDisplayDocumentCode(selected)} ·{" "}
                             {selected.period} ·{" "}
-                            {formatStatusLabel(selected.status)}
+                            {selected.unsubmittedClosed
+                              ? "Tidak Terlaporkan"
+                              : formatStatusLabel(selected.status)}
                           </span>
                         </div>
                         <button
@@ -2990,9 +3177,13 @@ export function Admin({
 
                       <div className="admin-review-table-toolbar">
                         <p>
-                          {canEditReview
-                            ? "Mode pemeriksaan baca-saja. Klik tombol Beri Catatan di ujung kanan setiap baris kegiatan untuk menulis catatan revisi, atau validasi dokumen menjadi Sudah Sesuai."
-                            : "Menampilkan dokumen secara baca-saja beserta riwayat catatan pemeriksaan."}
+                          {selected.unsubmittedClosed
+                            ? selected.status === "Menunggu"
+                              ? "Unit tidak melapor hingga periode tutup (capaian 0%). Validasi untuk menetapkan status Tidak Terlaporkan agar TW berikutnya dapat dibuka."
+                              : "Dokumen telah ditetapkan sebagai Tidak Terlaporkan dan laporan periode ini tidak dapat diterima lagi."
+                            : canEditReview
+                              ? "Mode pemeriksaan baca-saja. Klik tombol Beri Catatan di ujung kanan setiap baris kegiatan untuk menulis catatan revisi, atau validasi dokumen menjadi Sudah Sesuai."
+                              : "Menampilkan dokumen secara baca-saja beserta riwayat catatan pemeriksaan."}
                         </p>
                         <div className="admin-review-table-badges">
                           <span>
@@ -3068,21 +3259,21 @@ export function Admin({
                                 {Boolean(
                                   notes[String(activeNoteIndex)]?.trim(),
                                 ) && (
-                                  <button
-                                    type="button"
-                                    className="admin-review-note-clear"
-                                    onClick={() => {
-                                      setNotes((current) => {
-                                        const next = { ...current }
-                                        delete next[String(activeNoteIndex)]
-                                        return next
-                                      })
-                                      setActiveNoteIndex(null)
-                                    }}
-                                  >
-                                    Hapus Catatan
-                                  </button>
-                                )}
+                                    <button
+                                      type="button"
+                                      className="admin-review-note-clear"
+                                      onClick={() => {
+                                        setNotes((current) => {
+                                          const next = { ...current }
+                                          delete next[String(activeNoteIndex)]
+                                          return next
+                                        })
+                                        setActiveNoteIndex(null)
+                                      }}
+                                    >
+                                      Hapus Catatan
+                                    </button>
+                                  )}
                                 <button
                                   type="button"
                                   className="admin-review-note-done"
@@ -3125,23 +3316,30 @@ export function Admin({
                         </p>
                         {canEditReview ? (
                           <div className="admin-review-footer-actions">
-                            <button
-                              type="button"
-                              className="admin-review-revision"
-                              onClick={() => decide("Revisi")}
-                            >
-                              Kirim Revisi ({revisionNoteCount})
-                            </button>
+                            {!selected.unsubmittedClosed && (
+                              <button
+                                type="button"
+                                className="admin-review-revision"
+                                onClick={() => decide("Revisi")}
+                              >
+                                Kirim Revisi ({revisionNoteCount})
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="admin-review-approve"
                               onClick={() => decide("Disetujui")}
                             >
                               <Icon name="check" size={16} />
-                              <span>Validasi (Sudah Sesuai)</span>
+                              <span>
+                                {selected.unsubmittedClosed
+                                  ? "Validasi (Tidak Terlaporkan)"
+                                  : "Validasi (Sudah Sesuai)"}
+                              </span>
                             </button>
                           </div>
-                        ) : selected.status === "Disetujui" ? (
+                        ) : selected.status === "Disetujui" &&
+                          !selected.unsubmittedClosed ? (
                           <div className="admin-review-footer-actions">
                             <button
                               type="button"

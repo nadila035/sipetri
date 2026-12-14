@@ -214,12 +214,12 @@ export function describePeriodLockReason(
     return `Batas akhir ${labelPrefix.toLowerCase()} (${formatJakartaDate(period?.deadline)}, 23:59 WIB) telah berakhir.`
   }
   if (state.status === "invalid") {
-    return "Rentang tanggal periode belum valid. Hubungi Admin PRP."
+    return "Rentang tanggal periode belum valid. Hubungi Admin."
   }
   if (state.status === "unscheduled") {
-    return `${labelPrefix} belum dibuka oleh Admin PRP.`
+    return `${labelPrefix} belum dibuka oleh Admin.`
   }
-  return `${labelPrefix} sedang dikunci/ditutup oleh Admin PRP.`
+  return `${labelPrefix} sedang dikunci/ditutup oleh Admin.`
 }
 
 export function canReview(
@@ -524,7 +524,7 @@ export function getDeadlineCardModel(
     countdownHighlight: "",
     countdownSuffix:
       state.status === "unscheduled"
-        ? "Belum dibuka Admin PRP"
+        ? "Belum dibuka Admin"
         : "Pengiriman ditutup",
     progressPercent: 0,
     tone: "closed",

@@ -35,7 +35,7 @@ export type VerifiedEvidenceEntry = {
 
 /**
  * Mengumpulkan seluruh tautan eviden secara otomatis dari Laporan Triwulan
- * yang telah disahkan berstatus "Sudah Sesuai" (Disetujui) oleh Admin PRP.
+ * yang telah disahkan berstatus "Sudah Sesuai" (Disetujui) oleh Admin.
  */
 export function collectVerifiedEvidenceArchive(
   records: HistoryRecord[],
@@ -53,7 +53,11 @@ export function collectVerifiedEvidenceArchive(
 
   const approvedTriwulan = records
     .filter((rec) => {
-      if (rec.type !== "Laporan Triwulan" || rec.status !== "Disetujui") {
+      if (
+        rec.type !== "Laporan Triwulan" ||
+        rec.status !== "Disetujui" ||
+        rec.unsubmittedClosed
+      ) {
         return false
       }
       if (yearFilter && !rec.period.includes(yearFilter)) return false
