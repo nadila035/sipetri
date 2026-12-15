@@ -10,11 +10,13 @@ Backend SIPETRI sudah disusun modular agar berjalan identik di dua lingkungan: *
 
 ```text
 sipetri/
-|-- vercel.json                       # Routing /api/* -> api/index.ts & SPA fallback -> index.html
+|-- vercel.json                       # Routing /api/* -> api/index.mjs & SPA fallback -> index.html
 |-- api/
-|   `-- index.ts                      # Entry point Vercel Serverless Function (1 fungsi untuk semua /api/*)
+|   `-- index.mjs                     # Bundle pure-ESM Vercel Serverless Function (hasil server/buildApi.mjs)
 |-- server/
 |   |-- app.ts                        # Router pusat, singleton DB pool, cold-start bootstrap & error handler
+|   |-- vercelEntry.ts                # Entry TypeScript sumber untuk bundle Vercel Serverless
+|   |-- buildApi.mjs                  # Script Rolldown untuk build api/index.mjs (npm run build:api)
 |   |-- index.ts                      # Entry point server Node.js mandiri (lokal & server BPTI)
 |   |-- config.ts                     # Konfigurasi env (DATABASE_URL/Neon/Supabase & DB lokal/BPTI)
 |   |-- db.ts                         # Pool PostgreSQL (SSL otomatis), skema 7 tabel, transaksi & seeding
@@ -55,7 +57,7 @@ Vercel tidak menyimpan database di dalam file proyek, sehingga backend membutuhk
 ## 3. Langkah Upload ke Vercel (Sesuai Layar New Project Anda)
 
 ### Langkah 1: Pastikan Kode Terbaru Sudah di-Push ke GitHub
-Sebelum klik **Deploy** di Vercel, pastikan seluruh perubahan terbaru (`api/index.ts`, `vercel.json`, folder `server/` modular) sudah masuk ke branch `main` di repositori GitHub `nadila035/sipetri`.
+Sebelum klik **Deploy** di Vercel, pastikan seluruh perubahan terbaru (`api/index.mjs`, `vercel.json`, folder `server/` modular) sudah masuk ke branch `main` di repositori GitHub `nadila035/sipetri`.
 
 ### Langkah 2: Atur Proyek di Layar "New Project" Vercel
 Pada halaman **New Project** Vercel (saat mengimpor `nadila035/sipetri`):

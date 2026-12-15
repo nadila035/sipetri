@@ -1,11 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { handleApiRequest } from "../server/app.ts"
-
-export const config = {
-  api: {
-    bodyParser: false,
-  },
-}
+import { handleApiRequest } from "./app.ts"
 
 export default async function handler(
   req: IncomingMessage,

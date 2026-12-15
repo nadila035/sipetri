@@ -8,7 +8,8 @@
     "dev:full": "node server/runFullDev.ts",
     "server": "node server/index.ts",
     "db:init": "node server/initDb.ts",
-    "build": "vite build",
+    "build:api": "node server/buildApi.mjs",
+    "build": "vite build && npm run build:api",
     "test": "node --test auth.test.mjs drafts.test.mjs notifications.test.mjs organizations.test.mjs workflow.test.mjs integration.test.mjs",
     "preview": "vite preview",
     "format": "oxfmt src"
