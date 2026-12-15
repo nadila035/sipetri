@@ -234,6 +234,28 @@ const iconPaths: Record<IconName, ReactNode> = {
       <path d="M3 3v5h5" />
     </>
   ),
+  plug: (
+    <>
+      <path d="M12 22v-5" />
+      <path d="M9 8V2" />
+      <path d="M15 8V2" />
+      <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+    </>
+  ),
+  key: (
+    <>
+      <circle cx="7.5" cy="15.5" r="4.5" />
+      <path d="m10.8 12.2 8.7-8.7" />
+      <path d="m16 7 2 2" />
+      <path d="m19 4 2 2" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="9" y="9" width="13" height="13" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </>
+  ),
 }
 
 export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {

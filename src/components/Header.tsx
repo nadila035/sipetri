@@ -64,7 +64,9 @@ export function Header({
                 ? "Arsip & Ekspor Rekapitulasi"
                 : active === "Periode dan Tenggat Waktu"
                   ? "Pengaturan Periode Pelaporan"
-                  : `Beranda / ${title}`
+                  : active === "Integrasi API"
+                    ? "API Realtime Manajemen Risiko & BPTI"
+                    : `Beranda / ${title}`
   return (
     <header className="topbar">
       <div className="topbar-heading">

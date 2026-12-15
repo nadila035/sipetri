@@ -9,6 +9,7 @@ import {
 } from "../utils/organizations"
 
 import { AnnualSourceSummary } from "../components/AnnualSourceSummary"
+import { AdminApiIntegration } from "../components/AdminApiIntegration"
 import { AdminMasterSasaranStrategis } from "../components/AdminMasterIndicators"
 import { LateMonitoringPage } from "../components/LateMonitoringPage"
 import { MonitoringOverview } from "../components/MonitoringOverview"
@@ -31,6 +32,7 @@ import {
   resolveActivePeriodAfterChange,
 } from "../utils/workflow"
 import {
+  clearUnvalidatedClosedRecords,
   closeOtherQuarterFlags,
   finalizeClosedQuarterRecords,
   validateQuarterOpenRequest,
@@ -97,6 +99,7 @@ export const adminMenus = [
   "Monitoring Keterlambatan",
   "Arsip dan Rekapitulasi",
   "Periode dan Tenggat Waktu",
+  "Integrasi API",
 ]
 
 export function Admin({
@@ -153,6 +156,12 @@ export function Admin({
   const [detailRecord, setDetailRecord] = useState<HistoryRecord | null>(null)
   const [undoTarget, setUndoTarget] = useState<HistoryRecord | null>(null)
   const [undoReason, setUndoReason] = useState("")
+  const [periodGateAlert, setPeriodGateAlert] = useState<{
+    slotKey: string
+    reason: string
+    activeQuarter: string
+    activeYear: string
+  } | null>(null)
   const [masterExportOpen, setMasterExportOpen] = useState(false)
   const [selectedArchiveIds, setSelectedArchiveIds] = useState<string[]>([])
   const masterExportRef = useRef<HTMLDivElement>(null)
@@ -273,6 +282,7 @@ export function Admin({
 
   const selectPeriodYear = (nextYear: string) => {
     setPeriodDrafts({})
+    setPeriodGateAlert(null)
     setPeriodYear(nextYear)
   }
 
@@ -939,6 +949,7 @@ export function Admin({
     slotLabel: string,
     openNow: boolean,
   ) => {
+    setPeriodGateAlert(null)
     const draft = getSlotDraft(slotKey)
     let nextPeriod: {
       startDate: string
@@ -996,44 +1007,18 @@ export function Admin({
     const sentAtLabel = new Date().toLocaleString("id-ID")
     const quarterMatch = slotKey.match(/^(\d{4})-(I|II|III|IV)$/)
     if (openNow && quarterMatch) {
-      const targetYear = quarterMatch[1]
-      const targetQuarter = quarterMatch[2]
-      const prevOrder = ["I", "II", "III", "IV"]
-      const prevIdx = prevOrder.indexOf(targetQuarter) - 1
-      let recordsForGate = data.records
-      if (prevIdx >= 0) {
-        const prevQ = prevOrder[prevIdx]
-        const prevSlotState = getPeriodState(data.periods[`${targetYear}-${prevQ}`])
-        if (prevSlotState.status === "expired") {
-          const autoExpired = finalizeClosedQuarterRecords({
-            records: data.records,
-            year: targetYear,
-            quarter: prevQ,
-            sentAtLabel,
-            nowIso,
-          })
-          if (autoExpired.createdCount > 0) {
-            recordsForGate = autoExpired.nextRecords
-            setData((current) => ({
-              ...current,
-              records: finalizeClosedQuarterRecords({
-                records: current.records,
-                year: targetYear,
-                quarter: prevQ,
-                sentAtLabel,
-                nowIso,
-              }).nextRecords,
-            }))
-          }
-        }
-      }
       const gate = validateQuarterOpenRequest({
         targetSlotKey: slotKey,
         nextPeriod,
         periods: data.periods,
-        records: recordsForGate,
       })
       if (!gate.ok) {
+        setPeriodGateAlert({
+          slotKey,
+          reason: gate.reason,
+          activeQuarter: gate.activeQuarter,
+          activeYear: gate.activeYear,
+        })
         return notify(gate.reason, "error")
       }
     }
@@ -1087,14 +1072,20 @@ export function Admin({
           ? closeOtherQuarterFlags(rawPeriods, slotKey)
           : rawPeriods
       const finalizedRecords =
-        !openNow && quarterMatch
-          ? finalizeClosedQuarterRecords({
-              records: current.records,
-              year: quarterMatch[1],
-              quarter: quarterMatch[2],
-              sentAtLabel,
-              nowIso,
-            }).nextRecords
+        quarterMatch
+          ? openNow
+            ? clearUnvalidatedClosedRecords(
+                current.records,
+                quarterMatch[1],
+                quarterMatch[2],
+              )
+            : finalizeClosedQuarterRecords({
+                records: current.records,
+                year: quarterMatch[1],
+                quarter: quarterMatch[2],
+                sentAtLabel,
+                nowIso,
+              }).nextRecords
           : current.records
       const resolved = resolveActivePeriodAfterChange({
         currentYear: current.year,
@@ -1179,14 +1170,22 @@ export function Admin({
     const nextPeriod = draftToPeriodObj(draft)
     const nextState = getPeriodState(nextPeriod)
     const quarterMatch = slotKey.match(/^(\d{4})-(I|II|III|IV)$/)
+    const nowIso = new Date().toISOString()
+    const sentAtLabel = new Date().toLocaleString("id-ID")
+    setPeriodGateAlert(null)
     if (nextPeriod.open && quarterMatch) {
       const gate = validateQuarterOpenRequest({
         targetSlotKey: slotKey,
         nextPeriod,
         periods: data.periods,
-        records: data.records,
       })
       if (!gate.ok) {
+        setPeriodGateAlert({
+          slotKey,
+          reason: gate.reason,
+          activeQuarter: gate.activeQuarter,
+          activeYear: gate.activeYear,
+        })
         return notify(gate.reason, "error")
       }
     }
@@ -1212,8 +1211,6 @@ export function Admin({
     const syncedMessage = previewResolved.changed
       ? ` Tampilan unit otomatis diarahkan ke Triwulan ${previewResolved.quarter} · ${previewResolved.year}.`
       : ""
-    const nowIso = new Date().toISOString()
-    const sentAtLabel = new Date().toLocaleString("id-ID")
     setData((current) => {
       const rawPeriods = {
         ...current.periods,
@@ -1224,14 +1221,20 @@ export function Admin({
           ? closeOtherQuarterFlags(rawPeriods, slotKey)
           : rawPeriods
       const finalizedRecords =
-        !nextState.canSubmit && quarterMatch
-          ? finalizeClosedQuarterRecords({
-              records: current.records,
-              year: quarterMatch[1],
-              quarter: quarterMatch[2],
-              sentAtLabel,
-              nowIso,
-            }).nextRecords
+        quarterMatch
+          ? nextState.canSubmit
+            ? clearUnvalidatedClosedRecords(
+                current.records,
+                quarterMatch[1],
+                quarterMatch[2],
+              )
+            : finalizeClosedQuarterRecords({
+                records: current.records,
+                year: quarterMatch[1],
+                quarter: quarterMatch[2],
+                sentAtLabel,
+                nowIso,
+              }).nextRecords
           : current.records
       const resolved = resolveActivePeriodAfterChange({
         currentYear: current.year,
@@ -1475,6 +1478,34 @@ export function Admin({
             </label>
           </div>
 
+          {periodGateAlert?.slotKey === slotKey && (
+            <div className="admin-slot-gate-alert" role="alert">
+              <div className="admin-slot-gate-copy">
+                <Icon name="alert" size={16} />
+                <span>{periodGateAlert.reason}</span>
+              </div>
+              <div className="admin-slot-gate-actions">
+                {periodGateAlert.activeYear !== periodYear && (
+                  <button
+                    type="button"
+                    className="admin-slot-gate-btn"
+                    onClick={() => selectPeriodYear(periodGateAlert.activeYear)}
+                  >
+                    Lihat Tahun {periodGateAlert.activeYear}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="admin-slot-gate-dismiss"
+                  aria-label="Tutup peringatan"
+                  onClick={() => setPeriodGateAlert(null)}
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          )}
+
           {isDirty && (
             <div className="admin-slot-footer">
               <button className="admin-primary" type="submit">
@@ -1626,6 +1657,12 @@ export function Admin({
       leftLabel: `Aktif di Unit: Triwulan ${data.quarter} · ${data.year}`,
       rightLabel:
         "Nyalakan switch periode untuk membuka akses sekaligus mengarahkan tampilan unit.",
+    },
+    "Integrasi API": {
+      title: "Integrasi API Manajemen Risiko",
+      leftLabel: "Dataset Terbuka: Sasaran Strategis & Sasaran Kinerja",
+      rightLabel:
+        "Sinkronisasi realtime PostgreSQL (REST, SSE Stream, dan Webhook HMAC) siap serah ke BPTI.",
     },
   }
 
@@ -1829,6 +1866,8 @@ export function Admin({
           )}
         {active === "Master Sasaran Strategis" ? (
           <AdminMasterSasaranStrategis notify={notify} />
+        ) : active === "Integrasi API" ? (
+          <AdminApiIntegration notify={notify} />
         ) : active === "Monitoring Keterlambatan" ? (
           <LateMonitoringPage
             role="admin"

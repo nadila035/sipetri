@@ -299,10 +299,81 @@ export function ReportingProvider({
     let cancelled = false
     const controller = new AbortController()
 
+    let eventSource: EventSource | null = null
+
+    const pullLatestRemoteState = async () => {
+      try {
+        const res = await fetch("/api/state", {
+          method: "GET",
+          credentials: "include",
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+        })
+        if (!res.ok || cancelled) return
+        const body = (await res.json()) as {
+          ok?: boolean
+          hasState?: boolean
+          version?: number
+          data?: unknown
+        }
+        if (cancelled || !body?.ok || !body.hasState || !body.data) return
+        if (
+          typeof body.version === "number" &&
+          remoteVersionRef.current !== null &&
+          body.version <= remoteVersionRef.current
+        ) {
+          return
+        }
+        if (typeof body.version === "number") {
+          remoteVersionRef.current = body.version
+        }
+        const raw = JSON.stringify(body.data)
+        const parsed = parseStoredReportingData(raw)
+        if (parsed.status === "ok") {
+          skipNextRemotePersistRef.current = true
+          setLoadError(false)
+          setData(parsed.data)
+        }
+      } catch {
+        // Abaikan jika koneksi server terputus sementara.
+      }
+    }
+
+    const connectRealtimeStream = () => {
+      if (cancelled || typeof EventSource === "undefined" || eventSource) return
+      try {
+        const es = new EventSource("/api/events", { withCredentials: true })
+        eventSource = es
+        es.addEventListener("state.updated", (evt) => {
+          try {
+            const payload = JSON.parse((evt as MessageEvent).data) as {
+              version?: number
+            }
+            if (
+              typeof payload?.version === "number" &&
+              remoteVersionRef.current !== null &&
+              payload.version <= remoteVersionRef.current
+            ) {
+              return
+            }
+          } catch {
+            // Tetap tarik state terbaru jika payload tidak bisa di-parse.
+          }
+          void pullLatestRemoteState()
+        })
+        es.onerror = () => {
+          if (cancelled) es.close()
+        }
+      } catch {
+        eventSource = null
+      }
+    }
+
     fetch("/api/state", {
       method: "GET",
       credentials: "include",
       headers: { Accept: "application/json" },
+      cache: "no-store",
       signal: controller.signal,
     })
       .then(async (res) => {
@@ -348,6 +419,7 @@ export function ReportingProvider({
             }
           }
         }
+        connectRealtimeStream()
       })
       .catch(() => {
         // Fallback to localStorage when backend API is offline.
@@ -356,6 +428,7 @@ export function ReportingProvider({
     return () => {
       cancelled = true
       controller.abort()
+      eventSource?.close()
     }
   }, [])
 

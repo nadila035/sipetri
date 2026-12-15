@@ -75,6 +75,12 @@ const ADMIN_PALETTE_MENUS: Array<{
     icon: "calendar",
     keywords: "jadwal periode tenggat deadline buka kunci",
   },
+  {
+    label: "Integrasi API",
+    subtitle: "Kelola API Sasaran Strategis & Sasaran Kinerja untuk Manajemen Risiko / BPTI",
+    icon: "plug",
+    keywords: "api integrasi manajemen risiko bpti webhook sse stream key token",
+  },
 ]
 
 const UNIT_PALETTE_MENUS: Array<{

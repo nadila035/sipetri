@@ -24,6 +24,7 @@ const ADMIN_MENU_ICONS: Record<string, IconName> = {
   "Monitoring Keterlambatan": "clock",
   "Arsip dan Rekapitulasi": "history",
   "Periode dan Tenggat Waktu": "calendar",
+  "Integrasi API": "plug",
 }
 
 type SidebarProps = {
@@ -159,6 +160,7 @@ export function Sidebar({
               [
                 "Arsip dan Rekapitulasi",
                 "Periode dan Tenggat Waktu",
+                "Integrasi API",
               ].includes(label),
             )
             .map((label) => ({

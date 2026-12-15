@@ -23,6 +23,7 @@ export type ServerConfig = {
     port: number
     allowedOrigins: string[]
     riskIntegrationApiKey: string
+    integrationRateLimitPerMin: number
   }
   auth: {
     sessionSecret: string
@@ -30,6 +31,7 @@ export type ServerConfig = {
     defaultUserPassword: string
     adminPassword: string
     cookieSecure: boolean
+    requireAuthForStateWrite: boolean
   }
 }
 
@@ -44,6 +46,15 @@ export function loadServerConfig(): ServerConfig {
     (process.env.DEFAULT_USER_PASSWORD || "").trim() || "sipetri2026"
   const adminPassword =
     (process.env.ADMIN_PASSWORD || "").trim() || defaultUserPassword
+
+  const rateLimitPerMin = Number.parseInt(
+    process.env.INTEGRATION_RATE_LIMIT_PER_MIN || "120",
+    10,
+  )
+  const requireAuthForStateWrite =
+    (process.env.REQUIRE_AUTH_FOR_STATE_WRITE || "true")
+      .trim()
+      .toLowerCase() !== "false"
 
   return {
     db: {
@@ -62,6 +73,9 @@ export function loadServerConfig(): ServerConfig {
         .map((item) => item.trim())
         .filter(Boolean),
       riskIntegrationApiKey: (process.env.RISK_INTEGRATION_API_KEY || "").trim(),
+      integrationRateLimitPerMin: Number.isFinite(rateLimitPerMin)
+        ? Math.max(10, rateLimitPerMin)
+        : 120,
     },
     auth: {
       sessionSecret: customSecret || EPHEMERAL_SESSION_SECRET,
@@ -70,6 +84,7 @@ export function loadServerConfig(): ServerConfig {
       adminPassword,
       cookieSecure:
         (process.env.COOKIE_SECURE || "false").trim().toLowerCase() === "true",
+      requireAuthForStateWrite,
     },
   }
 }

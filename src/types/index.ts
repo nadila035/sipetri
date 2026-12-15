@@ -42,6 +42,9 @@ export type IconName =
   | "building"
   | "message"
   | "rotateCcw"
+  | "plug"
+  | "key"
+  | "copy"
 
 export type NavItem = {
   label: string

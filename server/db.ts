@@ -10,8 +10,23 @@ import {
 } from "../src/utils/organizations.ts"
 import { UNIT_ACCOUNTS, resolveAccountPreview } from "../src/utils/auth.ts"
 import { hashPassword, verifyPassword } from "./auth.ts"
+import {
+  computeDatasetFingerprint,
+  generateIntegrationApiKey,
+  generateWebhookSecret,
+} from "./integration.ts"
 import { mergeReportingStates } from "./stateMerge.ts"
 import type { ServerConfig } from "./config.ts"
+import {
+  DEFAULT_RISK_INTEGRATION_SETTINGS,
+  normalizeAllowedOrigins,
+  validateWebhookUrl,
+  type RiskIntegrationEventType,
+  type RiskIntegrationScope,
+  type RiskIntegrationSettings,
+  type RiskIntegrationSettingsPatch,
+  type RiskWebhookDeliveryLog,
+} from "../src/utils/riskIntegration.ts"
 
 const { Pool, Client } = pg
 
@@ -162,6 +177,41 @@ export async function initSchema(pool: pg.Pool): Promise<void> {
 
     CREATE INDEX IF NOT EXISTS idx_sipetri_annual_targets_role
       ON sipetri_annual_targets (year, is_leader, status);
+
+    CREATE TABLE IF NOT EXISTS sipetri_integration_settings (
+      id TEXT PRIMARY KEY,
+      enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      expose_strategic_goals BOOLEAN NOT NULL DEFAULT TRUE,
+      expose_sasaran_kinerja BOOLEAN NOT NULL DEFAULT TRUE,
+      sasaran_kinerja_scope TEXT NOT NULL DEFAULT 'approved_only',
+      active_goals_only BOOLEAN NOT NULL DEFAULT TRUE,
+      require_api_key BOOLEAN NOT NULL DEFAULT TRUE,
+      api_key_hash TEXT NOT NULL DEFAULT '',
+      api_key_prefix TEXT NOT NULL DEFAULT '',
+      api_key_rotated_at TIMESTAMPTZ,
+      webhook_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+      webhook_url TEXT NOT NULL DEFAULT '',
+      webhook_secret TEXT NOT NULL DEFAULT '',
+      webhook_secret_rotated_at TIMESTAMPTZ,
+      allowed_origins JSONB NOT NULL DEFAULT '[]'::jsonb,
+      updated_by TEXT NOT NULL DEFAULT 'Sistem',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS sipetri_webhook_deliveries (
+      id TEXT PRIMARY KEY,
+      event_type TEXT NOT NULL,
+      webhook_url TEXT NOT NULL,
+      status_code INTEGER,
+      ok BOOLEAN NOT NULL DEFAULT FALSE,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT NOT NULL DEFAULT '',
+      version BIGINT NOT NULL DEFAULT 0,
+      sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sipetri_webhook_deliveries_sent_at
+      ON sipetri_webhook_deliveries (sent_at DESC);
   `)
 }
 
@@ -288,6 +338,8 @@ export async function saveReportingState(
   state: PersistedReportingState
   syncedTargets: number
   syncedDocuments: number
+  strategicGoalsChanged: boolean
+  sasaranKinerjaChanged: boolean
 }> {
   const client = await pool.connect()
   try {
@@ -301,6 +353,38 @@ export async function saveReportingState(
     )
 
     const existingRow = lockedRes.rows[0]
+    const prevGoalsRes = await client.query<{
+      id: string
+      code: string
+      name: string
+      description: string
+      active: boolean
+    }>(
+      "SELECT id, code, name, description, active FROM sipetri_strategic_goals ORDER BY id ASC",
+    )
+    const prevTargetsRes = await client.query<{
+      target_key: string
+      record_id: string
+      year: string
+      unit_code: string
+      status: string
+      strategic_goal_id: string
+      strategic_goal_code: string
+      strategic_goal: string
+      program_kerja: string
+      sasaran_kinerja: string
+      month_start: string
+      month_end: string
+      notes: string
+    }>(
+      `SELECT target_key, record_id, year, unit_code, status, strategic_goal_id,
+              strategic_goal_code, strategic_goal, program_kerja, sasaran_kinerja,
+              month_start, month_end, notes
+       FROM sipetri_annual_targets
+       ORDER BY target_key ASC`,
+    )
+    const prevGoalsFp = computeDatasetFingerprint(prevGoalsRes.rows)
+    const prevTargetsFp = computeDatasetFingerprint(prevTargetsRes.rows)
     const currentVersion = existingRow ? Number(existingRow.version ?? 1) : 0
     const isStaleWrite =
       Boolean(existingRow) &&
@@ -592,6 +676,37 @@ export async function saveReportingState(
       }
     }
 
+    const nextGoalsFp = computeDatasetFingerprint(
+      [...goals]
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map((g) => ({
+          id: g.id,
+          code: g.code,
+          name: g.name,
+          description: g.description ?? "",
+          active: g.active !== false,
+        })),
+    )
+    const nextTargetsFp = computeDatasetFingerprint(
+      [...targetRows]
+        .sort((a, b) => a.targetKey.localeCompare(b.targetKey))
+        .map((r) => ({
+          target_key: r.targetKey,
+          record_id: r.recordId,
+          year: r.year,
+          unit_code: r.unitCode,
+          status: r.status,
+          strategic_goal_id: r.strategicGoalId,
+          strategic_goal_code: r.strategicGoalCode,
+          strategic_goal: r.strategicGoal,
+          program_kerja: r.programKerja,
+          sasaran_kinerja: r.sasaranKinerja,
+          month_start: r.monthStart,
+          month_end: r.monthEnd,
+          notes: r.notes,
+        })),
+    )
+
     await client.query("COMMIT")
     return {
       updatedAt: stateRes.rows[0].updated_at.toISOString(),
@@ -600,6 +715,8 @@ export async function saveReportingState(
       state,
       syncedTargets: targetRows.length,
       syncedDocuments: records.length,
+      strategicGoalsChanged: prevGoalsFp !== nextGoalsFp,
+      sasaranKinerjaChanged: prevTargetsFp !== nextTargetsFp,
     }
   } catch (error) {
     await client.query("ROLLBACK")
@@ -805,4 +922,403 @@ export async function queryStrategicGoals(pool: pg.Pool, onlyActive = false) {
     aktif: row.active,
     updatedAt: row.updated_at.toISOString(),
   }))
+}
+
+type IntegrationSettingsRow = {
+  id: string
+  enabled: boolean
+  expose_strategic_goals: boolean
+  expose_sasaran_kinerja: boolean
+  sasaran_kinerja_scope: string
+  active_goals_only: boolean
+  require_api_key: boolean
+  api_key_hash: string
+  api_key_prefix: string
+  api_key_rotated_at: Date | null
+  webhook_enabled: boolean
+  webhook_url: string
+  webhook_secret: string
+  webhook_secret_rotated_at: Date | null
+  allowed_origins: unknown
+  updated_by: string
+  updated_at: Date
+}
+
+function mapIntegrationSettingsRow(
+  row: IntegrationSettingsRow | undefined,
+  envApiKey: string,
+): {
+  settings: RiskIntegrationSettings
+  apiKeyHash: string
+  webhookSecret: string
+} {
+  if (!row) {
+    return {
+      settings: {
+        ...DEFAULT_RISK_INTEGRATION_SETTINGS,
+        hasEnvApiKey: Boolean(envApiKey),
+      },
+      apiKeyHash: "",
+      webhookSecret: "",
+    }
+  }
+  const scope: RiskIntegrationScope =
+    row.sasaran_kinerja_scope === "non_draft" ? "non_draft" : "approved_only"
+  const origins = Array.isArray(row.allowed_origins)
+    ? normalizeAllowedOrigins(
+        row.allowed_origins.filter((item): item is string => typeof item === "string"),
+      )
+    : []
+
+  return {
+    settings: {
+      enabled: Boolean(row.enabled),
+      exposeStrategicGoals: Boolean(row.expose_strategic_goals),
+      exposeSasaranKinerja: Boolean(row.expose_sasaran_kinerja),
+      sasaranKinerjaScope: scope,
+      activeGoalsOnly: Boolean(row.active_goals_only),
+      requireApiKey: Boolean(row.require_api_key),
+      hasApiKey: Boolean(row.api_key_hash),
+      hasEnvApiKey: Boolean(envApiKey),
+      apiKeyPrefix: row.api_key_prefix || "",
+      apiKeyRotatedAt: row.api_key_rotated_at
+        ? row.api_key_rotated_at.toISOString()
+        : null,
+      webhookEnabled: Boolean(row.webhook_enabled),
+      webhookUrl: row.webhook_url || "",
+      hasWebhookSecret: Boolean(row.webhook_secret),
+      webhookSecretRotatedAt: row.webhook_secret_rotated_at
+        ? row.webhook_secret_rotated_at.toISOString()
+        : null,
+      allowedOrigins: origins,
+      updatedAt: row.updated_at ? row.updated_at.toISOString() : null,
+      updatedBy: row.updated_by || "Sistem",
+    },
+    apiKeyHash: row.api_key_hash || "",
+    webhookSecret: row.webhook_secret || "",
+  }
+}
+
+export async function loadRiskIntegrationSettings(
+  pool: pg.Pool,
+  envApiKey: string,
+): Promise<{
+  settings: RiskIntegrationSettings
+  apiKeyHash: string
+  webhookSecret: string
+}> {
+  const res = await pool.query<IntegrationSettingsRow>(
+    "SELECT * FROM sipetri_integration_settings WHERE id = 'risk_management'",
+  )
+  return mapIntegrationSettingsRow(res.rows[0], envApiKey)
+}
+
+export async function saveRiskIntegrationSettings(
+  pool: pg.Pool,
+  patch: RiskIntegrationSettingsPatch,
+  actorName: string,
+  envApiKey: string,
+): Promise<{
+  settings: RiskIntegrationSettings
+  apiKeyHash: string
+  webhookSecret: string
+}> {
+  const current = await loadRiskIntegrationSettings(pool, envApiKey)
+  const nextWebhookUrlRaw =
+    typeof patch.webhookUrl === "string"
+      ? patch.webhookUrl
+      : current.settings.webhookUrl
+  const urlCheck = validateWebhookUrl(nextWebhookUrlRaw)
+  if (!urlCheck.ok) {
+    throw new Error(urlCheck.error || "URL webhook tidak valid.")
+  }
+
+  const nextWebhookEnabled =
+    typeof patch.webhookEnabled === "boolean"
+      ? patch.webhookEnabled
+      : current.settings.webhookEnabled
+  if (nextWebhookEnabled && !urlCheck.normalized) {
+    throw new Error(
+      "Isi URL webhook Manajemen Risiko terlebih dahulu sebelum mengaktifkan Webhook Push.",
+    )
+  }
+
+  const nextScope: RiskIntegrationScope =
+    patch.sasaranKinerjaScope === "non_draft" ||
+    patch.sasaranKinerjaScope === "approved_only"
+      ? patch.sasaranKinerjaScope
+      : current.settings.sasaranKinerjaScope
+
+  const nextOrigins =
+    patch.allowedOrigins !== undefined
+      ? normalizeAllowedOrigins(patch.allowedOrigins)
+      : current.settings.allowedOrigins
+
+  const res = await pool.query<IntegrationSettingsRow>(
+    `
+    INSERT INTO sipetri_integration_settings (
+      id, enabled, expose_strategic_goals, expose_sasaran_kinerja,
+      sasaran_kinerja_scope, active_goals_only, require_api_key,
+      api_key_hash, api_key_prefix, api_key_rotated_at,
+      webhook_enabled, webhook_url, webhook_secret, webhook_secret_rotated_at,
+      allowed_origins, updated_by, updated_at
+    )
+    VALUES (
+      'risk_management', $1, $2, $3,
+      $4, $5, $6,
+      $7, $8, $9,
+      $10, $11, $12, $13,
+      $14::jsonb, $15, NOW()
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      enabled = EXCLUDED.enabled,
+      expose_strategic_goals = EXCLUDED.expose_strategic_goals,
+      expose_sasaran_kinerja = EXCLUDED.expose_sasaran_kiner,
+      sasaran_kinerja_scope = EXCLUDED.sasaran_kinerja_scope,
+      active_goals_only = EXCLUDED.active_goals_only,
+      require_api_key = EXCLUDED.require_api_key,
+      webhook_enabled = EXCLUDED.webhook_enabled,
+      webhook_url = EXCLUDED.webhook_url,
+      allowed_origins = EXCLUDED.allowed_origins,
+      updated_by = EXCLUDED.updated_by,
+      updated_at = NOW()
+    RETURNING *
+    `,
+    [
+      typeof patch.enabled === "boolean"
+        ? patch.enabled
+        : current.settings.enabled,
+      typeof patch.exposeStrategicGoals === "boolean"
+        ? patch.exposeStrategicGoals
+        : current.settings.exposeStrategicGoals,
+      typeof patch.exposeSasaranKinerja === "boolean"
+        ? patch.exposeSasaranKinerja
+        : current.settings.exposeSasaranKinerja,
+      nextScope,
+      typeof patch.activeGoalsOnly === "boolean"
+        ? patch.activeGoalsOnly
+        : current.settings.activeGoalsOnly,
+      typeof patch.requireApiKey === "boolean"
+        ? patch.requireApiKey
+        : current.settings.requireApiKey,
+      current.apiKeyHash,
+      current.settings.apiKeyPrefix,
+      current.settings.apiKeyRotatedAt,
+      nextWebhookEnabled,
+      urlCheck.normalized,
+      current.webhookSecret,
+      current.settings.webhookSecretRotatedAt,
+      JSON.stringify(nextOrigins),
+      actorName || "Admin PRP",
+    ],
+  )
+
+  return mapIntegrationSettingsRow(res.rows[0], envApiKey)
+}
+
+export async function rotateRiskIntegrationApiKey(
+  pool: pg.Pool,
+  actorName: string,
+  envApiKey: string,
+): Promise<{
+  plainKey: string
+  settings: RiskIntegrationSettings
+}> {
+  const current = await loadRiskIntegrationSettings(pool, envApiKey)
+  const generated = generateIntegrationApiKey()
+
+  const res = await pool.query<IntegrationSettingsRow>(
+    `
+    INSERT INTO sipetri_integration_settings (
+      id, enabled, expose_strategic_goals, expose_sasaran_kinerja,
+      sasaran_kinerja_scope, active_goals_only, require_api_key,
+      api_key_hash, api_key_prefix, api_key_rotated_at,
+      webhook_enabled, webhook_url, webhook_secret, webhook_secret_rotated_at,
+      allowed_origins, updated_by, updated_at
+    )
+    VALUES (
+      'risk_management', $1, $2, $3,
+      $4, $5, $6,
+      $7, $8, NOW(),
+      $9, $10, $11, $12,
+      $13::jsonb, $14, NOW()
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      api_key_hash = EXCLUDED.api_key_hash,
+      api_key_prefix = EXCLUDED.api_key_prefix,
+      api_key_rotated_at = NOW(),
+      updated_by = EXCLUDED.updated_by,
+      updated_at = NOW()
+    RETURNING *
+    `,
+    [
+      current.settings.enabled,
+      current.settings.exposeStrategicGoals,
+      current.settings.exposeSasaranKinerja,
+      current.settings.sasaranKinerjaScope,
+      current.settings.activeGoalsOnly,
+      current.settings.requireApiKey,
+      generated.hash,
+      generated.prefix,
+      current.settings.webhookEnabled,
+      current.settings.webhookUrl,
+      current.webhookSecret,
+      current.settings.webhookSecretRotatedAt,
+      JSON.stringify(current.settings.allowedOrigins),
+      actorName || "Admin PRP",
+    ],
+  )
+
+  return {
+    plainKey: generated.plainKey,
+    settings: mapIntegrationSettingsRow(res.rows[0], envApiKey).settings,
+  }
+}
+
+export async function rotateRiskWebhookSecret(
+  pool: pg.Pool,
+  actorName: string,
+  envApiKey: string,
+): Promise<{
+  webhookSecret: string
+  settings: RiskIntegrationSettings
+}> {
+  const current = await loadRiskIntegrationSettings(pool, envApiKey)
+  const secret = generateWebhookSecret()
+
+  const res = await pool.query<IntegrationSettingsRow>(
+    `
+    INSERT INTO sipetri_integration_settings (
+      id, enabled, expose_strategic_goals, expose_sasaran_kinerja,
+      sasaran_kinerja_scope, active_goals_only, require_api_key,
+      api_key_hash, api_key_prefix, api_key_rotated_at,
+      webhook_enabled, webhook_url, webhook_secret, webhook_secret_rotated_at,
+      allowed_origins, updated_by, updated_at
+    )
+    VALUES (
+      'risk_management', $1, $2, $3,
+      $4, $5, $6,
+      $7, $8, $9,
+      $10, $11, $12, NOW(),
+      $13::jsonb, $14, NOW()
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      webhook_secret = EXCLUDED.webhook_secret,
+      webhook_secret_rotated_at = NOW(),
+      updated_by = EXCLUDED.updated_by,
+      updated_at = NOW()
+    RETURNING *
+    `,
+    [
+      current.settings.enabled,
+      current.settings.exposeStrategicGoals,
+      current.settings.exposeSasaranKinerja,
+      current.settings.sasaranKinerjaScope,
+      current.settings.activeGoalsOnly,
+      current.settings.requireApiKey,
+      current.apiKeyHash,
+      current.settings.apiKeyPrefix,
+      current.settings.apiKeyRotatedAt,
+      current.settings.webhookEnabled,
+      current.settings.webhookUrl,
+      secret,
+      JSON.stringify(current.settings.allowedOrigins),
+      actorName || "Admin PRP",
+    ],
+  )
+
+  return {
+    webhookSecret: secret,
+    settings: mapIntegrationSettingsRow(res.rows[0], envApiKey).settings,
+  }
+}
+
+export async function recordWebhookDelivery(
+  pool: pg.Pool,
+  log: RiskWebhookDeliveryLog,
+): Promise<void> {
+  await pool.query(
+    `
+    INSERT INTO sipetri_webhook_deliveries (
+      id, event_type, webhook_url, status_code, ok,
+      duration_ms, error_message, version, sent_at
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz)
+    `,
+    [
+      log.id,
+      log.eventType,
+      log.webhookUrl,
+      log.statusCode,
+      log.ok,
+      log.durationMs,
+      log.errorMessage,
+      log.version,
+      log.sentAt,
+    ],
+  )
+  await pool.query(
+    `
+    DELETE FROM sipetri_webhook_deliveries
+    WHERE id IN (
+      SELECT id FROM sipetri_webhook_deliveries
+      ORDER BY sent_at DESC
+      OFFSET 50
+    )
+    `,
+  )
+}
+
+export async function listWebhookDeliveries(
+  pool: pg.Pool,
+  limit = 15,
+): Promise<RiskWebhookDeliveryLog[]> {
+  const safeLimit = Math.min(50, Math.max(1, limit))
+  const res = await pool.query<{
+    id: string
+    event_type: string
+    webhook_url: string
+    status_code: number | null
+    ok: boolean
+    duration_ms: number
+    error_message: string
+    version: string | number
+    sent_at: Date
+  }>(
+    `
+    SELECT id, event_type, webhook_url, status_code, ok,
+           duration_ms, error_message, version, sent_at
+    FROM sipetri_webhook_deliveries
+    ORDER BY sent_at DESC
+    LIMIT $1
+    `,
+    [safeLimit],
+  )
+  return res.rows.map((row) => ({
+    id: row.id,
+    eventType: row.event_type as RiskIntegrationEventType,
+    webhookUrl: row.webhook_url,
+    statusCode: row.status_code,
+    ok: Boolean(row.ok),
+    durationMs: Number(row.duration_ms ?? 0),
+    errorMessage: row.error_message || "",
+    version: Number(row.version ?? 0),
+    sentAt: row.sent_at.toISOString(),
+  }))
+}
+
+export async function queryStateVersionMeta(pool: pg.Pool): Promise<{
+  version: number
+  updatedAt: string | null
+}> {
+  const res = await pool.query<{
+    version: string | number
+    updated_at: Date
+  }>("SELECT version, updated_at FROM sipetri_app_state WHERE id = 'primary'")
+  const row = res.rows[0]
+  if (!row) return { version: 0, updatedAt: null }
+  return {
+    version: Number(row.version ?? 0),
+    updatedAt: row.updated_at.toISOString(),
+  }
 }

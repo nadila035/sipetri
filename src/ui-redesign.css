@@ -9609,3 +9609,559 @@ footer {
     padding: 11px 16px;
   }
 }
+
+/* Admin Integrasi API Manajemen Risiko & BPTI */
+#root .app-shell .admin-api-page {
+  display: grid;
+  gap: 16px;
+}
+
+#root .app-shell .admin-api-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+#root .app-shell .admin-api-kpi-grid .admin-dash-kpi-card {
+  display: grid;
+  gap: 6px;
+  padding: 16px 18px;
+}
+
+#root .app-shell .admin-api-kpi-grid .admin-dash-kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#root .app-shell .admin-api-kpi-grid .admin-dash-kpi-card > strong {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #17213a;
+  font-variant-numeric: tabular-nums;
+}
+
+#root .app-shell .admin-api-kpi-grid .admin-dash-kpi-card > small {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #526176;
+}
+
+#root .app-shell .admin-api-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  border: 1px solid #f5d08a;
+  background: #fffbeb;
+  color: #78350f;
+}
+
+#root .app-shell .admin-api-banner svg {
+  flex: none;
+  margin-top: 2px;
+  color: #b45309;
+}
+
+#root .app-shell .admin-api-banner strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #78350f;
+}
+
+#root .app-shell .admin-api-banner p {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #78350f;
+}
+
+#root .app-shell .admin-api-banner code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(180, 83, 9, 0.12);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+#root .app-shell .admin-api-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+#root .app-shell .admin-api-card {
+  display: grid;
+  gap: 14px;
+  padding: 18px 20px;
+}
+
+#root .app-shell .admin-api-card .admin-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+#root .app-shell .admin-api-card .admin-panel-head > div:first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+#root .app-shell .admin-api-card .admin-panel-head > button,
+#root .app-shell .admin-api-head-actions {
+  flex: none;
+}
+
+#root .app-shell .admin-api-card .admin-panel-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #17213a;
+}
+
+#root .app-shell .admin-api-card .admin-panel-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #526176;
+}
+
+#root .app-shell .admin-api-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#root .app-shell .admin-api-head-actions select {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #17213a;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-api-toggle-list {
+  display: grid;
+  gap: 10px;
+}
+
+#root .app-shell .admin-api-toggle-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 13px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+  cursor: pointer;
+}
+
+#root .app-shell .admin-api-toggle-row.is-sub {
+  margin-left: 16px;
+  background: #ffffff;
+}
+
+#root .app-shell .admin-api-toggle-row strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: #17213a;
+}
+
+#root .app-shell .admin-api-toggle-row span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #526176;
+}
+
+#root .app-shell .admin-api-toggle-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  flex: none;
+  accent-color: #2864ca;
+  cursor: pointer;
+}
+
+#root .app-shell .admin-api-field-row {
+  display: grid;
+  gap: 6px;
+}
+
+#root .app-shell .admin-api-field-row label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #334155;
+}
+
+#root .app-shell .admin-api-field-row :is(input, select, textarea) {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #17213a;
+  font-family: var(--font-body);
+  font-size: 13px;
+}
+
+#root .app-shell .admin-api-field-row :is(input, select, textarea):focus {
+  outline: 2px solid #2864ca;
+  outline-offset: 1px;
+  border-color: #2864ca;
+}
+
+#root .app-shell .admin-api-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #e2e8f0;
+}
+
+#root .app-shell .admin-api-meta-note {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #526176;
+}
+
+#root .app-shell .admin-api-saved-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-api-key-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 15px;
+  border: 1px solid #cbd5e1;
+  border-radius: 11px;
+  background: #f8fbff;
+}
+
+#root .app-shell .admin-api-key-meta {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+#root .app-shell .admin-api-key-box > button {
+  flex: none;
+}
+
+#root .app-shell .admin-api-key-meta strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #17213a;
+}
+
+#root .app-shell .admin-api-key-meta small {
+  font-size: 12px;
+  color: #526176;
+}
+
+#root .app-shell .admin-api-secret-reveal {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid #93c5fd;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #1e3a8a;
+}
+
+#root .app-shell .admin-api-secret-reveal strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1e3a8a;
+}
+
+#root .app-shell .admin-api-secret-reveal p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #1e40af;
+}
+
+#root .app-shell .admin-api-secret-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#root .app-shell .admin-api-secret-row code {
+  flex: 1;
+  min-width: 180px;
+  padding: 8px 10px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+#root .app-shell .admin-api-endpoint-list {
+  display: grid;
+  gap: 10px;
+}
+
+#root .app-shell .admin-api-endpoint-item {
+  display: grid;
+  gap: 6px;
+  padding: 11px 13px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+#root .app-shell .admin-api-endpoint-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#root .app-shell .admin-api-endpoint-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+#root .app-shell .admin-api-endpoint-badges strong {
+  font-size: 13px;
+  color: #17213a;
+}
+
+#root .app-shell .admin-api-method {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #dbeafe;
+  color: #1e40af;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+#root .app-shell .admin-api-method.is-sse {
+  background: #dcfce7;
+  color: #166534;
+}
+
+#root .app-shell .admin-api-copy-btn {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+#root .app-shell .admin-api-endpoint-url {
+  display: block;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+#root .app-shell .admin-api-endpoint-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #526176;
+}
+
+#root .app-shell .admin-api-webhook-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+#root .app-shell .admin-api-log-wrap {
+  max-height: 260px;
+  overflow: auto;
+}
+
+#root .app-shell .admin-api-empty-cell {
+  text-align: center;
+  padding: 18px 12px !important;
+  color: #526176;
+  font-size: 12.5px;
+}
+
+#root .app-shell .admin-api-url-cell {
+  max-width: 260px;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+}
+
+#root .app-shell .admin-api-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#root .app-shell .admin-api-tabs button {
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#root .app-shell .admin-api-tabs button:hover {
+  border-color: #2864ca;
+  color: #1d4ed8;
+}
+
+#root .app-shell .admin-api-tabs button.is-active {
+  border-color: #1e4b91;
+  background: #1e4b91;
+  color: #ffffff;
+}
+
+#root .app-shell .admin-api-code-block {
+  margin: 0;
+  padding: 14px 16px;
+  max-height: 360px;
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid #1e293b;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+@media (max-width: 1080px) {
+  #root .app-shell .admin-api-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #root .app-shell .admin-api-grid,
+  #root .app-shell .admin-api-webhook-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  #root .app-shell .admin-api-kpi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #root .app-shell .admin-api-key-box {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+#root .app-shell .admin-slot-gate-alert {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #fecdd3;
+  border-radius: 9px;
+  background: #fff1f2;
+  color: #9f1239;
+}
+
+#root .app-shell .admin-slot-gate-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #881337;
+}
+
+#root .app-shell .admin-slot-gate-copy svg {
+  flex: none;
+  margin-top: 2px;
+  color: #be123c;
+}
+
+#root .app-shell .admin-slot-gate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#root .app-shell .admin-slot-gate-btn {
+  min-height: 32px;
+  padding: 4px 11px;
+  border: 1px solid #be123c;
+  border-radius: 7px;
+  background: #be123c;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#root .app-shell .admin-slot-gate-btn:hover {
+  background: #9f1239;
+  border-color: #9f1239;
+}
+
+#root .app-shell .admin-slot-gate-dismiss {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid #fda4af;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #881337;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#root .app-shell .admin-slot-gate-dismiss:hover {
+  background: #ffe4e6;
+}

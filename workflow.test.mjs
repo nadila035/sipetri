@@ -68,6 +68,7 @@ import {
   resolveUnitSuperiorLabel,
 } from "./src/utils/exportPdf.ts"
 import {
+  clearUnvalidatedClosedRecords,
   closeOtherQuarterFlags,
   finalizeClosedQuarterRecords,
   validateQuarterOpenRequest,
@@ -3082,6 +3083,22 @@ test("Revisi Final 12/10/2026: A2/A3 single active TW & validation gate, B4-B6 c
     now,
   })
   assert.equal(blockConcurrent.ok, false)
+  assert.equal(blockConcurrent.code, "concurrent_open")
+
+  // Once TW I is closed and no units have unvalidated TW I reports, TW II can open cleanly without deadlock
+  const closedEmptyPeriods = {
+    "2026-annual": { startDate: "", deadline: "", open: true },
+    "2026-I": { startDate: "", deadline: "", open: false, closedByAdmin: true },
+    "2026-II": { startDate: "", deadline: "", open: false },
+  }
+  const allowCleanSwitchToTw2 = validateQuarterOpenRequest({
+    targetSlotKey: "2026-II",
+    nextPeriod: { startDate: "", deadline: "", open: true },
+    periods: closedEmptyPeriods,
+    records: [],
+    now,
+  })
+  assert.equal(allowCleanSwitchToTw2.ok, true)
 
   // Setup two units with approved Sasaran Kinerja (FKET submits TW I, Perpustakaan leaves TW I empty)
   const skFket = {
@@ -3180,17 +3197,32 @@ test("Revisi Final 12/10/2026: A2/A3 single active TW & validation gate, B4-B6 c
   assert.equal(perpusAutoClosed.triwulanPrograms[0].sasaranList[0].percentage, "0")
   assert.equal(perpusAutoClosed.triwulanPrograms[0].sasaranList[0].obstacle, "")
 
-  // A3: Cannot open TW II while either FKET or empty Perpustakaan record is still Menunggu
-  const gateBeforeValidate = validateQuarterOpenRequest({
+  // Single active quarter rule: once TW I is turned OFF, Admin can immediately open TW II
+  // (or TW III / IV) without being blocked by pending TW I validations.
+  const openTw2AfterClosingTw1 = validateQuarterOpenRequest({
     targetSlotKey: "2026-II",
     nextPeriod: { startDate: "", deadline: "", open: true },
     periods: closedTw1Periods,
     records: finalized.nextRecords,
     now,
   })
-  assert.equal(gateBeforeValidate.ok, false)
+  assert.equal(openTw2AfterClosingTw1.ok, true)
 
-  // Validate both FKET AND empty Perpustakaan -> now TW II CAN open!
+  // Re-opening a closed quarter clears unvalidated auto-closed ghost records but keeps real & validated records
+  const reopenedRecords = clearUnvalidatedClosedRecords(
+    finalized.nextRecords,
+    "2026",
+    "I",
+  )
+  assert.equal(
+    reopenedRecords.some((r) => r.unsubmittedClosed && r.status !== "Disetujui"),
+    false,
+  )
+  assert.equal(
+    reopenedRecords.some((r) => r.id === "LTW-I-2026-FKET-Rektor"),
+    true,
+  )
+
   const allValidatedRecords = finalized.nextRecords.map((r) =>
     r.type === "Laporan Triwulan" ? { ...r, status: "Disetujui" } : r,
   )

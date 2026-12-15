@@ -10,14 +10,11 @@ import {
 import { buildTriwulanItems } from "./drafts.ts"
 import { buildTriwulanDocumentCode } from "./format.ts"
 import {
-  parseSentAtTimestamp,
   reportingUnits,
   resolveOrganization,
 } from "./organizations.ts"
 import {
   getPeriodState,
-  QUARTER_ORDER,
-  quarterIndex,
   type Period,
   type QuarterCode,
 } from "./workflow.ts"
@@ -26,7 +23,14 @@ const QUARTER_SLOT_RE = /^(\d{4})-(I|II|III|IV)$/
 
 export type QuarterOpenValidationResult =
   | { ok: true }
-  | { ok: false; reason: string }
+  | {
+      ok: false
+      reason: string
+      code: "concurrent_open"
+      activeQuarter: QuarterCode
+      activeYear: string
+      activeSlotKey: string
+    }
 
 /**
  * Mencari periode triwulan lain (lintas tahun/triwulan) yang sedang aktif dibuka.
@@ -75,30 +79,31 @@ export function closeOtherQuarterFlags(
 }
 
 /**
- * Memeriksa dua syarat wajib pembukaan periode Triwulan oleh Admin:
- * 1. Hanya boleh 1 periode Triwulan dibuka dalam satu waktu (A2).
- * 2. Triwulan berikutnya (TW II, III, IV) hanya dapat dibuka apabila seluruh
- *    laporan unit pada TW sebelumnya sudah divalidasi, termasuk unit yang
- *    datanya kosong / Tidak Terlaporkan (A3).
+ * Memeriksa aturan tunggal pembukaan periode Triwulan oleh Admin:
+ * Hanya boleh 1 periode Triwulan yang aktif dibuka dalam satu waktu.
+ * Untuk membuka Triwulan lain, Admin cukup mematikan (OFF) Triwulan yang sedang
+ * aktif terlebih dahulu, lalu menghidupkan (ON) Triwulan tujuan.
  */
 export function validateQuarterOpenRequest({
   targetSlotKey,
   nextPeriod,
   periods,
-  records,
   now = Date.now(),
 }: {
   targetSlotKey: string
   nextPeriod: Period
   periods: Record<string, Period>
-  records: HistoryRecord[]
+  records?: HistoryRecord[]
   now?: number
 }): QuarterOpenValidationResult {
   const match = targetSlotKey.match(QUARTER_SLOT_RE)
   if (!match) return { ok: true }
 
   const nextState = getPeriodState(nextPeriod, now)
-  if (!nextPeriod.open || (!nextState.canSubmit && nextState.status !== "upcoming")) {
+  if (
+    !nextPeriod.open ||
+    (!nextState.canSubmit && nextState.status !== "upcoming")
+  ) {
     return { ok: true }
   }
 
@@ -109,96 +114,36 @@ export function validateQuarterOpenRequest({
   if (otherOpen) {
     return {
       ok: false,
-      reason: `Hanya 1 periode triwulan yang dapat dibuka dalam satu waktu. Tutup Triwulan ${otherOpen.quarter} (${otherOpen.year}) terlebih dahulu sebelum membuka Triwulan ${quarter} (${year}).`,
-    }
-  }
-
-  const qIdx = quarterIndex(quarter)
-  if (qIdx > 0) {
-    const prevQuarter = QUARTER_ORDER[qIdx - 1]
-    const prevSlotKey = `${year}-${prevQuarter}`
-    const prevPeriod = periods[prevSlotKey]
-    if (getPeriodState(prevPeriod, now).canSubmit) {
-      return {
-        ok: false,
-        reason: `Tutup periode Triwulan ${prevQuarter} (${year}) terlebih dahulu sebelum membuka Triwulan ${quarter}.`,
-      }
-    }
-
-    const prevPeriodLabel = `Triwulan ${prevQuarter} · ${year}`
-    const latestPrevQuarterByUnit = new Map<string, HistoryRecord>()
-    const unitsWithDraftOrSubmission = new Set<string>()
-
-    for (const rec of records) {
-      if (rec.type !== "Laporan Triwulan" || rec.period !== prevPeriodLabel) {
-        continue
-      }
-      const org = resolveOrganization(rec)
-      const unitCode = (org?.subUnit ?? rec.subUnit ?? rec.unit).trim()
-      if (!unitCode) continue
-      const key = unitCode.toLowerCase()
-      unitsWithDraftOrSubmission.add(key)
-      if (rec.status === "Draf") continue
-      const existing = latestPrevQuarterByUnit.get(key)
-      if (
-        !existing ||
-        parseSentAtTimestamp(rec.sentAt) >= parseSentAtTimestamp(existing.sentAt)
-      ) {
-        latestPrevQuarterByUnit.set(key, rec)
-      }
-    }
-
-    const participatingUnitKeys = new Set<string>(unitsWithDraftOrSubmission)
-    for (const u of reportingUnits) {
-      const prereq = getUnitAnnualPrerequisiteState(records, year, u.subUnit)
-      if (prereq.status === "approved") {
-        participatingUnitKeys.add(u.subUnit.toLowerCase())
-      }
-    }
-
-    if (participatingUnitKeys.size === 0 || latestPrevQuarterByUnit.size === 0) {
-      return {
-        ok: false,
-        reason: `Tidak dapat membuka Triwulan ${quarter} (${year}) sebelum pelaporan Triwulan ${prevQuarter} dijalankan dan seluruh laporan unit pada Triwulan ${prevQuarter} divalidasi.`,
-      }
-    }
-
-    let pendingValidationCount = 0
-    let missingEmptyUnitCount = 0
-
-    for (const unitKey of participatingUnitKeys) {
-      const submittedRec = latestPrevQuarterByUnit.get(unitKey)
-      if (!submittedRec) {
-        missingEmptyUnitCount += 1
-      } else if (submittedRec.status !== "Disetujui") {
-        pendingValidationCount += 1
-      }
-    }
-
-    for (const [unitKey, rec] of latestPrevQuarterByUnit.entries()) {
-      if (!participatingUnitKeys.has(unitKey) && rec.status !== "Disetujui") {
-        pendingValidationCount += 1
-      }
-    }
-
-    if (pendingValidationCount > 0 || missingEmptyUnitCount > 0) {
-      const details: string[] = []
-      if (pendingValidationCount > 0) {
-        details.push(`${pendingValidationCount} laporan unit belum divalidasi`)
-      }
-      if (missingEmptyUnitCount > 0) {
-        details.push(
-          `${missingEmptyUnitCount} unit dengan data kosong belum tercatat/divalidasi (pastikan Triwulan ${prevQuarter} telah ditutup)`,
-        )
-      }
-      return {
-        ok: false,
-        reason: `Tidak dapat membuka Triwulan ${quarter} (${year}). Pada Triwulan ${prevQuarter} masih terdapat ${details.join(" dan ")}.`,
-      }
+      code: "concurrent_open",
+      activeQuarter: otherOpen.quarter,
+      activeYear: otherOpen.year,
+      activeSlotKey: otherOpen.slotKey,
+      reason: `Hanya 1 periode triwulan yang boleh dibuka. Matikan Triwulan ${otherOpen.quarter} (${otherOpen.year}) terlebih dahulu, lalu hidupkan Triwulan ${quarter} (${year}).`,
     }
   }
 
   return { ok: true }
+}
+
+/**
+ * Menghapus catatan otomatis Tidak Terlaporkan yang belum divalidasi pada
+ * periode yang dibuka kembali oleh Admin agar tidak menyisakan antrean hantu.
+ */
+export function clearUnvalidatedClosedRecords(
+  records: HistoryRecord[],
+  year: string,
+  quarter: string,
+): HistoryRecord[] {
+  const periodLabel = `Triwulan ${quarter} · ${year}`
+  return records.filter(
+    (r) =>
+      !(
+        r.type === "Laporan Triwulan" &&
+        r.period === periodLabel &&
+        Boolean(r.unsubmittedClosed) &&
+        r.status !== "Disetujui"
+      ),
+  )
 }
 
 /**
