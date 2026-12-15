@@ -9,6 +9,7 @@ import {
   resolveOrganization,
 } from "../src/utils/organizations.ts"
 import { UNIT_ACCOUNTS, resolveAccountPreview } from "../src/utils/auth.ts"
+import { DEFAULT_STRATEGIC_GOALS } from "../src/utils/strategicGoals.ts"
 import { hashPassword, verifyPassword } from "./auth.ts"
 import {
   computeDatasetFingerprint,
@@ -42,6 +43,12 @@ export type PersistedReportingState = {
 const SAFE_DB_IDENTIFIER = /^[a-zA-Z_][a-zA-Z0-9_]*$/
 
 export async function ensureDatabaseExists(config: ServerConfig): Promise<void> {
+  // Managed cloud PostgreSQL (Neon, Supabase, Vercel Postgres) does not allow
+  // connecting to the system "postgres" database or running CREATE DATABASE.
+  if (config.db.connectionString) {
+    return
+  }
+
   const dbName = config.db.database
   if (!SAFE_DB_IDENTIFIER.test(dbName)) {
     throw new Error(
@@ -56,7 +63,7 @@ export async function ensureDatabaseExists(config: ServerConfig): Promise<void> 
     password: config.db.password,
     database: "postgres",
     ssl: config.db.ssl ? { rejectUnauthorized: false } : false,
-    connectionTimeoutMillis: 5000,
+    connectionTimeoutMillis: config.db.connectionTimeoutMs,
   })
 
   await adminClient.connect()
@@ -74,16 +81,29 @@ export async function ensureDatabaseExists(config: ServerConfig): Promise<void> 
 }
 
 export function createDbPool(config: ServerConfig): pg.Pool {
+  const sslOption = config.db.ssl ? { rejectUnauthorized: false } : false
+  if (config.db.connectionString) {
+    return new Pool({
+      connectionString: config.db.connectionString,
+      ssl: sslOption,
+      max: config.db.maxPoolSize,
+      idleTimeoutMillis: config.db.idleTimeoutMs,
+      connectionTimeoutMillis: config.db.connectionTimeoutMs,
+      allowExitOnIdle: config.runtime.isServerless,
+    })
+  }
+
   return new Pool({
     host: config.db.host,
     port: config.db.port,
     user: config.db.user,
     password: config.db.password,
     database: config.db.database,
-    ssl: config.db.ssl ? { rejectUnauthorized: false } : false,
-    max: 15,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5000,
+    ssl: sslOption,
+    max: config.db.maxPoolSize,
+    idleTimeoutMillis: config.db.idleTimeoutMs,
+    connectionTimeoutMillis: config.db.connectionTimeoutMs,
+    allowExitOnIdle: config.runtime.isServerless,
   })
 }
 
@@ -273,6 +293,43 @@ export async function seedDefaultUsers(
       ],
     )
   }
+}
+
+export async function seedDefaultStrategicGoalsIfEmpty(
+  pool: pg.Pool,
+): Promise<number> {
+  const [stateCheck, goalsCheck] = await Promise.all([
+    pool.query<{ count: string }>(
+      "SELECT COUNT(*)::text AS count FROM sipetri_app_state WHERE id = 'primary'",
+    ),
+    pool.query<{ count: string }>(
+      "SELECT COUNT(*)::text AS count FROM sipetri_strategic_goals",
+    ),
+  ])
+  const hasState = Number(stateCheck.rows[0]?.count ?? 0) > 0
+  const hasGoals = Number(goalsCheck.rows[0]?.count ?? 0) > 0
+  if (hasState || hasGoals) {
+    return 0
+  }
+
+  for (const goal of DEFAULT_STRATEGIC_GOALS) {
+    await pool.query(
+      `
+      INSERT INTO sipetri_strategic_goals (id, code, name, description, active, payload, updated_at)
+      VALUES ($1, $2, $3, $4, $5, $6::jsonb, NOW())
+      ON CONFLICT (id) DO NOTHING
+      `,
+      [
+        goal.id,
+        goal.code,
+        goal.name,
+        goal.description ?? "",
+        goal.active !== false,
+        JSON.stringify(goal),
+      ],
+    )
+  }
+  return DEFAULT_STRATEGIC_GOALS.length
 }
 
 export async function verifyStoredUserCredentials(

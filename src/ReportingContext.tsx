@@ -300,6 +300,8 @@ export function ReportingProvider({
     const controller = new AbortController()
 
     let eventSource: EventSource | null = null
+    let pollIntervalId: number | null = null
+    let visibilityListenerAttached = false
 
     const pullLatestRemoteState = async () => {
       try {
@@ -339,11 +341,84 @@ export function ReportingProvider({
       }
     }
 
+    const checkRemoteVersionMeta = async () => {
+      if (cancelled || document.visibilityState === "hidden") return
+      try {
+        const res = await fetch("/api/state?meta_only=1", {
+          method: "GET",
+          credentials: "include",
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+        })
+        if (!res.ok || cancelled) return
+        const meta = (await res.json()) as {
+          ok?: boolean
+          hasState?: boolean
+          version?: number
+        }
+        if (!meta?.ok || !meta.hasState || typeof meta.version !== "number") {
+          return
+        }
+        if (
+          remoteVersionRef.current === null ||
+          meta.version > remoteVersionRef.current
+        ) {
+          await pullLatestRemoteState()
+        }
+      } catch {
+        // Abaikan gangguan jaringan sementara saat polling ringan.
+      }
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void checkRemoteVersionMeta()
+      }
+    }
+
+    const startLightweightPolling = () => {
+      if (cancelled || pollIntervalId !== null) return
+      pollIntervalId = window.setInterval(() => {
+        void checkRemoteVersionMeta()
+      }, 5_000)
+      if (!visibilityListenerAttached) {
+        visibilityListenerAttached = true
+        document.addEventListener("visibilitychange", handleVisibilityChange)
+      }
+    }
+
     const connectRealtimeStream = () => {
-      if (cancelled || typeof EventSource === "undefined" || eventSource) return
+      if (cancelled) return
+      if (typeof EventSource === "undefined") {
+        startLightweightPolling()
+        return
+      }
+      if (eventSource) return
       try {
         const es = new EventSource("/api/events", { withCredentials: true })
         eventSource = es
+        es.addEventListener("connected", (evt) => {
+          try {
+            const payload = JSON.parse((evt as MessageEvent).data) as {
+              mode?: string
+              version?: number
+            }
+            if (
+              typeof payload?.version === "number" &&
+              remoteVersionRef.current !== null &&
+              payload.version > remoteVersionRef.current
+            ) {
+              void pullLatestRemoteState()
+            }
+            if (payload?.mode === "serverless-snapshot") {
+              es.close()
+              eventSource = null
+              startLightweightPolling()
+            }
+          } catch {
+            // Biarkan stream berjalan jika payload connected bukan JSON.
+          }
+        })
         es.addEventListener("state.updated", (evt) => {
           try {
             const payload = JSON.parse((evt as MessageEvent).data) as {
@@ -366,6 +441,7 @@ export function ReportingProvider({
         }
       } catch {
         eventSource = null
+        startLightweightPolling()
       }
     }
 
@@ -429,6 +505,12 @@ export function ReportingProvider({
       cancelled = true
       controller.abort()
       eventSource?.close()
+      if (pollIntervalId !== null) {
+        window.clearInterval(pollIntervalId)
+      }
+      if (visibilityListenerAttached) {
+        document.removeEventListener("visibilitychange", handleVisibilityChange)
+      }
     }
   }, [])
 

@@ -1,5 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import { createServer } from "node:http"
+import { Readable } from "node:stream"
 
 import {
   buildIntegrationEndpointUrls,
@@ -19,6 +21,13 @@ import {
   verifyIntegrationAccess,
   verifyWebhookSignature,
 } from "./server/integration.ts"
+import { loadServerConfig } from "./server/config.ts"
+import {
+  HttpRequestError,
+  readJsonBody,
+  resolveRequestUrl,
+} from "./server/middleware/http.ts"
+import { createApiApp } from "./server/app.ts"
 
 test("API key generator produces sip_live_ key, SHA-256 hash, and fail-closed verification", () => {
   const generated = generateIntegrationApiKey()
@@ -276,4 +285,215 @@ test("Dataset fingerprinting detects real changes and sliding rate limiter throt
   // Window slides cleanly after 60s
   const allowedAgain = limiter.check("10.0.0.5", baseTime + 61_000)
   assert.equal(allowedAgain.allowed, true)
+})
+
+test("loadServerConfig supports Vercel serverless + Neon/Supabase DATABASE_URL and local PostgreSQL", () => {
+  const neonUrl =
+    "postgresql://neondb_owner:secret123@ep-cool-forest-1234.ap-southeast-1.aws.neon.tech/neondb?sslmode=require"
+  const vercelCfgA = loadServerConfig({
+    VERCEL: "1",
+    VERCEL_ENV: "production",
+    VERCEL_URL: "sipetri-preview-abc.vercel.app",
+    VERCEL_PROJECT_PRODUCTION_URL: "sipetri.vercel.app",
+    DATABASE_URL: neonUrl,
+  })
+  const vercelCfgB = loadServerConfig({
+    VERCEL: "1",
+    VERCEL_ENV: "production",
+    DATABASE_URL: neonUrl,
+  })
+
+  assert.equal(vercelCfgA.runtime.isVercel, true)
+  assert.equal(vercelCfgA.runtime.isServerless, true)
+  assert.equal(vercelCfgA.db.isCloudDatabase, true)
+  assert.equal(vercelCfgA.db.ssl, true)
+  assert.equal(vercelCfgA.db.database, "neondb")
+  assert.equal(vercelCfgA.db.maxPoolSize, 5)
+  assert.equal(vercelCfgA.db.connectionTimeoutMs, 15_000)
+  assert.equal(vercelCfgA.auth.cookieSecure, true)
+  assert.equal(vercelCfgA.auth.sessionSecretSource, "derived")
+  assert.equal(
+    vercelCfgA.auth.sessionSecret,
+    vercelCfgB.auth.sessionSecret,
+    "Fallback session secret must stay deterministic across serverless cold starts",
+  )
+  assert.ok(vercelCfgA.api.allowedOrigins.includes("https://sipetri.vercel.app"))
+  assert.ok(
+    vercelCfgA.api.allowedOrigins.includes(
+      "https://sipetri-preview-abc.vercel.app",
+    ),
+  )
+
+  const localCfg = loadServerConfig({
+    DB_HOST: "127.0.0.1",
+    DB_PORT: "5432",
+    DB_NAME: "sipetri_db",
+    AUTH_SESSION_SECRET: "custom_local_secret_12345678901234567890",
+  })
+  assert.equal(localCfg.runtime.isVercel, false)
+  assert.equal(localCfg.runtime.isServerless, false)
+  assert.equal(localCfg.db.isCloudDatabase, false)
+  assert.equal(localCfg.db.ssl, false)
+  assert.equal(localCfg.db.maxPoolSize, 15)
+  assert.equal(localCfg.auth.cookieSecure, false)
+  assert.equal(localCfg.auth.sessionSecretSource, "env")
+})
+
+test("resolveRequestUrl and readJsonBody handle Vercel rewrites, pre-parsed bodies, and streams", async () => {
+  const rewritten = resolveRequestUrl(
+    {
+      url: "/api?__path=v1/integration/sasaran-kinerja&year=2026&role=unit",
+      headers: {
+        host: "sipetri.vercel.app",
+        "x-forwarded-proto": "https",
+      },
+    },
+    "127.0.0.1:3001",
+  )
+  assert.equal(rewritten.pathname, "/api/v1/integration/sasaran-kinerja")
+  assert.equal(rewritten.searchParams.get("year"), "2026")
+  assert.equal(rewritten.searchParams.get("role"), "unit")
+  assert.equal(rewritten.searchParams.has("__path"), false)
+
+  const direct = resolveRequestUrl(
+    {
+      url: "/api/state?meta_only=1",
+      headers: { host: "127.0.0.1:3001" },
+    },
+    "127.0.0.1:3001",
+  )
+  assert.equal(direct.pathname, "/api/state")
+  assert.equal(direct.searchParams.get("meta_only"), "1")
+
+  // Pre-parsed object (Vercel)
+  const parsedObj = await readJsonBody({ body: { username: "admin" } })
+  assert.deepEqual(parsedObj, { username: "admin" })
+
+  // Streamed JSON (standalone Node HTTP)
+  const streamReq = Readable.from([Buffer.from('{"ok":true,"count":3}')])
+  const parsedStream = await readJsonBody(streamReq)
+  assert.deepEqual(parsedStream, { ok: true, count: 3 })
+
+  // Malformed JSON returns 400 HttpRequestError (not 503 DB error)
+  const badStream = Readable.from([Buffer.from("{bad json")])
+  await assert.rejects(
+    () => readJsonBody(badStream),
+    (err) => err instanceof HttpRequestError && err.statusCode === 400,
+  )
+})
+
+test("Modular ApiApp routes handle Vercel rewrite health, meta_only state, serverless SSE, auth guards, and 400/404 cleanly", async () => {
+  const mockPool = {
+    async query(sql) {
+      const normalized = String(sql).trim()
+      if (normalized.includes("current_database()")) {
+        return {
+          rowCount: 1,
+          rows: [{ database: "neondb", server_time: new Date("2026-12-16T00:00:00.000Z") }],
+        }
+      }
+      if (normalized.includes("SELECT version, updated_at FROM sipetri_app_state")) {
+        return {
+          rowCount: 1,
+          rows: [{ version: 42, updated_at: new Date("2026-12-16T00:00:00.000Z") }],
+        }
+      }
+      if (normalized.includes("SELECT COUNT(*)")) {
+        return { rowCount: 1, rows: [{ count: "1" }] }
+      }
+      if (normalized.includes("FROM sipetri_integration_settings")) {
+        return { rowCount: 0, rows: [] }
+      }
+      return { rowCount: 0, rows: [] }
+    },
+    async end() {},
+  }
+
+  const config = loadServerConfig({
+    VERCEL: "1",
+    VERCEL_ENV: "production",
+    VERCEL_PROJECT_PRODUCTION_URL: "sipetri.vercel.app",
+    DATABASE_URL:
+      "postgresql://neondb_owner:pw@ep-test.ap-southeast-1.aws.neon.tech/neondb?sslmode=require",
+  })
+
+  const app = createApiApp({ config, pool: mockPool })
+  const server = createServer((req, res) => {
+    void app.handleRequest(req, res)
+  })
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const address = server.address()
+  const baseUrl = `http://127.0.0.1:${address.port}`
+
+  try {
+    // 1. Vercel rewrite /api?__path=health
+    const healthRes = await fetch(`${baseUrl}/api?__path=health`)
+    assert.equal(healthRes.status, 200)
+    const health = await healthRes.json()
+    assert.equal(health.ok, true)
+    assert.equal(health.connected, true)
+    assert.equal(health.runtime, "vercel-serverless")
+    assert.equal(health.cloudDatabase, true)
+    assert.equal(health.database, "neondb")
+    assert.equal(health.realtimeMode, "hybrid-poll")
+
+    // 2. Lightweight meta_only state check
+    const metaRes = await fetch(`${baseUrl}/api?__path=state&meta_only=1`)
+    assert.equal(metaRes.status, 200)
+    const meta = await metaRes.json()
+    assert.equal(meta.ok, true)
+    assert.equal(meta.hasState, true)
+    assert.equal(meta.version, 42)
+    assert.equal("data" in meta, false)
+
+    // 3. Serverless SSE snapshot closes immediately without hanging/timeout
+    const sseRes = await fetch(`${baseUrl}/api/events`)
+    assert.equal(sseRes.status, 200)
+    assert.ok(sseRes.headers.get("content-type")?.includes("text/event-stream"))
+    const sseBody = await sseRes.text()
+    assert.ok(sseBody.includes("event: connected"))
+    assert.ok(sseBody.includes('"mode":"serverless-snapshot"'))
+    assert.ok(sseBody.includes('"version":42'))
+
+    // 4. Auth guard on PUT /api/state
+    const unauthState = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ year: "2026", quarter: "I", records: [] }),
+    })
+    assert.equal(unauthState.status, 401)
+
+    // 5. Admin guard on /api/admin/integration/settings
+    const unauthAdmin = await fetch(`${baseUrl}/api/admin/integration/settings`)
+    assert.equal(unauthAdmin.status, 403)
+
+    // 6. Invalid JSON on POST /api/auth/login returns 400 (not 503)
+    const badJsonRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{not-valid-json",
+    })
+    assert.equal(badJsonRes.status, 400)
+
+    // 7. CORS preflight for Vercel origin
+    const corsRes = await fetch(`${baseUrl}/api/health`, {
+      method: "OPTIONS",
+      headers: { Origin: "https://sipetri.vercel.app" },
+    })
+    assert.equal(corsRes.status, 204)
+    assert.equal(
+      corsRes.headers.get("access-control-allow-origin"),
+      "https://sipetri.vercel.app",
+    )
+
+    // 8. Unknown route returns 404 JSON
+    const notFoundRes = await fetch(`${baseUrl}/api/tidak-ada`)
+    assert.equal(notFoundRes.status, 404)
+    const notFoundJson = await notFoundRes.json()
+    assert.equal(notFoundJson.ok, false)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+    await app.close()
+  }
 })

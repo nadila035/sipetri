@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 
@@ -10,13 +10,23 @@ if (existsSync(envPath) && typeof process.loadEnvFile === "function") {
 const EPHEMERAL_SESSION_SECRET = randomBytes(32).toString("hex")
 
 export type ServerConfig = {
+  runtime: {
+    isVercel: boolean
+    isServerless: boolean
+    environment: string
+  }
   db: {
+    connectionString: string
+    isCloudDatabase: boolean
     host: string
     port: number
     user: string
     password: string
     database: string
     ssl: boolean
+    maxPoolSize: number
+    connectionTimeoutMs: number
+    idleTimeoutMs: number
   }
   api: {
     host: string
@@ -28,6 +38,7 @@ export type ServerConfig = {
   auth: {
     sessionSecret: string
     hasCustomSessionSecret: boolean
+    sessionSecretSource: "env" | "derived" | "ephemeral"
     defaultUserPassword: string
     adminPassword: string
     cookieSecure: boolean
@@ -35,55 +46,191 @@ export type ServerConfig = {
   }
 }
 
-export function loadServerConfig(): ServerConfig {
-  const dbPort = Number.parseInt(process.env.DB_PORT || "5432", 10)
-  const apiPort = Number.parseInt(process.env.API_PORT || "3001", 10)
+function normalizeOrigin(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ""
+  const withProtocol = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`
+  try {
+    return new URL(withProtocol).origin
+  } catch {
+    return ""
+  }
+}
+
+function parseConnectionStringDetails(connectionString: string): {
+  host: string
+  port: number
+  user: string
+  database: string
+  sslMode: string
+  isLocalHost: boolean
+} | null {
+  if (!connectionString) return null
+  try {
+    const parsed = new URL(connectionString)
+    const host = parsed.hostname || ""
+    const port = parsed.port ? Number.parseInt(parsed.port, 10) : 5432
+    const database = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""))
+    const user = decodeURIComponent(parsed.username || "")
+    const sslMode = (parsed.searchParams.get("sslmode") || "").trim().toLowerCase()
+    const normalizedHost = host.toLowerCase()
+    const isLocalHost =
+      normalizedHost === "localhost" ||
+      normalizedHost === "127.0.0.1" ||
+      normalizedHost === "::1"
+    return {
+      host,
+      port: Number.isFinite(port) ? port : 5432,
+      user,
+      database,
+      sslMode,
+      isLocalHost,
+    }
+  } catch {
+    return null
+  }
+}
+
+export function loadServerConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): ServerConfig {
+  const isVercel =
+    env.VERCEL === "1" ||
+    (env.VERCEL || "").trim().toLowerCase() === "true" ||
+    Boolean(env.VERCEL_ENV)
+  const isServerless =
+    isVercel ||
+    Boolean(env.AWS_LAMBDA_FUNCTION_NAME) ||
+    (env.SIPETRI_SERVERLESS || "").trim().toLowerCase() === "true"
+  const environment = (
+    env.VERCEL_ENV ||
+    env.NODE_ENV ||
+    (isVercel ? "production" : "development")
+  ).trim()
+
+  const connectionString = (
+    env.DATABASE_URL ||
+    env.POSTGRES_URL ||
+    env.POSTGRES_PRISMA_URL ||
+    env.POSTGRES_URL_NON_POOLING ||
+    ""
+  ).trim()
+
+  const urlDetails = parseConnectionStringDetails(connectionString)
+  const isCloudDatabase = Boolean(
+    connectionString && (!urlDetails || !urlDetails.isLocalHost),
+  )
+
+  const dbPort = Number.parseInt(env.DB_PORT || "5432", 10)
+  const apiPort = Number.parseInt(env.API_PORT || "3001", 10)
+
+  const rawDbSsl = (env.DB_SSL || "").trim().toLowerCase()
+  let dbSsl = false
+  if (rawDbSsl === "true") {
+    dbSsl = true
+  } else if (rawDbSsl === "false") {
+    dbSsl = false
+  } else if (urlDetails?.sslMode === "disable") {
+    dbSsl = false
+  } else if (urlDetails?.sslMode) {
+    dbSsl = true
+  } else {
+    dbSsl = isCloudDatabase
+  }
+
+  const parsedMaxPool = Number.parseInt(env.DB_POOL_MAX || "", 10)
+  const maxPoolSize = Number.isFinite(parsedMaxPool)
+    ? Math.max(1, Math.min(30, parsedMaxPool))
+    : isServerless
+      ? 5
+      : 15
+
   const rawOrigins =
-    process.env.ALLOWED_ORIGINS ||
+    env.ALLOWED_ORIGINS ||
     "http://localhost:8443,http://127.0.0.1:8443,http://localhost:5173"
-  const customSecret = (process.env.AUTH_SESSION_SECRET || "").trim()
+  const originCandidates = [
+    ...rawOrigins.split(","),
+    env.VERCEL_URL || "",
+    env.VERCEL_BRANCH_URL || "",
+    env.VERCEL_PROJECT_PRODUCTION_URL || "",
+    env.PUBLIC_APP_URL || "",
+  ]
+  const allowedOrigins = Array.from(
+    new Set(originCandidates.map(normalizeOrigin).filter(Boolean)),
+  )
+
+  const customSecret = (env.AUTH_SESSION_SECRET || "").trim()
+  let sessionSecret = EPHEMERAL_SESSION_SECRET
+  let sessionSecretSource: "env" | "derived" | "ephemeral" = "ephemeral"
+  if (customSecret) {
+    sessionSecret = customSecret
+    sessionSecretSource = "env"
+  } else if (connectionString) {
+    sessionSecret = createHash("sha256")
+      .update(`sipetri-session-fallback:v1:${connectionString}`, "utf8")
+      .digest("hex")
+    sessionSecretSource = "derived"
+  }
+
   const defaultUserPassword =
-    (process.env.DEFAULT_USER_PASSWORD || "").trim() || "sipetri2026"
+    (env.DEFAULT_USER_PASSWORD || "").trim() || "sipetri2026"
   const adminPassword =
-    (process.env.ADMIN_PASSWORD || "").trim() || defaultUserPassword
+    (env.ADMIN_PASSWORD || "").trim() || defaultUserPassword
 
   const rateLimitPerMin = Number.parseInt(
-    process.env.INTEGRATION_RATE_LIMIT_PER_MIN || "120",
+    env.INTEGRATION_RATE_LIMIT_PER_MIN || "120",
     10,
   )
   const requireAuthForStateWrite =
-    (process.env.REQUIRE_AUTH_FOR_STATE_WRITE || "true")
+    (env.REQUIRE_AUTH_FOR_STATE_WRITE || "true")
       .trim()
       .toLowerCase() !== "false"
 
+  const rawCookieSecure = (env.COOKIE_SECURE || "").trim().toLowerCase()
+  const cookieSecure =
+    rawCookieSecure === "true"
+      ? true
+      : rawCookieSecure === "false"
+        ? false
+        : isVercel
+
   return {
+    runtime: {
+      isVercel,
+      isServerless,
+      environment,
+    },
     db: {
-      host: (process.env.DB_HOST || "127.0.0.1").trim(),
-      port: Number.isFinite(dbPort) ? dbPort : 5432,
-      user: (process.env.DB_USER || "postgres").trim(),
-      password: process.env.DB_PASSWORD ?? "",
-      database: (process.env.DB_NAME || "sipetri_db").trim(),
-      ssl: (process.env.DB_SSL || "false").trim().toLowerCase() === "true",
+      connectionString,
+      isCloudDatabase,
+      host: urlDetails?.host || (env.DB_HOST || "127.0.0.1").trim(),
+      port: urlDetails?.port || (Number.isFinite(dbPort) ? dbPort : 5432),
+      user: urlDetails?.user || (env.DB_USER || "postgres").trim(),
+      password: env.DB_PASSWORD ?? "",
+      database: urlDetails?.database || (env.DB_NAME || "sipetri_db").trim(),
+      ssl: dbSsl,
+      maxPoolSize,
+      connectionTimeoutMs: isCloudDatabase ? 15_000 : 5_000,
+      idleTimeoutMs: isServerless ? 10_000 : 30_000,
     },
     api: {
-      host: (process.env.API_HOST || "127.0.0.1").trim(),
+      host: (env.API_HOST || "127.0.0.1").trim(),
       port: Number.isFinite(apiPort) ? apiPort : 3001,
-      allowedOrigins: rawOrigins
-        .split(",")
-        .map((item) => item.trim())
-        .filter(Boolean),
-      riskIntegrationApiKey: (process.env.RISK_INTEGRATION_API_KEY || "").trim(),
+      allowedOrigins,
+      riskIntegrationApiKey: (env.RISK_INTEGRATION_API_KEY || "").trim(),
       integrationRateLimitPerMin: Number.isFinite(rateLimitPerMin)
         ? Math.max(10, rateLimitPerMin)
         : 120,
     },
     auth: {
-      sessionSecret: customSecret || EPHEMERAL_SESSION_SECRET,
+      sessionSecret,
       hasCustomSessionSecret: Boolean(customSecret),
+      sessionSecretSource,
       defaultUserPassword,
       adminPassword,
-      cookieSecure:
-        (process.env.COOKIE_SECURE || "false").trim().toLowerCase() === "true",
+      cookieSecure,
       requireAuthForStateWrite,
     },
   }
