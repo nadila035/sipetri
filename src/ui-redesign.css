@@ -10165,3 +10165,541 @@ footer {
 #root .app-shell .admin-slot-gate-dismiss:hover {
   background: #ffe4e6;
 }
+
+
+/* ==========================================================================
+   Server Sync Banner, Evidence Upload/Preview, Account Mgmt & P3.13 Hygiene
+   ========================================================================== */
+
+#root .app-shell .sync-error-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-bottom: 14px;
+  padding: 11px 16px;
+  border: 1px solid #fda4af;
+  border-radius: 11px;
+  background: #fff1f2;
+  color: #881337;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+#root .app-shell .sync-error-banner-copy {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1 1 280px;
+}
+
+#root .app-shell .sync-error-banner-copy svg {
+  flex: none;
+  color: #be123c;
+}
+
+#root .app-shell .sync-error-retry-btn {
+  min-height: 36px;
+  padding: 6px 13px;
+  border: 1px solid #be123c;
+  border-radius: 8px;
+  background: #be123c;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#root .app-shell .sync-error-retry-btn:hover {
+  background: #9f1239;
+  border-color: #9f1239;
+}
+
+/* Safe table cell wrapping so very long unbroken strings never blow up tables (P3.13) */
+#root .app-shell table td,
+#root .app-shell table th {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Form label + character counter */
+.field-label-with-counter {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.char-counter {
+  display: block;
+  margin-top: 2px;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Late Monitoring 4-card grid & Follow-up narration banner (Revisi 2) */
+#root .app-shell .late-kpi-grid.is-four-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+#root .app-shell .late-followup-narration {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 11px 16px;
+  border: 1px solid #f5d08a;
+  border-radius: 11px;
+  background: #fffbeb;
+  color: #78350f;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+#root .app-shell .late-followup-narration svg {
+  flex: none;
+  color: #b45309;
+}
+
+/* Evidence Upload & Preview Modal (P2.8) */
+.evidence-upload-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.evidence-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.evidence-upload-btn:hover:not(:disabled) {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.evidence-upload-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.evidence-attached-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 9px 12px;
+  border: 1px solid #bbf7d0;
+  border-radius: 9px;
+  background: #f0fdf4;
+  color: #14532d;
+  font-size: 12.5px;
+}
+
+.evidence-attached-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.evidence-attached-info strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #14532d;
+}
+
+.evidence-attached-info small {
+  display: block;
+  color: #166534;
+  font-size: 11.5px;
+}
+
+.evidence-attached-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.evidence-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid #bfdbfe;
+  border-radius: 7px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.evidence-chip-btn:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.evidence-chip-btn.is-subtle {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+}
+
+.evidence-chip-btn.is-subtle:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.evidence-verified-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.admin-evidence-cell-stack {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.evidence-preview-dialog {
+  position: relative;
+  z-index: 2;
+  width: min(760px, 95vw);
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #d5dfed;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 22px 52px rgba(15, 23, 42, 0.24);
+}
+
+.evidence-preview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.evidence-preview-kicker {
+  display: block;
+  color: #245ec0;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.evidence-preview-head h2 {
+  margin: 3px 0 0;
+  color: #0f172a;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.evidence-preview-head p {
+  margin: 3px 0 0;
+  color: #475569;
+  font-size: 12.5px;
+}
+
+.evidence-preview-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: grid;
+  gap: 14px;
+}
+
+.evidence-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12.5px;
+}
+
+.evidence-meta-strip span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.evidence-preview-frame-wrap {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+  overflow: hidden;
+  min-height: 220px;
+  display: grid;
+  place-items: center;
+}
+
+.evidence-preview-img {
+  max-width: 100%;
+  max-height: 460px;
+  object-fit: contain;
+  display: block;
+}
+
+.evidence-preview-iframe {
+  width: 100%;
+  height: 440px;
+  border: 0;
+  display: block;
+}
+
+.evidence-preview-fallback {
+  padding: 28px 20px;
+  text-align: center;
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  color: #334155;
+}
+
+.evidence-preview-fallback code {
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: #eef2f7;
+  color: #0f172a;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.evidence-preview-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 20px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.evidence-preview-foot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Admin User Management & Audit Log (P2.12 & Revisi 3) */
+.admin-user-mgmt {
+  display: grid;
+  gap: 14px;
+}
+
+.admin-user-top-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#root .app-shell .admin-page .admin-user-form-dialog {
+  width: min(620px, 95vw);
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+
+.admin-user-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.admin-user-form-grid .modal-form-field.is-full {
+  grid-column: 1 / -1;
+}
+
+.admin-password-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-password-input-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.admin-user-checkbox-field {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #1e293b;
+  cursor: pointer;
+}
+
+.admin-undo-icon.is-blue {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+#root .app-shell .admin-page .admin-row-icon-btn.is-danger,
+#root .app-shell .admin-page .admin-secondary-btn.is-danger-inline {
+  border-color: #fecdd3;
+  background: #fff1f2;
+  color: #be123c;
+}
+
+#root .app-shell .admin-page .admin-row-icon-btn.is-danger:hover:not(:disabled),
+#root .app-shell .admin-page .admin-secondary-btn.is-danger-inline:hover:not(:disabled) {
+  background: #ffe4e6;
+  border-color: #fda4af;
+  color: #9f1239;
+}
+
+/* Self-Service Change Password inside AccountInfoModal (Revisi 3) */
+.account-password-panel {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid #dbe4f0;
+  border-radius: 11px;
+  background: #f8fafd;
+  display: grid;
+  gap: 12px;
+}
+
+.account-password-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.account-password-head strong {
+  display: block;
+  color: #0f172a;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.account-password-head p {
+  margin: 2px 0 0;
+  color: #475569;
+  font-size: 12.5px;
+}
+
+.account-password-form {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.account-password-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.account-password-success {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #86efac;
+  border-radius: 9px;
+  background: #f0fdf4;
+  color: #166534;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.account-password-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #fda4af;
+  border-radius: 9px;
+  background: #fff1f2;
+  color: #9f1239;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.sop-role-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 1080px) {
+  #root .app-shell .late-kpi-grid.is-four-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  #root .app-shell .late-kpi-grid.is-four-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admin-user-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .evidence-upload-btn,
+  .sync-error-retry-btn,
+  .account-password-head button {
+    min-height: 44px;
+  }
+}

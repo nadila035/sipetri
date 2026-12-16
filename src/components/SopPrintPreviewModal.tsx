@@ -1,6 +1,7 @@
 import { useDialog } from "../utils/useDialog"
 import { getSopSpec, type SopRole } from "../data/sopContent"
 import { PORTAL_INSTITUTION } from "../pages/portalContent"
+import { formatPrintDateTime } from "../utils/exportPdf"
 import { Icon } from "./Icon"
 
 type SopPrintPreviewModalProps = {
@@ -16,12 +17,7 @@ export function SopPrintPreviewModal({
   if (!role) return null
 
   const spec = getSopSpec(role)
-  const printedDate = new Intl.DateTimeFormat("id-ID", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "Asia/Jakarta",
-  }).format(new Date())
+  const printedDateTime = formatPrintDateTime(new Date())
 
   return (
     <div
@@ -247,7 +243,9 @@ export function SopPrintPreviewModal({
               {spec.docCode} · {spec.shortLabel} {PORTAL_INSTITUTION.shortName}{" "}
               ITPLN ({PORTAL_INSTITUTION.version})
             </span>
-            <span>Dicetak pada {printedDate} WIB</span>
+            <span>
+              Dicetak melalui sistem pelaporan triwulan · {printedDateTime}
+            </span>
           </footer>
         </article>
       </div>

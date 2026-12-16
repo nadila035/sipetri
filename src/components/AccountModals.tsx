@@ -26,6 +26,26 @@ export function AccountInfoModal({
   session: AuthSession
   onClose: () => void
 }) {
+  const [showPasswordForm, setShowPasswordForm] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState("")
+  const [newPassword, setNewPassword] = useState("")
+  const [confirmPassword, setConfirmPassword] = useState("")
+  const [pwSaving, setPwSaving] = useState(false)
+  const [pwError, setPwError] = useState("")
+  const [pwSuccess, setPwSuccess] = useState("")
+
+  useEffect(() => {
+    if (!open) {
+      setShowPasswordForm(false)
+      setCurrentPassword("")
+      setNewPassword("")
+      setConfirmPassword("")
+      setPwError("")
+      setPwSuccess("")
+      setPwSaving(false)
+    }
+  }, [open])
+
   useDialog(open, onClose, ".account-info-overlay")
   if (!open) return null
 
@@ -36,6 +56,69 @@ export function AccountInfoModal({
       : session.role === "pimpinan"
         ? `Isi dan kelola dokumen ${session.subUnit}, serta pantau (hanya lihat) ${monitoredList.length} unit naungan`
         : `Terkunci otomatis pada unit ${session.subUnit || session.parentUnit} sesuai sesi login aktif`
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (pwSaving) return
+    setPwError("")
+    setPwSuccess("")
+
+    if (!currentPassword.trim()) {
+      setPwError("Masukkan kata sandi saat ini terlebih dahulu.")
+      return
+    }
+    if (newPassword.trim().length < 6) {
+      setPwError("Kata sandi baru minimal 6 karakter.")
+      return
+    }
+    if (newPassword.trim() !== confirmPassword.trim()) {
+      setPwError("Konfirmasi kata sandi baru tidak cocok.")
+      return
+    }
+    if (newPassword.trim() === currentPassword.trim()) {
+      setPwError("Kata sandi baru harus berbeda dari kata sandi saat ini.")
+      return
+    }
+
+    setPwSaving(true)
+    try {
+      const res = await fetch("/api/auth/change-password", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          currentPassword: currentPassword.trim(),
+          newPassword: newPassword.trim(),
+        }),
+      })
+      const payload = (await res.json().catch(() => null)) as
+        | { ok?: boolean; error?: string }
+        | null
+      if (!res.ok || !payload?.ok) {
+        setPwError(
+          payload?.error ||
+            `Gagal mengganti kata sandi (HTTP ${res.status}).`,
+        )
+        return
+      }
+      setCurrentPassword("")
+      setNewPassword("")
+      setConfirmPassword("")
+      setPwSuccess(
+        "Kata sandi berhasil diperbarui dan tersimpan aman di server. Gunakan kata sandi baru pada sesi masuk berikutnya.",
+      )
+      setShowPasswordForm(false)
+    } catch {
+      setPwError(
+        "Tidak dapat terhubung ke server untuk mengganti kata sandi. Periksa koneksi Anda.",
+      )
+    } finally {
+      setPwSaving(false)
+    }
+  }
 
   return (
     <div
@@ -106,9 +189,116 @@ export function AccountInfoModal({
           )}
           <div>
             <dt>Mode Autentikasi</dt>
-            <dd>Sesi browser lokal (siap integrasi backend API)</dd>
+            <dd>Server PostgreSQL &amp; sesi cookie terverifikasi</dd>
           </div>
         </dl>
+
+        <section className="account-password-panel" aria-label="Keamanan kata sandi akun">
+          <div className="account-password-head">
+            <div>
+              <strong>Keamanan Akun &amp; Kata Sandi</strong>
+              <p>
+                Perbarui kata sandi akun Anda secara mandiri kapan saja.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="secondary-button"
+              aria-expanded={showPasswordForm}
+              onClick={() => {
+                setShowPasswordForm((prev) => !prev)
+                setPwError("")
+              }}
+            >
+              <Icon name="lock" size={14} />
+              <span>{showPasswordForm ? "Tutup Form" : "Ganti Kata Sandi"}</span>
+            </button>
+          </div>
+
+          {pwSuccess && (
+            <div className="account-password-success" role="status">
+              <Icon name="check" size={15} />
+              <span>{pwSuccess}</span>
+            </div>
+          )}
+
+          {showPasswordForm && (
+            <form
+              className="account-password-form"
+              onSubmit={handleChangePassword}
+            >
+              <input
+                type="text"
+                name="username"
+                autoComplete="username"
+                value={session.username}
+                readOnly
+                hidden
+              />
+              <label className="modal-form-field" htmlFor="acct-current-pw">
+                <span>Kata Sandi Saat Ini *</span>
+                <input
+                  id="acct-current-pw"
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                />
+              </label>
+              <label className="modal-form-field" htmlFor="acct-new-pw">
+                <span>Kata Sandi Baru (min. 6 karakter) *</span>
+                <input
+                  id="acct-new-pw"
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                />
+              </label>
+              <label className="modal-form-field" htmlFor="acct-confirm-pw">
+                <span>Konfirmasi Kata Sandi Baru *</span>
+                <input
+                  id="acct-confirm-pw"
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                />
+              </label>
+              {pwError && (
+                <div className="account-password-error" role="alert">
+                  <Icon name="alert" size={15} />
+                  <span>{pwError}</span>
+                </div>
+              )}
+              <div className="account-password-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={pwSaving}
+                  onClick={() => {
+                    setShowPasswordForm(false)
+                    setPwError("")
+                  }}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={pwSaving}
+                >
+                  {pwSaving ? "Menyimpan..." : "Simpan Kata Sandi Baru"}
+                </button>
+              </div>
+            </form>
+          )}
+        </section>
 
         <div className="submit-success-actions">
           <button type="button" className="primary-button" onClick={onClose}>
@@ -136,7 +326,11 @@ export function HelpGuideModal({
   onClose: () => void
 }) {
   const allowedRoles = getAllowedWorkspaceSopRoles(role)
-  const effectiveRole: SopRole = allowedRoles[0]
+  const [selectedGuideRole, setSelectedGuideRole] = useState<SopRole>(
+    allowedRoles[0],
+  )
+  const effectiveRole: SopRole =
+    role === "admin" ? selectedGuideRole : allowedRoles[0]
 
   const [searchQuery, setSearchQuery] = useState("")
   const [activeChapterId, setActiveChapterId] = useState<string>("")
@@ -261,6 +455,32 @@ export function HelpGuideModal({
             </div>
 
             <div className="sop-pdf-actions">
+              {role === "admin" && (
+                <div
+                  className="sop-role-switch"
+                  role="tablist"
+                  aria-label="Pilih buku panduan peran"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveRole === "admin"}
+                    className={`sop-pdf-btn${effectiveRole === "admin" ? " is-primary" : ""}`}
+                    onClick={() => setSelectedGuideRole("admin")}
+                  >
+                    Panduan Admin
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveRole === "staff"}
+                    className={`sop-pdf-btn${effectiveRole === "staff" ? " is-primary" : ""}`}
+                    onClick={() => setSelectedGuideRole("staff")}
+                  >
+                    Panduan Unit
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 className="sop-pdf-btn is-primary"
@@ -307,7 +527,7 @@ export function HelpGuideModal({
                   >
                     <span className="sop-toc-num">Kontak</span>
                     <span className="sop-toc-title">
-                      Layanan Bantuan PRP ITPLN
+                      Layanan Bantuan Admin SIPETRI
                     </span>
                   </button>
                 </li>

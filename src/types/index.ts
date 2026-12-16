@@ -45,6 +45,42 @@ export type IconName =
   | "plug"
   | "key"
   | "copy"
+  | "upload"
+  | "file"
+  | "shield"
+  | "edit"
+
+export type EvidenceAttachment = {
+  id: string
+  name: string
+  mimeType: string
+  size: number
+  url: string
+  uploadedAt: string
+  uploadedBy?: string
+  verified?: boolean
+  verifiedBy?: string
+  verifiedAt?: string
+}
+
+export type AuditLogEntry = {
+  id: string
+  action: string
+  entityType: string
+  entityId: string
+  actorUsername: string
+  actorName: string
+  actorRole: string
+  summary: string
+  details?: Record<string, unknown>
+  createdAt: string
+}
+
+export type ManagedUserAccount = AuthAccountSummary & {
+  active: boolean
+  isCustom?: boolean
+  updatedAt?: string
+}
 
 export type NavItem = {
   label: string
@@ -73,6 +109,14 @@ export type LateStatus =
   | "Terlambat"
   | "Pencapaian Terlambat"
   | "Tidak Terselesaikan"
+
+export type ReportRealStatus =
+  | "Selesai"
+  | "Belum Selesai dan Belum Terlewat"
+  | "Belum Selesai dan Terlewat"
+  | "Selesai Terlambat"
+  | "Tidak Terselesaikan"
+  | "Tidak Melaporkan"
 
 export type ReportRow = {
   strategicGoal?: string
@@ -134,6 +178,7 @@ export type TriwulanSasaranItem = {
   solution: string
   solutionTime: string
   evidence: string
+  evidenceFile?: EvidenceAttachment
 }
 
 export type TriwulanProgramItem = {
@@ -283,6 +328,8 @@ export type AppNotification = {
   unitLabel?: string
   periodLabel?: string
   read?: boolean
+  readByUnits?: string[]
+  acknowledgedByUnits?: Record<string, { at: string; by: string }>
   priority?: NotificationPriority
   targetScope?: NotificationTargetScope
   targetUnits?: string[]

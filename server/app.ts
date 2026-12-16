@@ -18,9 +18,11 @@ import {
 } from "./middleware/http.ts"
 import { handleAdminIntegrationRoutes } from "./routes/adminIntegrationRoutes.ts"
 import { handleAuthRoutes } from "./routes/authRoutes.ts"
+import { handleEvidenceRoutes } from "./routes/evidenceRoutes.ts"
 import { handleHealthRoutes } from "./routes/healthRoutes.ts"
 import { handleRiskIntegrationRoutes } from "./routes/riskIntegrationRoutes.ts"
 import { handleStateRoutes } from "./routes/stateRoutes.ts"
+import { handleUserRoutes } from "./routes/userRoutes.ts"
 import type { ApiContext } from "./routes/types.ts"
 
 export type ApiApp = {
@@ -131,6 +133,8 @@ export function createApiApp(options?: {
     try {
       if (await handleHealthRoutes(req, res, method, pathname, ctx)) return
       if (await handleAuthRoutes(req, res, method, pathname, ctx)) return
+      if (await handleUserRoutes(req, res, method, pathname, url, ctx)) return
+      if (await handleEvidenceRoutes(req, res, method, pathname, url, ctx)) return
       if (await handleStateRoutes(req, res, method, pathname, url, ctx)) return
       if (
         await handleAdminIntegrationRoutes(req, res, method, pathname, url, ctx)

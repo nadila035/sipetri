@@ -41,9 +41,9 @@ const ADMIN_PALETTE_MENUS: Array<{
   },
   {
     label: "Master Sasaran Strategis",
-    subtitle: "Kelola daftar Sasaran Strategis Renbang & PRP",
+    subtitle: "Kelola daftar Master Sasaran Strategis institusi",
     icon: "layers",
-    keywords: "ss master strategis indikator renbang",
+    keywords: "ss master strategis indikator admin",
   },
   {
     label: "Verifikasi Sasaran Kinerja",
@@ -59,21 +59,27 @@ const ADMIN_PALETTE_MENUS: Array<{
   },
   {
     label: "Monitoring Keterlambatan",
-    subtitle: "Daftar kegiatan carry-over dan unit terlambat",
+    subtitle: "Daftar pekerjaan tidak terselesaikan dan keterlambatan unit",
     icon: "clock",
-    keywords: "terlambat overdue tunggakan carry over",
+    keywords: "terlambat overdue tidak terselesaikan carry over",
   },
   {
     label: "Arsip dan Rekapitulasi",
-    subtitle: "Arsip dokumen resmi dan ekspor rekap Excel/ZIP",
+    subtitle: "Arsip dokumen resmi, arsip eviden, dan ekspor rekap Excel/ZIP",
     icon: "archive",
-    keywords: "arsip rekap excel zip csv dokumen",
+    keywords: "arsip rekap excel zip csv dokumen eviden draf",
   },
   {
     label: "Periode dan Tenggat Waktu",
-    subtitle: "Buka/kunci jadwal pengisian dan periode aktif staf",
+    subtitle: "Buka/kunci jadwal pengisian dan periode aktif unit",
     icon: "calendar",
-    keywords: "jadwal periode tenggat deadline buka kunci",
+    keywords: "jadwal periode tenggat deadline buka kunci tahun",
+  },
+  {
+    label: "Manajemen Akun",
+    subtitle: "Kelola akun unit, pimpinan, admin, reset sandi, dan log audit",
+    icon: "users",
+    keywords: "akun user pengguna password sandi hapus buat audit log",
   },
   {
     label: "Integrasi API",
@@ -109,9 +115,9 @@ const UNIT_PALETTE_MENUS: Array<{
   },
   {
     label: "Monitoring Keterlambatan",
-    subtitle: "Pantau program kerja carry-over dan status keterlambatan",
+    subtitle: "Pantau pekerjaan tidak terselesaikan dan status keterlambatan",
     icon: "clock",
-    keywords: "terlambat overdue tunggakan carry over",
+    keywords: "terlambat overdue tidak terselesaikan carry over",
   },
   {
     label: "Riwayat",

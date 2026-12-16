@@ -14,7 +14,7 @@ import {
   printRecordPdf,
   resolveUnitSuperiorLabel,
 } from "../utils/exportPdf"
-import { isValidEvidenceLink } from "../utils/triwulanInput"
+import { isUploadedEvidenceUrl, isValidEvidenceLink } from "../utils/triwulanInput"
 import { deadlineTimezone, formatStatusLabel } from "../utils/workflow"
 
 function formatPrintText(value?: string | null): string {
@@ -131,7 +131,7 @@ export function PrintPreviewModal({
                 <strong>{record.unit}</strong>
               </p>
               <p>
-                <b>PENANGGUNG JAWAB</b>
+                <b>PEMBUAT LAPORAN</b>
                 <span>:</span>
                 <strong>{record.author || "Belum dicatat"}</strong>
               </p>
@@ -468,14 +468,17 @@ export function PrintPreviewModal({
                           wordBreak: "break-word",
                         }}
                       >
-                        {isValidEvidenceLink(evidenceText) ? (
+                        {isValidEvidenceLink(evidenceText) ||
+                        isUploadedEvidenceUrl(evidenceText) ? (
                           <a
                             href={evidenceText}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="print-evidence-link"
                           >
-                            {evidenceText}
+                            {isUploadedEvidenceUrl(evidenceText)
+                              ? "Berkas Bukti Terunggah"
+                              : evidenceText}
                           </a>
                         ) : (
                           evidenceText

@@ -327,7 +327,12 @@ export function computeLeaderMonitoringSummary({
 
   const yearDocMap = new Map<string, HistoryRecord>()
   for (const record of records) {
-    if (record.status === "Draf" || !record.period.includes(year)) continue
+    if (
+      record.status === "Draf" ||
+      record.unsubmittedClosed ||
+      !record.period.includes(year)
+    )
+      continue
     const org = resolveOrganization(record)
     const unitKey = org?.subUnit ?? record.subUnit ?? record.unit
     if (!isInstitutionWide && !descendantSet.has(unitKey.trim().toLowerCase())) {
@@ -335,10 +340,14 @@ export function computeLeaderMonitoringSummary({
     }
     const dedupeKey = `${unitKey}::${record.type}::${record.period}`
     const existing = yearDocMap.get(dedupeKey)
-    if (
-      !existing ||
-      parseSentAtTimestamp(record.sentAt) > parseSentAtTimestamp(existing.sentAt)
-    ) {
+    const recTs =
+      (record.updatedAt ? Date.parse(record.updatedAt) : 0) ||
+      parseSentAtTimestamp(record.sentAt)
+    const prevTs = existing
+      ? (existing.updatedAt ? Date.parse(existing.updatedAt) : 0) ||
+        parseSentAtTimestamp(existing.sentAt)
+      : -1
+    if (!existing || recTs >= prevTs) {
       yearDocMap.set(dedupeKey, record)
     }
   }

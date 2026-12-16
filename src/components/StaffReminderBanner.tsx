@@ -19,6 +19,7 @@ export function StaffReminderBanner({
   const { session } = useAuth()
   const activeReminders = collectActiveStaffReminders({
     storedNotifications: data.notifications,
+    unitKey: session?.subUnit || session?.username,
   }).filter((item) => canNotificationReachSession(item, session))
 
   if (activeReminders.length === 0) return null

@@ -1,6 +1,7 @@
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useAuth } from "../AuthContext"
 import { Icon } from "../components/Icon"
+import type { AuthAccountSummary } from "../types"
 import {
   listLeaderAccounts,
   listStaffUnitAccounts,
@@ -16,7 +17,7 @@ export function LoginPage({
 }: {
   onBackToPortal?: () => void
 }) {
-  const { login } = useAuth()
+  const { login, sessionNotice, clearSessionNotice } = useAuth()
   const rootRef = useRef<HTMLDivElement>(null)
   const passwordInputRef = useRef<HTMLInputElement>(null)
   const [username, setUsername] = useState("")
@@ -27,11 +28,57 @@ export function LoginPage({
   const [accountFilter, setAccountFilter] = useState("")
   const [error, setError] = useState("")
   const [submitting, setSubmitting] = useState(false)
+  const [liveDirectory, setLiveDirectory] = useState<AuthAccountSummary[] | null>(
+    null,
+  )
 
   useLoginMotion(rootRef)
 
-  const leaderAccounts = useMemo(() => listLeaderAccounts(), [])
-  const staffAccounts = useMemo(() => listStaffUnitAccounts(), [])
+  // Fetch live active accounts from PostgreSQL so recreated/deleted unit accounts stay in sync
+  useEffect(() => {
+    if (typeof fetch !== "function") return
+    let cancelled = false
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), 6_000)
+    fetch("/api/users/directory", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok || cancelled) return
+        const body = (await res.json().catch(() => null)) as {
+          ok?: boolean
+          users?: AuthAccountSummary[]
+        } | null
+        if (!cancelled && body?.ok && Array.isArray(body.users) && body.users.length > 0) {
+          setLiveDirectory(body.users)
+        }
+      })
+      .catch(() => {})
+      .finally(() => window.clearTimeout(timer))
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [])
+
+  const leaderAccounts = useMemo(
+    () =>
+      liveDirectory
+        ? liveDirectory.filter((u) => u.role === "pimpinan")
+        : listLeaderAccounts(),
+    [liveDirectory],
+  )
+  const staffAccounts = useMemo(
+    () =>
+      liveDirectory
+        ? liveDirectory.filter((u) => u.role === "staff")
+        : listStaffUnitAccounts(),
+    [liveDirectory],
+  )
 
   const matchesQuery = (acc: (typeof leaderAccounts)[number], q: string) => {
     if (!q) return true
@@ -61,10 +108,19 @@ export function LoginPage({
     [staffAccounts, normalizedQuery],
   )
 
-  const matchedPreview = useMemo(
-    () => resolveAccountPreview(username),
-    [username],
-  )
+  const matchedPreview = useMemo(() => {
+    const clean = username.trim().toLowerCase()
+    if (!clean) return null
+    if (liveDirectory) {
+      const liveHit = liveDirectory.find(
+        (u) =>
+          u.username.toLowerCase() === clean ||
+          u.subUnit.toLowerCase() === clean,
+      )
+      if (liveHit) return liveHit
+    }
+    return resolveAccountPreview(username)
+  }, [username, liveDirectory])
   const matchedNode = useMemo(
     () =>
       matchedPreview?.subUnit
@@ -103,12 +159,17 @@ export function LoginPage({
     event.preventDefault()
     if (submitting) return
     setError("")
+    clearSessionNotice()
     setSubmitting(true)
     try {
       const result = await login(username, password)
       if (!result.ok) {
         setError(result.error)
       }
+    } catch {
+      setError(
+        "Terjadi kendala saat memeriksa akun di server. Periksa koneksi lalu coba lagi.",
+      )
     } finally {
       setSubmitting(false)
     }
@@ -312,10 +373,10 @@ export function LoginPage({
             </div>
           )}
 
-          {error && (
+          {(error || sessionNotice) && (
             <div className="login-error" role="alert">
               <span aria-hidden="true">!</span>
-              <span>{error}</span>
+              <span>{error || sessionNotice}</span>
             </div>
           )}
 

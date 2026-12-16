@@ -737,6 +737,9 @@ export function formatReviewRowLocation(
   rowTargets: ReviewRowTarget[],
   itemIndex: number,
 ): string {
+  if (!Number.isInteger(itemIndex) || itemIndex < 0) {
+    return "Catatan Umum Dokumen"
+  }
   const byAnchor = rowTargets.find((r) => r.anchorIndex === itemIndex)
   if (byAnchor) {
     return `Baris #${byAnchor.rowNumber} · ${byAnchor.programName}`

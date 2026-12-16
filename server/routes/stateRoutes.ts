@@ -1,8 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
+import type { HistoryRecord, MasterStrategicGoal } from "../../src/types/index.ts"
+import { parsePercentValue } from "../../src/utils/triwulanInput.ts"
 import {
+  appendAuditLog,
   loadReportingState,
   queryStateVersionMeta,
   saveReportingState,
+  type PersistedReportingState,
 } from "../db.ts"
 import {
   getAuthenticatedSession,
@@ -23,6 +27,92 @@ function waitWithTimeout(promise: Promise<void>, timeoutMs: number): Promise<voi
       resolve()
     })
   })
+}
+
+export function validateIncomingReportingPayload(
+  payload: PersistedReportingState,
+  existingState: PersistedReportingState | null,
+): string | null {
+  const records = Array.isArray(payload.records) ? payload.records : []
+
+  // P2.9: Strictly reject any negative or > 100 percentage values on the server.
+  for (const record of records) {
+    if (record.type !== "Laporan Triwulan" || !Array.isArray(record.triwulanPrograms)) {
+      continue
+    }
+    for (const prog of record.triwulanPrograms) {
+      for (const sas of prog.sasaranList ?? []) {
+        const rawPct = (sas.percentage ?? "").trim()
+        if (!rawPct) continue
+        if (rawPct.startsWith("-")) {
+          return `Capaian persentase (${rawPct}%) pada "${prog.program || record.title}" tidak boleh negatif. Masukkan rentang 0 sampai 100.`
+        }
+        const parsed = parsePercentValue(rawPct)
+        if (parsed === null || parsed < 0 || parsed > 100) {
+          return `Capaian persentase (${rawPct}%) pada "${prog.program || record.title}" di luar rentang valid 0 sampai 100.`
+        }
+      }
+    }
+  }
+
+  // P1.6: Validate newly submitted Sasaran Kinerja records against active master strategic goals.
+  const activeGoalsSource: MasterStrategicGoal[] = Array.isArray(
+    existingState?.strategicGoals,
+  ) && existingState.strategicGoals.length > 0
+    ? existingState.strategicGoals
+    : Array.isArray(payload.strategicGoals)
+      ? payload.strategicGoals
+      : []
+
+  if (activeGoalsSource.length > 0) {
+    const activeById = new Set(
+      activeGoalsSource.filter((g) => g.active !== false).map((g) => g.id),
+    )
+    const activeByName = new Set(
+      activeGoalsSource
+        .filter((g) => g.active !== false)
+        .map((g) => g.name.trim().toLowerCase()),
+    )
+    const existingById = new Map<string, HistoryRecord>()
+    for (const prev of existingState?.records ?? []) {
+      existingById.set(prev.id, prev)
+    }
+
+    for (const record of records) {
+      if (record.type !== "Sasaran Kinerja" || record.status !== "Menunggu") {
+        continue
+      }
+      const prev = existingById.get(record.id)
+      // Validate only newly submitted or modified Menunggu SK documents so historical data is never broken.
+      const isNewOrUpdated =
+        !prev ||
+        prev.status !== "Menunggu" ||
+        (record.updatedAt && record.updatedAt !== prev.updatedAt)
+      if (!isNewOrUpdated || !Array.isArray(record.criteriaData)) continue
+
+      for (const criteria of record.criteriaData) {
+        const strategies = criteria.strategies?.length
+          ? criteria.strategies
+          : criteria.strategy
+            ? [criteria.strategy]
+            : []
+        for (const strat of strategies) {
+          const goalId = strat.strategicGoalId?.trim() || ""
+          const goalName = (strat.name || criteria.name || "").trim()
+          if (!goalId && !goalName) continue
+          const validById = goalId ? activeById.has(goalId) : false
+          const validByName = goalName
+            ? activeByName.has(goalName.toLowerCase())
+            : false
+          if (!validById && !validByName) {
+            return `Sasaran Strategis "${goalName || goalId}" sudah dihapus atau dinonaktifkan oleh Admin. Pilih Sasaran Strategis aktif sebelum mengirim.`
+          }
+        }
+      }
+    }
+  }
+
+  return null
 }
 
 export async function handleStateRoutes(
@@ -91,23 +181,31 @@ export async function handleStateRoutes(
   }
 
   if (method === "PUT" && pathname === "/api/state") {
-    if (ctx.config.auth.requireAuthForStateWrite) {
-      const session = getAuthenticatedSession(req, ctx.config)
-      if (!session) {
-        sendJson(res, 401, {
-          ok: false,
-          error:
-            "Sesi login server diperlukan untuk menyimpan perubahan. Silakan masuk ulang.",
-        })
-        return true
-      }
+    const session = getAuthenticatedSession(req, ctx.config)
+    if (ctx.config.auth.requireAuthForStateWrite && !session) {
+      sendJson(res, 401, {
+        ok: false,
+        error:
+          "Sesi login server diperlukan untuk menyimpan perubahan. Silakan masuk ulang.",
+      })
+      return true
     }
 
     await ctx.ensureReady()
     const body = await readJsonBody(req)
     const wrapped =
       body && typeof body === "object"
-        ? (body as { data?: unknown; baseVersion?: unknown })
+        ? (body as {
+            data?: unknown
+            baseVersion?: unknown
+            audit?: {
+              action?: string
+              entityType?: string
+              entityId?: string
+              summary?: string
+              details?: Record<string, unknown>
+            }
+          })
         : null
     const payload = wrapped && "data" in wrapped ? wrapped.data : body
     const baseVersion =
@@ -123,7 +221,33 @@ export async function handleStateRoutes(
       return true
     }
 
+    const existingLoaded = await loadReportingState(ctx.pool)
+    const validationError = validateIncomingReportingPayload(
+      payload,
+      existingLoaded.state,
+    )
+    if (validationError) {
+      sendJson(res, 400, {
+        ok: false,
+        error: validationError,
+      })
+      return true
+    }
+
     const saved = await saveReportingState(ctx.pool, payload, baseVersion)
+
+    if (wrapped?.audit?.action && wrapped.audit.summary) {
+      await appendAuditLog(ctx.pool, {
+        action: wrapped.audit.action,
+        entityType: wrapped.audit.entityType || "state",
+        entityId: wrapped.audit.entityId || "",
+        actorUsername: session?.username || "",
+        actorName: session?.displayName || "Pengguna",
+        actorRole: session?.role || "",
+        summary: wrapped.audit.summary,
+        details: wrapped.audit.details ?? {},
+      }).catch(() => {})
+    }
 
     ctx.eventHub.broadcastAppStateUpdate({
       version: saved.version,

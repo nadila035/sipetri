@@ -1,7 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { resolveAccountPreview } from "../../src/utils/auth.ts"
 import { formatSessionCookie, signSessionToken } from "../auth.ts"
-import { verifyStoredUserCredentials } from "../db.ts"
+import { getManagedUser, verifyStoredUserCredentials } from "../db.ts"
 import {
   getAuthenticatedSession,
   readJsonBody,
@@ -45,16 +44,7 @@ export async function handleAuthRoutes(
       return true
     }
 
-    const account = resolveAccountPreview(verified.username)
-    if (!account) {
-      sendJson(res, 401, { ok: false, error: "Akun tidak dikenali." })
-      return true
-    }
-
-    const session = {
-      ...account,
-      loggedInAt: new Date().toISOString(),
-    }
+    const session = verified.session
     const token = signSessionToken(session, ctx.config.auth.sessionSecret)
     res.setHeader(
       "Set-Cookie",
@@ -73,7 +63,31 @@ export async function handleAuthRoutes(
       })
       return true
     }
-    sendJson(res, 200, { ok: true, session })
+    try {
+      await ctx.ensureReady()
+      const liveAccount = await getManagedUser(ctx.pool, session.username)
+      if (!liveAccount || !liveAccount.active) {
+        res.setHeader(
+          "Set-Cookie",
+          formatSessionCookie("", ctx.config.auth.cookieSecure, 0),
+        )
+        sendJson(res, 401, {
+          ok: false,
+          error: "Akun telah dihapus atau dinonaktifkan oleh Admin.",
+        })
+        return true
+      }
+      const { active: _a, isCustom: _c, updatedAt: _u, ...summary } = liveAccount
+      sendJson(res, 200, {
+        ok: true,
+        session: {
+          ...summary,
+          loggedInAt: session.loggedInAt,
+        },
+      })
+    } catch {
+      sendJson(res, 200, { ok: true, session })
+    }
     return true
   }
 

@@ -8,7 +8,6 @@ import type {
   NotificationTargetScope,
   NotifyFn,
 } from "../types"
-import { UNIT_ACCOUNTS } from "../utils/auth"
 import {
   ADMIN_REMINDER_TEMPLATES,
   appendNotifications,
@@ -28,10 +27,6 @@ export type ReminderPresetRequest = (BroadcastPresetOptions & {
   seq: number
 }) | null
 
-const ACCOUNT_BY_SUBUNIT = new Map(
-  UNIT_ACCOUNTS.map((acc) => [acc.subUnit.toUpperCase(), acc]),
-)
-
 function computeReminderReadProgress(item: AppNotification): {
   readCount: number
   totalCount: number
@@ -45,29 +40,28 @@ function computeReminderReadProgress(item: AppNotification): {
   if (totalCount === 0) {
     return { readCount: 0, totalCount: 0, percent: 0 }
   }
-  let readCount = 0
-  if (typeof window !== "undefined") {
-    for (const unitCode of targetUnits) {
-      const account = ACCOUNT_BY_SUBUNIT.get(unitCode.trim().toUpperCase())
-      if (!account) continue
-      try {
-        const raw = window.localStorage.getItem(
-          `sipetri-user-read-notifications-v1:${account.userId}`,
-        )
-        if (!raw) continue
-        const parsed: unknown = JSON.parse(raw)
-        if (Array.isArray(parsed) && parsed.includes(item.id)) {
-          readCount++
-        }
-      } catch {
-        // Ignore storage read errors in restricted environments.
+  const targetSet = new Set(targetUnits.map((u) => u.trim().toUpperCase()))
+  const readSet = new Set<string>()
+  for (const unitCode of item.readByUnits ?? []) {
+    const upper = unitCode.trim().toUpperCase()
+    if (upper && targetSet.has(upper)) {
+      readSet.add(upper)
+    }
+  }
+  if (item.acknowledgedByUnits) {
+    for (const unitCode of Object.keys(item.acknowledgedByUnits)) {
+      const upper = unitCode.trim().toUpperCase()
+      if (upper && targetSet.has(upper)) {
+        readSet.add(upper)
       }
     }
   }
-  if (readCount === 0 && item.read) {
-    readCount = 1
+  // Backward compatibility for single-unit reminders that only set item.read
+  if (readSet.size === 0 && item.read && item.targetUnit) {
+    const upper = item.targetUnit.trim().toUpperCase()
+    if (targetSet.has(upper)) readSet.add(upper)
   }
-  const clamped = Math.min(totalCount, readCount)
+  const clamped = Math.min(totalCount, readSet.size)
   return {
     readCount: clamped,
     totalCount,
@@ -86,8 +80,9 @@ export function AdminReminderModal({
   notify: NotifyFn
   presetRequest?: ReminderPresetRequest
 }) {
-  const { data, setData } = useReporting()
+  const { data, saveStateNow } = useReporting()
   const { session } = useAuth()
+  const [sendingReminder, setSendingReminder] = useState(false)
 
   const [modalTab, setModalTab] = useState<"compose" | "history">("compose")
   const [scopeYear, setScopeYear] = useState(data.year)
@@ -303,8 +298,9 @@ export function AdminReminderModal({
     setFormError("")
   }
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (sendingReminder) return
     setFormError("")
 
     const periodLabel =
@@ -329,13 +325,38 @@ export function AdminReminderModal({
       return
     }
 
-    setData((current) => ({
-      ...current,
-      notifications: appendNotifications(
-        current.notifications,
-        result.notification,
-      ),
-    }))
+    setSendingReminder(true)
+    const saved = await saveStateNow(
+      (current) => ({
+        ...current,
+        notifications: appendNotifications(
+          current.notifications,
+          result.notification,
+        ),
+      }),
+      {
+        action: "reminder_broadcast",
+        entityType: "notification",
+        entityId: result.notification.id,
+        summary: `Admin mengirim pengingat "${result.notification.title}" ke ${result.notification.unitLabel || "unit"}.`,
+        details: {
+          targetScope,
+          targetCount: resolvedUnits.length,
+        },
+      },
+    )
+    setSendingReminder(false)
+
+    if (!saved.ok) {
+      setFormError(
+        saved.error || "Gagal menyimpan siaran pengingat ke server.",
+      )
+      notify(
+        saved.error || "Gagal mengirim pengingat ke server. Coba lagi.",
+        "error",
+      )
+      return
+    }
 
     localNotificationTransport.publishEvent({
       type: "reminder_created",
@@ -350,8 +371,8 @@ export function AdminReminderModal({
     notify(`Pengingat terkirim ke ${result.notification.unitLabel || "unit"}.`)
   }
 
-  const handleToggleActive = (id: string, nextActive: boolean) => {
-    setData((current) => ({
+  const handleToggleActive = async (id: string, nextActive: boolean) => {
+    const saved = await saveStateNow((current) => ({
       ...current,
       notifications: setAdminReminderActive(
         current.notifications,
@@ -359,6 +380,10 @@ export function AdminReminderModal({
         nextActive,
       ),
     }))
+    if (!saved.ok) {
+      notify(saved.error || "Gagal memperbarui status pengingat.", "error")
+      return
+    }
     localNotificationTransport.publishEvent({
       type: "reminder_status_changed",
       notificationId: id,
@@ -369,17 +394,21 @@ export function AdminReminderModal({
     )
   }
 
-  const handleDelete = (id: string, stillActive: boolean) => {
+  const handleDelete = async (id: string, stillActive: boolean) => {
     if (
       stillActive &&
       !window.confirm("Pengingat masih aktif. Hapus dari daftar?")
     ) {
       return
     }
-    setData((current) => ({
+    const saved = await saveStateNow((current) => ({
       ...current,
       notifications: deleteAdminReminder(current.notifications, id),
     }))
+    if (!saved.ok) {
+      notify(saved.error || "Gagal menghapus pengingat di server.", "error")
+      return
+    }
     localNotificationTransport.publishEvent({
       type: "reminder_status_changed",
       notificationId: id,

@@ -68,11 +68,17 @@ import {
 } from "../utils/annualSources"
 import {
   checkEvidenceLink,
+  describePercentValidationError,
+  isUploadedEvidenceUrl,
   isValidEvidenceLink,
   normalizePercentString,
   parsePercentValue,
   sanitizePercentInput,
 } from "../utils/triwulanInput"
+import {
+  EvidencePreviewModal,
+  type EvidencePreviewTarget,
+} from "../components/EvidencePreviewModal"
 import {
   getSessionLockedOrganization,
   recordBelongsToSession,
@@ -85,6 +91,7 @@ import {
 } from "../utils/notifications"
 import { parseSentAtTimestamp } from "../utils/organizations"
 import type {
+  EvidenceAttachment,
   HistoryRecord,
   NotifyFn,
   TriwulanProgramItem,
@@ -153,6 +160,7 @@ type RowModalState = {
   solutionTime: string
   notes: string
   evidence: string
+  evidenceFile?: EvidenceAttachment
 }
 
 export function InputLaporanTriwulan({
@@ -162,7 +170,7 @@ export function InputLaporanTriwulan({
   onViewHistory,
   onOpenSasaranKinerja,
 }: InputLaporanTriwulanProps) {
-  const { data, setData, storageError, nowMs } = useReporting()
+  const { data, setData, saveStateNow, storageError, nowMs } = useReporting()
   const { session } = useAuth()
   const lockedOrg = getSessionLockedOrganization(session)
   const unit = lockedOrg.unit
@@ -280,6 +288,9 @@ export function InputLaporanTriwulan({
   const [searchQuery, setSearchQuery] = useState("")
   const [modalState, setModalState] = useState<RowModalState | null>(null)
   const [modalError, setModalError] = useState("")
+  const [uploadingEvidence, setUploadingEvidence] = useState(false)
+  const [evidencePreview, setEvidencePreview] =
+    useState<EvidencePreviewTarget | null>(null)
   const [detailRow, setDetailRow] = useState<FlatTriwulanRow | null>(null)
   const [dirtyWithoutDraft, setDirtyWithoutDraft] = useState(false)
   const [attempted, setAttempted] = useState(false)
@@ -366,7 +377,9 @@ export function InputLaporanTriwulan({
       if (!s.solution.trim()) return "Rencana Penyelesaian Kendala"
       if (!s.solutionTime.trim()) return "Waktu Penyelesaian Kendala"
     }
-    if (!isValidEvidenceLink(s.evidence)) return "Link Evidence"
+    if (!isValidEvidenceLink(s.evidence, s.evidenceFile)) {
+      return "Bukti Evidence (Tautan atau Berkas)"
+    }
     return null
   }
 
@@ -654,7 +667,17 @@ export function InputLaporanTriwulan({
         (periodState.status === "closed" || periodState.status === "expired"))),
   )
 
-  const isPeriodPermanentlyClosed = isPeriodLocked || hasValidatedUnsubmittedClosed
+  const isValidationCancelledRevision = Boolean(
+    latestSubmittedPeriodRecord?.status === "Revisi" &&
+      latestSubmittedPeriodRecord.reviews?.length &&
+      latestSubmittedPeriodRecord.reviews[
+        latestSubmittedPeriodRecord.reviews.length - 1
+      ]?.actor?.includes("Batal Validasi"),
+  )
+
+  const isPeriodPermanentlyClosed =
+    !isValidationCancelledRevision &&
+    (isPeriodLocked || hasValidatedUnsubmittedClosed)
 
   const hydratedRevisionSigRef = useRef<string>(
     latestSubmittedPeriodRecord?.status === "Revisi"
@@ -918,7 +941,7 @@ export function InputLaporanTriwulan({
   }, [flatRows])
 
   const openRowModal = (row: FlatTriwulanRow) => {
-    if (isLockedForNewInput || hasValidatedUnsubmittedClosed) {
+    if (isPeriodPermanentlyClosed) {
       setDetailRow(row)
       return
     }
@@ -951,12 +974,95 @@ export function InputLaporanTriwulan({
       solutionTime: s.solutionTime,
       notes: s.notes,
       evidence: s.evidence,
+      evidenceFile: s.evidenceFile,
     })
+  }
+
+  const handleUploadEvidenceFile = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0]
+    event.target.value = ""
+    if (!file || !modalState) return
+    const maxBytes = 2 * 1024 * 1024
+    if (file.size > maxBytes) {
+      setModalError(
+        "Ukuran berkas bukti melebihi batas maksimum 2 MB. Kompres berkas atau gunakan tautan Cloud Storage.",
+      )
+      return
+    }
+    setUploadingEvidence(true)
+    setModalError("")
+    try {
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result || ""))
+        reader.onerror = () =>
+          reject(new Error("Gagal membaca berkas dari perangkat Anda."))
+        reader.readAsDataURL(file)
+      })
+      const res = await fetch("/api/evidence", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: file.name,
+          mimeType: file.type || "application/octet-stream",
+          dataBase64,
+        }),
+      })
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean
+        attachment?: EvidenceAttachment
+        error?: string
+      } | null
+      if (!res.ok || !body?.ok || !body.attachment) {
+        setModalError(
+          body?.error || "Gagal mengunggah berkas bukti ke server.",
+        )
+        return
+      }
+      setModalState((prev) =>
+        prev
+          ? {
+              ...prev,
+              evidenceFile: body.attachment,
+              evidence: body.attachment!.url,
+            }
+          : prev,
+      )
+    } catch (err: unknown) {
+      setModalError(
+        err instanceof Error
+          ? err.message
+          : "Gagal mengunggah berkas bukti. Periksa koneksi Anda.",
+      )
+    } finally {
+      setUploadingEvidence(false)
+    }
+  }
+
+  const handleRemoveEvidenceFile = async () => {
+    if (!modalState?.evidenceFile) return
+    const fileId = modalState.evidenceFile.id
+    setModalState((prev) =>
+      prev
+        ? {
+            ...prev,
+            evidenceFile: undefined,
+            evidence: isUploadedEvidenceUrl(prev.evidence) ? "" : prev.evidence,
+          }
+        : prev,
+    )
+    fetch(`/api/evidence/${encodeURIComponent(fileId)}`, {
+      method: "DELETE",
+      credentials: "include",
+    }).catch(() => {})
   }
 
   const applyRowModal = (action: "saveDraft" | "apply") => {
     if (!modalState) return
-    if (isLockedForNewInput) {
+    if (isPeriodPermanentlyClosed) {
       notify(
         `${lockReason} Pilih periode yang sedang dibuka untuk memperbarui progres.`,
         "error",
@@ -971,14 +1077,20 @@ export function InputLaporanTriwulan({
     }
 
     const pctTrimmed = modalState.percentage.trim()
+    const pctError = describePercentValidationError(pctTrimmed)
     const parsedPct = parsePercentValue(pctTrimmed)
-    if (pctTrimmed !== "" && parsedPct === null) {
-      setModalError("Realisasi Pelaksanaan (%) harus berupa angka 0 sampai 100.")
+    if (pctTrimmed !== "" && (pctError || parsedPct === null)) {
+      setModalError(
+        pctError || "Realisasi Pelaksanaan (%) harus berupa angka 0 sampai 100.",
+      )
       return
     }
     const evidenceTrimmed = modalState.evidence.trim()
-    if (evidenceTrimmed !== "") {
-      const evidenceCheck = checkEvidenceLink(evidenceTrimmed)
+    if (evidenceTrimmed !== "" || modalState.evidenceFile) {
+      const evidenceCheck = checkEvidenceLink(
+        evidenceTrimmed,
+        modalState.evidenceFile,
+      )
       if (!evidenceCheck.ok) {
         setModalError(evidenceCheck.message)
         return
@@ -995,7 +1107,7 @@ export function InputLaporanTriwulan({
         return
       }
       if (parsedPct === null) {
-        setModalError("Realisasi Pelaksanaan (%) wajib diisi.")
+        setModalError("Realisasi Pelaksanaan (%) wajib diisi (0 sampai 100).")
         return
       }
       if (
@@ -1009,9 +1121,9 @@ export function InputLaporanTriwulan({
         )
         return
       }
-      if (!evidenceTrimmed) {
+      if (!evidenceTrimmed && !modalState.evidenceFile) {
         setModalError(
-          "Link Evidence wajib diisi untuk setiap progres capaian, tidak hanya saat 100%.",
+          "Bukti dokumen (tautan Cloud atau unggah berkas) wajib dilampirkan untuk setiap progres capaian.",
         )
         return
       }
@@ -1042,7 +1154,8 @@ export function InputLaporanTriwulan({
             solution: isFull ? "" : modalState.solution.trim(),
             solutionTime: isFull ? "" : modalState.solutionTime.trim(),
             notes: modalState.notes.trim(),
-            evidence: evidenceTrimmed,
+            evidence: modalState.evidenceFile?.url || evidenceTrimmed,
+            evidenceFile: modalState.evidenceFile,
             lateStatus: computedLate,
             draftSavedAt: nowIso,
           }
@@ -1051,13 +1164,16 @@ export function InputLaporanTriwulan({
     })
 
     setPrograms(nextPrograms)
+    const isEditingRevision = latestSubmittedPeriodRecord?.status === "Revisi"
     persistDraftImmediate(
       nextPrograms,
       year,
       quarter,
       action === "saveDraft"
         ? "Draf progres baris berhasil disimpan."
-        : "Progres baris berhasil disimpan ke draf.",
+        : isEditingRevision
+          ? "Perubahan baris tersimpan. Klik Kirim Ulang Laporan untuk masuk ke antrean Admin."
+          : "Progres baris berhasil disimpan ke draf.",
     )
     setModalState(null)
     setModalError("")
@@ -1139,11 +1255,12 @@ export function InputLaporanTriwulan({
     return true
   }
 
-  const commitSubmit = () => {
+  const commitSubmit = async () => {
     setConfirmInfo(null)
     setPreviewOpen(false)
     setPrintPreviewRecord(null)
 
+    const nowIso = new Date().toISOString()
     const sentAt = new Date().toLocaleString("id-ID")
     const finalPrograms = prepareProgramsForRecord(programs, quarter)
     const lateNotesMap: Record<string, NonNullable<TriwulanSasaranItem["lateStatus"]>> = {}
@@ -1179,6 +1296,7 @@ export function InputLaporanTriwulan({
       parentUnit: unit,
       subUnit: subUnit || unit,
       sentAt,
+      updatedAt: nowIso,
       status: "Menunggu",
       progress: 100,
       items: buildTriwulanItems(finalPrograms),
@@ -1189,7 +1307,7 @@ export function InputLaporanTriwulan({
             ...priorRevisionRecord.reviews,
             {
               id: crypto.randomUUID(),
-              at: new Date().toISOString(),
+              at: nowIso,
               actor: `${session?.displayName || "Staf Unit"} (staf)`,
               action: "Menunggu",
               notes: {},
@@ -1203,9 +1321,11 @@ export function InputLaporanTriwulan({
     const unitLabel = formatRecordUnitLabel(submittedRecord)
     const adminNotif = createAppNotification({
       recipient: "admin",
-      category: "document_submitted",
+      category: priorRevisionRecord ? "revision_resubmitted" : "document_submitted",
       title: submittedRecord.title,
-      message: `${unitLabel} · ${submittedRecord.period} menunggu verifikasi.`,
+      message: priorRevisionRecord
+        ? `${unitLabel} · ${submittedRecord.period} (hasil perbaikan revisi) siap diverifikasi kembali.`
+        : `${unitLabel} · ${submittedRecord.period} menunggu verifikasi.`,
       actor: `${submittedRecord.author || "Staf Unit"} (${unitLabel})`,
       targetMenu: "Verifikasi Laporan Triwulan",
       recordId: submittedRecord.id,
@@ -1213,26 +1333,58 @@ export function InputLaporanTriwulan({
       periodLabel: submittedRecord.period,
     })
 
-    setData((current) => ({
-      ...current,
-      records: promoteDraftToSubmitted(
-        current.records.filter(
-          (r) =>
-            !(
-              r.type === "Laporan Triwulan" &&
-              (r.status === "Draf" ||
-                r.status === "Revisi" ||
-                r.unsubmittedClosed ||
-                r.id === standardizedId) &&
-              r.period === submittedRecord.period &&
-              recordMatchesUnitCode(r, subUnit)
-            ),
-        ),
-        activeDraftId,
-        submittedRecord,
-      ),
-      notifications: appendNotifications(current.notifications, adminNotif),
-    }))
+    const saved = await saveStateNow(
+      (current) => {
+        const droppedIds: Record<string, string> = {}
+        const remaining = current.records.filter((r) => {
+          const shouldDrop =
+            r.type === "Laporan Triwulan" &&
+            (r.status === "Draf" ||
+              r.status === "Revisi" ||
+              r.unsubmittedClosed ||
+              r.id === standardizedId) &&
+            r.period === submittedRecord.period &&
+            recordMatchesUnitCode(r, subUnit)
+          if (shouldDrop && r.id !== standardizedId) {
+            droppedIds[r.id] = nowIso
+          }
+          return !shouldDrop
+        })
+        if (activeDraftId && activeDraftId !== standardizedId) {
+          droppedIds[activeDraftId] = nowIso
+        }
+        const nextDeleted = {
+          ...(current.deletedRecordIds ?? {}),
+          ...droppedIds,
+        }
+        delete nextDeleted[standardizedId]
+        return {
+          ...current,
+          records: promoteDraftToSubmitted(
+            remaining,
+            activeDraftId,
+            submittedRecord,
+          ),
+          deletedRecordIds: nextDeleted,
+          notifications: appendNotifications(current.notifications, adminNotif),
+        }
+      },
+      {
+        action: priorRevisionRecord ? "tw_resubmitted" : "tw_submitted",
+        entityType: "document",
+        entityId: standardizedId,
+        summary: `${unitLabel} ${priorRevisionRecord ? "mengirim ulang perbaikan" : "mengirim"} ${submittedRecord.title} (${submittedRecord.period}) ke antrean verifikasi Admin.`,
+      },
+    )
+
+    if (!saved.ok) {
+      notify(
+        saved.error ||
+          "Gagal mengirim Laporan Triwulan ke server. Periksa input atau koneksi lalu coba lagi.",
+        "error",
+      )
+      return false
+    }
 
     stateRef.current.activeDraftId = null
     setActiveDraftId(null)
@@ -1241,9 +1393,11 @@ export function InputLaporanTriwulan({
     setDirtyWithoutDraft(false)
     setAttempted(false)
     setSuccessInfo({
-      title: "Laporan Triwulan Berhasil Dikirim",
+      title: priorRevisionRecord
+        ? "Perbaikan Laporan Triwulan Berhasil Dikirim"
+        : "Laporan Triwulan Berhasil Dikirim",
       subtitle:
-        "Laporan telah tersimpan dan masuk ke antrean verifikasi Admin.",
+        "Laporan telah tersimpan di database server dan masuk ke antrean verifikasi Admin.",
       documentTitle: submittedRecord.title,
       period: submittedRecord.period,
       unit: lockedOrg.unitLabel,
@@ -2009,20 +2163,46 @@ export function InputLaporanTriwulan({
                                 className="col-evidence"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                {isClosedWithoutSubmission ? null : s.evidence &&
-                                  /^https?:\/\/\S+$/i.test(s.evidence.trim()) ? (
-                                  <a
-                                    href={s.evidence.trim()}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
+                                {isClosedWithoutSubmission ? null : s.evidenceFile ||
+                                  (s.evidence &&
+                                    (isUploadedEvidenceUrl(s.evidence.trim()) ||
+                                      /^https?:\/\/\S+$/i.test(
+                                        s.evidence.trim(),
+                                      ))) ? (
+                                  <button
+                                    type="button"
                                     className="grid-evidence-link"
+                                    onClick={() =>
+                                      setEvidencePreview({
+                                        title: row.programName,
+                                        subtitle: s.target,
+                                        url: (
+                                          s.evidenceFile?.url || s.evidence
+                                        ).trim(),
+                                        attachment: s.evidenceFile,
+                                      })
+                                    }
                                   >
-                                    <span>Lihat Bukti</span>
-                                    <span aria-hidden="true">↗</span>
-                                  </a>
+                                    <Icon
+                                      name={
+                                        s.evidenceFile ||
+                                        isUploadedEvidenceUrl(s.evidence)
+                                          ? "file"
+                                          : "download"
+                                      }
+                                      size={13}
+                                    />
+                                    <span>
+                                      {s.evidenceFile
+                                        ? "Berkas"
+                                        : isUploadedEvidenceUrl(s.evidence)
+                                          ? "Berkas"
+                                          : "Lihat Bukti"}
+                                    </span>
+                                  </button>
                                 ) : (
                                   <span className="cell-placeholder-text">
-                                    {s.evidence || "Belum diunggah"}
+                                    Belum ada bukti
                                   </span>
                                 )}
                               </td>
@@ -2121,7 +2301,7 @@ export function InputLaporanTriwulan({
                                               ? `Perbarui progres baris ${row.rowNumber} (${row.programName})`
                                               : `Isi progres baris ${row.rowNumber} (${row.programName})`
                                           }
-                                          disabled={isLockedForNewInput}
+                                          disabled={isPeriodPermanentlyClosed}
                                           onClick={() => openRowModal(row)}
                                         >
                                           <Icon name="note" size={15} />
@@ -2205,22 +2385,35 @@ export function InputLaporanTriwulan({
                     type="button"
                     className="secondary-button"
                     disabled={
-                      isLockedForNewInput ||
-                      hasValidatedUnsubmittedClosed ||
+                      isPeriodPermanentlyClosed ||
                       flatRows.length === 0
                     }
                     onClick={saveDraft}
                   >
                     Simpan Draf
                   </button>
-                  <button
-                    type="button"
-                    className="primary-button"
-                    disabled={isPeriodPermanentlyClosed || flatRows.length === 0}
-                    onClick={requestSubmit}
-                  >
-                    Kirim Laporan <Icon name="send" size={14} />
-                  </button>
+                  {readyRowsCount > 0 && (
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={
+                        isPeriodPermanentlyClosed ||
+                        flatRows.length === 0 ||
+                        readyRowsCount < flatRows.length
+                      }
+                      title={
+                        readyRowsCount < flatRows.length
+                          ? `Lengkapi seluruh baris (${readyRowsCount}/${flatRows.length}) sebelum mengirim laporan`
+                          : undefined
+                      }
+                      onClick={requestSubmit}
+                    >
+                      {latestSubmittedPeriodRecord?.status === "Revisi"
+                        ? "Kirim Ulang Laporan"
+                        : "Kirim Laporan"}{" "}
+                      <Icon name="send" size={14} />
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -2458,13 +2651,19 @@ export function InputLaporanTriwulan({
 
                 <div className="modal-form-two-col">
                   <label className="modal-form-field" htmlFor="tw-modal-stage">
-                    <span>
-                      Tahap Pelaksanaan (Uraian) <b>*</b>
-                    </span>
+                    <div className="field-label-with-counter">
+                      <span>
+                        Tahap Pelaksanaan (Uraian) <b>*</b>
+                      </span>
+                      <small className="char-counter">
+                        {modalState.stage.length}/600
+                      </small>
+                    </div>
                     <textarea
                       id="tw-modal-stage"
                       name="stage"
                       rows={3}
+                      maxLength={600}
                       readOnly={modalState.isLockedCompleted}
                       placeholder="Uraikan tahapan yang dikerjakan pada triwulan ini"
                       value={modalState.stage}
@@ -2480,13 +2679,19 @@ export function InputLaporanTriwulan({
                     className="modal-form-field"
                     htmlFor="tw-modal-realization"
                   >
-                    <span>
-                      Realisasi Pelaksanaan (Uraian) <b>*</b>
-                    </span>
+                    <div className="field-label-with-counter">
+                      <span>
+                        Realisasi Pelaksanaan (Uraian) <b>*</b>
+                      </span>
+                      <small className="char-counter">
+                        {modalState.realization.length}/600
+                      </small>
+                    </div>
                     <textarea
                       id="tw-modal-realization"
                       name="realization"
                       rows={3}
+                      maxLength={600}
                       readOnly={modalState.isLockedCompleted}
                       placeholder="Uraikan hasil yang sudah terealisasi"
                       value={modalState.realization}
@@ -2501,8 +2706,9 @@ export function InputLaporanTriwulan({
 
                 {(() => {
                   const pctRaw = modalState.percentage.trim()
+                  const pctError = describePercentValidationError(pctRaw)
                   const parsedPct = parsePercentValue(pctRaw)
-                  const pctInvalid = pctRaw !== "" && parsedPct === null
+                  const pctInvalid = Boolean(pctRaw !== "" && (pctError || parsedPct === null))
                   const isBelowPrior =
                     parsedPct !== null &&
                     modalState.priorPercentage > 0 &&
@@ -2525,7 +2731,7 @@ export function InputLaporanTriwulan({
                             type="text"
                             inputMode="decimal"
                             autoComplete="off"
-                            maxLength={6}
+                            maxLength={7}
                             readOnly={modalState.isLockedCompleted}
                             placeholder="Contoh: 70"
                             aria-invalid={pctInvalid}
@@ -2551,7 +2757,7 @@ export function InputLaporanTriwulan({
                             id="tw-modal-percentage-hint"
                             className="modal-field-hint is-error"
                           >
-                            Masukkan angka 0 sampai 100.
+                            {pctError || "Masukkan angka 0 sampai 100."}
                           </small>
                         )}
                         {!pctInvalid && isBelowPrior && (
@@ -2569,11 +2775,17 @@ export function InputLaporanTriwulan({
                         className="modal-form-field"
                         htmlFor="tw-modal-notes"
                       >
-                        <span>Keterangan</span>
+                        <div className="field-label-with-counter">
+                          <span>Keterangan</span>
+                          <small className="char-counter">
+                            {modalState.notes.length}/300
+                          </small>
+                        </div>
                         <input
                           id="tw-modal-notes"
                           name="notes"
                           type="text"
+                          maxLength={300}
                           autoComplete="off"
                           readOnly={modalState.isLockedCompleted}
                           placeholder="Catatan tambahan (opsional)"
@@ -2617,13 +2829,19 @@ export function InputLaporanTriwulan({
                             className="modal-form-field"
                             htmlFor="tw-modal-obstacle"
                           >
-                            <span>
-                              Kendala <b>*</b>
-                            </span>
+                            <div className="field-label-with-counter">
+                              <span>
+                                Kendala <b>*</b>
+                              </span>
+                              <small className="char-counter">
+                                {modalState.obstacle.length}/400
+                              </small>
+                            </div>
                             <textarea
                               id="tw-modal-obstacle"
                               name="obstacle"
                               rows={2}
+                              maxLength={400}
                               placeholder="Apa yang membuat program belum 100%?"
                               value={modalState.obstacle}
                               onChange={(e) =>
@@ -2639,13 +2857,19 @@ export function InputLaporanTriwulan({
                             className="modal-form-field"
                             htmlFor="tw-modal-solution"
                           >
-                            <span>
-                              Rencana Penyelesaian Kendala <b>*</b>
-                            </span>
+                            <div className="field-label-with-counter">
+                              <span>
+                                Rencana Penyelesaian Kendala <b>*</b>
+                              </span>
+                              <small className="char-counter">
+                                {modalState.solution.length}/400
+                              </small>
+                            </div>
                             <textarea
                               id="tw-modal-solution"
                               name="solution"
                               rows={2}
+                              maxLength={400}
                               placeholder="Langkah tindak lanjut sampai 100%"
                               value={modalState.solution}
                               onChange={(e) =>
@@ -2687,39 +2911,115 @@ export function InputLaporanTriwulan({
 
                 {(() => {
                   const evidenceRaw = modalState.evidence.trim()
-                  const check = evidenceRaw
-                    ? checkEvidenceLink(evidenceRaw)
-                    : null
+                  const check =
+                    evidenceRaw || modalState.evidenceFile
+                      ? checkEvidenceLink(evidenceRaw, modalState.evidenceFile)
+                      : null
                   const isEvidenceError = Boolean(check && !check.ok)
                   return (
-                    <label
-                      className="modal-form-field"
-                      htmlFor="tw-modal-evidence"
-                    >
+                    <div className="modal-form-field">
                       <span>
-                        Link Evidence <b>*</b>
+                        Bukti Evidence (Tautan Cloud atau Unggah Berkas) <b>*</b>
                       </span>
-                      <input
-                        id="tw-modal-evidence"
-                        name="evidence"
-                        type="url"
-                        inputMode="url"
-                        autoComplete="off"
-                        readOnly={modalState.isLockedCompleted}
-                        placeholder="https://drive.google.com/..."
-                        aria-invalid={isEvidenceError}
-                        aria-describedby={
-                          isEvidenceError
-                            ? "tw-modal-evidence-hint"
-                            : undefined
-                        }
-                        value={modalState.evidence}
-                        onChange={(e) =>
-                          setModalState((prev) =>
-                            prev ? { ...prev, evidence: e.target.value } : prev,
-                          )
-                        }
-                      />
+                      <div className="evidence-upload-row">
+                        <input
+                          id="tw-modal-evidence"
+                          name="evidence"
+                          type="url"
+                          inputMode="url"
+                          autoComplete="off"
+                          readOnly={
+                            modalState.isLockedCompleted ||
+                            Boolean(modalState.evidenceFile)
+                          }
+                          placeholder="https://drive.google.com/... atau unggah berkas"
+                          aria-invalid={isEvidenceError}
+                          aria-describedby={
+                            isEvidenceError
+                              ? "tw-modal-evidence-hint"
+                              : undefined
+                          }
+                          value={
+                            modalState.evidenceFile
+                              ? modalState.evidenceFile.name
+                              : modalState.evidence
+                          }
+                          onChange={(e) =>
+                            setModalState((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    evidence: e.target.value,
+                                    evidenceFile: undefined,
+                                  }
+                                : prev,
+                            )
+                          }
+                        />
+                        {!modalState.isLockedCompleted && (
+                          <label
+                            className="secondary-button evidence-upload-btn"
+                            htmlFor="tw-modal-evidence-file"
+                          >
+                            <Icon name="upload" size={14} />
+                            <span>
+                              {uploadingEvidence
+                                ? "Mengunggah..."
+                                : modalState.evidenceFile
+                                  ? "Ganti Berkas"
+                                  : "Unggah Berkas"}
+                            </span>
+                            <input
+                              id="tw-modal-evidence-file"
+                              name="evidenceFile"
+                              type="file"
+                              accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx"
+                              disabled={uploadingEvidence}
+                              className="sr-only"
+                              onChange={(e) => void handleUploadEvidenceFile(e)}
+                            />
+                          </label>
+                        )}
+                      </div>
+                      {modalState.evidenceFile && (
+                        <div className="evidence-attached-chip">
+                          <span className="evidence-attached-name">
+                            <Icon name="file" size={14} />
+                            <strong>{modalState.evidenceFile.name}</strong>
+                            <small>
+                              ({Math.max(1, Math.round(modalState.evidenceFile.size / 1024))} KB)
+                            </small>
+                          </span>
+                          <div className="evidence-attached-actions">
+                            <button
+                              type="button"
+                              className="text-button"
+                              onClick={() =>
+                                setEvidencePreview({
+                                  title: modalState.programName,
+                                  subtitle: modalState.target,
+                                  url: modalState.evidenceFile!.url,
+                                  attachment: modalState.evidenceFile,
+                                })
+                              }
+                            >
+                              Pratinjau
+                            </button>
+                            {!modalState.isLockedCompleted && (
+                              <button
+                                type="button"
+                                className="text-button is-danger-inline"
+                                onClick={() => void handleRemoveEvidenceFile()}
+                              >
+                                Hapus
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      <small className="modal-field-hint">
+                        Format unggahan: PDF, PNG, JPG, WEBP, DOC/DOCX, XLS/XLSX (maks. 2 MB), atau tempel tautan Google Drive / OneDrive.
+                      </small>
                       {isEvidenceError && check && (
                         <small
                           id="tw-modal-evidence-hint"
@@ -2728,7 +3028,7 @@ export function InputLaporanTriwulan({
                           {check.message}
                         </small>
                       )}
-                    </label>
+                    </div>
                   )
                 })()}
               </div>
@@ -2870,18 +3170,44 @@ export function InputLaporanTriwulan({
               </div>
               <div className="row-detail-field">
                 <span className="row-detail-label">Bukti Pendukung</span>
-                {detailRow.sasaran.evidence &&
-                  /^https?:\/\/\S+$/i.test(detailRow.sasaran.evidence.trim()) ? (
-                  <a
-                    href={detailRow.sasaran.evidence.trim()}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                {detailRow.sasaran.evidenceFile ||
+                (detailRow.sasaran.evidence &&
+                  (isUploadedEvidenceUrl(detailRow.sasaran.evidence.trim()) ||
+                    /^https?:\/\/\S+$/i.test(
+                      detailRow.sasaran.evidence.trim(),
+                    ))) ? (
+                  <button
+                    type="button"
                     className="grid-evidence-link"
+                    onClick={() =>
+                      setEvidencePreview({
+                        title: detailRow.programName,
+                        subtitle: detailRow.sasaran.target,
+                        url: (
+                          detailRow.sasaran.evidenceFile?.url ||
+                          detailRow.sasaran.evidence
+                        ).trim(),
+                        attachment: detailRow.sasaran.evidenceFile,
+                      })
+                    }
                   >
-                    Lihat Bukti ↗
-                  </a>
+                    <Icon
+                      name={
+                        detailRow.sasaran.evidenceFile ||
+                        isUploadedEvidenceUrl(detailRow.sasaran.evidence)
+                          ? "file"
+                          : "download"
+                      }
+                      size={14}
+                    />
+                    <span>
+                      {detailRow.sasaran.evidenceFile
+                        ? `Pratinjau Berkas (${detailRow.sasaran.evidenceFile.name})`
+                        : "Lihat Bukti"}
+                    </span>
+                  </button>
                 ) : (
-                  <p>{detailRow.sasaran.evidence || "Belum diunggah"}</p>
+                  <p>Belum ada bukti</p>
                 )}
               </div>
               <div className="row-detail-field">
@@ -2931,6 +3257,10 @@ export function InputLaporanTriwulan({
           setSuccessInfo(null)
           onViewHistory?.()
         }}
+      />
+      <EvidencePreviewModal
+        target={evidencePreview}
+        onClose={() => setEvidencePreview(null)}
       />
     </div>
   )

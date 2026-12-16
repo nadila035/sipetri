@@ -1643,9 +1643,17 @@ async function deliverRiskWebhook(options) {
 	}
 }
 // server/stateMerge.ts
+const STATUS_WORKFLOW_RANK = {
+	Draf: 0,
+	Menunggu: 1,
+	Revisi: 2,
+	Disetujui: 3
+};
 function recordFreshnessTs(record) {
 	const updatedTs = record.updatedAt ? Date.parse(record.updatedAt) : 0;
 	if (Number.isFinite(updatedTs) && updatedTs > 0) return updatedTs;
+	const lastReviewAt = record.reviews?.length ? Date.parse(record.reviews[record.reviews.length - 1]?.at || "") : 0;
+	if (Number.isFinite(lastReviewAt) && lastReviewAt > 0) return lastReviewAt;
 	return parseSentAtTimestamp(record.sentAt || "");
 }
 function pickNewerRecord(existing, incoming) {
@@ -1657,14 +1665,55 @@ function pickNewerRecord(existing, incoming) {
 	const incomingReviews = incoming.reviews?.length ?? 0;
 	if (incomingReviews > existingReviews) return incoming;
 	if (existingReviews > incomingReviews) return existing;
+	const existingRank = STATUS_WORKFLOW_RANK[existing.status] ?? 0;
+	const incomingRank = STATUS_WORKFLOW_RANK[incoming.status] ?? 0;
+	if (incomingRank > existingRank) return incoming;
+	if (existingRank > incomingRank) return existing;
 	return incoming;
 }
+function mergeTombstoneMap(a, b) {
+	const out = {};
+	const apply = (src) => {
+		if (!src || typeof src !== "object" || Array.isArray(src)) return;
+		for (const [key, val] of Object.entries(src)) {
+			if (typeof val !== "string" || !key.trim()) continue;
+			const prev = out[key];
+			if (!prev || Date.parse(val) >= Date.parse(prev)) out[key] = val;
+		}
+	};
+	apply(a);
+	apply(b);
+	return out;
+}
+function isDeletedAfter(tombstones, id, itemTs) {
+	const deletedIso = tombstones[id];
+	if (!deletedIso) return false;
+	const deletedTs = Date.parse(deletedIso);
+	if (!Number.isFinite(deletedTs)) return true;
+	return deletedTs >= itemTs;
+}
+function isMultiUnitBroadcast(notif) {
+	if (notif.recipient !== "staff") return false;
+	if (notif.targetUnit && notif.targetUnit.trim()) return false;
+	return true;
+}
 function mergeReportingStates(current, incoming) {
+	const deletedRecordIds = mergeTombstoneMap(current.deletedRecordIds, incoming.deletedRecordIds);
+	const deletedGoalIds = mergeTombstoneMap(current.deletedGoalIds, incoming.deletedGoalIds);
+	const deletedYearsSet = /* @__PURE__ */ new Set([...Array.isArray(current.deletedYears) ? current.deletedYears.filter((y) => typeof y === "string") : [], ...Array.isArray(incoming.deletedYears) ? incoming.deletedYears.filter((y) => typeof y === "string") : []]);
+	const incomingDeletedYears = new Set(Array.isArray(incoming.deletedYears) ? incoming.deletedYears.filter((y) => typeof y === "string") : []);
+	if (Array.isArray(incoming.availableYears)) {
+		for (const y of incoming.availableYears) if (typeof y === "string" && !incomingDeletedYears.has(y)) deletedYearsSet.delete(y);
+	}
 	const currentRecords = Array.isArray(current.records) ? current.records : [];
 	const incomingRecords = Array.isArray(incoming.records) ? incoming.records : [];
 	const recordMap = /* @__PURE__ */ new Map();
-	for (const rec of currentRecords) recordMap.set(rec.id, rec);
+	for (const rec of currentRecords) {
+		if (isDeletedAfter(deletedRecordIds, rec.id, recordFreshnessTs(rec))) continue;
+		recordMap.set(rec.id, rec);
+	}
 	for (const rec of incomingRecords) {
+		if (isDeletedAfter(deletedRecordIds, rec.id, recordFreshnessTs(rec))) continue;
 		const existing = recordMap.get(rec.id);
 		recordMap.set(rec.id, existing ? pickNewerRecord(existing, rec) : rec);
 	}
@@ -1676,26 +1725,41 @@ function mergeReportingStates(current, incoming) {
 	for (const notif of incomingNotifs) {
 		const existing = notifMap.get(notif.id);
 		if (!existing) notifMap.set(notif.id, notif);
-		else notifMap.set(notif.id, {
-			...existing,
-			...notif,
-			read: Boolean(existing.read || notif.read),
-			acknowledgedAt: notif.acknowledgedAt ?? existing.acknowledgedAt,
-			acknowledgedBy: notif.acknowledgedBy ?? existing.acknowledgedBy
-		});
+		else {
+			const mergedReadByUnits = Array.from(/* @__PURE__ */ new Set([...Array.isArray(existing.readByUnits) ? existing.readByUnits : [], ...Array.isArray(notif.readByUnits) ? notif.readByUnits : []]));
+			const mergedAckByUnits = {
+				...existing.acknowledgedByUnits ?? {},
+				...notif.acknowledgedByUnits ?? {}
+			};
+			const multiBroadcast = isMultiUnitBroadcast(notif);
+			notifMap.set(notif.id, {
+				...existing,
+				...notif,
+				read: multiBroadcast ? Boolean(notif.read) : Boolean(existing.read || notif.read),
+				...mergedReadByUnits.length > 0 ? { readByUnits: mergedReadByUnits } : {},
+				...Object.keys(mergedAckByUnits).length > 0 ? { acknowledgedByUnits: mergedAckByUnits } : {},
+				acknowledgedAt: notif.acknowledgedAt ?? existing.acknowledgedAt,
+				acknowledgedBy: notif.acknowledgedBy ?? existing.acknowledgedBy
+			});
+		}
 	}
 	const mergedNotifications = Array.from(notifMap.values()).sort((a, b) => Date.parse(b.createdAt || "") - Date.parse(a.createdAt || "")).slice(0, 200);
 	const currentGoals = Array.isArray(current.strategicGoals) ? current.strategicGoals : [];
 	const incomingGoals = Array.isArray(incoming.strategicGoals) ? incoming.strategicGoals : [];
 	const goalMap = /* @__PURE__ */ new Map();
-	for (const goal of currentGoals) goalMap.set(goal.id, goal);
+	for (const goal of currentGoals) {
+		const goalTs = goal.updatedAt ? Date.parse(goal.updatedAt) : 0;
+		if (isDeletedAfter(deletedGoalIds, goal.id, goalTs)) continue;
+		goalMap.set(goal.id, goal);
+	}
 	for (const goal of incomingGoals) {
+		const goalTs = goal.updatedAt ? Date.parse(goal.updatedAt) : 0;
+		if (isDeletedAfter(deletedGoalIds, goal.id, goalTs)) continue;
 		const existing = goalMap.get(goal.id);
 		if (!existing) goalMap.set(goal.id, goal);
 		else {
 			const existingTs = existing.updatedAt ? Date.parse(existing.updatedAt) : 0;
-			const incomingTs = goal.updatedAt ? Date.parse(goal.updatedAt) : 0;
-			goalMap.set(goal.id, incomingTs >= existingTs ? goal : existing);
+			goalMap.set(goal.id, goalTs >= existingTs ? goal : existing);
 		}
 	}
 	const mergedYears = Array.from(/* @__PURE__ */ new Set([
@@ -1703,20 +1767,28 @@ function mergeReportingStates(current, incoming) {
 		...Array.isArray(incoming.availableYears) ? incoming.availableYears : [],
 		current.year,
 		incoming.year
-	])).filter((y) => typeof y === "string" && /^\d{4}$/.test(y)).sort((a, b) => Number(b) - Number(a));
+	])).filter((y) => typeof y === "string" && /^\d{4}$/.test(y) && !deletedYearsSet.has(y)).sort((a, b) => Number(b) - Number(a));
 	const currentPeriods = current.periods && typeof current.periods === "object" ? current.periods : {};
 	const incomingPeriods = incoming.periods && typeof incoming.periods === "object" ? incoming.periods : {};
+	const mergedPeriods = {
+		...currentPeriods,
+		...incomingPeriods
+	};
+	for (const periodKey of Object.keys(mergedPeriods)) {
+		const yearMatch = periodKey.match(/^(\d{4})-/);
+		if (yearMatch && deletedYearsSet.has(yearMatch[1])) delete mergedPeriods[periodKey];
+	}
 	return {
 		...current,
 		...incoming,
 		availableYears: mergedYears,
-		periods: {
-			...currentPeriods,
-			...incomingPeriods
-		},
+		periods: mergedPeriods,
 		strategicGoals: Array.from(goalMap.values()),
 		records: mergedRecords,
-		notifications: mergedNotifications
+		notifications: mergedNotifications,
+		deletedRecordIds,
+		deletedGoalIds,
+		deletedYears: Array.from(deletedYearsSet)
 	};
 }
 // src/utils/riskIntegration.ts
@@ -1848,15 +1920,74 @@ async function initSchema(pool) {
     ALTER TABLE sipetri_app_state
       ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
 
+    CREATE TABLE IF NOT EXISTS sipetri_app_meta (
+      key TEXT PRIMARY KEY,
+      value JSONB NOT NULL DEFAULT '{}'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
     CREATE TABLE IF NOT EXISTS sipetri_users (
       username TEXT PRIMARY KEY,
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL,
       display_name TEXT NOT NULL,
+      parent_unit TEXT NOT NULL DEFAULT '',
       sub_unit TEXT NOT NULL DEFAULT '',
+      unit_code TEXT NOT NULL DEFAULT '',
+      tier SMALLINT NOT NULL DEFAULT 3,
+      tier_label TEXT NOT NULL DEFAULT 'Unit Kerja',
+      position_title TEXT NOT NULL DEFAULT '',
+      hierarchy_path JSONB NOT NULL DEFAULT '[]'::jsonb,
+      monitored_sub_units JSONB NOT NULL DEFAULT '[]'::jsonb,
+      is_custom BOOLEAN NOT NULL DEFAULT FALSE,
       active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    ALTER TABLE sipetri_users
+      ADD COLUMN IF NOT EXISTS parent_unit TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS unit_code TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS tier SMALLINT NOT NULL DEFAULT 3,
+      ADD COLUMN IF NOT EXISTS tier_label TEXT NOT NULL DEFAULT 'Unit Kerja',
+      ADD COLUMN IF NOT EXISTS position_title TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS hierarchy_path JSONB NOT NULL DEFAULT '[]'::jsonb,
+      ADD COLUMN IF NOT EXISTS monitored_sub_units JSONB NOT NULL DEFAULT '[]'::jsonb,
+      ADD COLUMN IF NOT EXISTS is_custom BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+    CREATE TABLE IF NOT EXISTS sipetri_evidence_files (
+      id TEXT PRIMARY KEY,
+      filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      data_base64 TEXT NOT NULL,
+      uploaded_by TEXT NOT NULL DEFAULT '',
+      unit_code TEXT NOT NULL DEFAULT '',
+      verified BOOLEAN NOT NULL DEFAULT FALSE,
+      verified_by TEXT NOT NULL DEFAULT '',
+      verified_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sipetri_evidence_files_unit
+      ON sipetri_evidence_files (unit_code, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS sipetri_audit_logs (
+      id TEXT PRIMARY KEY,
+      action TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL DEFAULT '',
+      actor_username TEXT NOT NULL DEFAULT '',
+      actor_name TEXT NOT NULL DEFAULT '',
+      actor_role TEXT NOT NULL DEFAULT '',
+      summary TEXT NOT NULL,
+      details JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sipetri_audit_logs_created_at
+      ON sipetri_audit_logs (created_at DESC);
 
     CREATE TABLE IF NOT EXISTS sipetri_strategic_goals (
       id TEXT PRIMARY KEY,
@@ -1967,43 +2098,135 @@ function extractRecordYear(period, fallbackYear) {
 	const match = period.match(/\b(\d{4})\b/);
 	return match ? match[1] : fallbackYear;
 }
+function mapUserRowToManagedAccount(row) {
+	const staticPreview = resolveAccountPreview(row.username);
+	const role = row.role === "admin" || row.role === "pimpinan" ? row.role : "staff";
+	const rawHierarchy = Array.isArray(row.hierarchy_path) ? row.hierarchy_path.filter((v) => typeof v === "string") : [];
+	const rawMonitored = Array.isArray(row.monitored_sub_units) ? row.monitored_sub_units.filter((v) => typeof v === "string") : [];
+	const tierNum = Number(row.tier);
+	const tier = tierNum === 1 || tierNum === 2 || tierNum === 3 ? tierNum : staticPreview?.tier;
+	return {
+		userId: row.username,
+		username: row.username,
+		displayName: row.display_name || staticPreview?.displayName || row.username,
+		role,
+		parentUnit: row.parent_unit || staticPreview?.parentUnit || row.sub_unit || "ITPLN",
+		subUnit: row.sub_unit || staticPreview?.subUnit || "",
+		unitCode: row.unit_code || staticPreview?.unitCode || "-",
+		tier,
+		tierLabel: row.tier_label || staticPreview?.tierLabel || "Unit Kerja",
+		positionTitle: row.position_title || staticPreview?.positionTitle || "",
+		hierarchyPath: rawHierarchy.length > 0 ? rawHierarchy : staticPreview?.hierarchyPath ?? (row.sub_unit ? [row.sub_unit] : []),
+		monitoredSubUnits: rawMonitored.length > 0 ? rawMonitored : staticPreview?.monitoredSubUnits ?? [],
+		active: Boolean(row.active),
+		isCustom: Boolean(row.is_custom),
+		updatedAt: row.updated_at ? row.updated_at.toISOString() : void 0
+	};
+}
 async function seedDefaultUsers(pool, config) {
-	const adminHash = hashPassword(config.auth.adminPassword);
-	const unitHash = hashPassword(config.auth.defaultUserPassword);
+	const alreadySeeded = ((await pool.query("SELECT key FROM sipetri_app_meta WHERE key = 'users_seeded_v1'")).rowCount ?? 0) > 0;
 	const seedAccounts = [
 		{
 			username: "admin",
-			passwordHash: adminHash,
 			role: "admin",
 			displayName: "Admin",
-			subUnit: ""
+			parentUnit: "PRP",
+			subUnit: "",
+			unitCode: "A05",
+			tier: 2,
+			tierLabel: "Manajemen Atas",
+			positionTitle: "Administrator",
+			hierarchyPath: ["Rektor", "PRP"],
+			monitoredSubUnits: reportingUnits.map((u) => u.subUnit)
 		},
 		{
 			username: "renbang",
-			passwordHash: adminHash,
 			role: "admin",
 			displayName: "Admin Renbang",
-			subUnit: ""
+			parentUnit: "PRP",
+			subUnit: "",
+			unitCode: "A05",
+			tier: 2,
+			tierLabel: "Manajemen Atas",
+			positionTitle: "Administrator",
+			hierarchyPath: ["Rektor", "PRP"],
+			monitoredSubUnits: reportingUnits.map((u) => u.subUnit)
 		},
 		...UNIT_ACCOUNTS.map((acc) => ({
 			username: acc.username,
-			passwordHash: unitHash,
 			role: acc.role,
 			displayName: acc.displayName,
-			subUnit: acc.subUnit
+			parentUnit: acc.parentUnit,
+			subUnit: acc.subUnit,
+			unitCode: acc.unitCode ?? "-",
+			tier: acc.tier ?? 3,
+			tierLabel: acc.tierLabel ?? "Unit Kerja",
+			positionTitle: acc.positionTitle ?? "",
+			hierarchyPath: acc.hierarchyPath ?? [],
+			monitoredSubUnits: acc.monitoredSubUnits ?? []
 		}))
 	];
-	for (const user of seedAccounts) await pool.query(`
-      INSERT INTO sipetri_users (username, password_hash, role, display_name, sub_unit, active, updated_at)
-      VALUES ($1, $2, $3, $4, $5, TRUE, NOW())
-      ON CONFLICT (username) DO NOTHING
+	if (alreadySeeded) {
+		for (const user of seedAccounts) await pool.query(`
+        UPDATE sipetri_users
+        SET
+          parent_unit = CASE WHEN parent_unit = '' THEN $2 ELSE parent_unit END,
+          unit_code = CASE WHEN unit_code = '' THEN $3 ELSE unit_code END,
+          tier_label = CASE WHEN tier_label = '' THEN $4 ELSE tier_label END,
+          position_title = CASE WHEN position_title = '' THEN $5 ELSE position_title END,
+          hierarchy_path = CASE WHEN hierarchy_path = '[]'::jsonb THEN $6::jsonb ELSE hierarchy_path END,
+          monitored_sub_units = CASE WHEN monitored_sub_units = '[]'::jsonb THEN $7::jsonb ELSE monitored_sub_units END
+        WHERE username = $1 AND is_custom = FALSE
+        `, [
+			user.username,
+			user.parentUnit,
+			user.unitCode,
+			user.tierLabel,
+			user.positionTitle,
+			JSON.stringify(user.hierarchyPath),
+			JSON.stringify(user.monitoredSubUnits)
+		]);
+		return;
+	}
+	const adminHash = hashPassword(config.auth.adminPassword);
+	const unitHash = hashPassword(config.auth.defaultUserPassword);
+	for (const user of seedAccounts) {
+		const passwordHash = user.role === "admin" ? adminHash : unitHash;
+		await pool.query(`
+      INSERT INTO sipetri_users (
+        username, password_hash, role, display_name, parent_unit, sub_unit,
+        unit_code, tier, tier_label, position_title, hierarchy_path,
+        monitored_sub_units, is_custom, active, updated_at
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, FALSE, TRUE, NOW())
+      ON CONFLICT (username) DO UPDATE SET
+        parent_unit = CASE WHEN sipetri_users.parent_unit = '' THEN EXCLUDED.parent_unit ELSE sipetri_users.parent_unit END,
+        unit_code = CASE WHEN sipetri_users.unit_code = '' THEN EXCLUDED.unit_code ELSE sipetri_users.unit_code END,
+        tier = EXCLUDED.tier,
+        tier_label = CASE WHEN sipetri_users.tier_label = '' THEN EXCLUDED.tier_label ELSE sipetri_users.tier_label END,
+        position_title = CASE WHEN sipetri_users.position_title = '' THEN EXCLUDED.position_title ELSE sipetri_users.position_title END,
+        hierarchy_path = CASE WHEN sipetri_users.hierarchy_path = '[]'::jsonb THEN EXCLUDED.hierarchy_path ELSE sipetri_users.hierarchy_path END,
+        monitored_sub_units = CASE WHEN sipetri_users.monitored_sub_units = '[]'::jsonb THEN EXCLUDED.monitored_sub_units ELSE sipetri_users.monitored_sub_units END
       `, [
-		user.username,
-		user.passwordHash,
-		user.role,
-		user.displayName,
-		user.subUnit
-	]);
+			user.username,
+			passwordHash,
+			user.role,
+			user.displayName,
+			user.parentUnit,
+			user.subUnit,
+			user.unitCode,
+			user.tier,
+			user.tierLabel,
+			user.positionTitle,
+			JSON.stringify(user.hierarchyPath),
+			JSON.stringify(user.monitoredSubUnits)
+		]);
+	}
+	await pool.query(`
+    INSERT INTO sipetri_app_meta (key, value, updated_at)
+    VALUES ('users_seeded_v1', '{"seeded":true}'::jsonb, NOW())
+    ON CONFLICT (key) DO NOTHING
+    `);
 }
 async function seedDefaultStrategicGoalsIfEmpty(pool) {
 	const [stateCheck, goalsCheck] = await Promise.all([pool.query("SELECT COUNT(*)::text AS count FROM sipetri_app_state WHERE id = 'primary'"), pool.query("SELECT COUNT(*)::text AS count FROM sipetri_strategic_goals")]);
@@ -2025,24 +2248,299 @@ async function seedDefaultStrategicGoalsIfEmpty(pool) {
 	return DEFAULT_STRATEGIC_GOALS.length;
 }
 async function verifyStoredUserCredentials(pool, rawUsername, password) {
-	const resolved = resolveAccountPreview(rawUsername);
-	if (!resolved) return {
+	const cleaned = rawUsername.trim().toLowerCase();
+	if (!cleaned) return {
 		ok: false,
-		error: "Username atau kata sandi tidak valid."
+		error: "Masukkan username dan kata sandi terlebih dahulu."
 	};
-	const row = (await pool.query("SELECT username, password_hash, active FROM sipetri_users WHERE username = $1", [resolved.username])).rows[0];
-	if (!row || !row.active) return {
+	const staticPreview = resolveAccountPreview(cleaned);
+	const candidates = Array.from(/* @__PURE__ */ new Set([cleaned, ...staticPreview ? [staticPreview.username.toLowerCase()] : []]));
+	const row = (await pool.query(`SELECT * FROM sipetri_users WHERE LOWER(username) = ANY($1::text[]) OR LOWER(sub_unit) = $2 LIMIT 1`, [candidates, cleaned])).rows[0];
+	if (!row) return {
 		ok: false,
-		error: "Akun tidak ditemukan atau dinonaktifkan."
+		error: "Username tidak ditemukan atau akun telah dihapus."
+	};
+	if (!row.active) return {
+		ok: false,
+		error: "Akun sedang dinonaktifkan oleh Admin. Hubungi Admin untuk mengaktifkan kembali."
 	};
 	if (!verifyPassword(password, row.password_hash)) return {
 		ok: false,
 		error: "Username atau kata sandi tidak valid."
 	};
+	const { active: _active, isCustom: _custom, updatedAt: _u, ...summary } = mapUserRowToManagedAccount(row);
 	return {
 		ok: true,
-		username: row.username
+		username: row.username,
+		session: {
+			...summary,
+			loggedInAt: (/* @__PURE__ */ new Date()).toISOString()
+		}
 	};
+}
+async function listManagedUsers(pool, options) {
+	const where = options?.activeOnly ? "WHERE active = TRUE" : "";
+	return (await pool.query(`
+    SELECT * FROM sipetri_users
+    ${where}
+    ORDER BY
+      CASE role WHEN 'admin' THEN 0 WHEN 'pimpinan' THEN 1 ELSE 2 END ASC,
+      tier ASC,
+      sub_unit ASC,
+      username ASC
+    `)).rows.map(mapUserRowToManagedAccount);
+}
+async function getManagedUser(pool, username) {
+	const res = await pool.query("SELECT * FROM sipetri_users WHERE LOWER(username) = $1 LIMIT 1", [username.trim().toLowerCase()]);
+	return res.rows[0] ? mapUserRowToManagedAccount(res.rows[0]) : null;
+}
+async function createManagedUser(pool, input) {
+	const username = input.username.trim().toLowerCase();
+	if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw new Error("Username harus 2 sampai 40 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).");
+	if (!input.password || input.password.length < 6) throw new Error("Kata sandi wajib minimal 6 karakter.");
+	const displayName = input.displayName.trim();
+	if (!displayName) throw new Error("Nama tampilan unit/pengguna wajib diisi.");
+	const staticPreview = resolveAccountPreview(username);
+	const role = input.role === "admin" || input.role === "pimpinan" ? input.role : "staff";
+	const subUnit = (input.subUnit ?? staticPreview?.subUnit ?? (role === "admin" ? "" : username.toUpperCase())).trim();
+	const parentUnit = (input.parentUnit ?? staticPreview?.parentUnit ?? (role === "admin" ? "PRP" : subUnit || "ITPLN")).trim();
+	const unitCode = (input.unitCode ?? staticPreview?.unitCode ?? "-").trim();
+	const tier = input.tier ?? staticPreview?.tier ?? (role === "pimpinan" ? 2 : 3);
+	const tierLabel = input.tierLabel?.trim() || staticPreview?.tierLabel || (tier === 1 ? "Pimpinan" : tier === 2 ? "Manajemen Atas" : "Unit Kerja");
+	const positionTitle = (input.positionTitle ?? staticPreview?.positionTitle ?? (role === "admin" ? "Administrator" : "Kepala Unit")).trim();
+	const hierarchyPath = input.hierarchyPath && input.hierarchyPath.length > 0 ? input.hierarchyPath : staticPreview?.hierarchyPath ?? (parentUnit && parentUnit !== subUnit ? [parentUnit, subUnit] : [subUnit || displayName]);
+	const monitoredSubUnits = input.monitoredSubUnits && input.monitoredSubUnits.length > 0 ? input.monitoredSubUnits : staticPreview?.monitoredSubUnits ?? [];
+	if (((await pool.query("SELECT 1 FROM sipetri_users WHERE LOWER(username) = $1", [username])).rowCount ?? 0) > 0) throw new Error(`Username "${username}" sudah terdaftar.`);
+	const passwordHash = hashPassword(input.password);
+	return mapUserRowToManagedAccount((await pool.query(`
+    INSERT INTO sipetri_users (
+      username, password_hash, role, display_name, parent_unit, sub_unit,
+      unit_code, tier, tier_label, position_title, hierarchy_path,
+      monitored_sub_units, is_custom, active, created_at, updated_at
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, TRUE, $13, NOW(), NOW())
+    RETURNING *
+    `, [
+		username,
+		passwordHash,
+		role,
+		displayName,
+		parentUnit,
+		subUnit,
+		unitCode,
+		tier,
+		tierLabel,
+		positionTitle,
+		JSON.stringify(hierarchyPath),
+		JSON.stringify(monitoredSubUnits),
+		input.active !== false
+	])).rows[0]);
+}
+async function updateManagedUser(pool, rawUsername, patch) {
+	const username = rawUsername.trim().toLowerCase();
+	const existing = (await pool.query("SELECT * FROM sipetri_users WHERE LOWER(username) = $1 LIMIT 1", [username])).rows[0];
+	if (!existing) throw new Error(`Akun "${username}" tidak ditemukan.`);
+	if (patch.newPassword !== void 0 && patch.newPassword !== "") {
+		if (patch.newPassword.length < 6) throw new Error("Kata sandi baru wajib minimal 6 karakter.");
+	}
+	const nextPasswordHash = patch.newPassword && patch.newPassword.length >= 6 ? hashPassword(patch.newPassword) : existing.password_hash;
+	return mapUserRowToManagedAccount((await pool.query(`
+    UPDATE sipetri_users
+    SET
+      password_hash = $2,
+      role = $3,
+      display_name = $4,
+      parent_unit = $5,
+      sub_unit = $6,
+      unit_code = $7,
+      tier = $8,
+      tier_label = $9,
+      position_title = $10,
+      active = $11,
+      updated_at = NOW()
+    WHERE LOWER(username) = $1
+    RETURNING *
+    `, [
+		username,
+		nextPasswordHash,
+		patch.role ?? existing.role,
+		patch.displayName?.trim() || existing.display_name,
+		patch.parentUnit !== void 0 ? patch.parentUnit.trim() : existing.parent_unit,
+		patch.subUnit !== void 0 ? patch.subUnit.trim() : existing.sub_unit,
+		patch.unitCode !== void 0 ? patch.unitCode.trim() : existing.unit_code,
+		patch.tier ?? existing.tier ?? 3,
+		patch.tierLabel?.trim() || existing.tier_label,
+		patch.positionTitle !== void 0 ? patch.positionTitle.trim() : existing.position_title,
+		patch.active !== void 0 ? patch.active : existing.active
+	])).rows[0]);
+}
+async function changeOwnPassword(pool, rawUsername, currentPassword, newPassword) {
+	const username = rawUsername.trim().toLowerCase();
+	if (!currentPassword || !newPassword) return {
+		ok: false,
+		error: "Masukkan kata sandi saat ini dan kata sandi baru terlebih dahulu."
+	};
+	if (newPassword.length < 6) return {
+		ok: false,
+		error: "Kata sandi baru wajib minimal 6 karakter."
+	};
+	if (currentPassword === newPassword) return {
+		ok: false,
+		error: "Kata sandi baru harus berbeda dari kata sandi saat ini."
+	};
+	const row = (await pool.query("SELECT * FROM sipetri_users WHERE LOWER(username) = $1 LIMIT 1", [username])).rows[0];
+	if (!row || !row.active) return {
+		ok: false,
+		error: "Akun tidak ditemukan atau dinonaktifkan."
+	};
+	if (!verifyPassword(currentPassword, row.password_hash)) return {
+		ok: false,
+		error: "Kata sandi saat ini tidak sesuai."
+	};
+	const nextHash = hashPassword(newPassword);
+	await pool.query("UPDATE sipetri_users SET password_hash = $2, updated_at = NOW() WHERE LOWER(username) = $1", [username, nextHash]);
+	return { ok: true };
+}
+async function deleteManagedUser(pool, rawUsername) {
+	const username = rawUsername.trim().toLowerCase();
+	const row = (await pool.query("DELETE FROM sipetri_users WHERE LOWER(username) = $1 RETURNING *", [username])).rows[0];
+	return {
+		deleted: Boolean(row),
+		account: row ? mapUserRowToManagedAccount(row) : null
+	};
+}
+async function saveEvidenceFile(pool, input) {
+	const id = `evd_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+	const row = (await pool.query(`
+    INSERT INTO sipetri_evidence_files (
+      id, filename, mime_type, size_bytes, data_base64, uploaded_by, unit_code
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7)
+    RETURNING id, filename, mime_type, size_bytes, uploaded_by, verified, created_at
+    `, [
+		id,
+		input.filename,
+		input.mimeType,
+		input.sizeBytes,
+		input.dataBase64,
+		input.uploadedBy,
+		input.unitCode
+	])).rows[0];
+	return {
+		id: row.id,
+		name: row.filename,
+		mimeType: row.mime_type,
+		size: row.size_bytes,
+		url: `/api/evidence/${row.id}`,
+		uploadedAt: row.created_at.toISOString(),
+		uploadedBy: row.uploaded_by,
+		verified: row.verified
+	};
+}
+async function getEvidenceFile(pool, id) {
+	const row = (await pool.query("SELECT * FROM sipetri_evidence_files WHERE id = $1 LIMIT 1", [id])).rows[0];
+	if (!row) return null;
+	return {
+		id: row.id,
+		filename: row.filename,
+		mimeType: row.mime_type,
+		sizeBytes: row.size_bytes,
+		dataBase64: row.data_base64,
+		uploadedBy: row.uploaded_by,
+		unitCode: row.unit_code,
+		verified: Boolean(row.verified),
+		verifiedBy: row.verified_by || "",
+		verifiedAt: row.verified_at ? row.verified_at.toISOString() : null,
+		createdAt: row.created_at.toISOString()
+	};
+}
+async function verifyEvidenceFile(pool, id, verified, actorName) {
+	const row = (await pool.query(`
+    UPDATE sipetri_evidence_files
+    SET verified = $2, verified_by = $3, verified_at = CASE WHEN $2 THEN NOW() ELSE NULL END
+    WHERE id = $1
+    RETURNING id, filename, mime_type, size_bytes, uploaded_by, verified, verified_by, verified_at, created_at
+    `, [
+		id,
+		verified,
+		verified ? actorName : ""
+	])).rows[0];
+	if (!row) return null;
+	return {
+		id: row.id,
+		name: row.filename,
+		mimeType: row.mime_type,
+		size: row.size_bytes,
+		url: `/api/evidence/${row.id}`,
+		uploadedAt: row.created_at.toISOString(),
+		uploadedBy: row.uploaded_by,
+		verified: row.verified,
+		verifiedBy: row.verified_by || void 0,
+		verifiedAt: row.verified_at ? row.verified_at.toISOString() : void 0
+	};
+}
+async function deleteEvidenceFile(pool, id) {
+	return ((await pool.query("DELETE FROM sipetri_evidence_files WHERE id = $1", [id])).rowCount ?? 0) > 0;
+}
+async function appendAuditLog(pool, input) {
+	const id = `aud_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+	const res = await pool.query(`
+    INSERT INTO sipetri_audit_logs (
+      id, action, entity_type, entity_id, actor_username, actor_name, actor_role, summary, details
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+    RETURNING *
+    `, [
+		id,
+		input.action,
+		input.entityType,
+		input.entityId ?? "",
+		input.actorUsername ?? "",
+		input.actorName ?? "Sistem",
+		input.actorRole ?? "",
+		input.summary,
+		JSON.stringify(input.details ?? {})
+	]);
+	await pool.query(`
+      DELETE FROM sipetri_audit_logs
+      WHERE id IN (
+        SELECT id FROM sipetri_audit_logs
+        ORDER BY created_at DESC
+        OFFSET 500
+      )
+      `).catch(() => {});
+	const row = res.rows[0];
+	return {
+		id: row.id,
+		action: row.action,
+		entityType: row.entity_type,
+		entityId: row.entity_id,
+		actorUsername: row.actor_username,
+		actorName: row.actor_name,
+		actorRole: row.actor_role,
+		summary: row.summary,
+		details: row.details ?? {},
+		createdAt: row.created_at.toISOString()
+	};
+}
+async function listAuditLogs(pool, limit = 100) {
+	const safeLimit = Math.min(200, Math.max(1, limit));
+	return (await pool.query(`
+    SELECT * FROM sipetri_audit_logs
+    ORDER BY created_at DESC
+    LIMIT $1
+    `, [safeLimit])).rows.map((row) => ({
+		id: row.id,
+		action: row.action,
+		entityType: row.entity_type,
+		entityId: row.entity_id,
+		actorUsername: row.actor_username,
+		actorName: row.actor_name,
+		actorRole: row.actor_role,
+		summary: row.summary,
+		details: row.details ?? {},
+		createdAt: row.created_at.toISOString()
+	}));
 }
 async function loadReportingState(pool) {
 	const result = await pool.query("SELECT state_json, version, updated_at FROM sipetri_app_state WHERE id = 'primary'");
@@ -2514,7 +3012,7 @@ async function saveRiskIntegrationSettings(pool, patch, actorName, envApiKey) {
 		current.webhookSecret,
 		current.settings.webhookSecretRotatedAt,
 		JSON.stringify(nextOrigins),
-		actorName || "Admin PRP"
+		actorName || "Admin"
 	])).rows[0], envApiKey);
 }
 async function rotateRiskIntegrationApiKey(pool, actorName, envApiKey) {
@@ -2556,7 +3054,7 @@ async function rotateRiskIntegrationApiKey(pool, actorName, envApiKey) {
 		current.webhookSecret,
 		current.settings.webhookSecretRotatedAt,
 		JSON.stringify(current.settings.allowedOrigins),
-		actorName || "Admin PRP"
+		actorName || "Admin"
 	]);
 	return {
 		plainKey: generated.plainKey,
@@ -2603,7 +3101,7 @@ async function rotateRiskWebhookSecret(pool, actorName, envApiKey) {
 			current.settings.webhookUrl,
 			secret,
 			JSON.stringify(current.settings.allowedOrigins),
-			actorName || "Admin PRP"
+			actorName || "Admin"
 		])).rows[0], envApiKey).settings
 	};
 }
@@ -2734,7 +3232,7 @@ function applySecurityHeaders(req, res, options) {
 		res.setHeader("Access-Control-Allow-Origin", origin);
 		res.setHeader("Access-Control-Allow-Credentials", "true");
 		res.setHeader("Vary", "Origin");
-		res.setHeader("Access-Control-Allow-Methods", isIntegrationRoute ? "GET, OPTIONS" : "GET, POST, PUT, OPTIONS");
+		res.setHeader("Access-Control-Allow-Methods", isIntegrationRoute ? "GET, OPTIONS" : "GET, POST, PUT, PATCH, DELETE, OPTIONS");
 		res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-API-Key, Authorization");
 	} else if (isIntegrationRoute && options.extraOrigins.length === 0) {
 		res.setHeader("Access-Control-Allow-Origin", origin);
@@ -2886,7 +3384,7 @@ async function handleAdminIntegrationRoutes(req, res, method, pathname, url, ctx
 	if (!session || session.role !== "admin") {
 		sendJson(res, 403, {
 			ok: false,
-			error: "Akses ditolak. Pengaturan Integrasi API hanya dapat diakses oleh Admin PRP."
+			error: "Akses ditolak. Pengaturan Integrasi API hanya dapat diakses oleh Admin."
 		});
 		return true;
 	}
@@ -3074,18 +3572,7 @@ async function handleAuthRoutes(req, res, method, pathname, ctx) {
 			});
 			return true;
 		}
-		const account = resolveAccountPreview(verified.username);
-		if (!account) {
-			sendJson(res, 401, {
-				ok: false,
-				error: "Akun tidak dikenali."
-			});
-			return true;
-		}
-		const session = {
-			...account,
-			loggedInAt: (/* @__PURE__ */ new Date()).toISOString()
-		};
+		const session = verified.session;
 		const token = signSessionToken(session, ctx.config.auth.sessionSecret);
 		res.setHeader("Set-Cookie", formatSessionCookie(token, ctx.config.auth.cookieSecure));
 		sendJson(res, 200, {
@@ -3104,15 +3591,246 @@ async function handleAuthRoutes(req, res, method, pathname, ctx) {
 			});
 			return true;
 		}
-		sendJson(res, 200, {
-			ok: true,
-			session
-		});
+		try {
+			await ctx.ensureReady();
+			const liveAccount = await getManagedUser(ctx.pool, session.username);
+			if (!liveAccount || !liveAccount.active) {
+				res.setHeader("Set-Cookie", formatSessionCookie("", ctx.config.auth.cookieSecure, 0));
+				sendJson(res, 401, {
+					ok: false,
+					error: "Akun telah dihapus atau dinonaktifkan oleh Admin."
+				});
+				return true;
+			}
+			const { active: _a, isCustom: _c, updatedAt: _u, ...summary } = liveAccount;
+			sendJson(res, 200, {
+				ok: true,
+				session: {
+					...summary,
+					loggedInAt: session.loggedInAt
+				}
+			});
+		} catch {
+			sendJson(res, 200, {
+				ok: true,
+				session
+			});
+		}
 		return true;
 	}
 	if (method === "POST" && pathname === "/api/auth/logout") {
 		res.setHeader("Set-Cookie", formatSessionCookie("", ctx.config.auth.cookieSecure, 0));
 		sendJson(res, 200, { ok: true });
+		return true;
+	}
+	return false;
+}
+const ALLOWED_EVIDENCE_MIME = {
+	"application/pdf": [".pdf"],
+	"image/png": [".png"],
+	"image/jpeg": [".jpg", ".jpeg"],
+	"image/webp": [".webp"],
+	"application/msword": [".doc"],
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+	"application/vnd.ms-excel": [".xls"],
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"]
+};
+const PREVIEWABLE_MIME = /* @__PURE__ */ new Set([
+	"application/pdf",
+	"image/png",
+	"image/jpeg",
+	"image/webp"
+]);
+function validateEvidenceUploadPayload(input) {
+	const cleanName = (input.filename || "").trim().replace(/[/\\<>:"|?*\u0000-\u001f]+/g, "_").slice(0, 140);
+	if (!cleanName) return {
+		ok: false,
+		error: "Nama berkas bukti tidak boleh kosong."
+	};
+	const lowerName = cleanName.toLowerCase();
+	const dotIdx = lowerName.lastIndexOf(".");
+	const ext = dotIdx >= 0 ? lowerName.slice(dotIdx) : "";
+	const mimeType = (input.mimeType || "").trim().toLowerCase();
+	const allowedExts = ALLOWED_EVIDENCE_MIME[mimeType];
+	if (!allowedExts || !allowedExts.includes(ext)) return {
+		ok: false,
+		error: "Tipe berkas tidak diizinkan. Gunakan PDF, PNG, JPG, WEBP, DOC/DOCX, atau XLS/XLSX."
+	};
+	const stripped = (input.dataBase64 || "").replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
+	if (!stripped) return {
+		ok: false,
+		error: "Isi berkas bukti kosong."
+	};
+	let buf;
+	try {
+		buf = Buffer.from(stripped, "base64");
+	} catch {
+		return {
+			ok: false,
+			error: "Format berkas tidak dapat dibaca."
+		};
+	}
+	if (buf.length === 0) return {
+		ok: false,
+		error: "Berkas bukti kosong."
+	};
+	if (buf.length > 2097152) return {
+		ok: false,
+		error: "Ukuran berkas melebihi batas maksimum 2 MB. Kompres berkas atau gunakan tautan Cloud Storage."
+	};
+	return {
+		ok: true,
+		cleanName,
+		mimeType,
+		sizeBytes: buf.length,
+		cleanBase64: buf.toString("base64")
+	};
+}
+async function handleEvidenceRoutes(req, res, method, pathname, _url, ctx) {
+	if (pathname !== "/api/evidence" && !pathname.startsWith("/api/evidence/")) return false;
+	await ctx.ensureReady();
+	if (method === "POST" && pathname === "/api/evidence") {
+		const session = getAuthenticatedSession(req, ctx.config);
+		if (!session) {
+			sendJson(res, 401, {
+				ok: false,
+				error: "Sesi login diperlukan untuk mengunggah berkas bukti."
+			});
+			return true;
+		}
+		const body = await readJsonBody(req);
+		const validation = validateEvidenceUploadPayload({
+			filename: typeof body?.filename === "string" ? body.filename : "",
+			mimeType: typeof body?.mimeType === "string" ? body.mimeType : "",
+			dataBase64: typeof body?.dataBase64 === "string" ? body.dataBase64 : ""
+		});
+		if (!validation.ok) {
+			sendJson(res, 400, {
+				ok: false,
+				error: validation.error
+			});
+			return true;
+		}
+		const saved = await saveEvidenceFile(ctx.pool, {
+			filename: validation.cleanName,
+			mimeType: validation.mimeType,
+			sizeBytes: validation.sizeBytes,
+			dataBase64: validation.cleanBase64,
+			uploadedBy: session.displayName || session.username,
+			unitCode: session.subUnit || session.parentUnit || session.username
+		});
+		await appendAuditLog(ctx.pool, {
+			action: "evidence_uploaded",
+			entityType: "evidence",
+			entityId: saved.id,
+			actorUsername: session.username,
+			actorName: session.displayName,
+			actorRole: session.role,
+			summary: `${session.displayName} mengunggah berkas eviden "${saved.name}" (${Math.round(saved.size / 1024)} KB).`
+		}).catch(() => {});
+		sendJson(res, 201, {
+			ok: true,
+			attachment: saved
+		});
+		return true;
+	}
+	const verifyMatch = pathname.match(/^\/api\/evidence\/([^/]+)\/verify$/);
+	if (verifyMatch && (method === "PATCH" || method === "POST")) {
+		const session = getAuthenticatedSession(req, ctx.config);
+		if (!session || session.role !== "admin") {
+			sendJson(res, 403, {
+				ok: false,
+				error: "Hanya Admin yang dapat memverifikasi berkas bukti."
+			});
+			return true;
+		}
+		const fileId = decodeURIComponent(verifyMatch[1]);
+		const verified = (await readJsonBody(req))?.verified !== false;
+		const updated = await verifyEvidenceFile(ctx.pool, fileId, verified, session.displayName || session.username);
+		if (!updated) {
+			sendJson(res, 404, {
+				ok: false,
+				error: "Berkas bukti tidak ditemukan."
+			});
+			return true;
+		}
+		await appendAuditLog(ctx.pool, {
+			action: verified ? "evidence_verified" : "evidence_unverified",
+			entityType: "evidence",
+			entityId: fileId,
+			actorUsername: session.username,
+			actorName: session.displayName,
+			actorRole: session.role,
+			summary: `Admin ${verified ? "memverifikasi" : "membatalkan verifikasi"} berkas eviden "${updated.name}".`
+		}).catch(() => {});
+		sendJson(res, 200, {
+			ok: true,
+			attachment: updated
+		});
+		return true;
+	}
+	const singleMatch = pathname.match(/^\/api\/evidence\/([^/]+)$/);
+	if (!singleMatch) return false;
+	const fileId = decodeURIComponent(singleMatch[1]);
+	if (method === "GET") {
+		const file = await getEvidenceFile(ctx.pool, fileId);
+		if (!file) {
+			sendJson(res, 404, {
+				ok: false,
+				error: "Berkas bukti tidak ditemukan."
+			});
+			return true;
+		}
+		const buf = Buffer.from(file.dataBase64, "base64");
+		const disposition = PREVIEWABLE_MIME.has(file.mimeType) ? "inline" : "attachment";
+		const encodedName = encodeURIComponent(file.filename);
+		res.statusCode = 200;
+		res.setHeader("Content-Type", file.mimeType);
+		res.setHeader("Content-Length", String(buf.length));
+		res.setHeader("Content-Disposition", `${disposition}; filename="${file.filename.replace(/"/g, "")}"; filename*=UTF-8''${encodedName}`);
+		res.setHeader("Cache-Control", "private, max-age=300");
+		res.end(buf);
+		return true;
+	}
+	if (method === "DELETE") {
+		const session = getAuthenticatedSession(req, ctx.config);
+		if (!session) {
+			sendJson(res, 401, {
+				ok: false,
+				error: "Sesi login diperlukan untuk menghapus berkas bukti."
+			});
+			return true;
+		}
+		const existing = await getEvidenceFile(ctx.pool, fileId);
+		if (!existing) {
+			sendJson(res, 404, {
+				ok: false,
+				error: "Berkas bukti tidak ditemukan."
+			});
+			return true;
+		}
+		const ownerCode = (session.subUnit || session.parentUnit || session.username).trim().toLowerCase();
+		if (session.role !== "admin" && existing.unitCode.trim().toLowerCase() !== ownerCode) {
+			sendJson(res, 403, {
+				ok: false,
+				error: "Anda tidak berhak menghapus berkas bukti milik unit lain."
+			});
+			return true;
+		}
+		await deleteEvidenceFile(ctx.pool, fileId);
+		await appendAuditLog(ctx.pool, {
+			action: "evidence_deleted",
+			entityType: "evidence",
+			entityId: fileId,
+			actorUsername: session.username,
+			actorName: session.displayName,
+			actorRole: session.role,
+			summary: `${session.displayName} menghapus berkas eviden "${existing.filename}".`
+		}).catch(() => {});
+		sendJson(res, 200, {
+			ok: true,
+			deleted: true
+		});
 		return true;
 	}
 	return false;
@@ -3344,6 +4062,15 @@ async function handleRiskIntegrationRoutes(req, res, method, pathname, url, ctx)
 	}
 	return false;
 }
+// src/utils/triwulanInput.ts
+/** Returns the numeric realisation (0-100) or null when empty/invalid/negative. */
+function parsePercentValue(raw) {
+	const value = (raw ?? "").trim().replace(/%/g, "").replace(/,/g, ".");
+	if (!value || value.startsWith("-") || !/^\d+(\.\d+)?$/.test(value)) return null;
+	const num = Number(value);
+	if (!Number.isFinite(num) || num < 0 || num > 100) return null;
+	return Math.round(num * 100) / 100;
+}
 // server/routes/stateRoutes.ts
 function waitWithTimeout(promise, timeoutMs) {
 	return new Promise((resolve) => {
@@ -3354,6 +4081,43 @@ function waitWithTimeout(promise, timeoutMs) {
 			resolve();
 		});
 	});
+}
+function validateIncomingReportingPayload(payload, existingState) {
+	const records = Array.isArray(payload.records) ? payload.records : [];
+	for (const record of records) {
+		if (record.type !== "Laporan Triwulan" || !Array.isArray(record.triwulanPrograms)) continue;
+		for (const prog of record.triwulanPrograms) for (const sas of prog.sasaranList ?? []) {
+			const rawPct = (sas.percentage ?? "").trim();
+			if (!rawPct) continue;
+			if (rawPct.startsWith("-")) return `Capaian persentase (${rawPct}%) pada "${prog.program || record.title}" tidak boleh negatif. Masukkan rentang 0 sampai 100.`;
+			const parsed = parsePercentValue(rawPct);
+			if (parsed === null || parsed < 0 || parsed > 100) return `Capaian persentase (${rawPct}%) pada "${prog.program || record.title}" di luar rentang valid 0 sampai 100.`;
+		}
+	}
+	const activeGoalsSource = Array.isArray(existingState?.strategicGoals) && existingState.strategicGoals.length > 0 ? existingState.strategicGoals : Array.isArray(payload.strategicGoals) ? payload.strategicGoals : [];
+	if (activeGoalsSource.length > 0) {
+		const activeById = new Set(activeGoalsSource.filter((g) => g.active !== false).map((g) => g.id));
+		const activeByName = new Set(activeGoalsSource.filter((g) => g.active !== false).map((g) => g.name.trim().toLowerCase()));
+		const existingById = /* @__PURE__ */ new Map();
+		for (const prev of existingState?.records ?? []) existingById.set(prev.id, prev);
+		for (const record of records) {
+			if (record.type !== "Sasaran Kinerja" || record.status !== "Menunggu") continue;
+			const prev = existingById.get(record.id);
+			if (!(!prev || prev.status !== "Menunggu" || record.updatedAt && record.updatedAt !== prev.updatedAt) || !Array.isArray(record.criteriaData)) continue;
+			for (const criteria of record.criteriaData) {
+				const strategies = criteria.strategies?.length ? criteria.strategies : criteria.strategy ? [criteria.strategy] : [];
+				for (const strat of strategies) {
+					const goalId = strat.strategicGoalId?.trim() || "";
+					const goalName = (strat.name || criteria.name || "").trim();
+					if (!goalId && !goalName) continue;
+					const validById = goalId ? activeById.has(goalId) : false;
+					const validByName = goalName ? activeByName.has(goalName.toLowerCase()) : false;
+					if (!validById && !validByName) return `Sasaran Strategis "${goalName || goalId}" sudah dihapus atau dinonaktifkan oleh Admin. Pilih Sasaran Strategis aktif sebelum mengirim.`;
+				}
+			}
+		}
+	}
+	return null;
 }
 async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 	if (method === "GET" && pathname === "/api/events") {
@@ -3402,14 +4166,13 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 		return true;
 	}
 	if (method === "PUT" && pathname === "/api/state") {
-		if (ctx.config.auth.requireAuthForStateWrite) {
-			if (!getAuthenticatedSession(req, ctx.config)) {
-				sendJson(res, 401, {
-					ok: false,
-					error: "Sesi login server diperlukan untuk menyimpan perubahan. Silakan masuk ulang."
-				});
-				return true;
-			}
+		const session = getAuthenticatedSession(req, ctx.config);
+		if (ctx.config.auth.requireAuthForStateWrite && !session) {
+			sendJson(res, 401, {
+				ok: false,
+				error: "Sesi login server diperlukan untuk menyimpan perubahan. Silakan masuk ulang."
+			});
+			return true;
 		}
 		await ctx.ensureReady();
 		const body = await readJsonBody(req);
@@ -3423,7 +4186,25 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			});
 			return true;
 		}
+		const validationError = validateIncomingReportingPayload(payload, (await loadReportingState(ctx.pool)).state);
+		if (validationError) {
+			sendJson(res, 400, {
+				ok: false,
+				error: validationError
+			});
+			return true;
+		}
 		const saved = await saveReportingState(ctx.pool, payload, baseVersion);
+		if (wrapped?.audit?.action && wrapped.audit.summary) await appendAuditLog(ctx.pool, {
+			action: wrapped.audit.action,
+			entityType: wrapped.audit.entityType || "state",
+			entityId: wrapped.audit.entityId || "",
+			actorUsername: session?.username || "",
+			actorName: session?.displayName || "Pengguna",
+			actorRole: session?.role || "",
+			summary: wrapped.audit.summary,
+			details: wrapped.audit.details ?? {}
+		}).catch(() => {});
 		ctx.eventHub.broadcastAppStateUpdate({
 			version: saved.version,
 			updatedAt: saved.updatedAt
@@ -3452,6 +4233,273 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			integrationNotified: saved.strategicGoalsChanged || saved.sasaranKinerjaChanged
 		});
 		return true;
+	}
+	return false;
+}
+// server/routes/userRoutes.ts
+async function handleUserRoutes(req, res, method, pathname, url, ctx) {
+	if (method === "GET" && pathname === "/api/users/directory") {
+		await ctx.ensureReady();
+		const users = await listManagedUsers(ctx.pool, { activeOnly: true });
+		sendJson(res, 200, {
+			ok: true,
+			total: users.length,
+			users: users.map((u) => ({
+				userId: u.userId,
+				username: u.username,
+				displayName: u.displayName,
+				role: u.role,
+				parentUnit: u.parentUnit,
+				subUnit: u.subUnit,
+				unitCode: u.unitCode,
+				tier: u.tier,
+				tierLabel: u.tierLabel,
+				positionTitle: u.positionTitle,
+				hierarchyPath: u.hierarchyPath,
+				monitoredSubUnits: u.monitoredSubUnits
+			}))
+		});
+		return true;
+	}
+	if (method === "POST" && pathname === "/api/auth/change-password") {
+		const session = getAuthenticatedSession(req, ctx.config);
+		if (!session) {
+			sendJson(res, 401, {
+				ok: false,
+				error: "Sesi login diperlukan untuk mengganti kata sandi."
+			});
+			return true;
+		}
+		await ctx.ensureReady();
+		const body = await readJsonBody(req);
+		const currentPassword = typeof body?.currentPassword === "string" ? body.currentPassword : "";
+		const newPassword = typeof body?.newPassword === "string" ? body.newPassword : "";
+		const result = await changeOwnPassword(ctx.pool, session.username, currentPassword, newPassword);
+		if (!result.ok) {
+			sendJson(res, 400, {
+				ok: false,
+				error: result.error
+			});
+			return true;
+		}
+		await appendAuditLog(ctx.pool, {
+			action: "password_changed",
+			entityType: "user",
+			entityId: session.username,
+			actorUsername: session.username,
+			actorName: session.displayName,
+			actorRole: session.role,
+			summary: `Akun @${session.username} (${session.displayName}) memperbarui kata sandinya sendiri.`
+		}).catch(() => {});
+		sendJson(res, 200, {
+			ok: true,
+			message: "Kata sandi berhasil diperbarui."
+		});
+		return true;
+	}
+	if (pathname === "/api/admin/audit-logs") {
+		const session = getAuthenticatedSession(req, ctx.config);
+		if (!session || session.role !== "admin") {
+			sendJson(res, 403, {
+				ok: false,
+				error: "Akses ditolak. Log audit hanya dapat diakses oleh Admin."
+			});
+			return true;
+		}
+		await ctx.ensureReady();
+		if (method === "GET") {
+			const rawLimit = Number.parseInt(url.searchParams.get("limit") || "100", 10);
+			const logs = await listAuditLogs(ctx.pool, Number.isFinite(rawLimit) ? rawLimit : 100);
+			sendJson(res, 200, {
+				ok: true,
+				total: logs.length,
+				logs
+			});
+			return true;
+		}
+		if (method === "POST") {
+			const body = await readJsonBody(req);
+			const action = typeof body?.action === "string" ? body.action.trim() : "";
+			const entityType = typeof body?.entityType === "string" ? body.entityType.trim() : "system";
+			const entityId = typeof body?.entityId === "string" ? body.entityId.trim() : "";
+			const summary = typeof body?.summary === "string" ? body.summary.trim() : "";
+			if (!action || !summary) {
+				sendJson(res, 400, {
+					ok: false,
+					error: "Data audit tidak lengkap."
+				});
+				return true;
+			}
+			sendJson(res, 201, {
+				ok: true,
+				log: await appendAuditLog(ctx.pool, {
+					action,
+					entityType,
+					entityId,
+					actorUsername: session.username,
+					actorName: session.displayName,
+					actorRole: session.role,
+					summary,
+					details: body?.details && typeof body.details === "object" ? body.details : {}
+				})
+			});
+			return true;
+		}
+	}
+	if (pathname === "/api/admin/users" || pathname.startsWith("/api/admin/users/")) {
+		const session = getAuthenticatedSession(req, ctx.config);
+		if (!session || session.role !== "admin") {
+			sendJson(res, 403, {
+				ok: false,
+				error: "Akses ditolak. Manajemen akun hanya dapat diakses oleh Admin."
+			});
+			return true;
+		}
+		await ctx.ensureReady();
+		if (method === "GET" && pathname === "/api/admin/users") {
+			const users = await listManagedUsers(ctx.pool);
+			sendJson(res, 200, {
+				ok: true,
+				total: users.length,
+				users
+			});
+			return true;
+		}
+		if (method === "POST" && pathname === "/api/admin/users") {
+			const body = await readJsonBody(req);
+			try {
+				const created = await createManagedUser(ctx.pool, {
+					username: typeof body?.username === "string" ? body.username : "",
+					password: typeof body?.password === "string" ? body.password : "",
+					role: body?.role === "admin" || body?.role === "pimpinan" ? body.role : "staff",
+					displayName: typeof body?.displayName === "string" ? body.displayName : "",
+					parentUnit: typeof body?.parentUnit === "string" ? body.parentUnit : void 0,
+					subUnit: typeof body?.subUnit === "string" ? body.subUnit : void 0,
+					unitCode: typeof body?.unitCode === "string" ? body.unitCode : void 0,
+					tier: body?.tier === 1 || body?.tier === 2 || body?.tier === 3 ? body.tier : void 0,
+					tierLabel: typeof body?.tierLabel === "string" ? body.tierLabel : void 0,
+					positionTitle: typeof body?.positionTitle === "string" ? body.positionTitle : void 0,
+					hierarchyPath: Array.isArray(body?.hierarchyPath) ? body.hierarchyPath.filter((v) => typeof v === "string") : void 0,
+					monitoredSubUnits: Array.isArray(body?.monitoredSubUnits) ? body.monitoredSubUnits.filter((v) => typeof v === "string") : void 0,
+					active: typeof body?.active === "boolean" ? body.active : true
+				});
+				await appendAuditLog(ctx.pool, {
+					action: "user_created",
+					entityType: "user",
+					entityId: created.username,
+					actorUsername: session.username,
+					actorName: session.displayName,
+					actorRole: session.role,
+					summary: `Admin membuat akun @${created.username} (${created.displayName}, peran ${created.role}, unit ${created.subUnit || "-"}).`,
+					details: {
+						role: created.role,
+						subUnit: created.subUnit
+					}
+				}).catch(() => {});
+				sendJson(res, 201, {
+					ok: true,
+					user: created
+				});
+			} catch (err) {
+				sendJson(res, 400, {
+					ok: false,
+					error: err instanceof Error ? err.message : String(err)
+				});
+			}
+			return true;
+		}
+		const targetUsername = decodeURIComponent(pathname.slice(17)).trim().toLowerCase();
+		if (!targetUsername) {
+			sendJson(res, 400, {
+				ok: false,
+				error: "Username akun tidak valid."
+			});
+			return true;
+		}
+		if (method === "PUT") {
+			const body = await readJsonBody(req);
+			if (targetUsername === session.username.toLowerCase() && body?.active === false) {
+				sendJson(res, 400, {
+					ok: false,
+					error: "Anda tidak dapat menonaktifkan akun Admin yang sedang digunakan."
+				});
+				return true;
+			}
+			try {
+				const updated = await updateManagedUser(ctx.pool, targetUsername, {
+					displayName: typeof body?.displayName === "string" ? body.displayName : void 0,
+					role: body?.role === "admin" || body?.role === "pimpinan" || body?.role === "staff" ? body.role : void 0,
+					parentUnit: typeof body?.parentUnit === "string" ? body.parentUnit : void 0,
+					subUnit: typeof body?.subUnit === "string" ? body.subUnit : void 0,
+					unitCode: typeof body?.unitCode === "string" ? body.unitCode : void 0,
+					tier: body?.tier === 1 || body?.tier === 2 || body?.tier === 3 ? body.tier : void 0,
+					tierLabel: typeof body?.tierLabel === "string" ? body.tierLabel : void 0,
+					positionTitle: typeof body?.positionTitle === "string" ? body.positionTitle : void 0,
+					active: typeof body?.active === "boolean" ? body.active : void 0,
+					newPassword: typeof body?.newPassword === "string" ? body.newPassword : void 0
+				});
+				const resetFlag = typeof body?.newPassword === "string" && body.newPassword.length >= 6;
+				await appendAuditLog(ctx.pool, {
+					action: resetFlag ? "user_password_reset" : "user_updated",
+					entityType: "user",
+					entityId: updated.username,
+					actorUsername: session.username,
+					actorName: session.displayName,
+					actorRole: session.role,
+					summary: resetFlag ? `Admin mereset kata sandi dan memperbarui akun @${updated.username} (${updated.displayName}).` : `Admin memperbarui akun @${updated.username} (${updated.displayName}, status ${updated.active ? "Aktif" : "Nonaktif"}).`,
+					details: {
+						active: updated.active,
+						role: updated.role
+					}
+				}).catch(() => {});
+				sendJson(res, 200, {
+					ok: true,
+					user: updated
+				});
+			} catch (err) {
+				sendJson(res, 400, {
+					ok: false,
+					error: err instanceof Error ? err.message : String(err)
+				});
+			}
+			return true;
+		}
+		if (method === "DELETE") {
+			if (targetUsername === session.username.toLowerCase()) {
+				sendJson(res, 400, {
+					ok: false,
+					error: "Akun Admin yang sedang login tidak dapat dihapus."
+				});
+				return true;
+			}
+			const result = await deleteManagedUser(ctx.pool, targetUsername);
+			if (!result.deleted) {
+				sendJson(res, 404, {
+					ok: false,
+					error: `Akun "@${targetUsername}" tidak ditemukan.`
+				});
+				return true;
+			}
+			await appendAuditLog(ctx.pool, {
+				action: "user_deleted",
+				entityType: "user",
+				entityId: targetUsername,
+				actorUsername: session.username,
+				actorName: session.displayName,
+				actorRole: session.role,
+				summary: `Admin menghapus akun @${targetUsername} (${result.account?.displayName || targetUsername}).`,
+				details: {
+					subUnit: result.account?.subUnit ?? "",
+					role: result.account?.role ?? ""
+				}
+			}).catch(() => {});
+			sendJson(res, 200, {
+				ok: true,
+				deleted: true,
+				username: targetUsername
+			});
+			return true;
+		}
 	}
 	return false;
 }
@@ -3516,6 +4564,8 @@ function createApiApp(options) {
 		try {
 			if (await handleHealthRoutes(req, res, method, pathname, ctx)) return;
 			if (await handleAuthRoutes(req, res, method, pathname, ctx)) return;
+			if (await handleUserRoutes(req, res, method, pathname, url, ctx)) return;
+			if (await handleEvidenceRoutes(req, res, method, pathname, url, ctx)) return;
 			if (await handleStateRoutes(req, res, method, pathname, url, ctx)) return;
 			if (await handleAdminIntegrationRoutes(req, res, method, pathname, url, ctx)) return;
 			if (await handleRiskIntegrationRoutes(req, res, method, pathname, url, ctx)) return;

@@ -2,12 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Icon } from "../components/Icon"
 import { IndukUnitReportingChart } from "../components/MonitoringOverview"
 import {
-  compareQuarters,
   formatStatusLabel,
   getDeadlineCardModel,
   getPeriodState,
-  quarterFromMonth,
 } from "../utils/workflow"
+import { summarizeQuarterRealCondition } from "../utils/statusRules"
 import { extractDashboardAnnualMetrics } from "../utils/drafts"
 import {
   computeUnitQuarterAchievement,
@@ -360,10 +359,55 @@ export function Dashboard({
               ? "Status RKA: Draf Tersimpan"
               : "Status RKA: Belum Diajukan"
 
-  const approvedDocCount = unitRecords.filter(
+  const yearUnitRecords = useMemo(
+    () =>
+      unitRecords.filter((r) => {
+        if (!r.period.includes(year)) return false
+        if (r.status !== "Draf") return true
+        const hasTriwulanContent = Boolean(
+          r.triwulanPrograms?.some((p) =>
+            p.sasaranList.some(
+              (s) =>
+                Boolean(s.draftSavedAt) ||
+                Boolean(s.stage.trim()) ||
+                Boolean(s.realization.trim()) ||
+                (Boolean(s.percentage.trim()) && Number(s.percentage) > 0),
+            ),
+          ),
+        )
+        const hasAnnualContent = Boolean(
+          r.criteriaData?.some((c) => {
+            const strategies = c.strategies?.length ? c.strategies : [c.strategy]
+            return strategies.some((st) =>
+              st.programs.some(
+                (p) =>
+                  p.name.trim() ||
+                  (p.sasaranList ?? []).some((s) => s.sasaran.trim()),
+              ),
+            )
+          }),
+        )
+        return hasTriwulanContent || hasAnnualContent
+      }),
+    [unitRecords, year],
+  )
+
+  const approvedDocCount = yearUnitRecords.filter(
     (r) => r.status === "Disetujui" && !r.unsubmittedClosed,
   ).length
-  const draftDocCount = unitRecords.filter((r) => r.status === "Draf").length
+  const draftDocCount = yearUnitRecords.filter((r) => r.status === "Draf").length
+
+  const activeConditionSummary = useMemo(
+    () =>
+      summarizeQuarterRealCondition({
+        record: activeQuarterSubmitted,
+        quarter,
+        year,
+        periods: data.periods,
+        nowMs,
+      }),
+    [activeQuarterSubmitted, quarter, year, data.periods, nowMs],
+  )
 
   const annualRawStatus =
     prereq.approvedRecord?.status ??
@@ -372,54 +416,6 @@ export function Dashboard({
       : annualDraftRecord
         ? "Draf / Aktif"
         : (annualRecord?.status ?? "Belum Dimulai"))
-
-  const summarizeQuarterCondition = (
-    rec: typeof activeQuarterSubmitted,
-    q: string,
-  ): string => {
-    if (!rec?.triwulanPrograms?.length) return ""
-    let unfinishedCount = 0
-    let lateAchievedCount = 0
-    for (const prog of rec.triwulanPrograms) {
-      for (const sas of prog.sasaranList) {
-        const startQ =
-          sas.startQuarter || quarterFromMonth(sas.monthStart) || "I"
-        const targetQ =
-          sas.targetQuarter ||
-          quarterFromMonth(sas.monthEnd || sas.monthStart) ||
-          startQ
-        const pct = sas.isLockedCompleted
-          ? 100
-          : Number.parseFloat((sas.percentage ?? "").replace("%", "")) || 0
-        if (sas.lateStatus === "Pencapaian Terlambat") {
-          lateAchievedCount += 1
-        } else if (
-          pct < 100 &&
-          (q === "IV" ||
-            compareQuarters(q, targetQ) >= 0 ||
-            sas.lateStatus === "Terlambat" ||
-            sas.lateStatus === "Tidak Terselesaikan")
-        ) {
-          unfinishedCount += 1
-        }
-      }
-    }
-    if (q === "IV" && unfinishedCount > 0) {
-      return lateAchievedCount > 0
-        ? `${unfinishedCount} tidak terselesaikan · ${lateAchievedCount} terlambat`
-        : `${unfinishedCount} sasaran tidak terselesaikan`
-    }
-    if (unfinishedCount > 0 && lateAchievedCount > 0) {
-      return `${unfinishedCount} belum selesai · ${lateAchievedCount} terlambat`
-    }
-    if (unfinishedCount > 0) {
-      return `${unfinishedCount} sasaran belum selesai`
-    }
-    if (lateAchievedCount > 0) {
-      return `${lateAchievedCount} pencapaian terlambat`
-    }
-    return ""
-  }
 
   const documents: Array<{
     title: string
@@ -451,7 +447,7 @@ export function Dashboard({
           Boolean(record.unsubmittedClosed) &&
           record.period === `Triwulan ${q} · ${year}`,
       )
-      const hasDraft = unitRecords.some(
+      const hasDraft = yearUnitRecords.some(
         (record) =>
           record.type === "Laporan Triwulan" &&
           record.period === `Triwulan ${q} · ${year}` &&
@@ -475,19 +471,21 @@ export function Dashboard({
 
       const rawStatus = isQuarterLocked
         ? submitted!.status
-        : isClosedUnsubmitted
-          ? "Tidak Terlaporkan"
-          : (hasDraft && qPeriodState.canSubmit) ||
-            (q === quarter && prereq.canAccessTriwulan && qPeriodState.canSubmit)
-            ? hasDraft
-              ? "Draf / Aktif"
-              : submitted?.status ?? "Siap Diisi"
-            : (submitted?.status ??
-              (prereq.canAccessTriwulan
-                ? qPeriodState.canSubmit
-                  ? "Siap Diisi"
-                  : "Terkunci"
-                : "Terkunci"))
+        : submitted?.status === "Revisi"
+          ? "Revisi"
+          : isClosedUnsubmitted
+            ? "Tidak Terlaporkan"
+            : (hasDraft && qPeriodState.canSubmit) ||
+              (q === quarter && prereq.canAccessTriwulan && qPeriodState.canSubmit)
+              ? hasDraft
+                ? "Draf / Aktif"
+                : submitted?.status ?? "Siap Diisi"
+              : (submitted?.status ??
+                (prereq.canAccessTriwulan
+                  ? qPeriodState.canSubmit
+                    ? "Siap Diisi"
+                    : "Terkunci"
+                  : "Terkunci"))
 
       const displayStatus =
         rawStatus === "Disetujui"
@@ -497,7 +495,13 @@ export function Dashboard({
       const conditionNote = isClosedUnsubmitted
         ? "Periode sudah tutup"
         : submitted
-          ? summarizeQuarterCondition(submitted, q)
+          ? summarizeQuarterRealCondition({
+              record: submitted,
+              quarter: q,
+              year,
+              periods: data.periods,
+              nowMs,
+            }).summaryText
           : ""
 
       return {
@@ -539,7 +543,7 @@ export function Dashboard({
             ? "Rentang tanggal periode belum valid. Hubungi Admin."
             : `Sasaran Kinerja ${year} telah berstatus Sudah Sesuai. Data program kerja siap dilaporkan pada Triwulan ${quarter}.`
 
-  const revisionRecords = unitRecords.filter(
+  const revisionRecords = yearUnitRecords.filter(
     (record) => record.status === "Revisi",
   )
   const revisionCount = revisionRecords.length
@@ -756,8 +760,8 @@ export function Dashboard({
             {formatCapaianPercent(activeAchievement.capaianPercent)}
           </strong>
           <small>
-            Rata-rata {activeAchievement.totalSasaran} sasaran ·{" "}
-            {activeAchievement.completedSasaran} tuntas 100%
+            {activeConditionSummary.summaryText ||
+              `Rata-rata ${activeAchievement.totalSasaran} sasaran`}
           </small>
         </article>
 
@@ -787,14 +791,14 @@ export function Dashboard({
 
         <article className="panel kpi-card unit-kpi-card">
           <div className="unit-kpi-head">
-            <span className="kpi-label">Arsip Dokumen</span>
+            <span className="kpi-label">Arsip Dokumen {year}</span>
             <span className="action-icon amber">
               <Icon name="history" size={16} />
             </span>
           </div>
-          <strong>{unitRecords.length}</strong>
+          <strong>{yearUnitRecords.length}</strong>
           <small>
-            {approvedDocCount} sudah sesuai · {draftDocCount} draf
+            {approvedDocCount} sudah dilaporkan · {draftDocCount} draf
           </small>
         </article>
       </section>
@@ -1189,7 +1193,7 @@ export function Dashboard({
               </button>
             </div>
             <div className="activity-list">
-              {unitRecords
+              {yearUnitRecords
                 .filter((record) => record.status !== "Draf")
                 .slice(0, 4)
                 .map((record) => (
@@ -1208,12 +1212,15 @@ export function Dashboard({
                     <div>
                       <strong>{record.title}</strong>
                       <p>
-                        {formatStatusLabel(record.status)} · {record.sentAt}
+                        {record.status === "Disetujui"
+                          ? "Sudah Dilaporkan"
+                          : formatStatusLabel(record.status)}{" "}
+                        · {record.sentAt}
                       </p>
                     </div>
                   </div>
                 ))}
-              {!unitRecords.some((record) => record.status !== "Draf") && (
+              {!yearUnitRecords.some((record) => record.status !== "Draf") && (
                 <div className="dashboard-empty-activity">
                   <p>
                     Belum ada dokumen terkirim untuk {ownTargetPhrase}. Mulai
@@ -1345,7 +1352,9 @@ export function Dashboard({
 
             <article className="panel admin-dash-kpi-card">
               <div className="admin-dash-kpi-head">
-                <span className="admin-kpi-label">Revisi &amp; Tertunggak</span>
+                <span className="admin-kpi-label">
+                  Revisi &amp; Tidak Terselesaikan
+                </span>
                 <span className="admin-kpi-icon admin-kpi-icon-red">
                   <Icon name="alert" size={17} />
                 </span>
@@ -1356,7 +1365,8 @@ export function Dashboard({
               </strong>
               <small className="admin-dash-kpi-note">
                 {leaderMonitoringSummary.revisionCount} revisi ·{" "}
-                {leaderMonitoringSummary.activeCarryOverCount} carry-over aktif
+                {leaderMonitoringSummary.activeCarryOverCount} tidak
+                terselesaikan
               </small>
             </article>
           </div>

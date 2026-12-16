@@ -162,10 +162,12 @@ export function DetailModal({
             id={`detail-edit-${primaryIdx}`}
             name={`detailEdit[${primaryIdx}]`}
             aria-label={ariaLabel}
+            maxLength={600}
             style={options?.centerText ? { textAlign: "center" } : undefined}
             value={val}
             onChange={(e) => handleMultiUpdate(e.target.value)}
           />
+          <small className="char-counter">{val.length}/600</small>
           {!showRowNoteCol && noteItem?.note && (
             <div className="cell-note">
               <strong>Catatan:</strong>

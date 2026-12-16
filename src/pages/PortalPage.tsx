@@ -150,18 +150,24 @@ function PortalUnitsModal({
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase()
     return Object.entries(unitOptions)
-      .map(([parent, children]) => ({
-        parent,
-        units: children.length ? children : [parent],
-      }))
-      .filter((group) => {
-        if (!q) return true
-        return (
-          group.parent.toLowerCase().includes(q) ||
-          group.units.some((u) => u.toLowerCase().includes(q))
-        )
+      .map(([parent, children]) => {
+        const allUnits = children.length ? children : [parent]
+        if (!q) {
+          return { parent, units: allUnits }
+        }
+        const parentMatches = parent.toLowerCase().includes(q)
+        const matchingUnits = parentMatches
+          ? allUnits
+          : allUnits.filter((u) => u.toLowerCase().includes(q))
+        return { parent, units: matchingUnits }
       })
+      .filter((group) => group.units.length > 0)
   }, [query])
+
+  const matchedUnitCount = useMemo(
+    () => groups.reduce((sum, group) => sum + group.units.length, 0),
+    [groups],
+  )
 
   return (
     <AnimatePresence>
@@ -238,7 +244,11 @@ function PortalUnitsModal({
             </div>
 
             <div className="portal-modal-foot">
-              <span>Total terpetakan: {PORTAL_UNIT_COUNT} unit kerja</span>
+              <span>
+                {query.trim()
+                  ? `Menampilkan ${matchedUnitCount} unit yang cocok`
+                  : `Total terpetakan: ${PORTAL_UNIT_COUNT} unit kerja`}
+              </span>
               <div className="portal-modal-foot-actions">
                 <button
                   type="button"
@@ -612,7 +622,7 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
                   <span className="portal-btn-help-icon" aria-hidden="true">
                     <PortalGlyph name="phone" size={16} />
                   </span>
-                  <span>Kontak PRP</span>
+                  <span>Kontak Admin</span>
                 </motion.a>
               </motion.div>
             </motion.div>

@@ -32,7 +32,7 @@ export function AdminMasterSasaranStrategis({
 }: {
   notify: NotifyFn
 }) {
-  const { data, setData } = useReporting()
+  const { data, saveStateNow } = useReporting()
   const { session } = useAuth()
   const [query, setQuery] = useState("")
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("Semua")
@@ -115,28 +115,47 @@ export function AdminMasterSasaranStrategis({
     })
   }
 
-  const handleToggleGoalActive = (goal: MasterStrategicGoal) => {
+  const handleToggleGoalActive = async (goal: MasterStrategicGoal) => {
     const nowIso = new Date().toISOString()
     const nextActive = goal.active === false
-    const res = updateMasterStrategicGoal(
-      goals,
-      goal.id,
-      {
-        code: goal.code,
-        name: goal.name,
-        description: goal.description ?? "",
-        active: nextActive,
+    let errorMsg = ""
+    const saved = await saveStateNow(
+      (current) => {
+        const res = updateMasterStrategicGoal(
+          current.strategicGoals ?? [],
+          goal.id,
+          {
+            code: goal.code,
+            name: goal.name,
+            description: goal.description ?? "",
+            active: nextActive,
+          },
+          nowIso,
+        )
+        if (!res.ok) {
+          errorMsg = res.error
+          return current
+        }
+        return {
+          ...current,
+          strategicGoals: res.list,
+        }
       },
-      nowIso,
+      {
+        action: nextActive ? "master_goal_activated" : "master_goal_deactivated",
+        entityType: "strategic_goal",
+        entityId: goal.id,
+        summary: `Admin ${nextActive ? "mengaktifkan" : "menonaktifkan"} Sasaran Strategis [${goal.code}] ${goal.name}.`,
+      },
     )
-    if (!res.ok) {
-      notify(res.error, "error")
+    if (errorMsg) {
+      notify(errorMsg, "error")
       return
     }
-    setData((current) => ({
-      ...current,
-      strategicGoals: res.list,
-    }))
+    if (!saved.ok) {
+      notify(saved.error || "Gagal menyimpan perubahan Master Sasaran Strategis.", "error")
+      return
+    }
     notify(
       nextActive
         ? `Sasaran Strategis [${goal.code}] diaktifkan kembali pada dropdown unit.`
@@ -144,14 +163,14 @@ export function AdminMasterSasaranStrategis({
     )
   }
 
-  const handleSaveGoal = (e: React.FormEvent) => {
+  const handleSaveGoal = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!modalState) return
     const nowIso = new Date().toISOString()
-    const actor = session?.displayName || "Admin Renbang / PRP"
+    const actor = session?.displayName || "Admin"
 
     if (modalState.mode === "create") {
-      const res = addMasterStrategicGoal(
+      const checkRes = addMasterStrategicGoal(
         goals,
         {
           code: modalState.code,
@@ -161,34 +180,62 @@ export function AdminMasterSasaranStrategis({
         },
         nowIso,
       )
-      if (!res.ok) {
-        setModalError(res.error)
+      if (!checkRes.ok) {
+        setModalError(checkRes.error)
         return
       }
       const notif = createAppNotification({
         recipient: "staff",
         category: "master_strategy_updated",
-        title: `Sasaran Strategis Baru: ${res.created.code}`,
-        message: `"${res.created.name}" kini tersedia pada pilihan dropdown penyusunan Sasaran Kinerja.`,
+        title: `Sasaran Strategis Baru: ${checkRes.created.code}`,
+        message: `"${checkRes.created.name}" kini tersedia pada pilihan dropdown penyusunan Sasaran Kinerja.`,
         actor,
         createdAt: nowIso,
         targetMenu: "Isi Sasaran Kinerja",
       })
-      setData((current) => ({
-        ...current,
-        strategicGoals: res.list,
-        notifications: appendNotifications(current.notifications, notif),
-      }))
+      const saved = await saveStateNow(
+        (current) => {
+          const fresh = addMasterStrategicGoal(
+            current.strategicGoals ?? [],
+            {
+              code: modalState.code,
+              name: modalState.name,
+              description: modalState.description,
+              active: modalState.active,
+            },
+            nowIso,
+          )
+          if (!fresh.ok) return current
+          const nextDeleted = { ...(current.deletedGoalIds ?? {}) }
+          delete nextDeleted[fresh.created.id]
+          return {
+            ...current,
+            strategicGoals: fresh.list,
+            deletedGoalIds: nextDeleted,
+            notifications: appendNotifications(current.notifications, notif),
+          }
+        },
+        {
+          action: "master_goal_created",
+          entityType: "strategic_goal",
+          entityId: checkRes.created.id,
+          summary: `Admin menambahkan Master Sasaran Strategis [${checkRes.created.code}] ${checkRes.created.name}.`,
+        },
+      )
+      if (!saved.ok) {
+        setModalError(saved.error || "Gagal menyimpan ke server.")
+        return
+      }
       setModalState(null)
       setModalError("")
       notify(
-        `Master Sasaran Strategis [${res.created.code}] berhasil ditambahkan.`,
+        `Master Sasaran Strategis [${checkRes.created.code}] berhasil ditambahkan.`,
       )
       return
     }
 
     if (modalState.mode === "edit" && modalState.id) {
-      const res = updateMasterStrategicGoal(
+      const checkRes = updateMasterStrategicGoal(
         goals,
         modalState.id,
         {
@@ -199,63 +246,115 @@ export function AdminMasterSasaranStrategis({
         },
         nowIso,
       )
-      if (!res.ok) {
-        setModalError(res.error)
+      if (!checkRes.ok) {
+        setModalError(checkRes.error)
         return
       }
-      const renamed = res.previous.name !== res.updated.name
-      setData((current) => {
-        const nextRecords = renamed
-          ? propagateStrategicGoalRename(
-              current.records,
-              res.updated.id,
-              res.previous.name,
-              res.updated.name,
-            )
-          : current.records
-        const notif = renamed
-          ? createAppNotification({
-              recipient: "staff",
-              category: "master_strategy_updated",
-              title: `Pembaruan Sasaran Strategis ${res.updated.code}`,
-              message: `Pilihan "${res.previous.name}" diperbarui menjadi "${res.updated.name}".`,
-              actor,
-              createdAt: nowIso,
-              targetMenu: "Isi Sasaran Kinerja",
-            })
-          : null
-        return {
-          ...current,
-          strategicGoals: res.list,
-          records: nextRecords,
-          notifications: notif
-            ? appendNotifications(current.notifications, notif)
-            : current.notifications,
-        }
-      })
+      const renamed = checkRes.previous.name !== checkRes.updated.name
+      const saved = await saveStateNow(
+        (current) => {
+          const fresh = updateMasterStrategicGoal(
+            current.strategicGoals ?? [],
+            modalState.id!,
+            {
+              code: modalState.code,
+              name: modalState.name,
+              description: modalState.description,
+              active: modalState.active,
+            },
+            nowIso,
+          )
+          if (!fresh.ok) return current
+          const nextRecords = renamed
+            ? propagateStrategicGoalRename(
+                current.records,
+                fresh.updated.id,
+                fresh.previous.name,
+                fresh.updated.name,
+              )
+            : current.records
+          const notif = renamed
+            ? createAppNotification({
+                recipient: "staff",
+                category: "master_strategy_updated",
+                title: `Pembaruan Sasaran Strategis ${fresh.updated.code}`,
+                message: `Pilihan "${fresh.previous.name}" diperbarui menjadi "${fresh.updated.name}".`,
+                actor,
+                createdAt: nowIso,
+                targetMenu: "Isi Sasaran Kinerja",
+              })
+            : null
+          return {
+            ...current,
+            strategicGoals: fresh.list,
+            records: nextRecords,
+            notifications: notif
+              ? appendNotifications(current.notifications, notif)
+              : current.notifications,
+          }
+        },
+        {
+          action: "master_goal_updated",
+          entityType: "strategic_goal",
+          entityId: checkRes.updated.id,
+          summary: `Admin memperbarui Master Sasaran Strategis [${checkRes.updated.code}] ${checkRes.updated.name}.`,
+        },
+      )
+      if (!saved.ok) {
+        setModalError(saved.error || "Gagal menyimpan perubahan ke server.")
+        return
+      }
       setModalState(null)
       setModalError("")
       notify(
-        `Master Sasaran Strategis [${res.updated.code}] berhasil diperbarui.`,
+        `Master Sasaran Strategis [${checkRes.updated.code}] berhasil diperbarui.`,
       )
     }
   }
 
-  const confirmDeleteGoal = () => {
+  const confirmDeleteGoal = async () => {
     if (!deleteTarget) return
-    const res = removeMasterStrategicGoal(goals, deleteTarget.id)
-    if (!res.ok) {
-      notify(res.error, "error")
+    const target = deleteTarget
+    const nowIso = new Date().toISOString()
+    const checkRes = removeMasterStrategicGoal(goals, target.id)
+    if (!checkRes.ok) {
+      notify(checkRes.error, "error")
       setDeleteTarget(null)
       return
     }
-    setData((current) => ({
-      ...current,
-      strategicGoals: res.list,
-    }))
+    const saved = await saveStateNow(
+      (current) => {
+        const fresh = removeMasterStrategicGoal(
+          current.strategicGoals ?? [],
+          target.id,
+        )
+        if (!fresh.ok) return current
+        return {
+          ...current,
+          strategicGoals: fresh.list,
+          deletedGoalIds: {
+            ...(current.deletedGoalIds ?? {}),
+            [target.id]: nowIso,
+          },
+        }
+      },
+      {
+        action: "master_goal_deleted",
+        entityType: "strategic_goal",
+        entityId: target.id,
+        summary: `Admin menghapus Master Sasaran Strategis [${target.code}] ${target.name}.`,
+      },
+    )
     setDeleteTarget(null)
+    if (!saved.ok) {
+      notify(
+        saved.error || "Gagal menghapus Master Sasaran Strategis di server.",
+        "error",
+      )
+      return
+    }
     notify(
-      `Pilihan Sasaran Strategis [${res.removed.code}] telah dihapus dari daftar master.`,
+      `Pilihan Sasaran Strategis [${checkRes.removed.code}] telah dihapus permanen dari daftar master.`,
     )
   }
 
@@ -290,7 +389,7 @@ export function AdminMasterSasaranStrategis({
               Total Sasaran Strategis
             </span>
             <strong>{goals.length}</strong>
-            <small>Tersedia di master Renbang</small>
+            <small>Tersedia di master Admin</small>
           </div>
         </article>
         <article className="panel kpi-card admin-kpi-card">

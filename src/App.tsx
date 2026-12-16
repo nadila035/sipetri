@@ -31,8 +31,10 @@ import { StaffReminderBanner } from "./components/StaffReminderBanner"
 import {
   acknowledgeStoredNotifications,
   isAdminReminderActive,
+  isNotificationReadForUnit,
   NOTIFICATION_CATEGORY_LABELS,
 } from "./utils/notifications"
+import { parseWorkspaceLocation, pushWorkspaceUrl } from "./utils/routes"
 import { localNotificationTransport } from "./utils/notificationTransport"
 import { canNotificationReachSession, getUserReadStorageKey } from "./utils/auth"
 import type {
@@ -81,11 +83,26 @@ function AppWorkspace({
   session: AuthSession
   onLogout: () => void
 }) {
-  const { data, setData } = useReporting()
+  const {
+    data,
+    saveStateNow,
+    syncError,
+    syncStatus,
+    retrySync,
+  } = useReporting()
   const role = session.role
-  const [active, setActive] = useState(
-    role === "admin" ? "Dashboard Monitoring" : "Dashboard",
-  )
+  const initialRoute =
+    typeof window !== "undefined"
+      ? parseWorkspaceLocation(
+          window.location.pathname,
+          window.location.search,
+          role,
+        )
+      : {
+          menu: role === "admin" ? "Dashboard Monitoring" : "Dashboard",
+          docId: null,
+        }
+  const [active, setActive] = useState(initialRoute.menu)
   const [notice, setNotice] = useState<NoticeState | null>(null)
   const [resumeDraftId, setResumeDraftId] = useState<string | null>(null)
   const [requestedTriwulanPeriod, setRequestedTriwulanPeriod] = useState<{
@@ -104,7 +121,11 @@ function AppWorkspace({
   const [adminRecordRequest, setAdminRecordRequest] = useState<{
     id: string
     seq: number
-  } | null>(null)
+  } | null>(() =>
+    role === "admin" && initialRoute.docId
+      ? { id: initialRoute.docId, seq: 1 }
+      : null,
+  )
   const [adminUnitRequest, setAdminUnitRequest] = useState<{
     unit: string
     seq: number
@@ -113,7 +134,11 @@ function AppWorkspace({
     id: string
     seq: number
     revise?: boolean
-  } | null>(null)
+  } | null>(() =>
+    role !== "admin" && initialRoute.docId
+      ? { id: initialRoute.docId, seq: 1 }
+      : null,
+  )
   const [staffUnitRequest, setStaffUnitRequest] = useState<{
     unit: string
     seq: number
@@ -138,6 +163,47 @@ function AppWorkspace({
   const routeKey = `${session.userId}:${role}:${active}`
   useSmoothScroll(routeKey)
   usePageMotion(content, routeKey)
+
+  // Synchronize URL bar with active workspace route and handle browser Back/Forward
+  const urlInitializedRef = useRef(false)
+  useEffect(() => {
+    const activeDocId =
+      role === "admin"
+        ? adminRecordRequest?.id ?? null
+        : staffRecordRequest?.id ?? null
+    pushWorkspaceUrl(active, role, {
+      docId: activeDocId,
+      replace: !urlInitializedRef.current,
+    })
+    urlInitializedRef.current = true
+  }, [active, role, adminRecordRequest?.id, staffRecordRequest?.id])
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const handlePopState = () => {
+      const parsed = parseWorkspaceLocation(
+        window.location.pathname,
+        window.location.search,
+        role,
+      )
+      setActive(parsed.menu)
+      if (parsed.docId) {
+        if (role === "admin") {
+          setAdminRecordRequest((prev) => ({
+            id: parsed.docId!,
+            seq: (prev?.seq ?? 0) + 1,
+          }))
+        } else {
+          setStaffRecordRequest((prev) => ({
+            id: parsed.docId!,
+            seq: (prev?.seq ?? 0) + 1,
+          }))
+        }
+      }
+    }
+    window.addEventListener("popstate", handlePopState)
+    return () => window.removeEventListener("popstate", handlePopState)
+  }, [role])
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -236,10 +302,11 @@ function AppWorkspace({
       seenNotificationIdsRef.current = new Set(list.map((item) => item.id))
       return
     }
+    const unitKey = session.subUnit || session.username
     const incoming = list.filter(
       (item) =>
         canNotificationReachSession(item, session) &&
-        !item.read &&
+        !isNotificationReadForUnit(item, role === "admin" ? null : unitKey) &&
         (item.category !== "admin_reminder" || isAdminReminderActive(item)) &&
         !seenNotificationIdsRef.current!.has(item.id),
     )
@@ -287,7 +354,8 @@ function AppWorkspace({
       // Abaikan jika penyimpanan baca lokal tidak tersedia.
     }
 
-    setData((current) => ({
+    const unitKey = session.subUnit || session.username
+    void saveStateNow((current) => ({
       ...current,
       notifications: acknowledgeStoredNotifications(
         current.notifications,
@@ -295,6 +363,7 @@ function AppWorkspace({
         [id],
         acknowledgedBy,
         acknowledgedAt,
+        unitKey,
       ),
     }))
     localNotificationTransport.publishEvent({
@@ -587,6 +656,25 @@ function AppWorkspace({
         />
 
         <div className="content" ref={content}>
+          {syncError && (
+            <div className="notice is-error" role="alert">
+              <span aria-hidden="true">!</span>
+              <p className="notice-text">{syncError}</p>
+              <div className="notice-actions">
+                <button
+                  type="button"
+                  className="notice-link-btn"
+                  disabled={syncStatus === "saving"}
+                  onClick={() => void retrySync()}
+                >
+                  {syncStatus === "saving"
+                    ? "Menyimpan..."
+                    : "Coba Simpan Ulang"}
+                </button>
+              </div>
+            </div>
+          )}
+
           <AnimatePresence mode="wait">
             {notice && (
               <motion.div
@@ -766,6 +854,7 @@ function syncAuthUrl(view: "portal" | "login") {
 
 function AuthGate() {
   const { session, logout } = useAuth()
+  const { flushPendingSave } = useReporting()
   const [authView, setAuthView] = useState<"portal" | "login">(
     readInitialAuthView,
   )
@@ -799,8 +888,9 @@ function AuthGate() {
     )
   }
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     if (!confirmNavigation()) return
+    await flushPendingSave().catch(() => {})
     setAuthView("login")
     syncAuthUrl("login")
     logout()

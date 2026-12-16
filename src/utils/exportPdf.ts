@@ -8,7 +8,7 @@ import {
   isAnnualClosingQuarter,
 } from "./format.ts"
 import { getOrganizationNode, resolveOrganization } from "./organizations.ts"
-import { isValidEvidenceLink } from "./triwulanInput.ts"
+import { checkEvidenceLink, isUploadedEvidenceUrl, isValidEvidenceLink } from "./triwulanInput.ts"
 import { deadlineTimezone, formatStatusLabel } from "./workflow.ts"
 
 export function resolveUnitSuperiorLabel(
@@ -67,9 +67,12 @@ function formatMultilineHtml(raw?: string | null): string {
 
 function renderEvidenceHtml(raw?: string | null): string {
   const trimmed = formatCellText(raw)
-  if (isValidEvidenceLink(trimmed)) {
+  if (isValidEvidenceLink(trimmed) || isUploadedEvidenceUrl(trimmed)) {
     const safeHref = escapeHtml(trimmed)
-    return `<a class="pdf-evidence-link" href="${safeHref}" target="_blank" rel="noopener noreferrer">${safeHref}</a>`
+    const label = isUploadedEvidenceUrl(trimmed)
+      ? `Berkas Terunggah (${checkEvidenceLink(trimmed).provider || "Server SIPETRI"})`
+      : safeHref
+    return `<a class="pdf-evidence-link" href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a>`
   }
   return escapeHtml(trimmed)
 }
@@ -146,7 +149,7 @@ export function buildPrintablePdfHtml(
       : `
         <div class="meta-col">
           <p><b>NAMA UNIT / FAKULTAS</b><span>:</span><strong>${escapeHtml(unitWithParent)}</strong></p>
-          <p><b>PENANGGUNG JAWAB</b><span>:</span><strong>${escapeHtml(record.author || "Belum dicatat")}</strong></p>
+          <p><b>PEMBUAT LAPORAN</b><span>:</span><strong>${escapeHtml(record.author || "Belum dicatat")}</strong></p>
           <p><b>KODE DOKUMEN</b><span>:</span><strong>${escapeHtml(displayCode)}</strong></p>
         </div>
         <div class="meta-col">

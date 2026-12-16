@@ -1,4 +1,4 @@
-import type { HistoryRecord } from "../types/index.ts"
+import type { EvidenceAttachment, HistoryRecord } from "../types/index.ts"
 import {
   formatDisplayDocumentCode,
   getTriwulanDisplayRows,
@@ -9,7 +9,7 @@ import {
   parseSentAtTimestamp,
   resolveOrganization,
 } from "./organizations.ts"
-import { checkEvidenceLink } from "./triwulanInput.ts"
+import { checkEvidenceLink, isUploadedEvidenceUrl } from "./triwulanInput.ts"
 import { formatStatusLabel } from "./workflow.ts"
 
 export type VerifiedEvidenceEntry = {
@@ -27,10 +27,34 @@ export type VerifiedEvidenceEntry = {
   target: string
   percentage: string
   evidenceUrl: string
+  evidenceKind: "file" | "link"
+  evidenceFile?: EvidenceAttachment
   providerLabel: string
   statusLabel: string
   approvedAt: string
   completionLabel?: string
+}
+
+export function summarizeEvidenceArchiveCounts(
+  entries: VerifiedEvidenceEntry[],
+): { total: number; links: number; files: number; summaryLabel: string } {
+  let links = 0
+  let files = 0
+  for (const entry of entries) {
+    if (entry.evidenceKind === "file") files += 1
+    else links += 1
+  }
+  const total = entries.length
+  const parts: string[] = []
+  if (links > 0) parts.push(`${links} tautan`)
+  if (files > 0) parts.push(`${files} berkas`)
+  const summaryLabel =
+    total === 0
+      ? "0 bukti eviden"
+      : parts.length > 0
+        ? `${total} bukti (${parts.join(" · ")})`
+        : `${total} bukti`
+  return { total, links, files, summaryLabel }
 }
 
 /**
@@ -106,10 +130,28 @@ export function collectVerifiedEvidenceArchive(
       : rec.sentAt
 
     const rows = getTriwulanDisplayRows(rec)
+    const rawAttachments = new Map<string, EvidenceAttachment>()
+    for (const p of rec.triwulanPrograms ?? []) {
+      for (const s of p.sasaranList) {
+        if (s.evidenceFile) rawAttachments.set(s.id, s.evidenceFile)
+      }
+    }
     for (const row of rows) {
-      const url = (row.sasaran.evidence ?? "").trim()
-      const linkCheck = checkEvidenceLink(url)
+      // Avoid duplicating evidence carried over from an already-completed earlier quarter
+      if (
+        row.sasaran.completionLabel &&
+        row.sasaran.completionLabel.includes("Selesai di Triwulan") &&
+        !row.sasaran.completionLabel.endsWith(`Triwulan ${recQuarter}`)
+      ) {
+        continue
+      }
+      const attachment = rawAttachments.get(row.sasaranId)
+      const url = (attachment?.url || row.sasaran.evidence || "").trim()
+      const linkCheck = checkEvidenceLink(url, attachment)
       if (!linkCheck.ok) continue
+      const isFile = Boolean(
+        attachment || linkCheck.isUploadedFile || isUploadedEvidenceUrl(url),
+      )
 
       const entry: VerifiedEvidenceEntry = {
         id: `${rec.id}::${row.sasaranId || row.rowNumber}`,
@@ -126,7 +168,11 @@ export function collectVerifiedEvidenceArchive(
         target: row.sasaran.target,
         percentage: row.sasaran.percentage,
         evidenceUrl: url,
-        providerLabel: linkCheck.provider || "Tautan Cloud",
+        evidenceKind: isFile ? "file" : "link",
+        ...(attachment ? { evidenceFile: attachment } : {}),
+        providerLabel: isFile
+          ? attachment?.name || "Berkas Terunggah"
+          : linkCheck.provider || "Tautan Cloud",
         statusLabel: formatStatusLabel(rec.status),
         approvedAt,
         completionLabel: row.sasaran.completionLabel,
@@ -211,5 +257,6 @@ export function exportVerifiedEvidenceCsv(
     URL.revokeObjectURL(url)
   }
 
-  return `Arsip eviden berstatus Sudah Sesuai (${entries.length} berkas tautan, .csv) berhasil diunduh.`
+  const summary = summarizeEvidenceArchiveCounts(entries)
+  return `Arsip eviden berstatus Sudah Sesuai (${summary.summaryLabel}, .csv) berhasil diunduh.`
 }

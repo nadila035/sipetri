@@ -275,15 +275,64 @@ export function parseStoredSession(raw: string | null): AuthSession | null {
       }
     }
 
+    if (
+      parsed.role === "admin" ||
+      parsed.role === "pimpinan" ||
+      parsed.role === "staff"
+    ) {
+      const reservedGeneric = new Set(["unit", "staff", "staf", "pimpinan"])
+      const isServerCustom = Boolean(
+        (parsed as Record<string, unknown>).serverAuthenticated,
+      )
+      if (
+        isServerCustom &&
+        !reservedGeneric.has(uname) &&
+        (parsed.role === "admin" || Boolean(parsed.subUnit.trim()))
+      ) {
+        return {
+          userId: parsed.userId,
+          username: uname,
+          displayName: parsed.displayName,
+          role: parsed.role,
+          parentUnit: parsed.parentUnit || parsed.subUnit || "ITPLN",
+          subUnit: parsed.subUnit,
+          unitCode: parsed.unitCode,
+          tier: parsed.tier,
+          tierLabel: parsed.tierLabel,
+          positionTitle: parsed.positionTitle,
+          hierarchyPath: parsed.hierarchyPath,
+          monitoredSubUnits: parsed.monitoredSubUnits,
+          loggedInAt: parsed.loggedInAt,
+        }
+      }
+    }
+
     return null
   } catch {
     return null
   }
 }
 
+const AUTH_REQUEST_TIMEOUT_MS = 12_000
+
+function translateAuthFetchError(error: unknown): string {
+  if (error instanceof Error && error.name === "AbortError") {
+    return "Koneksi ke server melebihi batas waktu (12 detik). Periksa jaringan lalu coba masuk lagi."
+  }
+  return "Tidak dapat terhubung ke server autentikasi. Pastikan koneksi internet aktif lalu coba lagi."
+}
+
 export const browserAuthAdapter: AuthAdapter = {
   async login(username: string, password: string): Promise<LoginResult> {
+    if (!username.trim() || !password) {
+      return {
+        ok: false,
+        error: "Masukkan username dan kata sandi terlebih dahulu.",
+      }
+    }
     if (typeof fetch === "function") {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), AUTH_REQUEST_TIMEOUT_MS)
       try {
         const res = await fetch("/api/auth/login", {
           method: "POST",
@@ -293,14 +342,20 @@ export const browserAuthAdapter: AuthAdapter = {
             Accept: "application/json",
           },
           body: JSON.stringify({ username, password }),
+          signal: controller.signal,
         })
+        clearTimeout(timer)
         if (res.ok) {
           const body = (await res.json()) as {
             ok?: boolean
             session?: AuthSession
           }
           if (body?.ok && body.session) {
-            if (!this.saveSession(body.session)) {
+            const enrichedSession = {
+              ...body.session,
+              serverAuthenticated: true,
+            } as AuthSession
+            if (!this.saveSession(enrichedSession)) {
               return {
                 ok: false,
                 error:
@@ -309,7 +364,17 @@ export const browserAuthAdapter: AuthAdapter = {
             }
             return { ok: true, session: body.session }
           }
-        } else if (res.status === 400 || res.status === 401 || res.status === 403) {
+          return {
+            ok: false,
+            error: "Respons server masuk tidak valid. Silakan coba lagi.",
+          }
+        }
+        if (
+          res.status === 400 ||
+          res.status === 401 ||
+          res.status === 403 ||
+          res.status === 429
+        ) {
           const body = (await res.json().catch(() => null)) as {
             error?: string
           } | null
@@ -318,8 +383,37 @@ export const browserAuthAdapter: AuthAdapter = {
             error: body?.error || "Username atau kata sandi tidak valid.",
           }
         }
-      } catch {
-        // Fallback to local demo authentication when backend API is offline.
+        if (res.status >= 500) {
+          const body = (await res.json().catch(() => null)) as {
+            error?: string
+            detail?: string
+          } | null
+          return {
+            ok: false,
+            error:
+              body?.error ||
+              "Server database sedang mengalami gangguan sementara. Silakan coba beberapa detik lagi.",
+          }
+        }
+        // Only fall back to offline demo auth when backend API endpoint is absent (404 static preview).
+        if (res.status !== 404) {
+          return {
+            ok: false,
+            error: `Gagal masuk ke server (kode ${res.status}). Silakan coba lagi.`,
+          }
+        }
+      } catch (err: unknown) {
+        clearTimeout(timer)
+        if (err instanceof Error && err.name === "AbortError") {
+          return { ok: false, error: translateAuthFetchError(err) }
+        }
+        const isLocalDevHost =
+          typeof window !== "undefined" &&
+          (window.location.hostname === "localhost" ||
+            window.location.hostname === "127.0.0.1")
+        if (!isLocalDevHost) {
+          return { ok: false, error: translateAuthFetchError(err) }
+        }
       }
     }
 

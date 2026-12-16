@@ -39,35 +39,53 @@ export function NotificationBell({
   onSelectNotification: (notification: AppNotification) => void
 }) {
   const { session } = useAuth()
-  const { data, setData } = useReporting()
+  const { data, saveStateNow } = useReporting()
   const detailsRef = useRef<HTMLDetailsElement>(null)
   const [allOpen, setAllOpen] = useState(false)
   const [filterTab, setFilterTab] = useState<"Semua" | "Belum dibaca">("Semua")
   const userReadKey = getUserReadStorageKey(session)
-  const [readIds, setReadIds] = useState<string[]>(() => [
-    ...loadStoredStringArray(userReadKey),
-    ...loadStoredStringArray(legacyStorageKey),
-  ])
+  const isStaffRecipient = recipient === "staff"
+  const [readIds, setReadIds] = useState<string[]>(() =>
+    isStaffRecipient
+      ? loadStoredStringArray(userReadKey)
+      : [
+          ...loadStoredStringArray(userReadKey),
+          ...loadStoredStringArray(legacyStorageKey),
+        ],
+  )
   const [saveError, setSaveError] = useState(false)
 
   useEffect(() => {
-    setReadIds([
-      ...loadStoredStringArray(userReadKey),
-      ...loadStoredStringArray(legacyStorageKey),
-    ])
-  }, [userReadKey, legacyStorageKey])
+    setReadIds(
+      isStaffRecipient
+        ? loadStoredStringArray(userReadKey)
+        : [
+            ...loadStoredStringArray(userReadKey),
+            ...loadStoredStringArray(legacyStorageKey),
+          ],
+    )
+  }, [userReadKey, legacyStorageKey, isStaffRecipient])
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
-      if (event.key !== userReadKey && event.key !== legacyStorageKey) return
-      setReadIds([
-        ...loadStoredStringArray(userReadKey),
-        ...loadStoredStringArray(legacyStorageKey),
-      ])
+      if (
+        event.key !== userReadKey &&
+        (isStaffRecipient || event.key !== legacyStorageKey)
+      ) {
+        return
+      }
+      setReadIds(
+        isStaffRecipient
+          ? loadStoredStringArray(userReadKey)
+          : [
+              ...loadStoredStringArray(userReadKey),
+              ...loadStoredStringArray(legacyStorageKey),
+            ],
+      )
     }
     window.addEventListener("storage", handleStorage)
     return () => window.removeEventListener("storage", handleStorage)
-  }, [userReadKey, legacyStorageKey])
+  }, [userReadKey, legacyStorageKey, isStaffRecipient])
 
   useDialog(allOpen, () => setAllOpen(false), ".notification-all-overlay")
 
@@ -139,7 +157,11 @@ export function NotificationBell({
       const acknowledgedAt = new Date().toISOString()
       const acknowledgedBy =
         session?.displayName || (recipient === "admin" ? "Admin" : "Staf Unit")
-      setData((current) => ({
+      const unitKey =
+        recipient === "staff"
+          ? session?.subUnit || session?.username || ""
+          : null
+      void saveStateNow((current) => ({
         ...current,
         notifications: acknowledgeStoredNotifications(
           current.notifications,
@@ -147,6 +169,7 @@ export function NotificationBell({
           storedIds,
           acknowledgedBy,
           acknowledgedAt,
+          unitKey,
         ),
       }))
       if (recipient === "staff") {

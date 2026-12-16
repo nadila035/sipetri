@@ -24,6 +24,7 @@ const ADMIN_MENU_ICONS: Record<string, IconName> = {
   "Monitoring Keterlambatan": "clock",
   "Arsip dan Rekapitulasi": "history",
   "Periode dan Tenggat Waktu": "calendar",
+  "Manajemen Akun": "users",
   "Integrasi API": "plug",
 }
 
@@ -57,8 +58,11 @@ export function Sidebar({
   const unitRecords = filterRecordsForSession(data.records, session)
   const isUnitRole = session.role !== "admin"
 
+  const activeYearRecords = unitRecords.filter((record) =>
+    record.period.includes(data.year),
+  )
   const lockedSasaranPeriods = new Set(
-    unitRecords
+    activeYearRecords
       .filter(
         (record) =>
           record.type === "Sasaran Kinerja" &&
@@ -67,25 +71,59 @@ export function Sidebar({
       .map((record) => record.period),
   )
   const lockedTriwulanPeriods = new Set(
-    unitRecords
+    activeYearRecords
       .filter(
         (record) =>
           record.type === "Laporan Triwulan" &&
+          !record.unsubmittedClosed &&
           (record.status === "Disetujui" || record.status === "Menunggu"),
       )
       .map((record) => record.period),
   )
-  const hasTriwulanDraft = unitRecords.some(
+  const hasDraftRealContent = (record: (typeof activeYearRecords)[number]) => {
+    if (record.type === "Laporan Triwulan" && record.triwulanPrograms?.length) {
+      return record.triwulanPrograms.some((p) =>
+        p.sasaranList.some(
+          (s) =>
+            !s.isLockedCompleted &&
+            Boolean(
+              s.stage.trim() ||
+                s.realization.trim() ||
+                (s.percentage.trim() && s.percentage.trim() !== "0") ||
+                s.evidence.trim() ||
+                s.evidenceFile,
+            ),
+        ),
+      )
+    }
+    if (record.type === "Sasaran Kinerja" && record.criteriaData?.length) {
+      return record.criteriaData.some((c) =>
+        (c.strategies ?? [c.strategy]).some((st) =>
+          st.programs.some(
+            (p) =>
+              Boolean(p.name.trim()) ||
+              (p.sasaranList ?? []).some((s) => Boolean(s.sasaran.trim())),
+          ),
+        ),
+      )
+    }
+    return record.items.some((i) => Boolean(i.value?.trim()))
+  }
+  const hasTriwulanDraft = activeYearRecords.some(
     (record) =>
       record.type === "Laporan Triwulan" &&
       record.status === "Draf" &&
-      !lockedTriwulanPeriods.has(record.period),
+      record.period === `Triwulan ${data.quarter} · ${data.year}` &&
+      !lockedTriwulanPeriods.has(record.period) &&
+      hasDraftRealContent(record),
   )
-  const hasSasaranDraft = unitRecords.some(
+  const hasSasaranDraft = activeYearRecords.some(
     (record) =>
       record.type === "Sasaran Kinerja" &&
       record.status === "Draf" &&
-      !lockedSasaranPeriods.has(record.period),
+      record.period === `Tahun ${data.year}` &&
+      !lockedSasaranPeriods.has(record.period) &&
+      hasDraftRealContent(record),
   )
 
   const prereq = isUnitRole
@@ -160,6 +198,7 @@ export function Sidebar({
               [
                 "Arsip dan Rekapitulasi",
                 "Periode dan Tenggat Waktu",
+                "Manajemen Akun",
                 "Integrasi API",
               ].includes(label),
             )

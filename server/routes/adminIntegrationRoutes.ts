@@ -37,7 +37,7 @@ export async function handleAdminIntegrationRoutes(
     sendJson(res, 403, {
       ok: false,
       error:
-        "Akses ditolak. Pengaturan Integrasi API hanya dapat diakses oleh Admin PRP.",
+        "Akses ditolak. Pengaturan Integrasi API hanya dapat diakses oleh Admin.",
     })
     return true
   }

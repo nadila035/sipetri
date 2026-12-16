@@ -587,7 +587,7 @@ export function AdminApiIntegration({ notify }: { notify: NotifyFn }) {
       method: "GET",
       name: "Master Sasaran Strategis",
       url: endpoints.strategicGoals,
-      desc: "Menarik daftar Sasaran Strategis yang dikelola Admin Renbang / PRP.",
+      desc: "Menarik daftar Sasaran Strategis yang dikelola Admin.",
       active: enabled && exposeGoals,
     },
     {

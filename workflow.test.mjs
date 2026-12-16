@@ -61,7 +61,10 @@ import {
   getSasaranKinerjaReviewCriteria,
 } from "./src/utils/review.ts"
 
-import { collectVerifiedEvidenceArchive } from "./src/utils/archive.ts"
+import {
+  collectVerifiedEvidenceArchive,
+  summarizeEvidenceArchiveCounts,
+} from "./src/utils/archive.ts"
 import {
   buildAdminRecapPdfHtml,
   buildPrintablePdfHtml,
@@ -93,12 +96,29 @@ import {
 
 import {
   checkEvidenceLink,
+  describePercentValidationError,
   isValidEvidenceLink,
   needsObstacleFollowUp,
   normalizePercentString,
   parsePercentValue,
   sanitizePercentInput,
 } from "./src/utils/triwulanInput.ts"
+import {
+  deriveTargetRealStatus,
+  summarizeQuarterRealCondition,
+} from "./src/utils/statusRules.ts"
+import { mergeReportingStates } from "./server/stateMerge.ts"
+import {
+  isNotificationReadForUnit,
+  markStoredNotificationsRead,
+  acknowledgeStoredNotifications,
+  collectRecipientNotifications,
+  createAppNotification,
+} from "./src/utils/notifications.ts"
+import {
+  menuToUrlPath,
+  parseWorkspaceLocation,
+} from "./src/utils/routes.ts"
 
 import {
   DEFAULT_STRATEGIC_GOALS,
@@ -3340,8 +3360,9 @@ test("Revisi Final 12/10/2026: A2/A3 single active TW & validation gate, B4-B6 c
   assert.ok(unitPdf.includes("<span>Mengetahui,</span>"))
   assert.ok(unitPdf.includes("<b>WR I</b>"))
   assert.ok(unitPdf.includes("<b>Pembuat Laporan</b>"))
-  assert.ok(!unitPdf.includes("<strong>Pegawai Lama</strong>") || unitPdf.includes("<b>PENANGGUNG JAWAB</b><span>:</span><strong>Pegawai Lama</strong>"))
+  assert.ok(!unitPdf.includes("<strong>Pegawai Lama</strong>") || unitPdf.includes("<b>PEMBUAT LAPORAN</b><span>:</span><strong>Pegawai Lama</strong>"))
   assert.equal(unitPdf.includes("<b>Penanggung Jawab</b>"), false)
+  assert.equal(unitPdf.includes("<b>PENANGGUNG JAWAB</b>"), false)
   assert.ok(unitPdf.includes("Dicetak melalui Sistem Pelaporan Triwulan ITPLN · 11 Desember 2026, 01.30 WIB"))
 
   // E4: Admin Recap PDF omits signature block and includes timestamp + printedBy user
@@ -3429,3 +3450,293 @@ test("TW IV rows under 100% derive Tidak Terselesaikan across worksheet, detail,
     "Tidak Terselesaikan",
   )
 })
+
+test("P0-P3 & Revisi 1-3: tombstones, negative percent rejection, per-unit read tracking, 6 status rules, WR I 10 units, routes, and evidence summary", () => {
+  // P0.1: State merge respects tombstones & never reverts approved record back to Menunggu
+  const serverBase = {
+    year: "2026",
+    quarter: "I",
+    availableYears: ["2026", "2025"],
+    strategicGoals: [
+      { id: "sg-1", code: "SS-01", name: "Goal Aktif", active: true },
+      { id: "sg-del", code: "SS-02", name: "Goal Dihapus", active: true },
+    ],
+    records: [
+      {
+        id: "LTW-I-2026-BPAS-PMA",
+        type: "Laporan Triwulan",
+        title: "Laporan Realisasi Triwulan I",
+        period: "Triwulan I · 2026",
+        unit: "BPAS",
+        parentUnit: "PMA",
+        subUnit: "BPAS",
+        sentAt: "10/03/2026, 09.00.00",
+        updatedAt: "2026-03-10T09:00:00.000Z",
+        status: "Disetujui",
+        progress: 100,
+        items: [],
+      },
+      {
+        id: "DRAF-LTW-I-2026-BPAS-PMA",
+        type: "Laporan Triwulan",
+        title: "Draf Lama",
+        period: "Triwulan I · 2026",
+        unit: "BPAS",
+        parentUnit: "PMA",
+        subUnit: "BPAS",
+        sentAt: "09/03/2026, 09.00.00",
+        updatedAt: "2026-03-09T09:00:00.000Z",
+        status: "Draf",
+        progress: 50,
+        items: [],
+      },
+    ],
+    notifications: [],
+    periods: {},
+  }
+  const incomingUpdate = {
+    ...serverBase,
+    availableYears: ["2026"],
+    deletedYears: ["2025"],
+    strategicGoals: [{ id: "sg-1", code: "SS-01", name: "Goal Aktif", active: true }],
+    deletedGoalIds: { "sg-del": "2026-03-11T00:00:00.000Z" },
+    records: [
+      {
+        ...serverBase.records[0],
+        status: "Menunggu",
+        updatedAt: "2026-03-10T08:00:00.000Z", // stale older write must not downgrade Disetujui
+      },
+    ],
+    deletedRecordIds: { "DRAF-LTW-I-2026-BPAS-PMA": "2026-03-11T00:00:00.000Z" },
+  }
+  const merged = mergeReportingStates(serverBase, incomingUpdate)
+  assert.equal(
+    merged.records.find((r) => r.id === "LTW-I-2026-BPAS-PMA")?.status,
+    "Disetujui",
+  )
+  assert.equal(
+    merged.records.some((r) => r.id === "DRAF-LTW-I-2026-BPAS-PMA"),
+    false,
+  )
+  assert.equal(
+    merged.strategicGoals.some((g) => g.id === "sg-del"),
+    false,
+  )
+  assert.equal(merged.availableYears.includes("2025"), false)
+
+  // P1.3: Batal Validasi produces single notification (no legacy duplicate) and _document audit note
+  const undoNotif = createAppNotification({
+    recipient: "staff",
+    category: "validation_cancelled",
+    title: "Laporan Realisasi Triwulan I",
+    message: "Validasi dibatalkan",
+    actor: "Admin",
+    targetMenu: "Riwayat",
+    recordId: "LTW-I-2026-BPAS-PMA",
+    targetUnit: "BPAS",
+  })
+  const undoneRecord = undoRecordValidation(
+    {
+      ...serverBase.records[0],
+      items: [
+        { label: "Sasaran", value: "Target A" },
+        { label: "Realisasi (%)", value: "100%" },
+      ],
+    },
+    "Perlu lampiran bukti baru",
+    "Admin",
+    "2026-03-12T00:00:00.000Z",
+  )
+  assert.equal(undoneRecord.status, "Revisi")
+  assert.equal(undoneRecord.items[0].needsRevision, false) // Read-only Sasaran stays untouched
+  assert.equal(undoneRecord.items[1].needsRevision, true)
+  const staffNotifs = collectRecipientNotifications({
+    recipient: "staff",
+    storedNotifications: [undoNotif],
+    records: [undoneRecord],
+    periods: {},
+    year: "2026",
+    quarter: "I",
+    session: {
+      userId: "u-bpas",
+      username: "bpas",
+      displayName: "BPAS",
+      role: "staff",
+      parentUnit: "PMA",
+      subUnit: "BPAS",
+      loggedInAt: "2026-03-12T00:00:00.000Z",
+    },
+  })
+  assert.equal(
+    staffNotifs.filter((n) => n.notification.recordId === "LTW-I-2026-BPAS-PMA").length,
+    1,
+  )
+
+  // P1.4: Broadcast read tracking is isolated per unit (1 unit reading does not mark other 74 units read)
+  const broadcastNotif = createAppNotification({
+    recipient: "staff",
+    category: "admin_reminder",
+    title: "Pengingat TW I",
+    message: "Segera kirim laporan TW I",
+    actor: "Admin",
+    targetMenu: "Isi Laporan Triwulan",
+    targetScope: "all",
+    priority: "urgent",
+    active: true,
+  })
+  const afterBpasRead = markStoredNotificationsRead(
+    [broadcastNotif],
+    "staff",
+    [broadcastNotif.id],
+    "BPAS",
+  )
+  assert.equal(isNotificationReadForUnit(afterBpasRead[0], "BPAS"), true)
+  assert.equal(isNotificationReadForUnit(afterBpasRead[0], "BPTI"), false)
+  const afterAck = acknowledgeStoredNotifications(
+    afterBpasRead,
+    "staff",
+    [broadcastNotif.id],
+    "BPAS",
+    "2026-03-12T10:00:00.000Z",
+    "BPAS",
+  )
+  assert.ok(afterAck[0].acknowledgedByUnits?.BPAS)
+  assert.equal(afterAck[0].acknowledgedByUnits?.BPTI, undefined)
+
+  // P2.9: Negative percent (-5) strictly rejected, never coerced to 5
+  assert.equal(sanitizePercentInput("-5"), "-5")
+  assert.equal(parsePercentValue("-5"), null)
+  assert.ok(describePercentValidationError("-5")?.includes("negatif"))
+  assert.equal(parsePercentValue("105"), null)
+  assert.equal(parsePercentValue("70"), 70)
+
+  // P2.8 / P3.15: Arsip Eviden counts both cloud links and uploaded files accurately
+  const archiveSummary = summarizeEvidenceArchiveCounts([
+    {
+      id: "e1",
+      recordId: "r1",
+      documentCode: "LTW-I-2026-BPTI-PMA",
+      year: "2026",
+      quarter: "I",
+      period: "Triwulan I · 2026",
+      unit: "BPTI",
+      parentUnit: "PMA",
+      subUnit: "BPTI",
+      strategicGoal: "SS01",
+      program: "P1",
+      target: "T1",
+      percentage: "100",
+      evidenceUrl: "https://drive.google.com/file/d/abc/view",
+      evidenceKind: "link",
+      providerLabel: "Google Drive",
+      statusLabel: "Sudah Sesuai",
+      approvedAt: "10/03/2026",
+    },
+    {
+      id: "e2",
+      recordId: "r1",
+      documentCode: "LTW-I-2026-BPTI-PMA",
+      year: "2026",
+      quarter: "I",
+      period: "Triwulan I · 2026",
+      unit: "BPTI",
+      parentUnit: "PMA",
+      subUnit: "BPTI",
+      strategicGoal: "SS01",
+      program: "P2",
+      target: "T2",
+      percentage: "80",
+      evidenceUrl: "/api/evidence/ev-123",
+      evidenceKind: "file",
+      providerLabel: "laporan.pdf",
+      statusLabel: "Sudah Sesuai",
+      approvedAt: "10/03/2026",
+    },
+  ])
+  assert.equal(archiveSummary.links, 1)
+  assert.equal(archiveSummary.files, 1)
+  assert.equal(archiveSummary.summaryLabel, "2 bukti (1 tautan · 1 berkas)")
+
+  // Revisi 1: 6-rule report status derivation
+  assert.equal(
+    deriveTargetRealStatus({ percentage: 100, targetQuarter: "II", currentQuarter: "I" }),
+    "Selesai",
+  )
+  assert.equal(
+    deriveTargetRealStatus({ percentage: 70, targetQuarter: "II", currentQuarter: "I" }),
+    "Belum Selesai dan Belum Terlewat",
+  )
+  assert.equal(
+    deriveTargetRealStatus({ percentage: 70, targetQuarter: "I", currentQuarter: "II" }),
+    "Belum Selesai dan Terlewat",
+  )
+  assert.equal(
+    deriveTargetRealStatus({
+      percentage: 100,
+      targetQuarter: "I",
+      currentQuarter: "II",
+      completedInQuarter: "II",
+    }),
+    "Selesai Terlambat",
+  )
+  assert.equal(
+    deriveTargetRealStatus({ percentage: 85, targetQuarter: "IV", currentQuarter: "IV", isTw4Ended: true }),
+    "Tidak Terselesaikan",
+  )
+  assert.equal(
+    deriveTargetRealStatus({
+      percentage: 0,
+      targetQuarter: "I",
+      currentQuarter: "I",
+      isUnsubmittedClosed: true,
+    }),
+    "Tidak Melaporkan",
+  )
+
+  // Real per-target breakdown on Dashboard
+  const cond = summarizeQuarterRealCondition({
+    quarter: "I",
+    year: "2026",
+    record: {
+      ...serverBase.records[0],
+      triwulanPrograms: [
+        {
+          id: "p1",
+          strategicGoal: "SS01",
+          program: "Program 1",
+          sasaranList: [
+            { ...createEmptyTriwulanSasaran("s1"), monthStart: "2026-01", monthEnd: "2026-03", percentage: "100" },
+            { ...createEmptyTriwulanSasaran("s2"), monthStart: "2026-04", monthEnd: "2026-06", percentage: "40" },
+            { ...createEmptyTriwulanSasaran("s3"), monthStart: "2026-04", monthEnd: "2026-06", percentage: "50" },
+            { ...createEmptyTriwulanSasaran("s4"), monthStart: "2026-04", monthEnd: "2026-06", percentage: "60" },
+          ],
+        },
+      ],
+    },
+  })
+  assert.equal(cond.summaryText, "1 selesai, 3 belum selesai")
+
+  // Revisi 3: WR I sees strictly 10 units; Rektor sees all 75 units
+  const wr1Chart = computeIndukReportingSummaries({
+    records: [],
+    year: "2026",
+    quarter: "I",
+    leaderUnitId: "WR I",
+  })
+  const rektorChart = computeIndukReportingSummaries({
+    records: [],
+    year: "2026",
+    quarter: "I",
+    leaderUnitId: "Rektor",
+  })
+  assert.equal(wr1Chart.totalExpected, 10)
+  assert.equal(rektorChart.totalExpected, 75)
+
+  // P1.7: URL route round-trip for staff and admin menus
+  assert.equal(menuToUrlPath("Isi Laporan Triwulan", "staff"), "/laporan-triwulan")
+  assert.equal(parseWorkspaceLocation("/laporan-triwulan", "", "staff").menu, "Isi Laporan Triwulan")
+  assert.equal(menuToUrlPath("Manajemen Akun", "admin"), "/admin/manajemen-akun")
+  assert.equal(parseWorkspaceLocation("/admin/manajemen-akun", "", "admin").menu, "Manajemen Akun")
+  assert.equal(parseWorkspaceLocation("/dokumen/LTW-I-2026-BPTI-PMA", "", "staff").docId, "LTW-I-2026-BPTI-PMA")
+})
+

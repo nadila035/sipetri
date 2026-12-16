@@ -497,3 +497,476 @@ test("Modular ApiApp routes handle Vercel rewrite health, meta_only state, serve
     await app.close()
   }
 })
+
+
+test("End-to-end API: server validation (-5% & deleted master), evidence file upload/verify/delete, and 4-account delete-and-recreate lifecycle with change-password & audit", async () => {
+  const { createServer } = await import("node:http")
+  const { createApiApp } = await import("./server/app.ts")
+  const { hashPassword } = await import("./server/auth.ts")
+
+  // In-memory PostgreSQL-compatible mock pool supporting users, meta, state, evidence, and audit logs
+  const usersTable = new Map()
+  const metaTable = new Map()
+  const evidenceTable = new Map()
+  const auditLogs = []
+  let appStateRow = {
+    state_json: {
+      year: "2026",
+      quarter: "I",
+      availableYears: ["2026"],
+      strategicGoals: [
+        { id: "sg-active", code: "SS-01", name: "Sasaran Aktif 2026", active: true },
+      ],
+      deletedGoalIds: { "sg-deleted": "2026-03-01T00:00:00.000Z" },
+      records: [],
+      notifications: [],
+      periods: {},
+    },
+    version: 1,
+    updated_at: new Date("2026-03-10T00:00:00.000Z"),
+    updated_by: "system",
+  }
+
+  const normalizeSql = (sql) => sql.replace(/\s+/g, " ").trim()
+
+  const queryHandler = async (sql, params = []) => {
+    const q = normalizeSql(sql)
+    if (
+      q.startsWith("CREATE TABLE") ||
+      q.startsWith("ALTER TABLE") ||
+      q.startsWith("CREATE INDEX") ||
+      q === "BEGIN" ||
+      q === "COMMIT" ||
+      q === "ROLLBACK" ||
+      q.startsWith("DELETE FROM sipetri_audit_logs WHERE id IN")
+    ) {
+      return { rows: [], rowCount: 0 }
+    }
+    if (q.includes("SELECT value FROM sipetri_app_meta WHERE key = $1")) {
+      const val = metaTable.get(params[0])
+      return { rows: val !== undefined ? [{ value: val }] : [], rowCount: val !== undefined ? 1 : 0 }
+    }
+    if (q.startsWith("INSERT INTO sipetri_app_meta")) {
+      metaTable.set(params[0], params[1])
+      return { rows: [], rowCount: 1 }
+    }
+    if (q.startsWith("INSERT INTO sipetri_users")) {
+      const [
+        username,
+        passwordHash,
+        role,
+        displayName,
+        parentUnit,
+        subUnit,
+        unitCode,
+        tier,
+        tierLabel,
+        positionTitle,
+        hierarchyPath,
+        monitoredSubUnits,
+        active,
+      ] = params
+      const key = String(username).toLowerCase()
+      if (q.includes("ON CONFLICT (username) DO NOTHING") && usersTable.has(key)) {
+        return { rows: [], rowCount: 0 }
+      }
+      const row = {
+        username: key,
+        password_hash: passwordHash,
+        role,
+        display_name: displayName,
+        parent_unit: parentUnit ?? "",
+        sub_unit: subUnit ?? "",
+        unit_code: unitCode ?? "",
+        tier: tier ?? 3,
+        tier_label: tierLabel ?? "Unit Kerja",
+        position_title: positionTitle ?? "",
+        hierarchy_path: typeof hierarchyPath === "string" ? JSON.parse(hierarchyPath) : hierarchyPath ?? [],
+        monitored_sub_units: typeof monitoredSubUnits === "string" ? JSON.parse(monitoredSubUnits) : monitoredSubUnits ?? [],
+        active: active ?? true,
+        is_custom: q.includes("TRUE)") || q.includes(", TRUE"),
+        updated_at: new Date(),
+      }
+      usersTable.set(key, row)
+      return { rows: [row], rowCount: 1 }
+    }
+    if (q.includes("FROM sipetri_users WHERE LOWER(username) = ANY($1::text[])")) {
+      const candidates = Array.isArray(params[0]) ? params[0].map((s) => String(s).toLowerCase()) : []
+      const subTarget = String(params[1] || "").toLowerCase()
+      const found = Array.from(usersTable.values()).find(
+        (r) =>
+          candidates.includes(String(r.username).toLowerCase()) ||
+          String(r.sub_unit || "").toLowerCase() === subTarget,
+      )
+      return { rows: found ? [found] : [], rowCount: found ? 1 : 0 }
+    }
+    if (q.startsWith("SELECT") && q.includes("FROM sipetri_users WHERE LOWER(username) = $1")) {
+      const row = usersTable.get(String(params[0]).toLowerCase())
+      return { rows: row ? [row] : [], rowCount: row ? 1 : 0 }
+    }
+    if (q.includes("FROM sipetri_users") && q.startsWith("SELECT")) {
+      const activeOnly = q.includes("WHERE active = TRUE")
+      const rows = Array.from(usersTable.values()).filter((r) => !activeOnly || r.active)
+      return { rows, rowCount: rows.length }
+    }
+    if (q.startsWith("UPDATE sipetri_users SET password_hash = $2, updated_at")) {
+      const row = usersTable.get(String(params[0]).toLowerCase())
+      if (!row) return { rows: [], rowCount: 0 }
+      row.password_hash = params[1]
+      row.updated_at = new Date()
+      return { rows: [row], rowCount: 1 }
+    }
+    if (q.startsWith("UPDATE sipetri_users SET")) {
+      const row = usersTable.get(String(params[0]).toLowerCase())
+      if (!row) return { rows: [], rowCount: 0 }
+      row.password_hash = params[1]
+      row.role = params[2]
+      row.display_name = params[3]
+      row.parent_unit = params[4]
+      row.sub_unit = params[5]
+      row.unit_code = params[6]
+      row.tier = params[7]
+      row.tier_label = params[8]
+      row.position_title = params[9]
+      row.active = params[10]
+      row.updated_at = new Date()
+      return { rows: [row], rowCount: 1 }
+    }
+    if (q.startsWith("DELETE FROM sipetri_users WHERE LOWER(username) = $1")) {
+      const key = String(params[0]).toLowerCase()
+      const row = usersTable.get(key)
+      if (!row) return { rows: [], rowCount: 0 }
+      usersTable.delete(key)
+      return { rows: [row], rowCount: 1 }
+    }
+    if (q.includes("FROM sipetri_app_state WHERE id = 'primary'")) {
+      return { rows: [appStateRow], rowCount: 1 }
+    }
+    if (q.startsWith("INSERT INTO sipetri_app_state")) {
+      appStateRow = {
+        state_json: typeof params[0] === "string" ? JSON.parse(params[0]) : params[0],
+        version: appStateRow.version + 1,
+        updated_at: new Date(),
+        updated_by: params[1] || "system",
+      }
+      return { rows: [appStateRow], rowCount: 1 }
+    }
+    if (q.startsWith("INSERT INTO sipetri_evidence_files")) {
+      const [id, filename, mimeType, sizeBytes, dataBase64, uploadedBy, unitCode] = params
+      const row = {
+        id,
+        filename,
+        mime_type: mimeType,
+        size_bytes: sizeBytes,
+        data_base64: dataBase64,
+        uploaded_by: uploadedBy,
+        unit_code: unitCode,
+        verified: false,
+        verified_by: "",
+        verified_at: null,
+        created_at: new Date(),
+      }
+      evidenceTable.set(id, row)
+      return { rows: [row], rowCount: 1 }
+    }
+    if (q.includes("FROM sipetri_evidence_files WHERE id = $1")) {
+      const row = evidenceTable.get(params[0])
+      return { rows: row ? [row] : [], rowCount: row ? 1 : 0 }
+    }
+    if (q.startsWith("UPDATE sipetri_evidence_files")) {
+      const [id, verified, verifiedBy] = params
+      const row = evidenceTable.get(id)
+      if (!row) return { rows: [], rowCount: 0 }
+      row.verified = verified
+      row.verified_by = verified ? verifiedBy : ""
+      row.verified_at = verified ? new Date() : null
+      return { rows: [row], rowCount: 1 }
+    }
+    if (q.startsWith("DELETE FROM sipetri_evidence_files WHERE id = $1")) {
+      const existed = evidenceTable.delete(params[0])
+      return { rows: [], rowCount: existed ? 1 : 0 }
+    }
+    if (q.startsWith("INSERT INTO sipetri_audit_logs")) {
+      const [id, action, entityType, entityId, actorUsername, actorName, actorRole, summary, details] = params
+      const row = {
+        id,
+        action,
+        entity_type: entityType,
+        entity_id: entityId,
+        actor_username: actorUsername,
+        actor_name: actorName,
+        actor_role: actorRole,
+        summary,
+        details: typeof details === "string" ? JSON.parse(details) : details ?? {},
+        created_at: new Date(),
+      }
+      auditLogs.unshift(row)
+      return { rows: [row], rowCount: 1 }
+    }
+    if (q.includes("FROM sipetri_audit_logs")) {
+      const rows = auditLogs.slice(0, Number(params[0] || 100))
+      return { rows, rowCount: rows.length }
+    }
+    if (q.includes("FROM sipetri_integration_settings")) {
+      return { rows: [], rowCount: 0 }
+    }
+    return { rows: [], rowCount: 0 }
+  }
+
+  const mockPool = {
+    query: queryHandler,
+    connect: async () => ({
+      query: queryHandler,
+      release: () => {},
+    }),
+    end: async () => {},
+  }
+
+  const config = loadServerConfig({
+    DATABASE_URL: "postgresql://user:pass@localhost:5432/sipetri_test",
+    AUTH_SESSION_SECRET: "test-session-secret-0123456789abcdef",
+    NODE_ENV: "test",
+  })
+
+  const app = createApiApp({ config, pool: mockPool })
+  const server = createServer((req, res) => {
+    void app.handleRequest(req, res)
+  })
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const baseUrl = `http://127.0.0.1:${server.address().port}`
+
+  const loginAs = async (username, password) => {
+    const res = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    })
+    const cookie = res.headers.get("set-cookie")?.split(";")[0] ?? ""
+    const body = await res.json()
+    return { status: res.status, cookie, body }
+  }
+
+  try {
+    // 1. Login as Admin (auto-seeds all 75+ accounts once with default password sipetri2026)
+    const adminLogin = await loginAs("admin", "sipetri2026")
+    assert.equal(adminLogin.status, 200)
+    assert.equal(adminLogin.body.session.role, "admin")
+    assert.ok(adminLogin.cookie.includes("sipetri_session="))
+
+    // 2. P2.9: Server rejects negative percentage (-5) on PUT /api/state with HTTP 400
+    const negRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        ...appStateRow.state_json,
+        records: [
+          {
+            id: "LTW-I-2026-BPTI-PMA",
+            type: "Laporan Triwulan",
+            title: "Laporan Realisasi Triwulan I",
+            period: "Triwulan I · 2026",
+            unit: "BPTI",
+            parentUnit: "PMA",
+            subUnit: "BPTI",
+            sentAt: "10/03/2026",
+            status: "Menunggu",
+            progress: 0,
+            items: [],
+            triwulanPrograms: [
+              {
+                id: "p1",
+                strategicGoal: "Sasaran Aktif 2026",
+                program: "Prog 1",
+                sasaranList: [
+                  { id: "s1", target: "T1", percentage: "-5", stage: "S", realization: "R" },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    })
+    assert.equal(negRes.status, 400)
+    const negBody = await negRes.json()
+    assert.equal(negBody.ok, false)
+
+    // 3. P1.6: Server rejects newly submitted SK referencing deleted/inactive master goal
+    const badGoalRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        ...appStateRow.state_json,
+        records: [
+          {
+            id: "SK-2026-BPTI-PMA",
+            type: "Sasaran Kinerja",
+            title: "Sasaran Kinerja Tahun 2026",
+            period: "Tahun 2026",
+            unit: "BPTI",
+            parentUnit: "PMA",
+            subUnit: "BPTI",
+            sentAt: "10/03/2026",
+            status: "Menunggu",
+            progress: 100,
+            items: [],
+            criteriaData: [
+              {
+                id: "c1",
+                name: "Sasaran Dihapus Lama",
+                strategy: {
+                  id: "st1",
+                  strategicGoalId: "sg-deleted",
+                  name: "Sasaran Dihapus Lama",
+                  programs: [{ id: "p1", name: "Prog 1", sasaranList: [{ id: "s1", sasaran: "T1" }] }],
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    })
+    assert.equal(badGoalRes.status, 400)
+
+    // 4. P2.8: Evidence file upload (reject unsupported MIME, accept PDF, inline GET, Admin verify, DELETE)
+    const badMime = await fetch(`${baseUrl}/api/evidence`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        filename: "virus.exe",
+        mimeType: "application/x-msdownload",
+        dataBase64: Buffer.from("MZ").toString("base64"),
+      }),
+    })
+    assert.equal(badMime.status, 400)
+
+    const pdfUpload = await fetch(`${baseUrl}/api/evidence`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        filename: "bukti-capaian.pdf",
+        mimeType: "application/pdf",
+        dataBase64: Buffer.from("%PDF-1.4\n%test").toString("base64"),
+      }),
+    })
+    assert.equal(pdfUpload.status, 201)
+    const uploaded = (await pdfUpload.json()).attachment
+    assert.ok(uploaded.id)
+    assert.equal(uploaded.verified, false)
+
+    const getPdf = await fetch(`${baseUrl}${uploaded.url}`, {
+      headers: { Cookie: adminLogin.cookie },
+    })
+    assert.equal(getPdf.status, 200)
+    assert.ok(getPdf.headers.get("content-type")?.includes("application/pdf"))
+
+    const verifyRes = await fetch(`${baseUrl}/api/evidence/${uploaded.id}/verify`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({ verified: true }),
+    })
+    assert.equal(verifyRes.status, 200)
+    assert.equal((await verifyRes.json()).attachment.verified, true)
+
+    const delEvRes = await fetch(`${baseUrl}/api/evidence/${uploaded.id}`, {
+      method: "DELETE",
+      headers: { Cookie: adminLogin.cookie },
+    })
+    assert.equal(delEvRes.status, 200)
+
+    // 5. P2.12 & Revisi 3 Account Lifecycle Test: Delete 4 unit accounts -> verify login fails ->
+    //    recreate all 4 from scratch with brand new passwords -> verify login succeeds -> change own password!
+    const targets = [
+      { username: "bpk", displayName: "Biro Pengelolaan Keuangan", parentUnit: "WR II", subUnit: "BPK", newPass: "BpkBaru#2026" },
+      { username: "bpti", displayName: "Bagian Pengembangan TI", parentUnit: "PMA", subUnit: "BPTI", newPass: "BptiBaru#2026" },
+      { username: "baum", displayName: "Biro Administrasi Umum", parentUnit: "WR II", subUnit: "BAUM", newPass: "BaumBaru#2026" },
+      { username: "s1-ti", displayName: "Prodi S1 Teknik Informatika", parentUnit: "FTEN", subUnit: "Prodi S1-TI", newPass: "S1TiBaru#2026" },
+    ]
+
+    for (const t of targets) {
+      const delRes = await fetch(`${baseUrl}/api/admin/users/${encodeURIComponent(t.username)}`, {
+        method: "DELETE",
+        headers: { Cookie: adminLogin.cookie },
+      })
+      assert.equal(delRes.status, 200, `Delete ${t.username} should succeed`)
+
+      // Deleted user MUST fail login immediately
+      const failLogin = await loginAs(t.username, "sipetri2026")
+      assert.equal(failLogin.status, 401, `Deleted user ${t.username} must not login`)
+    }
+
+    // Recreate all 4 unit accounts from scratch with new passwords
+    for (const t of targets) {
+      const createRes = await fetch(`${baseUrl}/api/admin/users`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: adminLogin.cookie,
+        },
+        body: JSON.stringify({
+          username: t.username,
+          password: t.newPass,
+          role: "staff",
+          displayName: t.displayName,
+          parentUnit: t.parentUnit,
+          subUnit: t.subUnit,
+          active: true,
+        }),
+      })
+      assert.equal(createRes.status, 201, `Recreate ${t.username} should succeed`)
+
+      // Old password fails, new password succeeds!
+      const oldPwFail = await loginAs(t.username, "sipetri2026")
+      assert.equal(oldPwFail.status, 401)
+      const newPwOk = await loginAs(t.username, t.newPass)
+      assert.equal(newPwOk.status, 200, `Recreated user ${t.username} must login with new password`)
+      assert.equal(newPwOk.body.session.subUnit, t.subUnit)
+
+      // Self-service Change Password for unit account
+      const selfNewPass = `${t.newPass}!99`
+      const chRes = await fetch(`${baseUrl}/api/auth/change-password`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: newPwOk.cookie,
+        },
+        body: JSON.stringify({
+          currentPassword: t.newPass,
+          newPassword: selfNewPass,
+        }),
+      })
+      assert.equal(chRes.status, 200)
+      assert.equal((await loginAs(t.username, t.newPass)).status, 401)
+      assert.equal((await loginAs(t.username, selfNewPass)).status, 200)
+    }
+
+    // 6. Verify Audit Logs captured deletes, recreates, and password changes
+    const auditRes = await fetch(`${baseUrl}/api/admin/audit-logs?limit=50`, {
+      headers: { Cookie: adminLogin.cookie },
+    })
+    assert.equal(auditRes.status, 200)
+    const auditBody = await auditRes.json()
+    const actions = new Set(auditBody.logs.map((l) => l.action))
+    assert.ok(actions.has("user_deleted"))
+    assert.ok(actions.has("user_created"))
+    assert.ok(actions.has("password_changed"))
+    assert.ok(actions.has("evidence_verified"))
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+    await app.close()
+  }
+})

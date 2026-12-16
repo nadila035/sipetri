@@ -105,7 +105,7 @@ export function InputSasaranKinerja({
   onViewHistory,
   onOpenTriwulan,
 }: InputSasaranKinerjaProps) {
-  const { data, setData, storageError, nowMs } = useReporting()
+  const { data, setData, saveStateNow, storageError, nowMs } = useReporting()
   const { session } = useAuth()
   const lockedOrg = getSessionLockedOrganization(session)
   const unit = lockedOrg.unit
@@ -792,6 +792,28 @@ export function InputSasaranKinerja({
       return false
     }
 
+    const activeGoalNames = new Set(
+      (data.strategicGoals ?? [])
+        .filter((g) => g.active !== false)
+        .map((g) => g.name.trim().toLowerCase()),
+    )
+    const inactiveRow = flatRows.find(
+      (row) =>
+        row.strategicGoal.trim() &&
+        activeGoalNames.size > 0 &&
+        !activeGoalNames.has(row.strategicGoal.trim().toLowerCase()),
+    )
+    if (inactiveRow) {
+      setPreviewOpen(false)
+      setPrintPreviewRecord(null)
+      notify(
+        `Baris #${inactiveRow.rowNumber}: Sasaran Strategis "${inactiveRow.strategicGoal}" sudah dihapus atau dinonaktifkan oleh Admin. Ubah ke pilihan aktif terlebih dahulu.`,
+        "error",
+      )
+      window.scrollTo({ top: 0, behavior: "smooth" })
+      return false
+    }
+
     const uniqueGoals = new Set(
       flatRows.map((r) => r.strategicGoal.trim().toLowerCase()),
     ).size
@@ -816,11 +838,12 @@ export function InputSasaranKinerja({
     return true
   }
 
-  const commitSubmit = () => {
+  const commitSubmit = async () => {
     setConfirmInfo(null)
     setPreviewOpen(false)
     setPrintPreviewRecord(null)
 
+    const nowIso = new Date().toISOString()
     const sentAt = new Date().toLocaleString("id-ID")
     const standardizedId = buildSasaranDocumentCode({
       year: draftYear,
@@ -845,6 +868,7 @@ export function InputSasaranKinerja({
       parentUnit: unit,
       subUnit: subUnit || unit,
       sentAt,
+      updatedAt: nowIso,
       status: "Menunggu",
       progress: 100,
       criteriaData: criteria,
@@ -855,7 +879,7 @@ export function InputSasaranKinerja({
             ...priorRevisionRecord.reviews,
             {
               id: crypto.randomUUID(),
-              at: new Date().toISOString(),
+              at: nowIso,
               actor: `${session?.displayName || "Staf Unit"} (staf)`,
               action: "Menunggu",
               notes: {},
@@ -868,7 +892,7 @@ export function InputSasaranKinerja({
     const unitLabel = formatRecordUnitLabel(submittedRecord)
     const adminNotif = createAppNotification({
       recipient: "admin",
-      category: "document_submitted",
+      category: priorRevisionRecord ? "revision_resubmitted" : "document_submitted",
       title: submittedRecord.title,
       message: `${unitLabel} · ${submittedRecord.period} menunggu verifikasi Admin.`,
       actor: `${submittedRecord.author || "Staf Unit"} (${unitLabel})`,
@@ -878,26 +902,59 @@ export function InputSasaranKinerja({
       periodLabel: submittedRecord.period,
     })
 
-    setData((current) => ({
-      ...current,
-      targetDraft: false,
-      records: promoteDraftToSubmitted(
-        current.records.filter(
-          (r) =>
-            !(
-              r.type === "Sasaran Kinerja" &&
-              (r.status === "Draf" ||
-                r.status === "Revisi" ||
-                r.id === standardizedId) &&
-              r.period === submittedRecord.period &&
-              recordMatchesUnitCode(r, subUnit)
-            ),
-        ),
-        activeDraftId,
-        submittedRecord,
-      ),
-      notifications: appendNotifications(current.notifications, adminNotif),
-    }))
+    const saved = await saveStateNow(
+      (current) => {
+        const removedDraftIds: Record<string, string> = {}
+        const remaining = current.records.filter((r) => {
+          const shouldDrop =
+            r.type === "Sasaran Kinerja" &&
+            (r.status === "Draf" ||
+              r.status === "Revisi" ||
+              r.id === standardizedId) &&
+            r.period === submittedRecord.period &&
+            recordMatchesUnitCode(r, subUnit)
+          if (shouldDrop && r.id !== standardizedId) {
+            removedDraftIds[r.id] = nowIso
+          }
+          return !shouldDrop
+        })
+        if (activeDraftId && activeDraftId !== standardizedId) {
+          removedDraftIds[activeDraftId] = nowIso
+        }
+        const nextDeletedRecords = {
+          ...(current.deletedRecordIds ?? {}),
+          ...removedDraftIds,
+        }
+        delete nextDeletedRecords[standardizedId]
+        return {
+          ...current,
+          targetDraft: false,
+          records: promoteDraftToSubmitted(
+            remaining,
+            activeDraftId,
+            submittedRecord,
+          ),
+          deletedRecordIds: nextDeletedRecords,
+          notifications: appendNotifications(current.notifications, adminNotif),
+        }
+      },
+      {
+        action: priorRevisionRecord ? "sk_resubmitted" : "sk_submitted",
+        entityType: "document",
+        entityId: standardizedId,
+        summary: `${unitLabel} mengirim ${submittedRecord.title} ke antrean verifikasi Admin.`,
+      },
+    )
+
+    if (!saved.ok) {
+      notify(
+        saved.error ||
+          "Gagal mengirim Sasaran Kinerja ke server. Periksa data atau koneksi Anda lalu coba lagi.",
+        "error",
+      )
+      return false
+    }
+
     stateRef.current = { criteria: [], draftYear, activeDraftId: null }
     setCriteriaState([])
     setActiveDraftId(null)
@@ -908,7 +965,7 @@ export function InputSasaranKinerja({
     setSuccessInfo({
       title: "Sasaran Kinerja Berhasil Dikirim",
       subtitle:
-        "Dokumen Sasaran Kinerja telah masuk ke antrean verifikasi Admin. Begitu berstatus Sudah Sesuai, Laporan Triwulan akan terbuka dan terisi otomatis.",
+        "Dokumen Sasaran Kinerja telah tersimpan di server dan masuk ke antrean verifikasi Admin.",
       documentTitle: submittedRecord.title,
       period: submittedRecord.period,
       unit: lockedOrg.unitLabel,
@@ -1662,8 +1719,8 @@ export function InputSasaranKinerja({
                               g.active !== false &&
                               g.name === modalState.strategicGoal,
                           ) && (
-                            <option value={modalState.strategicGoal}>
-                              {modalState.strategicGoal}
+                            <option value={modalState.strategicGoal} disabled>
+                              {modalState.strategicGoal} (Dihapus / Nonaktif - pilih yang aktif)
                             </option>
                           )}
                       </select>
@@ -1673,13 +1730,19 @@ export function InputSasaranKinerja({
                       className="modal-form-field"
                       htmlFor="modal-program-kerja"
                     >
-                      <span>
-                        Program Kerja <b>*</b>
-                      </span>
+                      <div className="field-label-with-counter">
+                        <span>
+                          Program Kerja <b>*</b>
+                        </span>
+                        <small className="char-counter">
+                          {modalState.programName.length}/240
+                        </small>
+                      </div>
                       <input
                         id="modal-program-kerja"
                         name="programName"
                         type="text"
+                        maxLength={240}
                         list="existing-program-kerja-list"
                         placeholder="Contoh: Pemutakhiran Perangkat Laboratorium..."
                         value={modalState.programName}
@@ -1706,13 +1769,19 @@ export function InputSasaranKinerja({
                   className="modal-form-field"
                   htmlFor="modal-sasaran-text"
                 >
-                  <span>
-                    Sasaran Kinerja <b>*</b>
-                  </span>
+                  <div className="field-label-with-counter">
+                    <span>
+                      Sasaran Kinerja <b>*</b>
+                    </span>
+                    <small className="char-counter">
+                      {modalState.sasaranText.length}/500
+                    </small>
+                  </div>
                   <textarea
                     id="modal-sasaran-text"
                     name="sasaranText"
                     rows={3}
+                    maxLength={500}
                     autoFocus={modalState.mode === "addSasaranToProgram"}
                     placeholder="Uraikan target/indikator capaian yang terukur..."
                     value={modalState.sasaranText}
@@ -1773,11 +1842,17 @@ export function InputSasaranKinerja({
                 </div>
 
                 <label className="modal-form-field" htmlFor="modal-keterangan">
-                  <span>Keterangan</span>
+                  <div className="field-label-with-counter">
+                    <span>Keterangan</span>
+                    <small className="char-counter">
+                      {modalState.keterangan.length}/400
+                    </small>
+                  </div>
                   <textarea
                     id="modal-keterangan"
                     name="keterangan"
                     rows={2}
+                    maxLength={400}
                     placeholder="Catatan pendukung atau unit terkait (opsional)"
                     value={modalState.keterangan}
                     onChange={(e) =>

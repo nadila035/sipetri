@@ -1,7 +1,14 @@
 import pg from "pg"
+import { randomUUID } from "node:crypto"
 import type {
+  AuditLogEntry,
+  AuthSession,
+  EvidenceAttachment,
   HistoryRecord,
+  ManagedUserAccount,
   MasterStrategicGoal,
+  OrgTier,
+  UserRole,
 } from "../src/types/index.ts"
 import { extractAnnualSourcesFromRecord } from "../src/utils/annualSources.ts"
 import {
@@ -37,6 +44,9 @@ export type PersistedReportingState = {
   availableYears?: string[]
   strategicGoals?: MasterStrategicGoal[]
   records?: HistoryRecord[]
+  deletedRecordIds?: Record<string, string>
+  deletedGoalIds?: Record<string, string>
+  deletedYears?: string[]
   [key: string]: unknown
 }
 
@@ -119,15 +129,74 @@ export async function initSchema(pool: pg.Pool): Promise<void> {
     ALTER TABLE sipetri_app_state
       ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
 
+    CREATE TABLE IF NOT EXISTS sipetri_app_meta (
+      key TEXT PRIMARY KEY,
+      value JSONB NOT NULL DEFAULT '{}'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
     CREATE TABLE IF NOT EXISTS sipetri_users (
       username TEXT PRIMARY KEY,
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL,
       display_name TEXT NOT NULL,
+      parent_unit TEXT NOT NULL DEFAULT '',
       sub_unit TEXT NOT NULL DEFAULT '',
+      unit_code TEXT NOT NULL DEFAULT '',
+      tier SMALLINT NOT NULL DEFAULT 3,
+      tier_label TEXT NOT NULL DEFAULT 'Unit Kerja',
+      position_title TEXT NOT NULL DEFAULT '',
+      hierarchy_path JSONB NOT NULL DEFAULT '[]'::jsonb,
+      monitored_sub_units JSONB NOT NULL DEFAULT '[]'::jsonb,
+      is_custom BOOLEAN NOT NULL DEFAULT FALSE,
       active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    ALTER TABLE sipetri_users
+      ADD COLUMN IF NOT EXISTS parent_unit TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS unit_code TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS tier SMALLINT NOT NULL DEFAULT 3,
+      ADD COLUMN IF NOT EXISTS tier_label TEXT NOT NULL DEFAULT 'Unit Kerja',
+      ADD COLUMN IF NOT EXISTS position_title TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS hierarchy_path JSONB NOT NULL DEFAULT '[]'::jsonb,
+      ADD COLUMN IF NOT EXISTS monitored_sub_units JSONB NOT NULL DEFAULT '[]'::jsonb,
+      ADD COLUMN IF NOT EXISTS is_custom BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+    CREATE TABLE IF NOT EXISTS sipetri_evidence_files (
+      id TEXT PRIMARY KEY,
+      filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      data_base64 TEXT NOT NULL,
+      uploaded_by TEXT NOT NULL DEFAULT '',
+      unit_code TEXT NOT NULL DEFAULT '',
+      verified BOOLEAN NOT NULL DEFAULT FALSE,
+      verified_by TEXT NOT NULL DEFAULT '',
+      verified_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sipetri_evidence_files_unit
+      ON sipetri_evidence_files (unit_code, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS sipetri_audit_logs (
+      id TEXT PRIMARY KEY,
+      action TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL DEFAULT '',
+      actor_username TEXT NOT NULL DEFAULT '',
+      actor_name TEXT NOT NULL DEFAULT '',
+      actor_role TEXT NOT NULL DEFAULT '',
+      summary TEXT NOT NULL,
+      details JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sipetri_audit_logs_created_at
+      ON sipetri_audit_logs (created_at DESC);
 
     CREATE TABLE IF NOT EXISTS sipetri_strategic_goals (
       id TEXT PRIMARY KEY,
@@ -240,59 +309,191 @@ function extractRecordYear(period: string, fallbackYear: string): string {
   return match ? match[1] : fallbackYear
 }
 
+type StoredUserRow = {
+  username: string
+  password_hash: string
+  role: string
+  display_name: string
+  parent_unit: string
+  sub_unit: string
+  unit_code: string
+  tier: number | null
+  tier_label: string
+  position_title: string
+  hierarchy_path: unknown
+  monitored_sub_units: unknown
+  is_custom: boolean
+  active: boolean
+  updated_at: Date
+}
+
+function mapUserRowToManagedAccount(row: StoredUserRow): ManagedUserAccount {
+  const staticPreview = resolveAccountPreview(row.username)
+  const role: UserRole =
+    row.role === "admin" || row.role === "pimpinan" ? row.role : "staff"
+  const rawHierarchy = Array.isArray(row.hierarchy_path)
+    ? row.hierarchy_path.filter((v): v is string => typeof v === "string")
+    : []
+  const rawMonitored = Array.isArray(row.monitored_sub_units)
+    ? row.monitored_sub_units.filter((v): v is string => typeof v === "string")
+    : []
+  const tierNum = Number(row.tier)
+  const tier: OrgTier | undefined =
+    tierNum === 1 || tierNum === 2 || tierNum === 3
+      ? tierNum
+      : staticPreview?.tier
+
+  return {
+    userId: row.username,
+    username: row.username,
+    displayName: row.display_name || staticPreview?.displayName || row.username,
+    role,
+    parentUnit:
+      row.parent_unit || staticPreview?.parentUnit || row.sub_unit || "ITPLN",
+    subUnit: row.sub_unit || staticPreview?.subUnit || "",
+    unitCode: row.unit_code || staticPreview?.unitCode || "-",
+    tier,
+    tierLabel: row.tier_label || staticPreview?.tierLabel || "Unit Kerja",
+    positionTitle: row.position_title || staticPreview?.positionTitle || "",
+    hierarchyPath:
+      rawHierarchy.length > 0
+        ? rawHierarchy
+        : staticPreview?.hierarchyPath ?? (row.sub_unit ? [row.sub_unit] : []),
+    monitoredSubUnits:
+      rawMonitored.length > 0
+        ? rawMonitored
+        : staticPreview?.monitoredSubUnits ?? [],
+    active: Boolean(row.active),
+    isCustom: Boolean(row.is_custom),
+    updatedAt: row.updated_at ? row.updated_at.toISOString() : undefined,
+  }
+}
+
 export async function seedDefaultUsers(
   pool: pg.Pool,
   config: ServerConfig,
 ): Promise<void> {
-  const adminHash = hashPassword(config.auth.adminPassword)
-  const unitHash = hashPassword(config.auth.defaultUserPassword)
+  const metaCheck = await pool.query<{ key: string }>(
+    "SELECT key FROM sipetri_app_meta WHERE key = 'users_seeded_v1'",
+  )
+  const alreadySeeded = (metaCheck.rowCount ?? 0) > 0
 
-  const seedAccounts: Array<{
-    username: string
-    passwordHash: string
-    role: string
-    displayName: string
-    subUnit: string
-  }> = [
+  const seedAccounts = [
     {
       username: "admin",
-      passwordHash: adminHash,
-      role: "admin",
+      role: "admin" as UserRole,
       displayName: "Admin",
+      parentUnit: "PRP",
       subUnit: "",
+      unitCode: "A05",
+      tier: 2 as OrgTier,
+      tierLabel: "Manajemen Atas",
+      positionTitle: "Administrator",
+      hierarchyPath: ["Rektor", "PRP"],
+      monitoredSubUnits: reportingUnits.map((u) => u.subUnit),
     },
     {
       username: "renbang",
-      passwordHash: adminHash,
-      role: "admin",
+      role: "admin" as UserRole,
       displayName: "Admin Renbang",
+      parentUnit: "PRP",
       subUnit: "",
+      unitCode: "A05",
+      tier: 2 as OrgTier,
+      tierLabel: "Manajemen Atas",
+      positionTitle: "Administrator",
+      hierarchyPath: ["Rektor", "PRP"],
+      monitoredSubUnits: reportingUnits.map((u) => u.subUnit),
     },
     ...UNIT_ACCOUNTS.map((acc) => ({
       username: acc.username,
-      passwordHash: unitHash,
       role: acc.role,
       displayName: acc.displayName,
+      parentUnit: acc.parentUnit,
       subUnit: acc.subUnit,
+      unitCode: acc.unitCode ?? "-",
+      tier: (acc.tier ?? 3) as OrgTier,
+      tierLabel: acc.tierLabel ?? "Unit Kerja",
+      positionTitle: acc.positionTitle ?? "",
+      hierarchyPath: acc.hierarchyPath ?? [],
+      monitoredSubUnits: acc.monitoredSubUnits ?? [],
     })),
   ]
 
+  if (alreadySeeded) {
+    for (const user of seedAccounts) {
+      await pool.query(
+        `
+        UPDATE sipetri_users
+        SET
+          parent_unit = CASE WHEN parent_unit = '' THEN $2 ELSE parent_unit END,
+          unit_code = CASE WHEN unit_code = '' THEN $3 ELSE unit_code END,
+          tier_label = CASE WHEN tier_label = '' THEN $4 ELSE tier_label END,
+          position_title = CASE WHEN position_title = '' THEN $5 ELSE position_title END,
+          hierarchy_path = CASE WHEN hierarchy_path = '[]'::jsonb THEN $6::jsonb ELSE hierarchy_path END,
+          monitored_sub_units = CASE WHEN monitored_sub_units = '[]'::jsonb THEN $7::jsonb ELSE monitored_sub_units END
+        WHERE username = $1 AND is_custom = FALSE
+        `,
+        [
+          user.username,
+          user.parentUnit,
+          user.unitCode,
+          user.tierLabel,
+          user.positionTitle,
+          JSON.stringify(user.hierarchyPath),
+          JSON.stringify(user.monitoredSubUnits),
+        ],
+      )
+    }
+    return
+  }
+
+  const adminHash = hashPassword(config.auth.adminPassword)
+  const unitHash = hashPassword(config.auth.defaultUserPassword)
+
   for (const user of seedAccounts) {
+    const passwordHash = user.role === "admin" ? adminHash : unitHash
     await pool.query(
       `
-      INSERT INTO sipetri_users (username, password_hash, role, display_name, sub_unit, active, updated_at)
-      VALUES ($1, $2, $3, $4, $5, TRUE, NOW())
-      ON CONFLICT (username) DO NOTHING
+      INSERT INTO sipetri_users (
+        username, password_hash, role, display_name, parent_unit, sub_unit,
+        unit_code, tier, tier_label, position_title, hierarchy_path,
+        monitored_sub_units, is_custom, active, updated_at
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, FALSE, TRUE, NOW())
+      ON CONFLICT (username) DO UPDATE SET
+        parent_unit = CASE WHEN sipetri_users.parent_unit = '' THEN EXCLUDED.parent_unit ELSE sipetri_users.parent_unit END,
+        unit_code = CASE WHEN sipetri_users.unit_code = '' THEN EXCLUDED.unit_code ELSE sipetri_users.unit_code END,
+        tier = EXCLUDED.tier,
+        tier_label = CASE WHEN sipetri_users.tier_label = '' THEN EXCLUDED.tier_label ELSE sipetri_users.tier_label END,
+        position_title = CASE WHEN sipetri_users.position_title = '' THEN EXCLUDED.position_title ELSE sipetri_users.position_title END,
+        hierarchy_path = CASE WHEN sipetri_users.hierarchy_path = '[]'::jsonb THEN EXCLUDED.hierarchy_path ELSE sipetri_users.hierarchy_path END,
+        monitored_sub_units = CASE WHEN sipetri_users.monitored_sub_units = '[]'::jsonb THEN EXCLUDED.monitored_sub_units ELSE sipetri_users.monitored_sub_units END
       `,
       [
         user.username,
-        user.passwordHash,
+        passwordHash,
         user.role,
         user.displayName,
+        user.parentUnit,
         user.subUnit,
+        user.unitCode,
+        user.tier,
+        user.tierLabel,
+        user.positionTitle,
+        JSON.stringify(user.hierarchyPath),
+        JSON.stringify(user.monitoredSubUnits),
       ],
     )
   }
+
+  await pool.query(
+    `
+    INSERT INTO sipetri_app_meta (key, value, updated_at)
+    VALUES ('users_seeded_v1', '{"seeded":true}'::jsonb, NOW())
+    ON CONFLICT (key) DO NOTHING
+    `,
+  )
 }
 
 export async function seedDefaultStrategicGoalsIfEmpty(
@@ -336,28 +537,588 @@ export async function verifyStoredUserCredentials(
   pool: pg.Pool,
   rawUsername: string,
   password: string,
-): Promise<{ ok: true; username: string } | { ok: false; error: string }> {
-  const resolved = resolveAccountPreview(rawUsername)
-  if (!resolved) {
-    return { ok: false, error: "Username atau kata sandi tidak valid." }
+): Promise<
+  | { ok: true; username: string; session: AuthSession }
+  | { ok: false; error: string }
+> {
+  const cleaned = rawUsername.trim().toLowerCase()
+  if (!cleaned) {
+    return {
+      ok: false,
+      error: "Masukkan username dan kata sandi terlebih dahulu.",
+    }
   }
 
-  const dbRes = await pool.query<{
-    username: string
-    password_hash: string
-    active: boolean
-  }>(
-    "SELECT username, password_hash, active FROM sipetri_users WHERE username = $1",
-    [resolved.username],
+  const staticPreview = resolveAccountPreview(cleaned)
+  const candidates = Array.from(
+    new Set([
+      cleaned,
+      ...(staticPreview ? [staticPreview.username.toLowerCase()] : []),
+    ]),
+  )
+
+  const dbRes = await pool.query<StoredUserRow>(
+    `SELECT * FROM sipetri_users WHERE LOWER(username) = ANY($1::text[]) OR LOWER(sub_unit) = $2 LIMIT 1`,
+    [candidates, cleaned],
   )
   const row = dbRes.rows[0]
-  if (!row || !row.active) {
-    return { ok: false, error: "Akun tidak ditemukan atau dinonaktifkan." }
+  if (!row) {
+    return {
+      ok: false,
+      error: "Username tidak ditemukan atau akun telah dihapus.",
+    }
+  }
+  if (!row.active) {
+    return {
+      ok: false,
+      error:
+        "Akun sedang dinonaktifkan oleh Admin. Hubungi Admin untuk mengaktifkan kembali.",
+    }
   }
   if (!verifyPassword(password, row.password_hash)) {
     return { ok: false, error: "Username atau kata sandi tidak valid." }
   }
-  return { ok: true, username: row.username }
+
+  const account = mapUserRowToManagedAccount(row)
+  const { active: _active, isCustom: _custom, updatedAt: _u, ...summary } =
+    account
+  return {
+    ok: true,
+    username: row.username,
+    session: {
+      ...summary,
+      loggedInAt: new Date().toISOString(),
+    },
+  }
+}
+
+export async function listManagedUsers(
+  pool: pg.Pool,
+  options?: { activeOnly?: boolean },
+): Promise<ManagedUserAccount[]> {
+  const where = options?.activeOnly ? "WHERE active = TRUE" : ""
+  const res = await pool.query<StoredUserRow>(
+    `
+    SELECT * FROM sipetri_users
+    ${where}
+    ORDER BY
+      CASE role WHEN 'admin' THEN 0 WHEN 'pimpinan' THEN 1 ELSE 2 END ASC,
+      tier ASC,
+      sub_unit ASC,
+      username ASC
+    `,
+  )
+  return res.rows.map(mapUserRowToManagedAccount)
+}
+
+export async function getManagedUser(
+  pool: pg.Pool,
+  username: string,
+): Promise<ManagedUserAccount | null> {
+  const res = await pool.query<StoredUserRow>(
+    "SELECT * FROM sipetri_users WHERE LOWER(username) = $1 LIMIT 1",
+    [username.trim().toLowerCase()],
+  )
+  return res.rows[0] ? mapUserRowToManagedAccount(res.rows[0]) : null
+}
+
+export async function createManagedUser(
+  pool: pg.Pool,
+  input: {
+    username: string
+    password: string
+    role: UserRole
+    displayName: string
+    parentUnit?: string
+    subUnit?: string
+    unitCode?: string
+    tier?: OrgTier
+    tierLabel?: string
+    positionTitle?: string
+    hierarchyPath?: string[]
+    monitoredSubUnits?: string[]
+    active?: boolean
+  },
+): Promise<ManagedUserAccount> {
+  const username = input.username.trim().toLowerCase()
+  if (!/^[a-z0-9._-]{2,40}$/.test(username)) {
+    throw new Error(
+      "Username harus 2 sampai 40 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).",
+    )
+  }
+  if (!input.password || input.password.length < 6) {
+    throw new Error("Kata sandi wajib minimal 6 karakter.")
+  }
+  const displayName = input.displayName.trim()
+  if (!displayName) {
+    throw new Error("Nama tampilan unit/pengguna wajib diisi.")
+  }
+
+  const staticPreview = resolveAccountPreview(username)
+  const role: UserRole =
+    input.role === "admin" || input.role === "pimpinan" ? input.role : "staff"
+  const subUnit = (
+    input.subUnit ??
+    staticPreview?.subUnit ??
+    (role === "admin" ? "" : username.toUpperCase())
+  ).trim()
+  const parentUnit = (
+    input.parentUnit ??
+    staticPreview?.parentUnit ??
+    (role === "admin" ? "PRP" : subUnit || "ITPLN")
+  ).trim()
+  const unitCode = (input.unitCode ?? staticPreview?.unitCode ?? "-").trim()
+  const tier: OrgTier =
+    input.tier ?? staticPreview?.tier ?? (role === "pimpinan" ? 2 : 3)
+  const tierLabel =
+    input.tierLabel?.trim() ||
+    staticPreview?.tierLabel ||
+    (tier === 1 ? "Pimpinan" : tier === 2 ? "Manajemen Atas" : "Unit Kerja")
+  const positionTitle = (
+    input.positionTitle ??
+    staticPreview?.positionTitle ??
+    (role === "admin" ? "Administrator" : "Kepala Unit")
+  ).trim()
+  const hierarchyPath =
+    input.hierarchyPath && input.hierarchyPath.length > 0
+      ? input.hierarchyPath
+      : staticPreview?.hierarchyPath ??
+        (parentUnit && parentUnit !== subUnit
+          ? [parentUnit, subUnit]
+          : [subUnit || displayName])
+  const monitoredSubUnits =
+    input.monitoredSubUnits && input.monitoredSubUnits.length > 0
+      ? input.monitoredSubUnits
+      : staticPreview?.monitoredSubUnits ?? []
+
+  const existing = await pool.query(
+    "SELECT 1 FROM sipetri_users WHERE LOWER(username) = $1",
+    [username],
+  )
+  if ((existing.rowCount ?? 0) > 0) {
+    throw new Error(`Username "${username}" sudah terdaftar.`)
+  }
+
+  const passwordHash = hashPassword(input.password)
+  const res = await pool.query<StoredUserRow>(
+    `
+    INSERT INTO sipetri_users (
+      username, password_hash, role, display_name, parent_unit, sub_unit,
+      unit_code, tier, tier_label, position_title, hierarchy_path,
+      monitored_sub_units, is_custom, active, created_at, updated_at
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, TRUE, $13, NOW(), NOW())
+    RETURNING *
+    `,
+    [
+      username,
+      passwordHash,
+      role,
+      displayName,
+      parentUnit,
+      subUnit,
+      unitCode,
+      tier,
+      tierLabel,
+      positionTitle,
+      JSON.stringify(hierarchyPath),
+      JSON.stringify(monitoredSubUnits),
+      input.active !== false,
+    ],
+  )
+  return mapUserRowToManagedAccount(res.rows[0])
+}
+
+export async function updateManagedUser(
+  pool: pg.Pool,
+  rawUsername: string,
+  patch: {
+    displayName?: string
+    role?: UserRole
+    parentUnit?: string
+    subUnit?: string
+    unitCode?: string
+    tier?: OrgTier
+    tierLabel?: string
+    positionTitle?: string
+    active?: boolean
+    newPassword?: string
+  },
+): Promise<ManagedUserAccount> {
+  const username = rawUsername.trim().toLowerCase()
+  const existingRes = await pool.query<StoredUserRow>(
+    "SELECT * FROM sipetri_users WHERE LOWER(username) = $1 LIMIT 1",
+    [username],
+  )
+  const existing = existingRes.rows[0]
+  if (!existing) {
+    throw new Error(`Akun "${username}" tidak ditemukan.`)
+  }
+
+  if (patch.newPassword !== undefined && patch.newPassword !== "") {
+    if (patch.newPassword.length < 6) {
+      throw new Error("Kata sandi baru wajib minimal 6 karakter.")
+    }
+  }
+
+  const nextPasswordHash =
+    patch.newPassword && patch.newPassword.length >= 6
+      ? hashPassword(patch.newPassword)
+      : existing.password_hash
+
+  const res = await pool.query<StoredUserRow>(
+    `
+    UPDATE sipetri_users
+    SET
+      password_hash = $2,
+      role = $3,
+      display_name = $4,
+      parent_unit = $5,
+      sub_unit = $6,
+      unit_code = $7,
+      tier = $8,
+      tier_label = $9,
+      position_title = $10,
+      active = $11,
+      updated_at = NOW()
+    WHERE LOWER(username) = $1
+    RETURNING *
+    `,
+    [
+      username,
+      nextPasswordHash,
+      patch.role ?? existing.role,
+      patch.displayName?.trim() || existing.display_name,
+      patch.parentUnit !== undefined ? patch.parentUnit.trim() : existing.parent_unit,
+      patch.subUnit !== undefined ? patch.subUnit.trim() : existing.sub_unit,
+      patch.unitCode !== undefined ? patch.unitCode.trim() : existing.unit_code,
+      patch.tier ?? existing.tier ?? 3,
+      patch.tierLabel?.trim() || existing.tier_label,
+      patch.positionTitle !== undefined
+        ? patch.positionTitle.trim()
+        : existing.position_title,
+      patch.active !== undefined ? patch.active : existing.active,
+    ],
+  )
+  return mapUserRowToManagedAccount(res.rows[0])
+}
+
+export async function changeOwnPassword(
+  pool: pg.Pool,
+  rawUsername: string,
+  currentPassword: string,
+  newPassword: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const username = rawUsername.trim().toLowerCase()
+  if (!currentPassword || !newPassword) {
+    return {
+      ok: false,
+      error: "Masukkan kata sandi saat ini dan kata sandi baru terlebih dahulu.",
+    }
+  }
+  if (newPassword.length < 6) {
+    return { ok: false, error: "Kata sandi baru wajib minimal 6 karakter." }
+  }
+  if (currentPassword === newPassword) {
+    return {
+      ok: false,
+      error: "Kata sandi baru harus berbeda dari kata sandi saat ini.",
+    }
+  }
+
+  const res = await pool.query<StoredUserRow>(
+    "SELECT * FROM sipetri_users WHERE LOWER(username) = $1 LIMIT 1",
+    [username],
+  )
+  const row = res.rows[0]
+  if (!row || !row.active) {
+    return { ok: false, error: "Akun tidak ditemukan atau dinonaktifkan." }
+  }
+  if (!verifyPassword(currentPassword, row.password_hash)) {
+    return { ok: false, error: "Kata sandi saat ini tidak sesuai." }
+  }
+
+  const nextHash = hashPassword(newPassword)
+  await pool.query(
+    "UPDATE sipetri_users SET password_hash = $2, updated_at = NOW() WHERE LOWER(username) = $1",
+    [username, nextHash],
+  )
+  return { ok: true }
+}
+
+export async function deleteManagedUser(
+  pool: pg.Pool,
+  rawUsername: string,
+): Promise<{ deleted: boolean; account: ManagedUserAccount | null }> {
+  const username = rawUsername.trim().toLowerCase()
+  const res = await pool.query<StoredUserRow>(
+    "DELETE FROM sipetri_users WHERE LOWER(username) = $1 RETURNING *",
+    [username],
+  )
+  const row = res.rows[0]
+  return {
+    deleted: Boolean(row),
+    account: row ? mapUserRowToManagedAccount(row) : null,
+  }
+}
+
+export async function saveEvidenceFile(
+  pool: pg.Pool,
+  input: {
+    filename: string
+    mimeType: string
+    sizeBytes: number
+    dataBase64: string
+    uploadedBy: string
+    unitCode: string
+  },
+): Promise<EvidenceAttachment> {
+  const id = `evd_${randomUUID().replace(/-/g, "").slice(0, 16)}`
+  const res = await pool.query<{
+    id: string
+    filename: string
+    mime_type: string
+    size_bytes: number
+    uploaded_by: string
+    verified: boolean
+    created_at: Date
+  }>(
+    `
+    INSERT INTO sipetri_evidence_files (
+      id, filename, mime_type, size_bytes, data_base64, uploaded_by, unit_code
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7)
+    RETURNING id, filename, mime_type, size_bytes, uploaded_by, verified, created_at
+    `,
+    [
+      id,
+      input.filename,
+      input.mimeType,
+      input.sizeBytes,
+      input.dataBase64,
+      input.uploadedBy,
+      input.unitCode,
+    ],
+  )
+  const row = res.rows[0]
+  return {
+    id: row.id,
+    name: row.filename,
+    mimeType: row.mime_type,
+    size: row.size_bytes,
+    url: `/api/evidence/${row.id}`,
+    uploadedAt: row.created_at.toISOString(),
+    uploadedBy: row.uploaded_by,
+    verified: row.verified,
+  }
+}
+
+export async function getEvidenceFile(
+  pool: pg.Pool,
+  id: string,
+): Promise<{
+  id: string
+  filename: string
+  mimeType: string
+  sizeBytes: number
+  dataBase64: string
+  uploadedBy: string
+  unitCode: string
+  verified: boolean
+  verifiedBy: string
+  verifiedAt: string | null
+  createdAt: string
+} | null> {
+  const res = await pool.query<{
+    id: string
+    filename: string
+    mime_type: string
+    size_bytes: number
+    data_base64: string
+    uploaded_by: string
+    unit_code: string
+    verified: boolean
+    verified_by: string
+    verified_at: Date | null
+    created_at: Date
+  }>("SELECT * FROM sipetri_evidence_files WHERE id = $1 LIMIT 1", [id])
+  const row = res.rows[0]
+  if (!row) return null
+  return {
+    id: row.id,
+    filename: row.filename,
+    mimeType: row.mime_type,
+    sizeBytes: row.size_bytes,
+    dataBase64: row.data_base64,
+    uploadedBy: row.uploaded_by,
+    unitCode: row.unit_code,
+    verified: Boolean(row.verified),
+    verifiedBy: row.verified_by || "",
+    verifiedAt: row.verified_at ? row.verified_at.toISOString() : null,
+    createdAt: row.created_at.toISOString(),
+  }
+}
+
+export async function verifyEvidenceFile(
+  pool: pg.Pool,
+  id: string,
+  verified: boolean,
+  actorName: string,
+): Promise<EvidenceAttachment | null> {
+  const res = await pool.query<{
+    id: string
+    filename: string
+    mime_type: string
+    size_bytes: number
+    uploaded_by: string
+    verified: boolean
+    verified_by: string
+    verified_at: Date | null
+    created_at: Date
+  }>(
+    `
+    UPDATE sipetri_evidence_files
+    SET verified = $2, verified_by = $3, verified_at = CASE WHEN $2 THEN NOW() ELSE NULL END
+    WHERE id = $1
+    RETURNING id, filename, mime_type, size_bytes, uploaded_by, verified, verified_by, verified_at, created_at
+    `,
+    [id, verified, verified ? actorName : ""],
+  )
+  const row = res.rows[0]
+  if (!row) return null
+  return {
+    id: row.id,
+    name: row.filename,
+    mimeType: row.mime_type,
+    size: row.size_bytes,
+    url: `/api/evidence/${row.id}`,
+    uploadedAt: row.created_at.toISOString(),
+    uploadedBy: row.uploaded_by,
+    verified: row.verified,
+    verifiedBy: row.verified_by || undefined,
+    verifiedAt: row.verified_at ? row.verified_at.toISOString() : undefined,
+  }
+}
+
+export async function deleteEvidenceFile(
+  pool: pg.Pool,
+  id: string,
+): Promise<boolean> {
+  const res = await pool.query(
+    "DELETE FROM sipetri_evidence_files WHERE id = $1",
+    [id],
+  )
+  return (res.rowCount ?? 0) > 0
+}
+
+export async function appendAuditLog(
+  pool: pg.Pool,
+  input: {
+    action: string
+    entityType: string
+    entityId?: string
+    actorUsername?: string
+    actorName?: string
+    actorRole?: string
+    summary: string
+    details?: Record<string, unknown>
+  },
+): Promise<AuditLogEntry> {
+  const id = `aud_${randomUUID().replace(/-/g, "").slice(0, 16)}`
+  const res = await pool.query<{
+    id: string
+    action: string
+    entity_type: string
+    entity_id: string
+    actor_username: string
+    actor_name: string
+    actor_role: string
+    summary: string
+    details: Record<string, unknown>
+    created_at: Date
+  }>(
+    `
+    INSERT INTO sipetri_audit_logs (
+      id, action, entity_type, entity_id, actor_username, actor_name, actor_role, summary, details
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+    RETURNING *
+    `,
+    [
+      id,
+      input.action,
+      input.entityType,
+      input.entityId ?? "",
+      input.actorUsername ?? "",
+      input.actorName ?? "Sistem",
+      input.actorRole ?? "",
+      input.summary,
+      JSON.stringify(input.details ?? {}),
+    ],
+  )
+  await pool
+    .query(
+      `
+      DELETE FROM sipetri_audit_logs
+      WHERE id IN (
+        SELECT id FROM sipetri_audit_logs
+        ORDER BY created_at DESC
+        OFFSET 500
+      )
+      `,
+    )
+    .catch(() => {})
+  const row = res.rows[0]
+  return {
+    id: row.id,
+    action: row.action,
+    entityType: row.entity_type,
+    entityId: row.entity_id,
+    actorUsername: row.actor_username,
+    actorName: row.actor_name,
+    actorRole: row.actor_role,
+    summary: row.summary,
+    details: row.details ?? {},
+    createdAt: row.created_at.toISOString(),
+  }
+}
+
+export async function listAuditLogs(
+  pool: pg.Pool,
+  limit = 100,
+): Promise<AuditLogEntry[]> {
+  const safeLimit = Math.min(200, Math.max(1, limit))
+  const res = await pool.query<{
+    id: string
+    action: string
+    entity_type: string
+    entity_id: string
+    actor_username: string
+    actor_name: string
+    actor_role: string
+    summary: string
+    details: Record<string, unknown>
+    created_at: Date
+  }>(
+    `
+    SELECT * FROM sipetri_audit_logs
+    ORDER BY created_at DESC
+    LIMIT $1
+    `,
+    [safeLimit],
+  )
+  return res.rows.map((row) => ({
+    id: row.id,
+    action: row.action,
+    entityType: row.entity_type,
+    entityId: row.entity_id,
+    actorUsername: row.actor_username,
+    actorName: row.actor_name,
+    actorRole: row.actor_role,
+    summary: row.summary,
+    details: row.details ?? {},
+    createdAt: row.created_at.toISOString(),
+  }))
 }
 
 export async function loadReportingState(pool: pg.Pool): Promise<{
@@ -1166,7 +1927,7 @@ export async function saveRiskIntegrationSettings(
       current.webhookSecret,
       current.settings.webhookSecretRotatedAt,
       JSON.stringify(nextOrigins),
-      actorName || "Admin PRP",
+      actorName || "Admin",
     ],
   )
 
@@ -1222,7 +1983,7 @@ export async function rotateRiskIntegrationApiKey(
       current.webhookSecret,
       current.settings.webhookSecretRotatedAt,
       JSON.stringify(current.settings.allowedOrigins),
-      actorName || "Admin PRP",
+      actorName || "Admin",
     ],
   )
 
@@ -1280,7 +2041,7 @@ export async function rotateRiskWebhookSecret(
       current.settings.webhookUrl,
       secret,
       JSON.stringify(current.settings.allowedOrigins),
-      actorName || "Admin PRP",
+      actorName || "Admin",
     ],
   )
 

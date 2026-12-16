@@ -178,18 +178,50 @@ export function appendNotifications(
   return deduped.filter((item) => keptIds.has(item.id))
 }
 
+function isMultiUnitBroadcastNotification(item: AppNotification): boolean {
+  if (item.recipient !== "staff") return false
+  if (item.targetUnit && item.targetUnit.trim()) return false
+  return true
+}
+
+export function isNotificationReadForUnit(
+  item: AppNotification,
+  unitKey?: string | null,
+): boolean {
+  const cleanKey = (unitKey ?? "").trim().toLowerCase()
+  if (cleanKey && Array.isArray(item.readByUnits)) {
+    if (item.readByUnits.some((u) => u.trim().toLowerCase() === cleanKey)) {
+      return true
+    }
+  }
+  if (isMultiUnitBroadcastNotification(item) && cleanKey) {
+    return false
+  }
+  return Boolean(item.read)
+}
+
 export function markStoredNotificationsRead(
   list: AppNotification[] | undefined,
   recipient: NotificationRecipient,
   ids: string[] | "all",
+  unitKey?: string | null,
 ): AppNotification[] {
   const targetSet = ids === "all" ? null : new Set(ids)
+  const cleanUnit = (unitKey ?? "").trim()
   return (list ?? []).map((item) => {
     if (item.recipient !== recipient) return item
-    if (targetSet === null || targetSet.has(item.id)) {
-      return item.read ? item : { ...item, read: true }
+    if (targetSet !== null && !targetSet.has(item.id)) return item
+    if (cleanUnit && isMultiUnitBroadcastNotification(item)) {
+      const prevUnits = Array.isArray(item.readByUnits) ? item.readByUnits : []
+      if (prevUnits.some((u) => u.toLowerCase() === cleanUnit.toLowerCase())) {
+        return item
+      }
+      return {
+        ...item,
+        readByUnits: [...prevUnits, cleanUnit],
+      }
     }
-    return item
+    return item.read ? item : { ...item, read: true }
   })
 }
 
@@ -199,17 +231,43 @@ export function acknowledgeStoredNotifications(
   ids: string[] | "all",
   acknowledgedBy = "Staf Unit",
   acknowledgedAt = new Date().toISOString(),
+  unitKey?: string | null,
 ): AppNotification[] {
   const targetSet = ids === "all" ? null : new Set(ids)
+  const cleanUnit = (unitKey ?? "").trim()
+  const cleanActor = acknowledgedBy.trim() || "Staf Unit"
   return (list ?? []).map((item) => {
     if (item.recipient !== recipient) return item
     if (targetSet !== null && !targetSet.has(item.id)) return item
+    if (cleanUnit && isMultiUnitBroadcastNotification(item)) {
+      const prevUnits = Array.isArray(item.readByUnits) ? item.readByUnits : []
+      const nextReadByUnits = prevUnits.some(
+        (u) => u.toLowerCase() === cleanUnit.toLowerCase(),
+      )
+        ? prevUnits
+        : [...prevUnits, cleanUnit]
+      const prevAckMap = item.acknowledgedByUnits ?? {}
+      const nextAckMap = {
+        ...prevAckMap,
+        [cleanUnit]: prevAckMap[cleanUnit] ?? {
+          at: acknowledgedAt,
+          by: cleanActor,
+        },
+      }
+      return {
+        ...item,
+        readByUnits: nextReadByUnits,
+        acknowledgedByUnits: nextAckMap,
+        acknowledgedAt: item.acknowledgedAt ?? acknowledgedAt,
+        acknowledgedBy: item.acknowledgedBy ?? cleanActor,
+      }
+    }
     if (item.read && item.acknowledgedAt) return item
     return {
       ...item,
       read: true,
       acknowledgedAt: item.acknowledgedAt ?? acknowledgedAt,
-      acknowledgedBy: item.acknowledgedBy ?? (acknowledgedBy.trim() || "Staf Unit"),
+      acknowledgedBy: item.acknowledgedBy ?? cleanActor,
     }
   })
 }
@@ -269,7 +327,7 @@ export function formatReminderTargetSummary(
 ): string {
   const units = targetUnits ?? []
   if (targetScope === "overdue_units") {
-    return `Unit Memiliki Tunggakan (${units.length} Unit)`
+    return `Unit Belum Tuntas (${units.length} Unit)`
   }
   if (targetScope === "missing_report") {
     return units.length > 0
@@ -325,7 +383,7 @@ export function createAdminReminderNotification(input: {
       ok: false,
       error:
         targetScope === "overdue_units"
-          ? "Belum ada unit yang memiliki tunggakan pada periode ini."
+          ? "Belum ada unit yang memiliki pekerjaan tidak terselesaikan pada periode ini."
           : "Pilih minimal satu unit tujuan untuk pengingat khusus.",
     }
   }
@@ -399,9 +457,11 @@ export function deleteAdminReminder(
 export function collectActiveStaffReminders({
   storedNotifications,
   nowMs = Date.now(),
+  unitKey,
 }: {
   storedNotifications?: AppNotification[]
   nowMs?: number
+  unitKey?: string | null
 }): AppNotification[] {
   const priorityRank = (priority?: NotificationPriority) =>
     priority === "urgent" ? 2 : priority === "important" ? 1 : 0
@@ -410,7 +470,7 @@ export function collectActiveStaffReminders({
     .filter(
       (item) =>
         item.recipient === "staff" &&
-        !item.read &&
+        !isNotificationReadForUnit(item, unitKey) &&
         priorityRank(item.priority) > 0 &&
         isAdminReminderActive(item, nowMs),
     )
@@ -656,7 +716,10 @@ export function collectRecipientNotifications({
   const coveredRecordStatuses = new Set<string>()
   for (const item of explicitForRecipient) {
     if (!item.recordId) continue
-    if (item.category === "revision_requested") {
+    if (
+      item.category === "revision_requested" ||
+      item.category === "validation_cancelled"
+    ) {
       coveredRecordStatuses.add(`${item.recordId}:Revisi`)
     } else if (item.category === "document_approved") {
       coveredRecordStatuses.add(`${item.recordId}:Disetujui`)
@@ -672,7 +735,8 @@ export function collectRecipientNotifications({
 
   for (const item of explicitForRecipient) {
     const rec = item.recordId ? recordById.get(item.recordId) : undefined
-    const isRead = Boolean(item.read) || legacySet.has(item.id)
+    const isRead =
+      isNotificationReadForUnit(item, sessionSubUnit) || legacySet.has(item.id)
     results.push({
       notification: { ...item, read: isRead },
       isRead,

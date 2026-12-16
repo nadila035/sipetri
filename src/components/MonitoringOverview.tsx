@@ -17,6 +17,7 @@ import {
   getPeriodState,
   type Period,
 } from "../utils/workflow"
+import { isQuarterClosedForUnsubmittedTrigger } from "../utils/lateMonitoring"
 import { Icon } from "./Icon"
 import "./monitoring-overview.css"
 
@@ -171,7 +172,7 @@ export function MonitoringOverview({
   year: string
   quarter: string
   unit?: string
-  periods: Record<string, { deadline: string; open: boolean }>
+  periods: Record<string, Period>
   onReview: (record: HistoryRecord) => void
   onRemindScope?: (scope: "missing_report" | "revision_only") => void
 }) {
@@ -198,25 +199,30 @@ export function MonitoringOverview({
   const yearDocMap = new Map<string, HistoryRecord>()
   const annualByUnit = new Map<string, HistoryRecord>()
   for (const rec of records) {
-    if (rec.status === "Draf" || !rec.period.includes(year)) continue
+    if (rec.status === "Draf" || rec.unsubmittedClosed || !rec.period.includes(year))
+      continue
     if (unit && !matchesOrganization(rec, unit)) continue
     const org = resolveOrganization(rec)
     const unitCode = org?.subUnit ?? rec.subUnit ?? rec.unit
     const dedupeKey = `${unitCode}::${rec.type}::${rec.period}`
     const prev = yearDocMap.get(dedupeKey)
-    if (
-      !prev ||
-      parseSentAtTimestamp(rec.sentAt) > parseSentAtTimestamp(prev.sentAt)
-    ) {
+    const recTs =
+      (rec.updatedAt ? Date.parse(rec.updatedAt) : 0) ||
+      parseSentAtTimestamp(rec.sentAt)
+    const prevTs = prev
+      ? (prev.updatedAt ? Date.parse(prev.updatedAt) : 0) ||
+        parseSentAtTimestamp(prev.sentAt)
+      : -1
+    if (!prev || recTs >= prevTs) {
       yearDocMap.set(dedupeKey, rec)
     }
     if (rec.type === "Sasaran Kinerja" && rec.period === `Tahun ${year}`) {
       const prevAnnual = annualByUnit.get(unitCode)
-      if (
-        !prevAnnual ||
-        parseSentAtTimestamp(rec.sentAt) >
+      const prevAnnualTs = prevAnnual
+        ? (prevAnnual.updatedAt ? Date.parse(prevAnnual.updatedAt) : 0) ||
           parseSentAtTimestamp(prevAnnual.sentAt)
-      ) {
+        : -1
+      if (!prevAnnual || recTs >= prevAnnualTs) {
         annualByUnit.set(unitCode, rec)
       }
     }
@@ -254,11 +260,23 @@ export function MonitoringOverview({
     subUnit: string,
     periodLabel: string,
     record?: HistoryRecord,
+    quarterCode?: string,
   ) => {
     if (!record) {
+      const isClosed =
+        Boolean(quarterCode) &&
+        isQuarterClosedForUnsubmittedTrigger({
+          period: periods[`${year}-${quarterCode}`],
+          quarter: quarterCode!,
+          activeQuarter: quarter,
+          nowMs: Date.now(),
+          hasApprovedAnnual: annualByUnit.get(subUnit)?.status === "Disetujui",
+        })
       return (
-        <span className="monitoring-status monitoring-missing">
-          Belum Melapor
+        <span
+          className={`monitoring-status ${isClosed ? "monitoring-revision" : "monitoring-missing"}`}
+        >
+          {isClosed ? "Tidak Terlaporkan" : "Belum Melapor"}
         </span>
       )
     }
@@ -556,6 +574,7 @@ export function MonitoringOverview({
                                 row.subUnit,
                                 `TW ${qCode}`,
                                 twRecord,
+                                qCode,
                               )}
                             </td>
                           )

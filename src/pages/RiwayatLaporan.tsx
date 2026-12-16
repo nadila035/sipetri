@@ -24,7 +24,13 @@ import { exportRecordExcel } from "../utils/exportExcel"
 import {
   collectVerifiedEvidenceArchive,
   exportVerifiedEvidenceCsv,
+  summarizeEvidenceArchiveCounts,
 } from "../utils/archive"
+import {
+  EvidencePreviewModal,
+  type EvidencePreviewTarget,
+} from "../components/EvidencePreviewModal"
+import { recordMatchesUnitCode } from "../utils/annualSources"
 import { formatDisplayDocumentCode } from "../utils/format"
 import { formatUpdatedAtLabel } from "../utils/drafts"
 import { reviseRecord, validateRevisionEdits } from "../utils/revision"
@@ -83,7 +89,7 @@ export function RiwayatLaporan({
   openRecordRequest,
   unitFilterRequest,
 }: RiwayatLaporanProps) {
-  const { data, setData, nowMs } = useReporting()
+  const { data, saveStateNow, nowMs } = useReporting()
   const { session } = useAuth()
   const isPimpinan = session?.role === "pimpinan"
   const ownRecords = filterRecordsForSession(data.records, session)
@@ -113,11 +119,13 @@ export function RiwayatLaporan({
     "Semua" | HistoryType | "Arsip Eviden"
   >("Semua")
   const [status, setStatus] = useState<"Semua" | HistoryStatus>(initialStatus)
-  const [yearFilter, setYearFilter] = useState("")
+  const [yearFilter, setYearFilter] = useState(data.year)
   const [query, setQuery] = useState("")
   const yearOptions = collectReportingYears(data)
   const [selected, setSelected] = useState<HistoryRecord | null>(null)
   const [printPreview, setPrintPreview] = useState<HistoryRecord | null>(null)
+  const [evidencePreview, setEvidencePreview] =
+    useState<EvidencePreviewTarget | null>(null)
   const [confirmInfo, setConfirmInfo] = useState<SubmitConfirmInfo | null>(null)
   const [successInfo, setSuccessInfo] = useState<SubmitSuccessInfo | null>(null)
   const [editing, setEditing] = useState(false)
@@ -139,8 +147,19 @@ export function RiwayatLaporan({
   const selectedPeriodState = selectedPeriodKey
     ? getPeriodState(selectedPeriod, nowMs)
     : null
+  const isValidationCancelledRevision = Boolean(
+    selected &&
+      selected.status === "Revisi" &&
+      selected.reviews?.length &&
+      selected.reviews[selected.reviews.length - 1]?.actor?.includes(
+        "Batal Validasi",
+      ),
+  )
   const revisionLocked = Boolean(
-    editing && selectedPeriodState && !selectedPeriodState.canSubmit,
+    editing &&
+      !isValidationCancelledRevision &&
+      selectedPeriodState &&
+      !selectedPeriodState.canSubmit,
   )
   const revisionLockReason = revisionLocked
     ? `${describePeriodLockReason(selectedPeriod, "Periode dokumen ini", nowMs)} Perpanjangan waktu atau pembukaan periode dari Admin diperlukan sebelum perbaikan dapat dikirim ulang.`
@@ -172,6 +191,14 @@ export function RiwayatLaporan({
         .includes(query.toLowerCase()),
   )
 
+  const yearScopedRecords = useMemo(
+    () =>
+      yearFilter
+        ? scopedRecords.filter((r) => r.period.includes(yearFilter))
+        : scopedRecords,
+    [scopedRecords, yearFilter],
+  )
+
   const verifiedEvidenceList = useMemo(
     () =>
       collectVerifiedEvidenceArchive(scopedRecords, {
@@ -184,6 +211,10 @@ export function RiwayatLaporan({
           matchesScopedUnitFilter(ev.subUnit, childUnitFilter, ev.parentUnit),
       ),
     [scopedRecords, yearFilter, query, childUnitFilter, scope],
+  )
+  const evidenceCounts = useMemo(
+    () => summarizeEvidenceArchiveCounts(verifiedEvidenceList),
+    [verifiedEvidenceList],
   )
 
   const openDetail = (record: HistoryRecord, revise = false) => {
@@ -260,7 +291,7 @@ export function RiwayatLaporan({
     })
   }
 
-  const commitSaveRevision = () => {
+  const commitSaveRevision = async () => {
     setConfirmInfo(null)
     if (
       !selected ||
@@ -269,12 +300,15 @@ export function RiwayatLaporan({
       revisionLocked
     )
       return
+    const nowIso = new Date().toISOString()
     const revised = reviseRecord(selected, edits, session?.displayName)
-    const updated = {
+    const updated: HistoryRecord = {
       ...revised,
+      updatedAt: nowIso,
       author: session?.displayName || revised.author,
     }
     const unitLabel = formatRecordUnitLabel(updated)
+    const targetSubUnit = updated.subUnit || updated.unit
     const revisionRound = (updated.reviews ?? []).filter(
       (rev) => rev.action === "Revisi",
     ).length
@@ -293,19 +327,58 @@ export function RiwayatLaporan({
       periodLabel: updated.period,
     })
 
-    setData((current) => ({
-      ...current,
-      records: current.records.map((item) =>
-        item.id === selected.id ? updated : item,
-      ),
-      notifications: appendNotifications(current.notifications, adminNotif),
-    }))
+    const saved = await saveStateNow(
+      (current) => {
+        const droppedDrafts: Record<string, string> = {}
+        const nextRecords = current.records
+          .filter((item) => {
+            const isCompanionDraft =
+              item.status === "Draf" &&
+              item.type === updated.type &&
+              item.period === updated.period &&
+              recordMatchesUnitCode(item, targetSubUnit)
+            if (isCompanionDraft) {
+              droppedDrafts[item.id] = nowIso
+              return false
+            }
+            return true
+          })
+          .map((item) => (item.id === selected.id ? updated : item))
+        const nextDeleted = {
+          ...(current.deletedRecordIds ?? {}),
+          ...droppedDrafts,
+        }
+        delete nextDeleted[updated.id]
+        return {
+          ...current,
+          records: nextRecords,
+          deletedRecordIds: nextDeleted,
+          notifications: appendNotifications(current.notifications, adminNotif),
+        }
+      },
+      {
+        action: "revision_resubmitted",
+        entityType: "document",
+        entityId: updated.id,
+        summary: `${unitLabel} mengirim ulang perbaikan ${updated.title} (${updated.period}) ke antrean Admin.`,
+      },
+    )
+
+    if (!saved.ok) {
+      const msg =
+        saved.error ||
+        "Gagal mengirim ulang perbaikan ke server. Periksa koneksi lalu coba lagi."
+      setRevisionError(msg)
+      notify(msg, "error")
+      return
+    }
+
     setSelected(null)
     setEditing(false)
     setSuccessInfo({
       title: "Perbaikan Revisi Berhasil Dikirim",
       subtitle:
-        "Hasil perbaikan telah dikirim ulang untuk diverifikasi kembali oleh Admin.",
+        "Hasil perbaikan telah tersimpan di server dan masuk kembali ke antrean verifikasi Admin.",
       documentTitle: updated.title,
       period: updated.period,
       unit: updated.unit,
@@ -314,11 +387,46 @@ export function RiwayatLaporan({
     })
   }
 
+  const handleDeleteDraft = async (record: HistoryRecord) => {
+    if (record.status !== "Draf" || !canEditRecordForSession(record, session)) {
+      return
+    }
+    if (
+      !window.confirm(
+        `Hapus draf "${record.title} (${record.period})"? Tindakan ini tercatat pada log audit.`,
+      )
+    ) {
+      return
+    }
+    const nowIso = new Date().toISOString()
+    const saved = await saveStateNow(
+      (current) => ({
+        ...current,
+        records: current.records.filter((r) => r.id !== record.id),
+        deletedRecordIds: {
+          ...(current.deletedRecordIds ?? {}),
+          [record.id]: nowIso,
+        },
+      }),
+      {
+        action: "draft_deleted",
+        entityType: "document",
+        entityId: record.id,
+        summary: `${session?.displayName || "Unit"} menghapus draf ${record.title} (${record.period}).`,
+      },
+    )
+    if (!saved.ok) {
+      notify(saved.error || "Gagal menghapus draf di server.", "error")
+      return
+    }
+    notify(`Draf ${record.title} (${record.period}) berhasil dihapus.`)
+  }
+
   const counts = {
-    Menunggu: scopedRecords.filter((item) => item.status === "Menunggu").length,
-    Disetujui: scopedRecords.filter((item) => item.status === "Disetujui").length,
-    Revisi: scopedRecords.filter((item) => item.status === "Revisi").length,
-    Draf: scopedRecords.filter((item) => item.status === "Draf").length,
+    Menunggu: yearScopedRecords.filter((item) => item.status === "Menunggu").length,
+    Disetujui: yearScopedRecords.filter((item) => item.status === "Disetujui").length,
+    Revisi: yearScopedRecords.filter((item) => item.status === "Revisi").length,
+    Draf: yearScopedRecords.filter((item) => item.status === "Draf").length,
   }
   const lockedOrg = getSessionLockedOrganization(session)
   const { primaryUnit, hierarchySubtitle } = formatUnitHierarchyDisplay(
@@ -501,13 +609,13 @@ export function RiwayatLaporan({
             <span className="late-toolbar-count">
               {tab === "Arsip Eviden" ? (
                 <>
-                  Menampilkan <strong>{verifiedEvidenceList.length}</strong>{" "}
-                  tautan eviden terverifikasi
+                  Menampilkan <strong>{evidenceCounts.summaryLabel}</strong>{" "}
+                  terverifikasi
                 </>
               ) : (
                 <>
                   Menampilkan <strong>{filtered.length}</strong> dari{" "}
-                  {scopedRecords.length} dokumen
+                  {yearScopedRecords.length} dokumen
                 </>
               )}
             </span>
@@ -596,8 +704,8 @@ export function RiwayatLaporan({
           <div className="riwayat-evidence-wrap">
             <div className="riwayat-evidence-bar">
               <span>
-                Tautan eviden terkumpul otomatis dari Laporan Triwulan berstatus{" "}
-                <strong>Sudah Sesuai</strong>.
+                Terkumpul otomatis dari Laporan Triwulan berstatus{" "}
+                <strong>Sudah Sesuai</strong> ({evidenceCounts.summaryLabel}).
               </span>
               <button
                 type="button"
@@ -621,7 +729,7 @@ export function RiwayatLaporan({
                       {isPimpinan && <th>UNIT</th>}
                       <th>PROGRAM KERJA &amp; SASARAN</th>
                       <th>CAPAIAN</th>
-                      <th>TAUTAN EVIDEN</th>
+                      <th>BUKTI EVIDEN</th>
                       <th>STATUS</th>
                     </tr>
                   </thead>
@@ -655,15 +763,27 @@ export function RiwayatLaporan({
                           </strong>
                         </td>
                         <td>
-                          <a
-                            href={ev.evidenceUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
                             className="grid-evidence-link"
+                            onClick={() =>
+                              setEvidencePreview({
+                                title: ev.program,
+                                subtitle: `${ev.subUnit} · ${ev.period} · ${ev.target}`,
+                                url: ev.evidenceUrl,
+                                attachment: ev.evidenceFile,
+                              })
+                            }
                           >
-                            <span>{ev.providerLabel}</span>
-                            <span aria-hidden="true">↗</span>
-                          </a>
+                            <Icon
+                              name={ev.evidenceKind === "file" ? "file" : "download"}
+                              size={13}
+                            />
+                            <span>
+                              {ev.evidenceKind === "file" ? "Berkas: " : "Tautan: "}
+                              {ev.providerLabel}
+                            </span>
+                          </button>
                         </td>
                         <td>
                           <span className="status-chip disetujui">
@@ -812,16 +932,26 @@ export function RiwayatLaporan({
                 </div>
                 <div className="history-actions">
                   {canEdit && record.status === "Draf" ? (
-                    <button
-                      type="button"
-                      aria-label={`Lanjut Isi ${record.title}`}
-                      onClick={() => {
-                        if (!confirmNavigation()) return
-                        onContinueDraft(record)
-                      }}
-                    >
-                      Lanjut Isi
-                    </button>
+                    <div className="history-draft-actions">
+                      <button
+                        type="button"
+                        aria-label={`Lanjut Isi ${record.title}`}
+                        onClick={() => {
+                          if (!confirmNavigation()) return
+                          onContinueDraft(record)
+                        }}
+                      >
+                        Lanjut Isi
+                      </button>
+                      <button
+                        type="button"
+                        className="text-button is-danger-inline"
+                        aria-label={`Hapus draf ${record.title}`}
+                        onClick={() => void handleDeleteDraft(record)}
+                      >
+                        Hapus
+                      </button>
+                    </div>
                   ) : canEdit && record.status === "Revisi" ? (
                     <button
                       type="button"
@@ -981,6 +1111,10 @@ export function RiwayatLaporan({
       <SubmitSuccessModal
         info={successInfo}
         onClose={() => setSuccessInfo(null)}
+      />
+      <EvidencePreviewModal
+        target={evidencePreview}
+        onClose={() => setEvidencePreview(null)}
       />
     </div>
   )

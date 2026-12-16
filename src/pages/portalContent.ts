@@ -38,7 +38,7 @@ export const PORTAL_INSTITUTION = {
   shortName: "SIPETRI",
   fullName: "Sistem Pelaporan Triwulan",
   institution: "Institut Teknologi Perusahaan Listrik Negara",
-  unitManager: "Direktorat / Bagian Perencanaan & Risiko (PRP)",
+  unitManager: "Admin Sistem Pelaporan Triwulan ITPLN",
   address: "Menara PLN, Jalan Lingkar Luar Barat, Duri Kosambi, Cengkareng",
   email: "rektorat@itpln.ac.id",
   phoneDisplay: "(021) 5440342",
@@ -138,7 +138,7 @@ export const PORTAL_FAQ_CATEGORIES: PortalFaqCategory[] = [
         question:
           "Bagaimana cara masuk ke SIPETRI untuk unit kerja, Pimpinan, dan Admin?",
         answer:
-          'Klik tombol Masuk Aplikasi pada halaman ini untuk menuju gerbang login. Gunakan kode unit/prodi Anda (contoh: "baum", "bpk", "s1-ti"), kode Pimpinan (contoh: "rektor", "wr1", "fket"), atau "admin" / "renbang" untuk pusat kendali Admin.',
+          'Klik tombol Masuk Aplikasi pada halaman ini untuk menuju gerbang login. Gunakan kode unit/prodi Anda (contoh: "baum", "bpk", "s1-ti"), kode Pimpinan (contoh: "rektor", "wr1", "fket"), atau akun "admin" untuk pusat kendali Admin.',
       },
       {
         id: "faq-isolasi-data",
@@ -188,7 +188,7 @@ export const PORTAL_FAQ_CATEGORIES: PortalFaqCategory[] = [
         question:
           "Apakah isian formulir tersimpan otomatis jika halaman belum sempat dikirim?",
         answer:
-          "Ya. Isi formulir Sasaran Kinerja Tahunan maupun Laporan Triwulan tersimpan otomatis sebagai draf di penyimpanan lokal peramban agar progres unit tidak hilang, dan draf dapat dilanjutkan kembali kapan saja selama periode pelaporan masih aktif.",
+          "Ya. Isi formulir Sasaran Kinerja Tahunan maupun Laporan Triwulan tersimpan otomatis sebagai draf dan disinkronkan ke server database agar progres unit tidak hilang, dan draf dapat dilanjutkan kembali kapan saja selama periode pelaporan masih aktif.",
       },
     ],
   },

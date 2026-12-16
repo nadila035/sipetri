@@ -1,5 +1,13 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react"
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
+import { useAuth } from "./AuthContext"
 import { useUnsavedChanges } from "./utils/useUnsavedChanges"
 import {
   createEmptyTriwulanProgram,
@@ -36,6 +44,9 @@ export type ReportingData = {
   notifications?: AppNotification[]
   targetDraft: boolean
   periods: Record<string, Period>
+  deletedRecordIds?: Record<string, string>
+  deletedGoalIds?: Record<string, string>
+  deletedYears?: string[]
   draftUnits?: Record<
     string,
     {
@@ -47,9 +58,35 @@ export type ReportingData = {
   >
 }
 
+export type StateAuditHint = {
+  action: string
+  entityType: string
+  entityId?: string
+  summary: string
+  details?: Record<string, unknown>
+}
+
+export type SaveStateResult = {
+  ok: boolean
+  error?: string
+  version?: number
+}
+
+export type SyncStatus = "idle" | "saving" | "saved" | "error"
+
 const ReportingContext = createContext<{
   data: ReportingData
   setData: Dispatch<SetStateAction<ReportingData>>
+  saveStateNow: (
+    nextOrUpdater: SetStateAction<ReportingData>,
+    audit?: StateAuditHint,
+  ) => Promise<SaveStateResult>
+  flushPendingSave: () => Promise<SaveStateResult>
+  refreshFromServer: () => Promise<void>
+  retrySync: () => Promise<void>
+  syncStatus: SyncStatus
+  syncError: string
+  serverConnected: boolean
   savedDraftUpdatedAt: Record<string, string>
   storageError: string
   nowMs: number
@@ -97,19 +134,25 @@ export function collectReportingYears(data: {
   availableYears?: string[]
   records: HistoryRecord[]
   periods: Record<string, Period>
+  deletedYears?: string[]
 }): string[] {
-  const years = new Set<string>(["2024", "2025", "2026"])
+  const deleted = new Set<string>(
+    (data.deletedYears ?? []).filter((y) => y !== data.year),
+  )
+  const years = new Set<string>(
+    ["2024", "2025", "2026"].filter((y) => !deleted.has(y)),
+  )
   if (/^\d{4}$/.test(data.year)) years.add(data.year)
   for (const y of data.availableYears ?? []) {
-    if (/^\d{4}$/.test(y)) years.add(y)
+    if (/^\d{4}$/.test(y) && !deleted.has(y)) years.add(y)
   }
   for (const r of data.records) {
     const match = r.period.match(/\b(\d{4})\b/)
-    if (match) years.add(match[1])
+    if (match && !deleted.has(match[1])) years.add(match[1])
   }
   for (const key of Object.keys(data.periods)) {
     const match = key.match(/^(\d{4})-/)
-    if (match) years.add(match[1])
+    if (match && !deleted.has(match[1])) years.add(match[1])
   }
   return Array.from(years).sort((a, b) => Number(b) - Number(a))
 }
@@ -253,16 +296,25 @@ export function ReportingProvider({
   records: HistoryRecord[]
   children: ReactNode
 }) {
+  const { session } = useAuth()
   const [initialStored] = useState(() =>
     parseStoredReportingData(readStoredReportingRaw()),
   )
   const [loadError, setLoadError] = useState(
     () => initialStored.status === "invalid",
   )
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle")
+  const [syncError, setSyncError] = useState("")
+  const [serverConnected, setServerConnected] = useState(false)
   const skipNextPersistRef = useRef(false)
   const remoteReadyRef = useRef(false)
   const skipNextRemotePersistRef = useRef(false)
   const lastPersistedRawRef = useRef<string | null>(null)
+  const pendingSaveChainRef = useRef<Promise<SaveStateResult>>(
+    Promise.resolve({ ok: true }),
+  )
+  const pendingDebouncedTimerRef = useRef<number | null>(null)
+  const hasUnsyncedChangesRef = useRef(false)
   const senderTabId = getRealtimeTabId()
   const [nowMs, setNowMs] = useState<number>(() => Date.now())
 
@@ -293,7 +345,194 @@ export function ReportingProvider({
   const latestDataRef = useRef(data)
   latestDataRef.current = data
   const remoteVersionRef = useRef<number | null>(null)
-  useUnsavedChanges(!!storageError)
+  useUnsavedChanges(Boolean(storageError || syncError))
+
+  const pushStateToServer = useCallback(
+    async (
+      stateToPersist: ReportingData,
+      audit?: StateAuditHint,
+    ): Promise<SaveStateResult> => {
+      if (typeof fetch !== "function" || !remoteReadyRef.current) {
+        return { ok: true }
+      }
+      const runRequest = async (): Promise<SaveStateResult> => {
+        setSyncStatus("saving")
+        const controller = new AbortController()
+        const timeoutId = window.setTimeout(() => controller.abort(), 15_000)
+        try {
+          const res = await fetch("/api/state", {
+            method: "PUT",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              data: stateToPersist,
+              baseVersion: remoteVersionRef.current,
+              ...(audit ? { audit } : {}),
+            }),
+            signal: controller.signal,
+          })
+          window.clearTimeout(timeoutId)
+
+          const body = (await res.json().catch(() => null)) as {
+            ok?: boolean
+            version?: number
+            merged?: boolean
+            data?: unknown
+            error?: string
+            detail?: string
+          } | null
+
+          if (!res.ok || !body?.ok) {
+            const errMsg =
+              res.status === 401
+                ? "Sesi login server berakhir. Masuk kembali agar perubahan tersimpan ke database."
+                : body?.error ||
+                  body?.detail ||
+                  `Gagal menyimpan ke server (HTTP ${res.status}).`
+            hasUnsyncedChangesRef.current = true
+            setSyncStatus("error")
+            setSyncError(errMsg)
+            return { ok: false, error: errMsg }
+          }
+
+          if (typeof body.version === "number") {
+            remoteVersionRef.current = body.version
+          }
+          if (body.merged && body.data) {
+            const parsed = parseStoredReportingData(JSON.stringify(body.data))
+            if (parsed.status === "ok") {
+              skipNextRemotePersistRef.current = true
+              latestDataRef.current = parsed.data
+              setData(parsed.data)
+            }
+          }
+          hasUnsyncedChangesRef.current = false
+          setServerConnected(true)
+          setSyncStatus("saved")
+          setSyncError("")
+          return { ok: true, version: body.version }
+        } catch (err: unknown) {
+          window.clearTimeout(timeoutId)
+          const errMsg =
+            err instanceof Error && err.name === "AbortError"
+              ? "Penyimpanan ke server melebihi batas waktu (15 detik). Klik Coba Simpan Ulang."
+              : "Koneksi ke server terputus saat menyimpan perubahan. Klik Coba Simpan Ulang."
+          hasUnsyncedChangesRef.current = true
+          setSyncStatus("error")
+          setSyncError(errMsg)
+          return { ok: false, error: errMsg }
+        }
+      }
+
+      const chained = pendingSaveChainRef.current.then(runRequest, runRequest)
+      pendingSaveChainRef.current = chained
+      return chained
+    },
+    [],
+  )
+
+  const saveStateNow = useCallback(
+    async (
+      nextOrUpdater: SetStateAction<ReportingData>,
+      audit?: StateAuditHint,
+    ): Promise<SaveStateResult> => {
+      if (pendingDebouncedTimerRef.current !== null) {
+        window.clearTimeout(pendingDebouncedTimerRef.current)
+        pendingDebouncedTimerRef.current = null
+      }
+      const previous = latestDataRef.current
+      const nextState =
+        typeof nextOrUpdater === "function"
+          ? (nextOrUpdater as (prev: ReportingData) => ReportingData)(previous)
+          : nextOrUpdater
+
+      // Apply to local state & cache immediately, skip duplicate debounced effect
+      latestDataRef.current = nextState
+      skipNextRemotePersistRef.current = true
+      setData(nextState)
+      try {
+        const serialized = JSON.stringify(nextState)
+        localStorage.setItem(storageKey, serialized)
+        lastPersistedRawRef.current = serialized
+      } catch {
+        // Ignore restricted browser storage when server is active.
+      }
+
+      const result = await pushStateToServer(nextState, audit)
+      if (!result.ok && remoteReadyRef.current) {
+        // Keep UI truthful when validation rejects (e.g. HTTP 400 invalid % or deleted master goal)
+        // by preserving visible error state and letting user fix or retry.
+      }
+      return result
+    },
+    [pushStateToServer],
+  )
+
+  const flushPendingSave = useCallback(async (): Promise<SaveStateResult> => {
+    if (pendingDebouncedTimerRef.current !== null) {
+      window.clearTimeout(pendingDebouncedTimerRef.current)
+      pendingDebouncedTimerRef.current = null
+      return pushStateToServer(latestDataRef.current)
+    }
+    if (hasUnsyncedChangesRef.current) {
+      return pushStateToServer(latestDataRef.current)
+    }
+    return pendingSaveChainRef.current
+  }, [pushStateToServer])
+
+  const refreshFromServer = useCallback(async () => {
+    if (typeof fetch !== "function") return
+    try {
+      const res = await fetch("/api/state", {
+        method: "GET",
+        credentials: "include",
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      })
+      if (!res.ok) return
+      const body = (await res.json()) as {
+        ok?: boolean
+        hasState?: boolean
+        version?: number
+        data?: unknown
+      }
+      if (!body?.ok) return
+      remoteReadyRef.current = true
+      setServerConnected(true)
+      if (typeof body.version === "number") {
+        remoteVersionRef.current = body.version
+      }
+      if (body.hasState && body.data) {
+        const raw = JSON.stringify(body.data)
+        const parsed = parseStoredReportingData(raw)
+        if (parsed.status === "ok") {
+          skipNextRemotePersistRef.current = true
+          latestDataRef.current = parsed.data
+          setLoadError(false)
+          setData(parsed.data)
+        }
+      }
+    } catch {
+      // Abaikan jika server sedang offline.
+    }
+  }, [])
+
+  const retrySync = useCallback(async () => {
+    await pushStateToServer(latestDataRef.current)
+  }, [pushStateToServer])
+
+  // Re-pull fresh authoritative state whenever a user logs in / switches account
+  const lastSessionUserRef = useRef<string | null>(session?.userId ?? null)
+  useEffect(() => {
+    const nextUser = session?.userId ?? null
+    if (nextUser && nextUser !== lastSessionUserRef.current) {
+      lastSessionUserRef.current = nextUser
+      setSyncError("")
+      void refreshFromServer()
+    } else if (!nextUser) {
+      lastSessionUserRef.current = null
+    }
+  }, [session?.userId, refreshFromServer])
 
   useEffect(() => {
     let cancelled = false
@@ -470,28 +709,33 @@ export function ReportingProvider({
           const parsed = parseStoredReportingData(raw)
           if (parsed.status === "ok") {
             remoteReadyRef.current = true
+            setServerConnected(true)
             skipNextRemotePersistRef.current = true
+            latestDataRef.current = parsed.data
             setLoadError(false)
             setData(parsed.data)
           }
         } else {
           remoteReadyRef.current = true
-          const putRes = await fetch("/api/state", {
-            method: "PUT",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              data: latestDataRef.current,
-              baseVersion: remoteVersionRef.current,
-            }),
-            signal: controller.signal,
-          }).catch(() => null)
-          if (putRes?.ok) {
-            const putBody = (await putRes.json().catch(() => null)) as {
-              version?: number
-            } | null
-            if (typeof putBody?.version === "number") {
-              remoteVersionRef.current = putBody.version
+          setServerConnected(true)
+          if (session) {
+            const putRes = await fetch("/api/state", {
+              method: "PUT",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                data: latestDataRef.current,
+                baseVersion: remoteVersionRef.current,
+              }),
+              signal: controller.signal,
+            }).catch(() => null)
+            if (putRes?.ok) {
+              const putBody = (await putRes.json().catch(() => null)) as {
+                version?: number
+              } | null
+              if (typeof putBody?.version === "number") {
+                remoteVersionRef.current = putBody.version
+              }
             }
           }
         }
@@ -619,50 +863,40 @@ export function ReportingProvider({
       skipNextRemotePersistRef.current = false
       return
     }
-    const controller = new AbortController()
-    const timer = window.setTimeout(() => {
-      fetch("/api/state", {
-        method: "PUT",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          data,
-          baseVersion: remoteVersionRef.current,
-        }),
-        signal: controller.signal,
-      })
-        .then(async (res) => {
-          if (!res.ok) return
-          const body = (await res.json().catch(() => null)) as {
-            ok?: boolean
-            version?: number
-            merged?: boolean
-            data?: unknown
-          } | null
-          if (!body?.ok) return
-          if (typeof body.version === "number") {
-            remoteVersionRef.current = body.version
-          }
-          if (body.merged && body.data) {
-            const parsed = parseStoredReportingData(JSON.stringify(body.data))
-            if (parsed.status === "ok") {
-              skipNextRemotePersistRef.current = true
-              setData(parsed.data)
-            }
-          }
-        })
-        .catch(() => {})
-    }, 350)
+    if (!session) return
+    hasUnsyncedChangesRef.current = true
+    if (pendingDebouncedTimerRef.current !== null) {
+      window.clearTimeout(pendingDebouncedTimerRef.current)
+    }
+    pendingDebouncedTimerRef.current = window.setTimeout(() => {
+      pendingDebouncedTimerRef.current = null
+      void pushStateToServer(latestDataRef.current)
+    }, 250)
 
     return () => {
-      window.clearTimeout(timer)
-      controller.abort()
+      if (pendingDebouncedTimerRef.current !== null) {
+        window.clearTimeout(pendingDebouncedTimerRef.current)
+        pendingDebouncedTimerRef.current = null
+      }
     }
-  }, [data, loadError])
+  }, [data, loadError, session, pushStateToServer])
 
   return (
     <ReportingContext.Provider
-      value={{ data, setData, savedDraftUpdatedAt, storageError, nowMs }}
+      value={{
+        data,
+        setData,
+        saveStateNow,
+        flushPendingSave,
+        refreshFromServer,
+        retrySync,
+        syncStatus,
+        syncError,
+        serverConnected,
+        savedDraftUpdatedAt,
+        storageError,
+        nowMs,
+      }}
     >
       {storageError && <div role="alert">{storageError}</div>}
       {children}

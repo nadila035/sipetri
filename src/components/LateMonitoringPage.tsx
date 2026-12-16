@@ -10,9 +10,11 @@ import type {
 import { getSessionLockedOrganization } from "../utils/auth"
 import {
   collectLateTriwulanItems,
+  computeOverallCompletionSummary,
   filterLateMonitoringEntries,
   type LateMonitoringEntry,
 } from "../utils/lateMonitoring"
+import { formatCapaianPercent } from "../utils/dashboardMetrics"
 import { localNotificationTransport } from "../utils/notificationTransport"
 import {
   appendNotifications,
@@ -48,7 +50,7 @@ export function LateMonitoringPage({
   onOpenDocument,
   onOpenBroadcast,
 }: LateMonitoringPageProps) {
-  const { data, setData, nowMs } = useReporting()
+  const { data, saveStateNow, nowMs } = useReporting()
   const { session } = useAuth()
   const lockedOrg = getSessionLockedOrganization(session)
 
@@ -188,8 +190,63 @@ export function LateMonitoringPage({
     overdueQuarter !== "Semua" ||
       lateStatusFilter !== "Semua" ||
       query.trim() ||
-      (isAdminView && unitFilter !== "Semua"),
+      ((isAdminView || (hasMonitoredUnits && scope !== "own")) &&
+        unitFilter !== "Semua"),
   )
+
+  const overallCompletion = useMemo(
+    () =>
+      computeOverallCompletionSummary({
+        records: data.records,
+        year: selectedYear,
+        activeQuarter: data.quarter,
+        overdueQuarter,
+        allowedSubUnits: isAdminView
+          ? undefined
+          : hasMonitoredUnits
+            ? scope === "own"
+              ? [canonicalOwnSubUnit]
+              : scope === "children"
+                ? monitoredSubUnits
+                : [canonicalOwnSubUnit, ...monitoredSubUnits]
+            : [canonicalOwnSubUnit],
+        unitFilter:
+          isAdminView || (hasMonitoredUnits && scope !== "own")
+            ? unitFilter
+            : "Semua",
+      }),
+    [
+      data.records,
+      selectedYear,
+      data.quarter,
+      overdueQuarter,
+      isAdminView,
+      hasMonitoredUnits,
+      scope,
+      canonicalOwnSubUnit,
+      monitoredSubUnits,
+      unitFilter,
+    ],
+  )
+
+  const followUpNarration = useMemo(() => {
+    const segments: string[] = []
+    if (incompleteCount > 0) {
+      segments.push(
+        `${incompleteCount} item tidak terselesaikan butuh tindak lanjut`,
+      )
+    }
+    if (unsubmittedCount > 0) {
+      segments.push(`${unsubmittedCount} periode tidak terlaporkan`)
+    }
+    if (completedLateCount > 0) {
+      segments.push(
+        `${completedLateCount} item terlambat (selesai 100% melewati batas waktu)`,
+      )
+    }
+    if (segments.length === 0) return ""
+    return `${segments.join(" · ")}.`
+  }, [incompleteCount, unsubmittedCount, completedLateCount])
 
   const { primaryUnit, hierarchySubtitle } = formatUnitHierarchyDisplay(
     lockedOrg.unit,
@@ -201,7 +258,7 @@ export function LateMonitoringPage({
     [data.strategicGoals],
   )
 
-  const handleSendQuickReminder = (entry: LateMonitoringEntry) => {
+  const handleSendQuickReminder = async (entry: LateMonitoringEntry) => {
     const targetQ =
       overdueQuarter !== "Semua" ? overdueQuarter : entry.targetQuarter
     const res = createAdminReminderNotification({
@@ -221,20 +278,35 @@ export function LateMonitoringPage({
       notify(res.error, "error")
       return
     }
-    setData((current) => ({
-      ...current,
-      notifications: appendNotifications(
-        current.notifications,
-        res.notification,
-      ),
-    }))
+    const saved = await saveStateNow(
+      (current) => ({
+        ...current,
+        notifications: appendNotifications(
+          current.notifications,
+          res.notification,
+        ),
+      }),
+      {
+        action: "reminder_broadcast",
+        entityType: "notification",
+        entityId: res.notification.id,
+        summary: `Pengingat cepat keterlambatan ke ${entry.subUnit} (TW ${targetQ} ${entry.year})`,
+      },
+    )
+    if (!saved.ok) {
+      notify(
+        saved.error || "Gagal mengirim pengingat ke server. Silakan coba lagi.",
+        "error",
+      )
+      return
+    }
     localNotificationTransport.publishEvent({
       type: "reminder_created",
       notification: res.notification,
       sentAt: res.notification.createdAt,
     })
     notify(
-      `Pengingat keterlambatan berhasil dikirim secara realtime ke unit ${entry.unitLabel}.`,
+      `Pengingat keterlambatan berhasil dikirim dan tersimpan untuk unit ${entry.unitLabel}.`,
     )
   }
 
@@ -522,7 +594,7 @@ export function LateMonitoringPage({
         </header>
       )}
 
-      <div className="admin-kpis late-kpi-grid is-unit-strip is-three-cards">
+      <div className="admin-kpis late-kpi-grid is-unit-strip is-four-cards">
         <article className="panel kpi-card admin-kpi-card">
           <div className="admin-kpi-copy">
             <span className="kpi-label admin-kpi-label">Tidak Terlaporkan</span>
@@ -552,7 +624,27 @@ export function LateMonitoringPage({
             </small>
           </div>
         </article>
+        <article className="panel kpi-card admin-kpi-card">
+          <div className="admin-kpi-copy">
+            <span className="kpi-label admin-kpi-label">Ketuntasan</span>
+            <strong className="kpi-num-green">
+              {overallCompletion.totalSasaran}
+            </strong>
+            <small className="admin-kpi-note-green">
+              Total keseluruhan sasaran ({overallCompletion.completedSasaran}{" "}
+              selesai 100% ·{" "}
+              {formatCapaianPercent(overallCompletion.capaianPercent)})
+            </small>
+          </div>
+        </article>
       </div>
+
+      {followUpNarration && (
+        <div className="late-followup-narration" role="status">
+          <Icon name="alert" size={16} />
+          <span>{followUpNarration}</span>
+        </div>
+      )}
 
       <section className="history-panel late-table-panel">
         <div className="history-toolbar">
@@ -569,7 +661,7 @@ export function LateMonitoringPage({
                   onClick={() => {
                     setOverdueQuarter("Semua")
                     setLateStatusFilter("Semua")
-                    if (isAdminView) setUnitFilter("Semua")
+                    setUnitFilter("Semua")
                     setQuery("")
                   }}
                 >
@@ -624,9 +716,7 @@ export function LateMonitoringPage({
                 <option value="Semua">Semua Status</option>
                 <option value="Tidak Terlaporkan">Tidak Terlaporkan</option>
                 <option value="Tidak Terselesaikan">Tidak Terselesaikan</option>
-                <option value="Pencapaian Terlambat">
-                  Terlambat (Tuntas)
-                </option>
+                <option value="Pencapaian Terlambat">Terlambat</option>
               </select>
               {isAdminView && (
                 <select
@@ -681,32 +771,42 @@ export function LateMonitoringPage({
                     <div className="empty-history">
                       <span
                         className={
-                          rawEntries.length === 0
+                          !hasActiveFilters && rawEntries.length === 0
                             ? "late-empty-check-circle"
                             : undefined
                         }
                         aria-hidden="true"
                       >
                         <Icon
-                          name={rawEntries.length === 0 ? "check" : "search"}
-                          size={rawEntries.length === 0 ? 18 : 25}
+                          name={
+                            !hasActiveFilters && rawEntries.length === 0
+                              ? "check"
+                              : "search"
+                          }
+                          size={
+                            !hasActiveFilters && rawEntries.length === 0
+                              ? 18
+                              : 25
+                          }
                         />
                       </span>
                       <strong>
-                        {rawEntries.length === 0
-                          ? hasMonitoredUnits && scope === "children"
-                            ? `Tidak ada pekerjaan triwulan terlambat pada unit naungan untuk Tahun ${selectedYear}`
-                            : hasMonitoredUnits && scope === "own"
-                              ? `Tidak ada pekerjaan triwulan terlambat pada ${lockedOrg.subUnit} untuk Tahun ${selectedYear}`
-                              : `Tidak ada pekerjaan triwulan terlambat pada Tahun ${selectedYear}`
-                          : "Tidak ada item keterlambatan yang sesuai dengan filter"}
+                        {query.trim()
+                          ? `Tidak ada hasil pencarian untuk "${query.trim()}"`
+                          : hasActiveFilters
+                            ? "Tidak ada item keterlambatan yang sesuai dengan filter"
+                            : hasMonitoredUnits && scope === "children"
+                              ? `Tidak ada pekerjaan triwulan terlambat pada unit naungan untuk Tahun ${selectedYear}`
+                              : hasMonitoredUnits && scope === "own"
+                                ? `Tidak ada pekerjaan triwulan terlambat pada ${lockedOrg.subUnit} untuk Tahun ${selectedYear}`
+                                : `Tidak ada pekerjaan triwulan terlambat pada Tahun ${selectedYear}`}
                       </strong>
                       <span>
-                        {rawEntries.length === 0
-                          ? "Seluruh sasaran kinerja yang telah berjalan berada dalam jadwal targetnya."
-                          : "Ubah pilihan periode triwulan, status keterlambatan, atau kata kunci pencarian untuk melihat daftar lainnya."}
+                        {hasActiveFilters
+                          ? "Ubah kata kunci pencarian, pilihan periode triwulan, unit, atau status keterlambatan untuk melihat data lainnya."
+                          : "Seluruh sasaran kinerja yang telah berjalan berada dalam jadwal targetnya."}
                       </span>
-                      {rawEntries.length > 0 && (
+                      {hasActiveFilters && (
                         <div className="history-empty-actions">
                           <button
                             type="button"
@@ -718,7 +818,7 @@ export function LateMonitoringPage({
                               setQuery("")
                             }}
                           >
-                            Tampilkan Semua Riwayat Terlambat
+                            Reset Pencarian &amp; Filter
                           </button>
                         </div>
                       )}

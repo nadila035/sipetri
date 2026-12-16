@@ -11,9 +11,19 @@ import {
 import { AnnualSourceSummary } from "../components/AnnualSourceSummary"
 import { AdminApiIntegration } from "../components/AdminApiIntegration"
 import { AdminMasterSasaranStrategis } from "../components/AdminMasterIndicators"
+import { AdminUserManagement } from "../components/AdminUserManagement"
+import {
+  EvidencePreviewModal,
+  type EvidencePreviewTarget,
+} from "../components/EvidencePreviewModal"
 import { LateMonitoringPage } from "../components/LateMonitoringPage"
 import { MonitoringOverview } from "../components/MonitoringOverview"
 import { DetailModal } from "../components/DetailModal"
+import {
+  collectVerifiedEvidenceArchive,
+  exportVerifiedEvidenceCsv,
+  summarizeEvidenceArchiveCounts,
+} from "../utils/archive"
 import {
   recordMatchesUnitCode,
   syncTriwulanFromApprovedAnnual,
@@ -34,7 +44,6 @@ import {
 import {
   clearUnvalidatedClosedRecords,
   closeOtherQuarterFlags,
-  finalizeClosedQuarterRecords,
   validateQuarterOpenRequest,
 } from "../utils/periodRules"
 import {
@@ -81,6 +90,7 @@ import { PrintPreviewModal } from "../components/PrintPreviewModal"
 
 import type {
   BroadcastPresetOptions,
+  EvidenceAttachment,
   HistoryRecord,
   HistoryStatus,
   HistoryType,
@@ -99,6 +109,7 @@ export const adminMenus = [
   "Monitoring Keterlambatan",
   "Arsip dan Rekapitulasi",
   "Periode dan Tenggat Waktu",
+  "Manajemen Akun",
   "Integrasi API",
 ]
 
@@ -119,7 +130,7 @@ export function Admin({
     preset?: NotificationTargetScope | BroadcastPresetOptions,
   ) => void
 }) {
-  const { data, setData } = useReporting()
+  const { data, saveStateNow } = useReporting()
   const { session } = useAuth()
   const goalCodeMap = useMemo(
     () => buildGoalCodeLookup(data.strategicGoals ?? []),
@@ -137,6 +148,12 @@ export function Admin({
   const [status, setStatus] = useState("")
 
   const [docTypeTab, setDocTypeTab] = useState<"Semua" | HistoryType>("Semua")
+  const [archiveMode, setArchiveMode] = useState<
+    "dokumen" | "eviden" | "draf"
+  >("dokumen")
+  const [evidencePreview, setEvidencePreview] =
+    useState<EvidencePreviewTarget | null>(null)
+  const [busyAction, setBusyAction] = useState(false)
 
   const [selectedId, setSelectedId] = useState("")
 
@@ -176,6 +193,10 @@ export function Admin({
     setReviewReturnTarget("page")
     setMasterExportOpen(false)
     setSelectedArchiveIds([])
+    setEvidencePreview(null)
+    if (active !== "Arsip dan Rekapitulasi") {
+      setArchiveMode("dokumen")
+    }
   }
 
   useEffect(() => {
@@ -425,15 +446,20 @@ export function Admin({
 
   const dashboardYearDocMap = new Map<string, HistoryRecord>()
   for (const record of submittedRecords) {
+    if (record.unsubmittedClosed) continue
     if (!record.period.includes(monitoringYear)) continue
     const org = resolveOrganization(record)
     const unitKey = org?.subUnit ?? record.subUnit ?? record.unit
     const dedupeKey = `${unitKey}::${record.type}::${record.period}`
     const existing = dashboardYearDocMap.get(dedupeKey)
-    if (
-      !existing ||
-      parseSentAtTimestamp(record.sentAt) > parseSentAtTimestamp(existing.sentAt)
-    ) {
+    const recTs =
+      (record.updatedAt ? Date.parse(record.updatedAt) : 0) ||
+      parseSentAtTimestamp(record.sentAt)
+    const prevTs = existing
+      ? (existing.updatedAt ? Date.parse(existing.updatedAt) : 0) ||
+        parseSentAtTimestamp(existing.sentAt)
+      : -1
+    if (!existing || recTs >= prevTs) {
       dashboardYearDocMap.set(dedupeKey, record)
     }
   }
@@ -610,8 +636,8 @@ export function Admin({
   }
   const annualPeriodState = getPeriodState(annualPeriod)
 
-  const decide = (action: HistoryStatus) => {
-    if (!selected || selected.status !== "Menunggu") return
+  const decide = async (action: HistoryStatus) => {
+    if (!selected || selected.status !== "Menunggu" || busyAction) return
 
     if (selected.unsubmittedClosed && action === "Revisi") {
       return notify(
@@ -678,107 +704,132 @@ export function Admin({
       targetUnit,
     })
 
-    setData((current) => {
-      const updatedRecords = current.records.map((r) => {
-        if (r.id !== selected.id || r.status !== "Menunggu") return r
-        const mergedLateNotes =
-          r.type === "Laporan Triwulan"
-            ? { ...(r.lateNotes ?? {}), ...lateOverrides }
-            : r.lateNotes
-        const nextTriwulanPrograms =
-          r.type === "Laporan Triwulan" && r.triwulanPrograms
-            ? r.triwulanPrograms.map((prog) => ({
-              ...prog,
-              sasaranList: prog.sasaranList.map((sas) => {
-                const chosenLate = mergedLateNotes?.[sas.id] ?? sas.lateStatus
-                const adminLateNoteValue = lateOverrides[sas.id]
-                  ? `Ditetapkan Admin: ${lateOverrides[sas.id]}`
-                  : sas.adminLateNote
-                const pctNum = Number.parseFloat(sas.percentage || "0") || 0
-                const qCode =
-                  r.period.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ??
-                  current.quarter
-                return {
-                  ...sas,
-                  ...(chosenLate ? { lateStatus: chosenLate } : {}),
-                  ...(adminLateNoteValue ? { adminLateNote: adminLateNoteValue } : {}),
-                  ...(action === "Disetujui" && pctNum >= 100
-                    ? {
-                      completedInQuarter: sas.completedInQuarter ?? qCode,
+    setBusyAction(true)
+    const saveResult = await saveStateNow(
+      (current) => {
+        const updatedRecords = current.records.map((r) => {
+          if (r.id !== selected.id || r.status !== "Menunggu") return r
+          const mergedLateNotes =
+            r.type === "Laporan Triwulan"
+              ? { ...(r.lateNotes ?? {}), ...lateOverrides }
+              : r.lateNotes
+          const nextTriwulanPrograms =
+            r.type === "Laporan Triwulan" && r.triwulanPrograms
+              ? r.triwulanPrograms.map((prog) => ({
+                  ...prog,
+                  sasaranList: prog.sasaranList.map((sas) => {
+                    const chosenLate = mergedLateNotes?.[sas.id] ?? sas.lateStatus
+                    const adminLateNoteValue = lateOverrides[sas.id]
+                      ? `Ditetapkan Admin: ${lateOverrides[sas.id]}`
+                      : sas.adminLateNote
+                    const pctNum = Number.parseFloat(sas.percentage || "0") || 0
+                    const qCode =
+                      r.period
+                        .match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]
+                        ?.toUpperCase() ?? current.quarter
+                    return {
+                      ...sas,
+                      ...(chosenLate ? { lateStatus: chosenLate } : {}),
+                      ...(adminLateNoteValue
+                        ? { adminLateNote: adminLateNoteValue }
+                        : {}),
+                      ...(action === "Disetujui" && pctNum >= 100
+                        ? {
+                            completedInQuarter: sas.completedInQuarter ?? qCode,
+                          }
+                        : {}),
                     }
-                    : {}),
-                }
-              }),
-            }))
-            : r.triwulanPrograms
+                  }),
+                }))
+              : r.triwulanPrograms
 
-        const nextItems =
-          action === "Revisi"
-            ? applyRowReviewNotesToItems(r, review.notes)
-            : r.items.map((item) => ({
-              ...item,
-              note: undefined,
-              needsRevision: false,
-            }))
+          const nextItems =
+            action === "Revisi"
+              ? applyRowReviewNotesToItems(r, review.notes)
+              : r.items.map((item) => ({
+                  ...item,
+                  note: undefined,
+                  needsRevision: false,
+                }))
+
+          return {
+            ...r,
+            status: action,
+            updatedAt: review.at,
+            reviews: [...(r.reviews ?? []), review],
+            ...(mergedLateNotes && Object.keys(mergedLateNotes).length > 0
+              ? { lateNotes: mergedLateNotes }
+              : {}),
+            ...(nextTriwulanPrograms
+              ? { triwulanPrograms: nextTriwulanPrograms }
+              : {}),
+            items: nextItems,
+          }
+        })
+
+        let finalRecords = updatedRecords
+
+        // Refresh any existing active Triwulan drafts when Admin validates Sasaran Kinerja
+        if (isApprovingSasaranKinerja && targetUnit) {
+          const docYear =
+            selected.period.match(/\b(\d{4})\b/)?.[1] ?? current.year
+          const approvedDoc = updatedRecords.find((r) => r.id === selected.id)
+          if (approvedDoc) {
+            finalRecords = updatedRecords.map((r) => {
+              if (
+                r.type !== "Laporan Triwulan" ||
+                r.status !== "Draf" ||
+                !r.period.includes(docYear) ||
+                !recordMatchesUnitCode(r, targetUnit)
+              ) {
+                return r
+              }
+              const qMatch =
+                r.period
+                  .match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]
+                  ?.toUpperCase() ?? "I"
+              const syncedPrograms = syncTriwulanFromApprovedAnnual({
+                existingPrograms: r.triwulanPrograms ?? [],
+                approvedRecord: approvedDoc,
+                allRecords: updatedRecords,
+                year: docYear,
+                quarter: qMatch,
+                unitCode: targetUnit,
+              })
+              return {
+                ...r,
+                updatedAt: review.at,
+                items: buildTriwulanItems(syncedPrograms),
+                triwulanPrograms: syncedPrograms,
+              }
+            })
+          }
+        }
 
         return {
-          ...r,
-          status: action,
-          reviews: [...(r.reviews ?? []), review],
-          ...(mergedLateNotes && Object.keys(mergedLateNotes).length > 0
-            ? { lateNotes: mergedLateNotes }
-            : {}),
-          ...(nextTriwulanPrograms
-            ? { triwulanPrograms: nextTriwulanPrograms }
-            : {}),
-          items: nextItems,
+          ...current,
+          records: finalRecords,
+          notifications: appendNotifications(current.notifications, staffNotif),
         }
-      })
+      },
+      {
+        action:
+          action === "Disetujui" ? "document_approved" : "revision_requested",
+        entityType: "record",
+        entityId: selected.id,
+        summary: `${action === "Disetujui" ? "Validasi Sudah Sesuai" : `Revisi (${noteCount} catatan)`} untuk ${selected.title} (${targetUnit} · ${selected.period})`,
+      },
+    )
+    setBusyAction(false)
 
-      let finalRecords = updatedRecords
-
-      // Refresh any existing active Triwulan drafts when Admin validates Sasaran Kinerja
-      if (isApprovingSasaranKinerja && targetUnit) {
-        const docYear =
-          selected.period.match(/\b(\d{4})\b/)?.[1] ?? current.year
-        const approvedDoc = updatedRecords.find((r) => r.id === selected.id)
-        if (approvedDoc) {
-          finalRecords = updatedRecords.map((r) => {
-            if (
-              r.type !== "Laporan Triwulan" ||
-              r.status !== "Draf" ||
-              !r.period.includes(docYear) ||
-              !recordMatchesUnitCode(r, targetUnit)
-            ) {
-              return r
-            }
-            const qMatch =
-              r.period.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ??
-              "I"
-            const syncedPrograms = syncTriwulanFromApprovedAnnual({
-              existingPrograms: r.triwulanPrograms ?? [],
-              approvedRecord: approvedDoc,
-              allRecords: updatedRecords,
-              year: docYear,
-              quarter: qMatch,
-              unitCode: targetUnit,
-            })
-            return {
-              ...r,
-              updatedAt: review.at,
-              items: buildTriwulanItems(syncedPrograms),
-              triwulanPrograms: syncedPrograms,
-            }
-          })
-        }
-      }
-
-      return {
-        ...current,
-        records: finalRecords,
-        notifications: appendNotifications(current.notifications, staffNotif),
-      }
-    })
+    if (!saveResult.ok) {
+      notify(
+        saveResult.error ||
+          "Gagal menyimpan keputusan verifikasi ke server. Silakan coba lagi.",
+        "error",
+      )
+      return
+    }
 
     notify(
       isValidatingUnsubmitted
@@ -786,15 +837,16 @@ export function Admin({
         : isApprovingSasaranKinerja
           ? `${selected.title} berstatus Sudah Sesuai. Data otomatis disinkronkan ke Laporan Triwulan ${targetUnit}.`
           : action === "Disetujui"
-            ? `${selected.title}: Sudah Sesuai.`
+            ? `${selected.title}: Sudah Sesuai dan tersimpan di server.`
             : `${selected.title}: dikembalikan untuk revisi.`,
     )
 
     resetReviewSelection()
   }
 
-  const handleCommitUndoValidation = () => {
+  const handleCommitUndoValidation = async () => {
     if (
+      busyAction ||
       !undoTarget ||
       undoTarget.status !== "Disetujui" ||
       undoTarget.unsubmittedClosed
@@ -833,13 +885,33 @@ export function Admin({
       targetUnit,
     })
 
-    setData((current) => ({
-      ...current,
-      records: current.records.map((r) =>
-        r.id === reverted.id ? reverted : r,
-      ),
-      notifications: appendNotifications(current.notifications, staffNotif),
-    }))
+    const docCode = formatDisplayDocumentCode(reverted)
+    setBusyAction(true)
+    const saveResult = await saveStateNow(
+      (current) => ({
+        ...current,
+        records: current.records.map((r) =>
+          r.id === reverted.id ? reverted : r,
+        ),
+        notifications: appendNotifications(current.notifications, staffNotif),
+      }),
+      {
+        action: "validation_cancelled",
+        entityType: "record",
+        entityId: reverted.id,
+        summary: `Batal validasi ${docCode} (${targetUnit} · ${reverted.period}).${reasonSummary}`,
+      },
+    )
+    setBusyAction(false)
+
+    if (!saveResult.ok) {
+      notify(
+        saveResult.error ||
+          "Gagal membatalkan validasi di server. Silakan coba lagi.",
+        "error",
+      )
+      return
+    }
 
     if (selected?.id === reverted.id) {
       resetReviewSelection()
@@ -847,11 +919,10 @@ export function Admin({
     if (detailRecord?.id === reverted.id) {
       setDetailRecord(reverted)
     }
-    const docCode = formatDisplayDocumentCode(reverted)
     setUndoTarget(null)
     setUndoReason("")
     notify(
-      `Validasi ${docCode} dibatalkan. Dokumen kembali berstatus Revisi agar unit dapat memperbaiki data.`,
+      `Validasi ${docCode} dibatalkan dan tersimpan di server. Dokumen kembali berstatus Revisi agar unit dapat memperbaiki data.`,
       "info",
     )
   }
@@ -944,11 +1015,12 @@ export function Admin({
     })
   }
 
-  const handleCardToggleOpen = (
+  const handleCardToggleOpen = async (
     slotKey: string,
     slotLabel: string,
     openNow: boolean,
   ) => {
+    if (busyAction) return
     setPeriodGateAlert(null)
     const draft = getSlotDraft(slotKey)
     let nextPeriod: {
@@ -1003,8 +1075,6 @@ export function Admin({
       }
     }
 
-    const nowIso = new Date().toISOString()
-    const sentAtLabel = new Date().toLocaleString("id-ID")
     const quarterMatch = slotKey.match(/^(\d{4})-(I|II|III|IV)$/)
     if (openNow && quarterMatch) {
       const gate = validateQuarterOpenRequest({
@@ -1047,89 +1117,122 @@ export function Admin({
       ? ` Tampilan unit otomatis pindah ke Triwulan ${previewResolved.quarter} · ${previewResolved.year}.`
       : ""
 
-    const closedPreview =
-      !openNow && quarterMatch
-        ? finalizeClosedQuarterRecords({
-            records: data.records,
-            year: quarterMatch[1],
-            quarter: quarterMatch[2],
-            sentAtLabel,
-            nowIso,
-          })
-        : null
-    const closedExtraMessage =
-      closedPreview && closedPreview.createdCount > 0
-        ? ` ${closedPreview.createdCount} unit yang belum melapor ditandai Tidak Terlaporkan (0%) di antrean Verifikasi Laporan Triwulan.`
-        : ""
+    setBusyAction(true)
+    const saveResult = await saveStateNow(
+      (current) => {
+        const rawPeriods = {
+          ...current.periods,
+          [slotKey]: nextPeriod,
+        }
+        const nextPeriods =
+          openNow && quarterMatch
+            ? closeOtherQuarterFlags(rawPeriods, slotKey)
+            : rawPeriods
 
-    setData((current) => {
-      const rawPeriods = {
-        ...current.periods,
-        [slotKey]: nextPeriod,
-      }
-      const nextPeriods =
-        openNow && quarterMatch
-          ? closeOtherQuarterFlags(rawPeriods, slotKey)
-          : rawPeriods
-      const finalizedRecords =
-        quarterMatch
-          ? openNow
-            ? clearUnvalidatedClosedRecords(
-                current.records,
-                quarterMatch[1],
-                quarterMatch[2],
-              )
-            : finalizeClosedQuarterRecords({
-                records: current.records,
-                year: quarterMatch[1],
-                quarter: quarterMatch[2],
-                sentAtLabel,
-                nowIso,
-              }).nextRecords
-          : current.records
-      const resolved = resolveActivePeriodAfterChange({
-        currentYear: current.year,
-        currentQuarter: current.quarter,
-        changedSlotKey: slotKey,
-        periods: nextPeriods,
-      })
-      const periodNotif = buildPeriodNotification({
-        previousPeriod: current.periods[slotKey],
-        nextPeriod,
-        slotLabel,
-        year: periodYear,
-        isAnnual: slotKey.endsWith("-annual"),
-        actor: `${session?.displayName || "Admin"} (Admin)`,
-      })
-      const syncNotif = resolved.changed
-        ? createAppNotification({
-          recipient: "staff",
-          category: "default_period_changed",
-          title: `Triwulan ${resolved.quarter} · Tahun ${resolved.year}`,
-          message: `Tampilan aktif unit otomatis diarahkan ke jadwal yang dibuka Admin.`,
-          actor: `${session?.displayName || "Admin"} (Admin)`,
-          targetMenu: "Dashboard",
-          periodLabel: `Triwulan ${resolved.quarter} · ${resolved.year}`,
+        // P1.5: Jangan pernah membuat dokumen Menunggu palsu untuk unit yang belum melapor.
+        // Saat membuka periode, bersihkan sisa catatan unsubmittedClosed lama; saat menutup,
+        // hanya hapus draf lokal yang tidak sempat dikirim agar status awal tetap Belum Melapor / Tidak Terlaporkan.
+        let finalizedRecords = current.records
+        const removedIds: string[] = []
+        if (quarterMatch) {
+          const periodLabel = `Triwulan ${quarterMatch[2]} · ${quarterMatch[1]}`
+          if (openNow) {
+            for (const rec of current.records) {
+              if (
+                rec.type === "Laporan Triwulan" &&
+                rec.period === periodLabel &&
+                Boolean(rec.unsubmittedClosed) &&
+                rec.status !== "Disetujui"
+              ) {
+                removedIds.push(rec.id)
+              }
+            }
+            finalizedRecords = clearUnvalidatedClosedRecords(
+              current.records,
+              quarterMatch[1],
+              quarterMatch[2],
+            )
+          } else {
+            finalizedRecords = current.records.filter((rec) => {
+              const dropDraft =
+                rec.type === "Laporan Triwulan" &&
+                rec.period === periodLabel &&
+                rec.status === "Draf"
+              if (dropDraft) removedIds.push(rec.id)
+              return !dropDraft
+            })
+          }
+        }
+
+        const resolved = resolveActivePeriodAfterChange({
+          currentYear: current.year,
+          currentQuarter: current.quarter,
+          changedSlotKey: slotKey,
+          periods: nextPeriods,
         })
-        : null
-      let nextNotifications = current.notifications
-      if (periodNotif) {
-        nextNotifications = appendNotifications(nextNotifications, periodNotif)
-      }
-      if (syncNotif) {
-        nextNotifications = appendNotifications(nextNotifications, syncNotif)
-      }
-      return {
-        ...current,
-        records: finalizedRecords,
-        year: resolved.year,
-        quarter: resolved.quarter,
-        periods: nextPeriods,
-        notifications: nextNotifications,
-      }
-    })
+        const periodNotif = buildPeriodNotification({
+          previousPeriod: current.periods[slotKey],
+          nextPeriod,
+          slotLabel,
+          year: periodYear,
+          isAnnual: slotKey.endsWith("-annual"),
+          actor: `${session?.displayName || "Admin"} (Admin)`,
+        })
+        const syncNotif = resolved.changed
+          ? createAppNotification({
+              recipient: "staff",
+              category: "default_period_changed",
+              title: `Triwulan ${resolved.quarter} · Tahun ${resolved.year}`,
+              message: `Tampilan aktif unit otomatis diarahkan ke jadwal yang dibuka Admin.`,
+              actor: `${session?.displayName || "Admin"} (Admin)`,
+              targetMenu: "Dashboard",
+              periodLabel: `Triwulan ${resolved.quarter} · ${resolved.year}`,
+            })
+          : null
+        let nextNotifications = current.notifications
+        if (periodNotif) {
+          nextNotifications = appendNotifications(nextNotifications, periodNotif)
+        }
+        if (syncNotif) {
+          nextNotifications = appendNotifications(nextNotifications, syncNotif)
+        }
+        const deletedAtIso = new Date().toISOString()
+        const nextDeletedMap: Record<string, string> = {
+          ...(current.deletedRecordIds ?? {}),
+        }
+        for (const rid of removedIds) {
+          nextDeletedMap[rid] = deletedAtIso
+        }
+        return {
+          ...current,
+          records: finalizedRecords,
+          deletedRecordIds: nextDeletedMap,
+          year: resolved.year,
+          quarter: resolved.quarter,
+          periods: nextPeriods,
+          notifications: nextNotifications,
+        }
+      },
+      {
+        action: "period_updated",
+        entityType: "period",
+        entityId: slotKey,
+        summary: `${openNow ? "Membuka" : "Mengunci"} ${slotLabel} Tahun ${periodYear}`,
+      },
+    )
+    setBusyAction(false)
+
+    if (!saveResult.ok) {
+      notify(
+        saveResult.error ||
+          "Gagal menyimpan perubahan status periode ke server.",
+        "error",
+      )
+      return
+    }
+
     clearSlotDraft(slotKey)
-    notify(`${feedbackMessage}${syncedMessage}${closedExtraMessage}`)
+    notify(`${feedbackMessage}${syncedMessage}`)
   }
 
   const handleCardDateChange = (
@@ -1143,12 +1246,13 @@ export function Admin({
     }))
   }
 
-  const handleCardSave = (
+  const handleCardSave = async (
     e: React.FormEvent,
     slotKey: string,
     slotLabel: string,
   ) => {
     e.preventDefault()
+    if (busyAction) return
     if (
       !/^\d{4}$/.test(periodYear) ||
       +periodYear < 2000 ||
@@ -1170,8 +1274,6 @@ export function Admin({
     const nextPeriod = draftToPeriodObj(draft)
     const nextState = getPeriodState(nextPeriod)
     const quarterMatch = slotKey.match(/^(\d{4})-(I|II|III|IV)$/)
-    const nowIso = new Date().toISOString()
-    const sentAtLabel = new Date().toLocaleString("id-ID")
     setPeriodGateAlert(null)
     if (nextPeriod.open && quarterMatch) {
       const gate = validateQuarterOpenRequest({
@@ -1211,80 +1313,165 @@ export function Admin({
     const syncedMessage = previewResolved.changed
       ? ` Tampilan unit otomatis diarahkan ke Triwulan ${previewResolved.quarter} · ${previewResolved.year}.`
       : ""
-    setData((current) => {
-      const rawPeriods = {
-        ...current.periods,
-        [slotKey]: nextPeriod,
-      }
-      const nextPeriods =
-        nextPeriod.open && quarterMatch
-          ? closeOtherQuarterFlags(rawPeriods, slotKey)
-          : rawPeriods
-      const finalizedRecords =
-        quarterMatch
-          ? nextState.canSubmit
-            ? clearUnvalidatedClosedRecords(
-                current.records,
-                quarterMatch[1],
-                quarterMatch[2],
-              )
-            : finalizeClosedQuarterRecords({
-                records: current.records,
-                year: quarterMatch[1],
-                quarter: quarterMatch[2],
-                sentAtLabel,
-                nowIso,
-              }).nextRecords
-          : current.records
-      const resolved = resolveActivePeriodAfterChange({
-        currentYear: current.year,
-        currentQuarter: current.quarter,
-        changedSlotKey: slotKey,
-        periods: nextPeriods,
-      })
-      const periodNotif = buildPeriodNotification({
-        previousPeriod: current.periods[slotKey],
-        nextPeriod,
-        slotLabel,
-        year: periodYear,
-        isAnnual: slotKey.endsWith("-annual"),
-        actor: `${session?.displayName || "Admin"} (Admin)`,
-      })
-      const syncNotif = resolved.changed
-        ? createAppNotification({
-          recipient: "staff",
-          category: "default_period_changed",
-          title: `Triwulan ${resolved.quarter} · Tahun ${resolved.year}`,
-          message: `Tampilan aktif unit otomatis diarahkan ke jadwal yang dibuka Admin.`,
-          actor: `${session?.displayName || "Admin"} (Admin)`,
-          targetMenu: "Dashboard",
-          periodLabel: `Triwulan ${resolved.quarter} · ${resolved.year}`,
+
+    setBusyAction(true)
+    const saveResult = await saveStateNow(
+      (current) => {
+        const rawPeriods = {
+          ...current.periods,
+          [slotKey]: nextPeriod,
+        }
+        const nextPeriods =
+          nextPeriod.open && quarterMatch
+            ? closeOtherQuarterFlags(rawPeriods, slotKey)
+            : rawPeriods
+
+        let finalizedRecords = current.records
+        const removedIds: string[] = []
+        if (quarterMatch) {
+          const periodLabel = `Triwulan ${quarterMatch[2]} · ${quarterMatch[1]}`
+          if (nextState.canSubmit || nextState.status === "upcoming") {
+            for (const rec of current.records) {
+              if (
+                rec.type === "Laporan Triwulan" &&
+                rec.period === periodLabel &&
+                Boolean(rec.unsubmittedClosed) &&
+                rec.status !== "Disetujui"
+              ) {
+                removedIds.push(rec.id)
+              }
+            }
+            finalizedRecords = clearUnvalidatedClosedRecords(
+              current.records,
+              quarterMatch[1],
+              quarterMatch[2],
+            )
+          } else {
+            finalizedRecords = current.records.filter((rec) => {
+              const dropDraft =
+                rec.type === "Laporan Triwulan" &&
+                rec.period === periodLabel &&
+                rec.status === "Draf"
+              if (dropDraft) removedIds.push(rec.id)
+              return !dropDraft
+            })
+          }
+        }
+
+        const resolved = resolveActivePeriodAfterChange({
+          currentYear: current.year,
+          currentQuarter: current.quarter,
+          changedSlotKey: slotKey,
+          periods: nextPeriods,
         })
-        : null
-      let nextNotifications = current.notifications
-      if (periodNotif) {
-        nextNotifications = appendNotifications(nextNotifications, periodNotif)
-      }
-      if (syncNotif) {
-        nextNotifications = appendNotifications(nextNotifications, syncNotif)
-      }
-      return {
-        ...current,
-        records: finalizedRecords,
-        year: resolved.year,
-        quarter: resolved.quarter,
-        periods: nextPeriods,
-        notifications: nextNotifications,
-      }
-    })
+        const periodNotif = buildPeriodNotification({
+          previousPeriod: current.periods[slotKey],
+          nextPeriod,
+          slotLabel,
+          year: periodYear,
+          isAnnual: slotKey.endsWith("-annual"),
+          actor: `${session?.displayName || "Admin"} (Admin)`,
+        })
+        const syncNotif = resolved.changed
+          ? createAppNotification({
+              recipient: "staff",
+              category: "default_period_changed",
+              title: `Triwulan ${resolved.quarter} · Tahun ${resolved.year}`,
+              message: `Tampilan aktif unit otomatis diarahkan ke jadwal yang dibuka Admin.`,
+              actor: `${session?.displayName || "Admin"} (Admin)`,
+              targetMenu: "Dashboard",
+              periodLabel: `Triwulan ${resolved.quarter} · ${resolved.year}`,
+            })
+          : null
+        let nextNotifications = current.notifications
+        if (periodNotif) {
+          nextNotifications = appendNotifications(nextNotifications, periodNotif)
+        }
+        if (syncNotif) {
+          nextNotifications = appendNotifications(nextNotifications, syncNotif)
+        }
+        const deletedAtIso = new Date().toISOString()
+        const nextDeletedMap: Record<string, string> = {
+          ...(current.deletedRecordIds ?? {}),
+        }
+        for (const rid of removedIds) {
+          nextDeletedMap[rid] = deletedAtIso
+        }
+        return {
+          ...current,
+          records: finalizedRecords,
+          deletedRecordIds: nextDeletedMap,
+          year: resolved.year,
+          quarter: resolved.quarter,
+          periods: nextPeriods,
+          notifications: nextNotifications,
+        }
+      },
+      {
+        action: "period_updated",
+        entityType: "period",
+        entityId: slotKey,
+        summary: `Menyimpan jadwal ${slotLabel} ${periodYear} (${formatPeriodStatusTag(nextState.status)})`,
+      },
+    )
+    setBusyAction(false)
+
+    if (!saveResult.ok) {
+      notify(
+        saveResult.error || "Gagal menyimpan jadwal periode ke server.",
+        "error",
+      )
+      return
+    }
+
     clearSlotDraft(slotKey)
     notify(
-      `Jadwal ${slotLabel} ${periodYear} tersimpan (${formatPeriodStatusTag(nextState.status)}).${syncedMessage}`,
+      `Jadwal ${slotLabel} ${periodYear} tersimpan di server (${formatPeriodStatusTag(nextState.status)}).${syncedMessage}`,
     )
   }
 
-  const handleAddNewYear = (e: React.FormEvent) => {
+  const handleResetPeriodSlot = async (slotKey: string, slotLabel: string) => {
+    if (busyAction) return
+    if (
+      !window.confirm(
+        `Reset jadwal ${slotLabel} Tahun ${periodYear}? Tanggal mulai & tenggat akan dikosongkan dan status menjadi dikunci.`,
+      )
+    ) {
+      return
+    }
+    setBusyAction(true)
+    const saveResult = await saveStateNow(
+      (current) => ({
+        ...current,
+        periods: {
+          ...current.periods,
+          [slotKey]: {
+            startDate: "",
+            deadline: "",
+            open: false,
+            closedByAdmin: true,
+          },
+        },
+      }),
+      {
+        action: "period_updated",
+        entityType: "period",
+        entityId: slotKey,
+        summary: `Reset jadwal & kunci ${slotLabel} Tahun ${periodYear}`,
+      },
+    )
+    setBusyAction(false)
+    if (!saveResult.ok) {
+      notify(saveResult.error || "Gagal mereset jadwal periode.", "error")
+      return
+    }
+    clearSlotDraft(slotKey)
+    notify(`Jadwal ${slotLabel} ${periodYear} berhasil direset.`, "info")
+  }
+
+  const handleAddNewYear = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (busyAction) return
     const candidate = newYearInput.trim()
     if (
       !/^\d{4}$/.test(candidate) ||
@@ -1301,71 +1488,276 @@ export function Admin({
       )
     }
     if (hasDirtyPeriodCards && !confirmNavigation()) return
-    setData((current) => {
-      const nextPeriods = { ...current.periods }
-      for (const slot of ["annual", "I", "II", "III", "IV"]) {
-        const slotId = `${candidate}-${slot}`
-        if (!nextPeriods[slotId]) {
-          nextPeriods[slotId] = { startDate: "", deadline: "", open: false }
+
+    setBusyAction(true)
+    const saveResult = await saveStateNow(
+      (current) => {
+        const nextPeriods = { ...current.periods }
+        for (const slot of ["annual", "I", "II", "III", "IV"]) {
+          const slotId = `${candidate}-${slot}`
+          if (!nextPeriods[slotId]) {
+            nextPeriods[slotId] = { startDate: "", deadline: "", open: false }
+          }
         }
-      }
-      const yearNotif = createAppNotification({
-        recipient: "staff",
-        category: "year_added",
-        title: `Tahun Pelaporan ${candidate}`,
-        message: `Sudah ditambahkan oleh Admin; pengiriman mengikuti jadwal tiap periode.`,
-        actor: `${session?.displayName || "Admin"} (Admin)`,
-        targetMenu: "Dashboard",
-        periodLabel: `Tahun ${candidate}`,
-      })
-      return {
-        ...current,
-        availableYears: Array.from(
-          new Set([...(current.availableYears ?? []), candidate]),
-        ).sort((a, b) => Number(b) - Number(a)),
-        periods: nextPeriods,
-        notifications: appendNotifications(current.notifications, yearNotif),
-      }
-    })
+        const yearNotif = createAppNotification({
+          recipient: "staff",
+          category: "year_added",
+          title: `Tahun Pelaporan ${candidate}`,
+          message: `Sudah ditambahkan oleh Admin; pengiriman mengikuti jadwal tiap periode.`,
+          actor: `${session?.displayName || "Admin"} (Admin)`,
+          targetMenu: "Dashboard",
+          periodLabel: `Tahun ${candidate}`,
+        })
+        return {
+          ...current,
+          availableYears: Array.from(
+            new Set([...(current.availableYears ?? []), candidate]),
+          ).sort((a, b) => Number(b) - Number(a)),
+          deletedYears: (current.deletedYears ?? []).filter(
+            (y) => y !== candidate,
+          ),
+          periods: nextPeriods,
+          notifications: appendNotifications(current.notifications, yearNotif),
+        }
+      },
+      {
+        action: "year_added",
+        entityType: "year",
+        entityId: candidate,
+        summary: `Menambahkan tahun pelaporan ${candidate}`,
+      },
+    )
+    setBusyAction(false)
+
+    if (!saveResult.ok) {
+      notify(
+        saveResult.error || "Gagal menambahkan tahun pelaporan ke server.",
+        "error",
+      )
+      return
+    }
+
     selectPeriodYear(candidate)
     setShowAddYear(false)
     const highestYear = Math.max(...allYears.map(Number), Number(candidate))
     setNewYearInput(String(highestYear + 1))
     notify(
-      `Tahun pelaporan ${candidate} ditambahkan. Nyalakan switch periode di bawah untuk membuka akses unit.`,
+      `Tahun pelaporan ${candidate} ditambahkan di server. Nyalakan switch periode di bawah untuk membuka akses unit.`,
     )
   }
 
-  const handleSetPrimaryUnitPeriod = (
+  const handleDeleteYear = async (targetYear: string) => {
+    if (busyAction) return
+    if (allYears.length <= 1) {
+      return notify(
+        "Minimal harus tersisa satu tahun pelaporan di sistem.",
+        "error",
+      )
+    }
+    if (targetYear === data.year) {
+      return notify(
+        `Tahun ${targetYear} sedang menjadi tahun aktif unit. Pindahkan periode aktif ke tahun lain terlebih dahulu sebelum menghapus.`,
+        "error",
+      )
+    }
+    const submittedInYear = data.records.filter(
+      (r) => r.status !== "Draf" && r.period.includes(targetYear),
+    )
+    if (submittedInYear.length > 0) {
+      return notify(
+        `Tahun ${targetYear} masih memiliki ${submittedInYear.length} dokumen arsip resmi sehingga tidak dapat dihapus.`,
+        "error",
+      )
+    }
+    if (
+      !window.confirm(
+        `Hapus tahun pelaporan ${targetYear} beserta seluruh jadwal kosong dan draf tahun tersebut? Tindakan ini tercatat di log audit.`,
+      )
+    ) {
+      return
+    }
+
+    setBusyAction(true)
+    const saveResult = await saveStateNow(
+      (current) => {
+        const nextPeriods = { ...current.periods }
+        for (const slot of ["annual", "I", "II", "III", "IV"]) {
+          delete nextPeriods[`${targetYear}-${slot}`]
+        }
+        const removedDraftIds: string[] = []
+        const nextRecords = current.records.filter((r) => {
+          const isYearDraft =
+            r.status === "Draf" && r.period.includes(targetYear)
+          if (isYearDraft) removedDraftIds.push(r.id)
+          return !isYearDraft
+        })
+        const deletedAtIso = new Date().toISOString()
+        const nextDeletedMap: Record<string, string> = {
+          ...(current.deletedRecordIds ?? {}),
+        }
+        for (const rid of removedDraftIds) {
+          nextDeletedMap[rid] = deletedAtIso
+        }
+        return {
+          ...current,
+          records: nextRecords,
+          deletedRecordIds: nextDeletedMap,
+          availableYears: (current.availableYears ?? []).filter(
+            (y) => y !== targetYear,
+          ),
+          deletedYears: Array.from(
+            new Set([...(current.deletedYears ?? []), targetYear]),
+          ),
+          periods: nextPeriods,
+        }
+      },
+      {
+        action: "year_deleted",
+        entityType: "year",
+        entityId: targetYear,
+        summary: `Menghapus tahun pelaporan kosong ${targetYear} beserta jadwalnya`,
+      },
+    )
+    setBusyAction(false)
+
+    if (!saveResult.ok) {
+      notify(saveResult.error || "Gagal menghapus tahun di server.", "error")
+      return
+    }
+    const fallbackYear =
+      allYears.find((y) => y !== targetYear) ?? data.year
+    selectPeriodYear(fallbackYear)
+    notify(`Tahun pelaporan ${targetYear} berhasil dihapus.`, "info")
+  }
+
+  const handleDeleteDraftRecord = async (record: HistoryRecord) => {
+    if (busyAction || record.status !== "Draf") return
+    const docCode = formatDisplayDocumentCode(record)
+    if (
+      !window.confirm(
+        `Hapus dokumen draf ${docCode} (${record.unit} · ${record.period})? Draf akan dihapus dari server dan tercatat di log audit.`,
+      )
+    ) {
+      return
+    }
+    setBusyAction(true)
+    const deletedAtIso = new Date().toISOString()
+    const saveResult = await saveStateNow(
+      (current) => ({
+        ...current,
+        records: current.records.filter((r) => r.id !== record.id),
+        deletedRecordIds: {
+          ...(current.deletedRecordIds ?? {}),
+          [record.id]: deletedAtIso,
+        },
+      }),
+      {
+        action: "draft_deleted",
+        entityType: "record",
+        entityId: record.id,
+        summary: `Menghapus draf ${docCode} (${record.unit} · ${record.period})`,
+      },
+    )
+    setBusyAction(false)
+    if (!saveResult.ok) {
+      notify(saveResult.error || "Gagal menghapus draf di server.", "error")
+      return
+    }
+    notify(`Draf ${docCode} berhasil dihapus.`, "info")
+  }
+
+  const handleEvidenceVerifiedChange = async (
+    recordId: string,
+    sasaranId: string,
+    updated: EvidenceAttachment,
+  ) => {
+    const nowIso = new Date().toISOString()
+    const saveResult = await saveStateNow(
+      (current) => ({
+        ...current,
+        records: current.records.map((rec) => {
+          if (rec.id !== recordId || !rec.triwulanPrograms) return rec
+          return {
+            ...rec,
+            updatedAt: nowIso,
+            triwulanPrograms: rec.triwulanPrograms.map((prog) => ({
+              ...prog,
+              sasaranList: prog.sasaranList.map((sas) =>
+                sas.id === sasaranId || sas.evidenceFile?.id === updated.id
+                  ? { ...sas, evidenceFile: updated }
+                  : sas,
+              ),
+            })),
+          }
+        }),
+      }),
+      {
+        action: "evidence_verified",
+        entityType: "evidence",
+        entityId: updated.id,
+        summary: `${updated.verified ? "Memverifikasi" : "Membatalkan verifikasi"} berkas eviden ${updated.name} pada dokumen ${recordId}`,
+      },
+    )
+    if (!saveResult.ok) {
+      notify(
+        saveResult.error || "Gagal menyimpan status verifikasi eviden.",
+        "error",
+      )
+      return
+    }
+    notify(
+      updated.verified
+        ? `Berkas eviden "${updated.name}" ditandai terverifikasi peninjau.`
+        : `Status verifikasi berkas "${updated.name}" dibatalkan.`,
+      "info",
+    )
+  }
+
+  const handleSetPrimaryUnitPeriod = async (
     targetYear: string,
     targetQuarter: string,
   ) => {
-    setData((current) => {
-      const changed =
-        current.year !== targetYear || current.quarter !== targetQuarter
-      const activeNotif = changed
-        ? createAppNotification({
-          recipient: "staff",
-          category: "default_period_changed",
-          title: `Triwulan ${targetQuarter} · Tahun ${targetYear}`,
-          message: `Tampilan utama beranda dan input unit diarahkan ke jadwal ini.`,
-          actor: `${session?.displayName || "Admin"} (Admin)`,
-          targetMenu: "Dashboard",
-          periodLabel: `Triwulan ${targetQuarter} · ${targetYear}`,
-        })
-        : null
-      return {
-        ...current,
-        year: targetYear,
-        quarter: targetQuarter,
-        availableYears: Array.from(
-          new Set([...(current.availableYears ?? []), targetYear]),
-        ).sort((a, b) => Number(b) - Number(a)),
-        notifications: activeNotif
-          ? appendNotifications(current.notifications, activeNotif)
-          : current.notifications,
-      }
-    })
+    if (busyAction) return
+    setBusyAction(true)
+    const saveResult = await saveStateNow(
+      (current) => {
+        const changed =
+          current.year !== targetYear || current.quarter !== targetQuarter
+        const activeNotif = changed
+          ? createAppNotification({
+              recipient: "staff",
+              category: "default_period_changed",
+              title: `Triwulan ${targetQuarter} · Tahun ${targetYear}`,
+              message: `Tampilan utama beranda dan input unit diarahkan ke jadwal ini.`,
+              actor: `${session?.displayName || "Admin"} (Admin)`,
+              targetMenu: "Dashboard",
+              periodLabel: `Triwulan ${targetQuarter} · ${targetYear}`,
+            })
+          : null
+        return {
+          ...current,
+          year: targetYear,
+          quarter: targetQuarter,
+          availableYears: Array.from(
+            new Set([...(current.availableYears ?? []), targetYear]),
+          ).sort((a, b) => Number(b) - Number(a)),
+          notifications: activeNotif
+            ? appendNotifications(current.notifications, activeNotif)
+            : current.notifications,
+        }
+      },
+      {
+        action: "period_updated",
+        entityType: "period",
+        entityId: `${targetYear}-${targetQuarter}`,
+        summary: `Mengarahkan tampilan utama unit ke Triwulan ${targetQuarter} Tahun ${targetYear}`,
+      },
+    )
+    setBusyAction(false)
+    if (!saveResult.ok) {
+      notify(saveResult.error || "Gagal mengubah tampilan periode utama.", "error")
+      return
+    }
     notify(
       `Tampilan utama unit diarahkan ke Triwulan ${targetQuarter} Tahun ${targetYear}.`,
     )
@@ -1506,35 +1898,72 @@ export function Admin({
             </div>
           )}
 
-          {isDirty && (
-            <div className="admin-slot-footer">
-              <button className="admin-primary" type="submit">
-                Simpan Jadwal
-              </button>
-              <button
-                type="button"
-                className="admin-secondary-btn"
-                onClick={() => clearSlotDraft(slotKey)}
-              >
-                Batal
-              </button>
-              {(draft.startDate || draft.deadline) && (
+          <div className="admin-slot-footer">
+            {isDirty ? (
+              <>
+                <button
+                  className="admin-primary"
+                  type="submit"
+                  disabled={busyAction}
+                >
+                  {busyAction ? "Menyimpan..." : "Simpan Jadwal"}
+                </button>
                 <button
                   type="button"
                   className="admin-secondary-btn"
-                  onClick={() =>
-                    updateSlotDraft(slotKey, (prev) => ({
-                      ...prev,
-                      startDate: "",
-                      deadline: "",
-                    }))
-                  }
+                  disabled={busyAction}
+                  onClick={() => clearSlotDraft(slotKey)}
                 >
-                  Kosongkan
+                  Batal
                 </button>
-              )}
-            </div>
-          )}
+                {(draft.startDate || draft.deadline) && (
+                  <button
+                    type="button"
+                    className="admin-secondary-btn"
+                    disabled={busyAction}
+                    onClick={() =>
+                      updateSlotDraft(slotKey, (prev) => ({
+                        ...prev,
+                        startDate: "",
+                        deadline: "",
+                      }))
+                    }
+                  >
+                    Kosongkan
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                {!slot.isAnnual && !isPrimaryUnitPeriod && (
+                  <button
+                    type="button"
+                    className="admin-secondary-btn"
+                    disabled={busyAction}
+                    onClick={() =>
+                      void handleSetPrimaryUnitPeriod(periodYear, slot.key)
+                    }
+                  >
+                    Tampilkan di Unit
+                  </button>
+                )}
+                {(savedPeriod.startDate ||
+                  savedPeriod.deadline ||
+                  savedPeriod.open) && (
+                  <button
+                    type="button"
+                    className="admin-secondary-btn"
+                    disabled={busyAction}
+                    onClick={() =>
+                      void handleResetPeriodSlot(slotKey, slot.label)
+                    }
+                  >
+                    Reset Jadwal
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </form>
     )
@@ -1658,6 +2087,12 @@ export function Admin({
       rightLabel:
         "Nyalakan switch periode untuk membuka akses sekaligus mengarahkan tampilan unit.",
     },
+    "Manajemen Akun": {
+      title: "Manajemen Akun & Log Audit",
+      leftLabel: "Pengelolaan Akun Unit, Pimpinan, Admin & Jejak Audit Server",
+      rightLabel:
+        "Buat, ubah, reset kata sandi, atau hapus akun secara langsung di database.",
+    },
     "Integrasi API": {
       title: "Integrasi API Manajemen Risiko",
       leftLabel: "Dataset Terbuka: Sasaran Strategis & Sasaran Kinerja",
@@ -1665,6 +2100,54 @@ export function Admin({
         "Sinkronisasi realtime PostgreSQL (REST, SSE Stream, dan Webhook HMAC) siap serah ke BPTI.",
     },
   }
+
+  const archiveEvidenceEntries = useMemo(
+    () =>
+      isArchivePage
+        ? collectVerifiedEvidenceArchive(data.records, {
+            year,
+            quarter: effectiveQuarter,
+            unit,
+            query,
+          })
+        : [],
+    [isArchivePage, data.records, year, effectiveQuarter, unit, query],
+  )
+  const archiveEvidenceSummary = useMemo(
+    () => summarizeEvidenceArchiveCounts(archiveEvidenceEntries),
+    [archiveEvidenceEntries],
+  )
+  const draftRecords = useMemo(() => {
+    if (!isArchivePage) return []
+    const qLower = query.trim().toLowerCase()
+    return data.records
+      .filter((r) => {
+        if (r.status !== "Draf") return false
+        if (year && !r.period.includes(year)) return false
+        if (
+          effectiveQuarter &&
+          r.type === "Laporan Triwulan" &&
+          !r.period.startsWith(`Triwulan ${effectiveQuarter} ·`)
+        ) {
+          return false
+        }
+        if (unit && !matchesOrganization(r, unit)) return false
+        if (!qLower) return true
+        const org = resolveOrganization(r)
+        const hay =
+          `${r.title} ${r.id} ${formatDisplayDocumentCode(r)} ${r.unit} ${org?.parentUnit ?? ""} ${org?.subUnit ?? ""}`.toLowerCase()
+        return hay.includes(qLower)
+      })
+      .sort((a, b) => {
+        const aTs =
+          (a.updatedAt ? Date.parse(a.updatedAt) : 0) ||
+          parseSentAtTimestamp(a.sentAt)
+        const bTs =
+          (b.updatedAt ? Date.parse(b.updatedAt) : 0) ||
+          parseSentAtTimestamp(b.sentAt)
+        return bTs - aTs
+      })
+  }, [isArchivePage, data.records, year, effectiveQuarter, unit, query])
 
   const queueCounts = {
     Menunggu: queue.filter((r) => r.status === "Menunggu").length,
@@ -1866,6 +2349,8 @@ export function Admin({
           )}
         {active === "Master Sasaran Strategis" ? (
           <AdminMasterSasaranStrategis notify={notify} />
+        ) : active === "Manajemen Akun" ? (
+          <AdminUserManagement notify={notify} />
         ) : active === "Integrasi API" ? (
           <AdminApiIntegration notify={notify} />
         ) : active === "Monitoring Keterlambatan" ? (
@@ -1962,6 +2447,17 @@ export function Admin({
                   <Icon name="plus" size={14} />
                   <span>Tambah Tahun</span>
                 </button>
+                {allYears.length > 1 && periodYear !== data.year && (
+                  <button
+                    type="button"
+                    className="admin-secondary-btn is-danger-inline"
+                    disabled={busyAction}
+                    onClick={() => void handleDeleteYear(periodYear)}
+                  >
+                    <Icon name="trash" size={14} />
+                    <span>Hapus Tahun {periodYear}</span>
+                  </button>
+                )}
               </div>
             </section>
 
@@ -2190,7 +2686,7 @@ export function Admin({
                   <article className="panel admin-dash-kpi-card">
                     <div className="admin-dash-kpi-head">
                       <span className="admin-kpi-label">
-                        Revisi & Tertunggak
+                        Revisi &amp; Tidak Terselesaikan
                       </span>
                       <span className="admin-kpi-icon admin-kpi-icon-red">
                         <Icon name="alert" size={17} />
@@ -2201,7 +2697,7 @@ export function Admin({
                     </strong>
                     <small className="admin-dash-kpi-note">
                       {revisionYearDocs.length} revisi · {activeCarryOverCount}{" "}
-                      carry-over aktif
+                      tidak terselesaikan
                     </small>
                   </article>
                 </div>
@@ -2458,51 +2954,110 @@ export function Admin({
                         <div
                           className="history-tabs"
                           role="tablist"
-                          aria-label="Jenis dokumen arsip"
+                          aria-label="Mode arsip"
                         >
-                          {(
-                            [
-                              "Semua",
-                              "Laporan Triwulan",
-                              "Sasaran Kinerja",
-                            ] as const
-                          ).map((tabOption) => (
-                            <button
-                              type="button"
-                              role="tab"
-                              aria-selected={docTypeTab === tabOption}
-                              className={
-                                docTypeTab === tabOption ? "active" : ""
-                              }
-                              key={tabOption}
-                              onClick={() => setDocTypeTab(tabOption)}
-                            >
-                              {tabOption}
-                            </button>
-                          ))}
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={archiveMode === "dokumen"}
+                            className={archiveMode === "dokumen" ? "active" : ""}
+                            onClick={() => setArchiveMode("dokumen")}
+                          >
+                            Arsip Dokumen ({queue.length})
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={archiveMode === "eviden"}
+                            className={archiveMode === "eviden" ? "active" : ""}
+                            onClick={() => setArchiveMode("eviden")}
+                          >
+                            Arsip Eviden ({archiveEvidenceSummary.summaryLabel})
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={archiveMode === "draf"}
+                            className={archiveMode === "draf" ? "active" : ""}
+                            onClick={() => setArchiveMode("draf")}
+                          >
+                            Draf Unit ({draftRecords.length})
+                          </button>
                         </div>
-                        {selectedArchiveRecords.length > 0 && (
-                          <div className="admin-batch-bar">
-                            <span className="admin-batch-count">
-                              {selectedArchiveRecords.length} dokumen dipilih
-                            </span>
-                            <button
-                              type="button"
-                              className="primary-button admin-batch-csv-btn"
-                              onClick={() =>
-                                notify(
-                                  exportArchiveRecapExcel(
-                                    selectedArchiveRecords,
-                                    year,
-                                    effectiveQuarter,
-                                  ),
-                                )
-                              }
-                            >
-                              Unduh Terpilih (CSV)
-                            </button>
+                        {archiveMode === "dokumen" && (
+                          <div
+                            className="history-tabs"
+                            role="tablist"
+                            aria-label="Jenis dokumen arsip"
+                          >
+                            {(
+                              [
+                                "Semua",
+                                "Laporan Triwulan",
+                                "Sasaran Kinerja",
+                              ] as const
+                            ).map((tabOption) => (
+                              <button
+                                type="button"
+                                role="tab"
+                                aria-selected={docTypeTab === tabOption}
+                                className={
+                                  docTypeTab === tabOption ? "active" : ""
+                                }
+                                key={tabOption}
+                                onClick={() => setDocTypeTab(tabOption)}
+                              >
+                                {tabOption}
+                              </button>
+                            ))}
                           </div>
                         )}
+                        {archiveMode === "eviden" &&
+                          archiveEvidenceEntries.length > 0 && (
+                            <div className="admin-batch-bar">
+                              <span className="admin-batch-count">
+                                {archiveEvidenceSummary.summaryLabel}
+                              </span>
+                              <button
+                                type="button"
+                                className="primary-button admin-batch-csv-btn"
+                                onClick={() =>
+                                  notify(
+                                    exportVerifiedEvidenceCsv(
+                                      archiveEvidenceEntries,
+                                      year,
+                                      effectiveQuarter,
+                                    ),
+                                  )
+                                }
+                              >
+                                Unduh Daftar Eviden (CSV)
+                              </button>
+                            </div>
+                          )}
+                        {archiveMode === "dokumen" &&
+                          selectedArchiveRecords.length > 0 && (
+                            <div className="admin-batch-bar">
+                              <span className="admin-batch-count">
+                                {selectedArchiveRecords.length} dokumen dipilih
+                              </span>
+                              <button
+                                type="button"
+                                className="primary-button admin-batch-csv-btn"
+                                onClick={() =>
+                                  notify(
+                                    exportArchiveRecapExcel(
+                                      selectedArchiveRecords,
+                                      year,
+                                      effectiveQuarter,
+                                    ),
+                                  )
+                                }
+                              >
+                                Unduh Terpilih (CSV)
+                              </button>
+                            </div>
+                          )}
                       </div>
                       <div className="admin-archive-filter-row">
                         <label
@@ -2517,7 +3072,11 @@ export function Admin({
                             aria-label="Cari dokumen, kode, atau unit"
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
-                            placeholder="Cari dokumen, kode, atau unit..."
+                            placeholder={
+                              archiveMode === "eviden"
+                                ? "Cari unit, program, sasaran, atau nama berkas eviden..."
+                                : "Cari dokumen, kode, atau unit..."
+                            }
                           />
                         </label>
                         {filters}
@@ -2544,197 +3103,406 @@ export function Admin({
                     </div>
                   )}
 
-                  <div className="admin-table-wrap">
-                    <table>
-                      <thead>
-                        <tr>
-                          {isArchivePage && (
-                            <th className="col-select">
-                              <input
-                                id="admin-archive-select-all"
-                                name="adminArchiveSelectAll"
-                                type="checkbox"
-                                className="admin-row-checkbox"
-                                aria-label="Pilih semua dokumen terlihat"
-                                checked={allVisibleArchiveChecked}
-                                disabled={queue.length === 0}
-                                onChange={toggleAllArchiveRows}
-                              />
-                            </th>
-                          )}
-                          <th>DOKUMEN</th>
-                          <th>UNIT PELAPOR</th>
-                          {!isArchivePage && <th>JUMLAH PROGRAM</th>}
-                          <th>
-                            {isArchivePage ? "PERIODE & DIKIRIM" : "DIKIRIM"}
-                          </th>
-                          <th>STATUS</th>
-                          <th>AKSI</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {queue.length ? (
-                          queue.map((r) => {
-                            const org = resolveOrganization(r)
-                            const unitLabel = org
-                              ? `${org.parentUnit} · ${org.subUnit}`
-                              : r.unit
-                            const programCount = !isArchivePage
-                              ? getReviewPrograms(r).length
-                              : 0
-                            const archiveYear =
-                              r.period.match(/\b(\d{4})\b/)?.[1] ?? ""
-                            const archivePeriodHeading =
-                              r.type === "Sasaran Kinerja" && archiveYear
-                                ? `Tahunan ${archiveYear}`
-                                : r.period
-                            const displayDocCode = formatDisplayDocumentCode(r)
-
-                            return (
-                              <tr key={r.id}>
-                                {isArchivePage && (
-                                  <td className="col-select">
-                                    <input
-                                      id={`admin-archive-row-${r.id}`}
-                                      name="adminArchiveSelectedRows"
-                                      type="checkbox"
-                                      className="admin-row-checkbox"
-                                      aria-label={`Pilih ${displayDocCode}`}
-                                      checked={selectedArchiveSet.has(r.id)}
-                                      onChange={() => toggleArchiveRow(r.id)}
-                                    />
-                                  </td>
-                                )}
+                  {isArchivePage && archiveMode === "eviden" ? (
+                    <div className="admin-table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>DOKUMEN &amp; UNIT</th>
+                            <th>PROGRAM &amp; SASARAN</th>
+                            <th>CAPAIAN</th>
+                            <th>JENIS BUKTI</th>
+                            <th>DISAHKAN</th>
+                            <th>AKSI</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {archiveEvidenceEntries.length ? (
+                            archiveEvidenceEntries.map((ev) => (
+                              <tr key={ev.id}>
                                 <td>
                                   <div className="admin-doc-summary">
-                                    <strong>{r.title}</strong>
+                                    <strong>{ev.subUnit}</strong>
                                     <span className="admin-doc-id-pill">
-                                      {displayDocCode}
+                                      {ev.documentCode}
                                     </span>
+                                    <small className="admin-unit-parent">
+                                      {ev.period}
+                                    </small>
                                   </div>
                                 </td>
                                 <td>
-                                  <strong className="admin-unit-main">
-                                    {org ? org.subUnit : r.unit}
-                                  </strong>
+                                  <strong>{ev.program}</strong>
                                   <small className="admin-unit-parent">
-                                    {org && org.parentUnit !== org.subUnit
-                                      ? org.parentUnit
-                                      : unitLabel}
+                                    {ev.target}
                                   </small>
                                 </td>
-                                {!isArchivePage && (
-                                  <td>
-                                    <strong className="admin-program-count">
-                                      {programCount} program kerja
-                                    </strong>
-                                  </td>
-                                )}
                                 <td>
-                                  {isArchivePage ? (
-                                    <>
-                                      <strong>{archivePeriodHeading}</strong>
-                                      <small>{r.sentAt}</small>
-                                    </>
-                                  ) : isVerifyTriwulan ? (
-                                    <>
-                                      <span>{r.sentAt}</span>
-                                      <small>{r.period}</small>
-                                    </>
-                                  ) : (
-                                    <span>{r.sentAt}</span>
-                                  )}
+                                  <strong>{ev.percentage}%</strong>
                                 </td>
                                 <td>
                                   <div className="late-status-cell-stack">
                                     <span
-                                      className={`status-chip ${r.unsubmittedClosed ? (r.status === "Disetujui" ? "revisi" : "menunggu") : r.status.toLowerCase()}`}
+                                      className={`status-chip ${ev.evidenceKind === "file" ? "disetujui" : "menunggu"}`}
                                     >
-                                      {r.unsubmittedClosed
-                                        ? r.status === "Disetujui"
-                                          ? "Tidak Terlaporkan"
-                                          : "Menunggu"
-                                        : formatStatusLabel(r.status)}
+                                      {ev.evidenceKind === "file"
+                                        ? "Berkas"
+                                        : "Tautan"}
                                     </span>
-                                    {r.unsubmittedClosed && (
-                                      <small className="late-trigger-caption">
-                                        {r.status === "Disetujui"
-                                          ? "Divalidasi Admin (Kosong 0%)"
-                                          : "Tidak Terlaporkan (Data Kosong 0%)"}
-                                      </small>
-                                    )}
+                                    <small className="admin-unit-parent">
+                                      {ev.providerLabel}
+                                      {ev.evidenceFile?.verified
+                                        ? " · Terverifikasi"
+                                        : ""}
+                                    </small>
                                   </div>
                                 </td>
                                 <td>
+                                  <span>{ev.approvedAt}</span>
+                                </td>
+                                <td>
                                   <div className="admin-row-icon-actions">
-                                    {isArchivePage ? (
+                                    <button
+                                      type="button"
+                                      className="admin-row-icon-btn"
+                                      title="Pratinjau & Verifikasi Bukti"
+                                      aria-label={`Pratinjau bukti ${ev.program}`}
+                                      onClick={() =>
+                                        setEvidencePreview({
+                                          title: ev.program,
+                                          subtitle: `${ev.subUnit} · ${ev.period} · ${ev.target}`,
+                                          url: ev.evidenceUrl,
+                                          attachment: ev.evidenceFile,
+                                          canVerify: Boolean(ev.evidenceFile),
+                                          onVerifiedChange: (updated) => {
+                                            const sasId =
+                                              ev.id.split("::")[1] || ""
+                                            void handleEvidenceVerifiedChange(
+                                              ev.recordId,
+                                              sasId,
+                                              updated,
+                                            )
+                                          },
+                                        })
+                                      }
+                                    >
+                                      <Icon name="eye" size={16} />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))
+                          ) : (
+                            <tr className="admin-empty-row">
+                              <td colSpan={6} className="admin-empty-cell">
+                                <div
+                                  className="empty-history is-archive-empty"
+                                  role="status"
+                                >
+                                  <span>
+                                    Belum ada bukti eviden dari Laporan Triwulan
+                                    berstatus Sudah Sesuai untuk filter ini.
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : isArchivePage && archiveMode === "draf" ? (
+                    <div className="admin-table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>DOKUMEN DRAF</th>
+                            <th>UNIT PELAPOR</th>
+                            <th>PERIODE</th>
+                            <th>DIPERBARUI</th>
+                            <th>AKSI</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {draftRecords.length ? (
+                            draftRecords.map((r) => {
+                              const org = resolveOrganization(r)
+                              const displayDocCode = formatDisplayDocumentCode(r)
+                              return (
+                                <tr key={r.id}>
+                                  <td>
+                                    <div className="admin-doc-summary">
+                                      <strong>{r.title}</strong>
+                                      <span className="admin-doc-id-pill">
+                                        {displayDocCode}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <strong className="admin-unit-main">
+                                      {org ? org.subUnit : r.unit}
+                                    </strong>
+                                    {org && org.parentUnit !== org.subUnit && (
+                                      <small className="admin-unit-parent">
+                                        {org.parentUnit}
+                                      </small>
+                                    )}
+                                  </td>
+                                  <td>{r.period}</td>
+                                  <td>
+                                    {r.updatedAt
+                                      ? new Date(r.updatedAt).toLocaleString(
+                                          "id-ID",
+                                        )
+                                      : r.sentAt}
+                                  </td>
+                                  <td>
+                                    <div className="admin-row-icon-actions">
                                       <button
                                         type="button"
-                                        className="admin-row-icon-btn"
-                                        title="Unduh Excel (.xlsx)"
-                                        aria-label={`Unduh Excel ${r.title} (${displayDocCode})`}
+                                        className="admin-row-icon-btn is-danger"
+                                        disabled={busyAction}
+                                        title="Hapus Draf (Tercatat Audit)"
+                                        aria-label={`Hapus draf ${displayDocCode}`}
                                         onClick={() =>
-                                          notify(exportRecordExcel(r))
+                                          void handleDeleteDraftRecord(r)
                                         }
                                       >
-                                        <Icon name="download" size={16} />
+                                        <Icon name="trash" size={16} />
                                       </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )
+                            })
+                          ) : (
+                            <tr className="admin-empty-row">
+                              <td colSpan={5} className="admin-empty-cell">
+                                <div
+                                  className="empty-history is-archive-empty"
+                                  role="status"
+                                >
+                                  <span>
+                                    Tidak ada dokumen draf unit sesuai filter.
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div className="admin-table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            {isArchivePage && (
+                              <th className="col-select">
+                                <input
+                                  id="admin-archive-select-all"
+                                  name="adminArchiveSelectAll"
+                                  type="checkbox"
+                                  className="admin-row-checkbox"
+                                  aria-label="Pilih semua dokumen terlihat"
+                                  checked={allVisibleArchiveChecked}
+                                  disabled={queue.length === 0}
+                                  onChange={toggleAllArchiveRows}
+                                />
+                              </th>
+                            )}
+                            <th>DOKUMEN</th>
+                            <th>UNIT PELAPOR</th>
+                            {!isArchivePage && <th>JUMLAH PROGRAM</th>}
+                            <th>
+                              {isArchivePage ? "PERIODE & DIKIRIM" : "DIKIRIM"}
+                            </th>
+                            <th>STATUS</th>
+                            <th>AKSI</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {queue.length ? (
+                            queue.map((r) => {
+                              const org = resolveOrganization(r)
+                              const unitLabel = org
+                                ? `${org.parentUnit} · ${org.subUnit}`
+                                : r.unit
+                              const programCount = !isArchivePage
+                                ? getReviewPrograms(r).length
+                                : 0
+                              const archiveYear =
+                                r.period.match(/\b(\d{4})\b/)?.[1] ?? ""
+                              const archivePeriodHeading =
+                                r.type === "Sasaran Kinerja" && archiveYear
+                                  ? `Tahunan ${archiveYear}`
+                                  : r.period
+                              const displayDocCode =
+                                formatDisplayDocumentCode(r)
+
+                              return (
+                                <tr key={r.id}>
+                                  {isArchivePage && (
+                                    <td className="col-select">
+                                      <input
+                                        id={`admin-archive-row-${r.id}`}
+                                        name="adminArchiveSelectedRows"
+                                        type="checkbox"
+                                        className="admin-row-checkbox"
+                                        aria-label={`Pilih ${displayDocCode}`}
+                                        checked={selectedArchiveSet.has(r.id)}
+                                        onChange={() => toggleArchiveRow(r.id)}
+                                      />
+                                    </td>
+                                  )}
+                                  <td>
+                                    <div className="admin-doc-summary">
+                                      <strong>{r.title}</strong>
+                                      <span className="admin-doc-id-pill">
+                                        {displayDocCode}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <strong className="admin-unit-main">
+                                      {org ? org.subUnit : r.unit}
+                                    </strong>
+                                    <small className="admin-unit-parent">
+                                      {org && org.parentUnit !== org.subUnit
+                                        ? org.parentUnit
+                                        : unitLabel}
+                                    </small>
+                                  </td>
+                                  {!isArchivePage && (
+                                    <td>
+                                      <strong className="admin-program-count">
+                                        {programCount} program kerja
+                                      </strong>
+                                    </td>
+                                  )}
+                                  <td>
+                                    {isArchivePage ? (
+                                      <>
+                                        <strong>{archivePeriodHeading}</strong>
+                                        <small>{r.sentAt}</small>
+                                      </>
+                                    ) : isVerifyTriwulan ? (
+                                      <>
+                                        <span>{r.sentAt}</span>
+                                        <small>{r.period}</small>
+                                      </>
                                     ) : (
+                                      <span>{r.sentAt}</span>
+                                    )}
+                                  </td>
+                                  <td>
+                                    <div className="late-status-cell-stack">
+                                      <span
+                                        className={`status-chip ${r.unsubmittedClosed ? (r.status === "Disetujui" ? "revisi" : "menunggu") : r.status.toLowerCase()}`}
+                                      >
+                                        {r.unsubmittedClosed
+                                          ? r.status === "Disetujui"
+                                            ? "Tidak Terlaporkan"
+                                            : "Menunggu"
+                                          : formatStatusLabel(r.status)}
+                                      </span>
+                                      {r.unsubmittedClosed && (
+                                        <small className="late-trigger-caption">
+                                          {r.status === "Disetujui"
+                                            ? "Divalidasi Admin (Kosong 0%)"
+                                            : "Tidak Terlaporkan (Data Kosong 0%)"}
+                                        </small>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <div className="admin-row-icon-actions">
                                       <button
                                         type="button"
                                         className="admin-row-icon-btn"
-                                        title="Periksa & Validasi Dokumen"
+                                        title={
+                                          isArchivePage
+                                            ? "Lihat Detail Dokumen"
+                                            : "Periksa & Validasi Dokumen"
+                                        }
                                         aria-label={`Periksa ${r.title} (${displayDocCode})`}
                                         onClick={() => setDetailRecord(r)}
                                       >
                                         <Icon name="eye" size={16} />
                                       </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      className="admin-row-icon-btn"
-                                      title="Pratinjau & Cetak PDF"
-                                      aria-label={`Pratinjau & cetak PDF ${r.title} (${displayDocCode})`}
-                                      onClick={() => setPreview(r)}
-                                    >
-                                      <Icon name="printer" size={16} />
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            )
-                          })
-                        ) : (
-                          <tr className="admin-empty-row">
-                            <td colSpan={6} className="admin-empty-cell">
-                              <div
-                                className={`empty-history${isArchivePage ? " is-archive-empty" : ""}`}
-                                role="status"
-                              >
-                                {isArchivePage ? (
-                                  <span>
-                                    Belum ada dokumen arsip sesuai filter.
-                                  </span>
-                                ) : (
-                                  <>
-                                    <strong>
-                                      {isVerifySasaran
-                                        ? "Belum ada dokumen Sasaran Kinerja masuk"
-                                        : "Belum ada dokumen Laporan Triwulan masuk"}
-                                    </strong>
+                                      {r.status === "Disetujui" &&
+                                        !r.unsubmittedClosed && (
+                                          <button
+                                            type="button"
+                                            className="admin-row-icon-btn"
+                                            title="Batal Validasi"
+                                            aria-label={`Batal validasi ${r.title} (${displayDocCode})`}
+                                            onClick={() => {
+                                              setUndoReason("")
+                                              setUndoTarget(r)
+                                            }}
+                                          >
+                                            <Icon name="rotateCcw" size={15} />
+                                          </button>
+                                        )}
+                                      {isArchivePage && (
+                                        <button
+                                          type="button"
+                                          className="admin-row-icon-btn"
+                                          title="Unduh Excel (.xlsx)"
+                                          aria-label={`Unduh Excel ${r.title} (${displayDocCode})`}
+                                          onClick={() =>
+                                            notify(exportRecordExcel(r))
+                                          }
+                                        >
+                                          <Icon name="download" size={16} />
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        className="admin-row-icon-btn"
+                                        title="Pratinjau & Cetak PDF"
+                                        aria-label={`Pratinjau & cetak PDF ${r.title} (${displayDocCode})`}
+                                        onClick={() => setPreview(r)}
+                                      >
+                                        <Icon name="printer" size={16} />
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )
+                            })
+                          ) : (
+                            <tr className="admin-empty-row">
+                              <td colSpan={6} className="admin-empty-cell">
+                                <div
+                                  className={`empty-history${isArchivePage ? " is-archive-empty" : ""}`}
+                                  role="status"
+                                >
+                                  {isArchivePage ? (
                                     <span>
-                                      Ubah pilihan filter di atas atau tunggu
-                                      kiriman dari unit pelapor.
+                                      Belum ada dokumen arsip sesuai filter.
                                     </span>
-                                  </>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
+                                  ) : (
+                                    <>
+                                      <strong>
+                                        {isVerifySasaran
+                                          ? "Belum ada dokumen Sasaran Kinerja masuk"
+                                          : "Belum ada dokumen Laporan Triwulan masuk"}
+                                      </strong>
+                                      <span>
+                                        Ubah pilihan filter di atas atau tunggu
+                                        kiriman dari unit pelapor.
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </section>
               </>
             )}
@@ -3159,9 +3927,75 @@ export function Admin({
                                   )}
                                 </td>
                                 <td style={{ overflowWrap: "anywhere" }}>
-                                  {renderReadonlyValue(sas.evidence, {
-                                    isLink: true,
-                                  })}
+                                  {(() => {
+                                    const rawSas = selected.triwulanPrograms
+                                      ?.flatMap((p) => p.sasaranList)
+                                      .find((s) => s.id === row.sasaranId)
+                                    const attachment = rawSas?.evidenceFile
+                                    const evUrl = (
+                                      attachment?.url ||
+                                      sas.evidence ||
+                                      ""
+                                    ).trim()
+                                    return (
+                                      <div className="admin-evidence-cell-stack">
+                                        {attachment ? (
+                                          <button
+                                            type="button"
+                                            className="evidence-chip-btn"
+                                            onClick={() =>
+                                              setEvidencePreview({
+                                                title: row.programName,
+                                                subtitle: `${selected.unit} · ${selected.period} · ${sas.target}`,
+                                                url: attachment.url,
+                                                attachment,
+                                                canVerify: true,
+                                                onVerifiedChange: (updated) => {
+                                                  void handleEvidenceVerifiedChange(
+                                                    selected.id,
+                                                    row.sasaranId,
+                                                    updated,
+                                                  )
+                                                },
+                                              })
+                                            }
+                                          >
+                                            <Icon name="file" size={13} />
+                                            <span>{attachment.name}</span>
+                                            {attachment.verified && (
+                                              <span className="evidence-verified-pill">
+                                                Terverifikasi
+                                              </span>
+                                            )}
+                                          </button>
+                                        ) : evUrl ? (
+                                          <>
+                                            {renderReadonlyValue(evUrl, {
+                                              isLink: true,
+                                            })}
+                                            <button
+                                              type="button"
+                                              className="evidence-chip-btn is-subtle"
+                                              onClick={() =>
+                                                setEvidencePreview({
+                                                  title: row.programName,
+                                                  subtitle: `${selected.unit} · ${selected.period} · ${sas.target}`,
+                                                  url: evUrl,
+                                                })
+                                              }
+                                            >
+                                              <Icon name="eye" size={12} />
+                                              <span>Pratinjau</span>
+                                            </button>
+                                          </>
+                                        ) : (
+                                          renderReadonlyValue("", {
+                                            isLink: true,
+                                          })
+                                        )}
+                                      </div>
+                                    )
+                                  })()}
                                 </td>
                                 <td className="col-sticky-action admin-review-row-note-cell">
                                   {renderRowActionCell(target)}
@@ -3327,6 +4161,7 @@ export function Admin({
                               id={`admin-review-note-${activeNoteIndex}`}
                               name={`reviewNotes[${activeNoteIndex}]`}
                               rows={2}
+                              maxLength={500}
                               placeholder="Tuliskan catatan revisi untuk baris kegiatan ini..."
                               aria-label={`Catatan revisi Baris ${activeRowTarget.rowNumber} (${activeRowTarget.programName})`}
                               value={notes[String(activeNoteIndex)] ?? ""}
@@ -3337,6 +4172,10 @@ export function Admin({
                                 }))
                               }
                             />
+                            <small className="char-counter">
+                              {(notes[String(activeNoteIndex)] ?? "").length}/500
+                              karakter
+                            </small>
                           </div>
                         )}
 
@@ -3359,21 +4198,27 @@ export function Admin({
                               <button
                                 type="button"
                                 className="admin-review-revision"
-                                onClick={() => decide("Revisi")}
+                                disabled={busyAction}
+                                onClick={() => void decide("Revisi")}
                               >
-                                Kirim Revisi ({revisionNoteCount})
+                                {busyAction
+                                  ? "Menyimpan..."
+                                  : `Kirim Revisi (${revisionNoteCount})`}
                               </button>
                             )}
                             <button
                               type="button"
                               className="admin-review-approve"
-                              onClick={() => decide("Disetujui")}
+                              disabled={busyAction}
+                              onClick={() => void decide("Disetujui")}
                             >
                               <Icon name="check" size={16} />
                               <span>
-                                {selected.unsubmittedClosed
-                                  ? "Validasi (Tidak Terlaporkan)"
-                                  : "Validasi (Sudah Sesuai)"}
+                                {busyAction
+                                  ? "Menyimpan..."
+                                  : selected.unsubmittedClosed
+                                    ? "Validasi (Tidak Terlaporkan)"
+                                    : "Validasi (Sudah Sesuai)"}
                               </span>
                             </button>
                           </div>
@@ -3417,6 +4262,10 @@ export function Admin({
         }}
       />
       <PrintPreviewModal record={preview} onClose={() => setPreview(null)} />
+      <EvidencePreviewModal
+        target={evidencePreview}
+        onClose={() => setEvidencePreview(null)}
+      />
       {undoTarget && (
         <div
           className="submit-success-overlay admin-undo-overlay"
@@ -3449,15 +4298,18 @@ export function Admin({
                 id="admin-undo-reason"
                 name="undoReason"
                 rows={3}
+                maxLength={500}
                 placeholder="Contoh: Ditemukan kekeliruan tautan eviden atau capaian persen belum sesuai bukti."
                 value={undoReason}
                 onChange={(e) => setUndoReason(e.target.value)}
               />
+              <small className="char-counter">{undoReason.length}/500 karakter</small>
             </label>
             <footer className="admin-undo-actions">
               <button
                 type="button"
                 className="secondary-button"
+                disabled={busyAction}
                 onClick={() => {
                   setUndoTarget(null)
                   setUndoReason("")
@@ -3468,10 +4320,13 @@ export function Admin({
               <button
                 type="button"
                 className="admin-undo-confirm-btn"
-                onClick={handleCommitUndoValidation}
+                disabled={busyAction}
+                onClick={() => void handleCommitUndoValidation()}
               >
                 <Icon name="rotateCcw" size={15} />
-                <span>Ya, Batalkan Validasi</span>
+                <span>
+                  {busyAction ? "Memproses..." : "Ya, Batalkan Validasi"}
+                </span>
               </button>
             </footer>
           </div>

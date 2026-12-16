@@ -133,7 +133,7 @@ export function applySecurityHeaders(
     res.setHeader("Vary", "Origin")
     res.setHeader(
       "Access-Control-Allow-Methods",
-      isIntegrationRoute ? "GET, OPTIONS" : "GET, POST, PUT, OPTIONS",
+      isIntegrationRoute ? "GET, OPTIONS" : "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     )
     res.setHeader(
       "Access-Control-Allow-Headers",

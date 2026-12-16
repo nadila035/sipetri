@@ -1,7 +1,10 @@
+import type { EvidenceAttachment } from "../types/index.ts"
+
 export type EvidenceLinkCheck = {
   ok: boolean
   provider: string
   message: string
+  isUploadedFile?: boolean
 }
 
 const STORAGE_PROVIDERS: { pattern: RegExp; label: string }[] = [
@@ -21,13 +24,38 @@ const STORAGE_PROVIDERS: { pattern: RegExp; label: string }[] = [
   { pattern: /(^|\.)amazonaws\.com$/, label: "Amazon S3" },
 ]
 
-export function checkEvidenceLink(raw: string): EvidenceLinkCheck {
-  const value = raw.trim()
+export function isUploadedEvidenceUrl(raw?: string | null): boolean {
+  const value = (raw ?? "").trim()
+  return /^\/api\/evidence\/[a-zA-Z0-9_-]+$/.test(value)
+}
+
+export function checkEvidenceLink(
+  raw: string,
+  attachment?: EvidenceAttachment | null,
+): EvidenceLinkCheck {
+  if (attachment?.id && attachment.url && isUploadedEvidenceUrl(attachment.url)) {
+    return {
+      ok: true,
+      provider: "Berkas Terunggah",
+      message: `Berkas "${attachment.name}" siap dilampirkan.`,
+      isUploadedFile: true,
+    }
+  }
+
+  const value = (raw ?? "").trim()
   if (!value) {
     return {
       ok: false,
       provider: "",
-      message: "Tautan bukti dokumen wajib diisi.",
+      message: "Tautan atau berkas bukti dokumen wajib dilampirkan.",
+    }
+  }
+  if (isUploadedEvidenceUrl(value)) {
+    return {
+      ok: true,
+      provider: "Berkas Terunggah",
+      message: "Berkas bukti terunggah terdeteksi.",
+      isUploadedFile: true,
     }
   }
   if (/\s/.test(value)) {
@@ -44,7 +72,8 @@ export function checkEvidenceLink(raw: string): EvidenceLinkCheck {
     return {
       ok: false,
       provider: "",
-      message: "Format tautan belum valid. Salin tautan lengkap yang diawali https://",
+      message:
+        "Format tautan belum valid. Salin tautan lengkap yang diawali https:// atau unggah berkas bukti.",
     }
   }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
@@ -72,32 +101,66 @@ export function checkEvidenceLink(raw: string): EvidenceLinkCheck {
   }
 }
 
-export function isValidEvidenceLink(raw: string): boolean {
-  return checkEvidenceLink(raw).ok
+export function isValidEvidenceLink(
+  raw: string,
+  attachment?: EvidenceAttachment | null,
+): boolean {
+  return checkEvidenceLink(raw, attachment).ok
 }
 
-/** Keeps digits and a single decimal separator while the user types. */
+/**
+ * Keeps digits, optional leading minus sign (so negative values like "-5" are
+ * preserved and explicitly rejected by validation instead of silently turning
+ * into "5"), and at most one decimal separator.
+ */
 export function sanitizePercentInput(raw: string): string {
-  const cleaned = raw.replace(/%/g, "").replace(/,/g, ".").replace(/[^\d.]/g, "")
-  const firstDot = cleaned.indexOf(".")
+  const trimmed = raw.replace(/%/g, "").replace(/,/g, ".").trim()
+  const isNegative = trimmed.startsWith("-")
+  const body = trimmed.replace(/[^\d.]/g, "")
+  const firstDot = body.indexOf(".")
   const merged =
     firstDot < 0
-      ? cleaned
-      : `${cleaned.slice(0, firstDot + 1)}${cleaned.slice(firstDot + 1).replace(/\./g, "")}`
+      ? body
+      : `${body.slice(0, firstDot + 1)}${body.slice(firstDot + 1).replace(/\./g, "")}`
   const [intPart, decPart] = merged.split(".")
   const trimmedInt = intPart.replace(/^0+(?=\d)/, "").slice(0, 3)
-  return decPart !== undefined
-    ? `${trimmedInt}.${decPart.slice(0, 2)}`
-    : trimmedInt
+  const formatted =
+    decPart !== undefined
+      ? `${trimmedInt}.${decPart.slice(0, 2)}`
+      : trimmedInt
+  return isNegative ? `-${formatted}` : formatted
 }
 
-/** Returns the numeric realisation (0-100) or null when empty/invalid. */
+/** Returns the numeric realisation (0-100) or null when empty/invalid/negative. */
 export function parsePercentValue(raw: string | undefined | null): number | null {
   const value = (raw ?? "").trim().replace(/%/g, "").replace(/,/g, ".")
-  if (!value || !/^\d+(\.\d+)?$/.test(value)) return null
+  if (!value || value.startsWith("-") || !/^\d+(\.\d+)?$/.test(value)) {
+    return null
+  }
   const num = Number(value)
   if (!Number.isFinite(num) || num < 0 || num > 100) return null
   return Math.round(num * 100) / 100
+}
+
+export function describePercentValidationError(
+  raw: string | undefined | null,
+): string | null {
+  const value = (raw ?? "").trim().replace(/%/g, "").replace(/,/g, ".")
+  if (!value) return null
+  if (value.startsWith("-")) {
+    return "Nilai persentase tidak boleh negatif. Masukkan angka antara 0 sampai 100."
+  }
+  if (!/^\d+(\.\d+)?$/.test(value)) {
+    return "Realisasi Pelaksanaan (%) harus berupa angka valid 0 sampai 100."
+  }
+  const num = Number(value)
+  if (!Number.isFinite(num) || num < 0) {
+    return "Nilai persentase tidak boleh negatif. Masukkan angka antara 0 sampai 100."
+  }
+  if (num > 100) {
+    return "Realisasi Pelaksanaan (%) tidak boleh melebihi 100."
+  }
+  return null
 }
 
 export function normalizePercentString(raw: string): string {

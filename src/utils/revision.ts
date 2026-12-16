@@ -221,6 +221,8 @@ export function reviseRecord(
       ? buildTriwulanItems(triwulanPrograms)
       : items
 
+  const nowIso = new Date().toISOString()
+
   return {
     ...record,
     items: syncedItems,
@@ -228,11 +230,12 @@ export function reviseRecord(
     triwulanPrograms,
     status: "Menunggu",
     sentAt: new Date().toLocaleString("id-ID"),
+    updatedAt: nowIso,
     reviews: [
       ...(record.reviews ?? []),
       {
         id: crypto.randomUUID(),
-        at: new Date().toISOString(),
+        at: nowIso,
         actor: `${actorName || record.author || "Staf Unit"} (staf)`,
         action: "Menunggu",
         notes: {},
@@ -271,7 +274,12 @@ export function validateRevisionEdits(
           return `Baris #${rowNum} (${prog.program || "Program Kerja"}): Realisasi Pelaksanaan (Uraian) wajib diisi.`
         }
         if (pct === null) {
-          return `Baris #${rowNum} (${prog.program || "Program Kerja"}): Realisasi Pelaksanaan (%) harus berupa angka 0 sampai 100.`
+          const isNeg = sas.percentage.trim().startsWith("-")
+          return `Baris #${rowNum} (${prog.program || "Program Kerja"}): ${
+            isNeg
+              ? "Realisasi Pelaksanaan (%) tidak boleh bernilai negatif."
+              : "Realisasi Pelaksanaan (%) harus berupa angka 0 sampai 100."
+          }`
         }
         if (pct < 100) {
           if (
@@ -282,7 +290,7 @@ export function validateRevisionEdits(
             return `Baris #${rowNum} (${prog.program || "Program Kerja"}): Capaian di bawah 100% wajib melengkapi Kendala, Rencana Penyelesaian, dan Waktu Penyelesaian.`
           }
         }
-        const evidenceCheck = checkEvidenceLink(sas.evidence)
+        const evidenceCheck = checkEvidenceLink(sas.evidence, sas.evidenceFile)
         if (!evidenceCheck.ok) {
           return `Baris #${rowNum} (${prog.program || "Program Kerja"}): ${evidenceCheck.message}`
         }
@@ -360,21 +368,39 @@ export function undoRecordValidation(
   const recordQuarter =
     record.period?.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ?? ""
 
-  const firstAnchorIdx = record.items.findIndex((item) =>
+  const firstEditableIdx = record.items.findIndex((item) =>
     record.type === "Laporan Triwulan"
-      ? item.label === "Sasaran"
+      ? TRIWULAN_EDITABLE_LABELS.has(item.label)
       : item.label === "Sasaran Kinerja" || item.label === "Sasaran",
   )
   const noteAnchorIdx =
-    firstAnchorIdx >= 0 ? firstAnchorIdx : record.items.length > 0 ? 0 : -1
+    firstEditableIdx >= 0 ? firstEditableIdx : record.items.length > 0 ? 0 : -1
 
+  // Respect locked prior-quarter 100% rows so undo does not unlock completed history rows
+  const lockedRowIndexes = new Set<number>()
+  if (record.type === "Laporan Triwulan" && record.triwulanPrograms?.length) {
+    let rowIdx = 0
+    for (const prog of record.triwulanPrograms) {
+      for (const sas of prog.sasaranList) {
+        if (sas.isLockedCompleted) lockedRowIndexes.add(rowIdx)
+        rowIdx += 1
+      }
+    }
+  }
+
+  let currentRow = -1
   const nextItems = record.items.map((item, idx) => {
+    if (item.label === "Sasaran Strategis") {
+      currentRow += 1
+    }
+    const isRowLocked = lockedRowIndexes.has(currentRow)
     const isEditable =
-      record.type === "Sasaran Kinerja" ||
-      TRIWULAN_EDITABLE_LABELS.has(item.label)
+      !isRowLocked &&
+      (record.type === "Sasaran Kinerja" ||
+        TRIWULAN_EDITABLE_LABELS.has(item.label))
     return {
       ...item,
-      needsRevision: isEditable || idx === noteAnchorIdx,
+      needsRevision: isEditable,
       note: idx === noteAnchorIdx ? noteText : undefined,
     }
   })
@@ -405,7 +431,7 @@ export function undoRecordValidation(
         at: nowIso,
         actor: `${actorName} (Batal Validasi)`,
         action: "Revisi",
-        notes: noteAnchorIdx >= 0 ? { [String(noteAnchorIdx)]: noteText } : {},
+        notes: { _document: noteText },
       },
     ],
   }
