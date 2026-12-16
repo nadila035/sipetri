@@ -310,6 +310,7 @@ export function ReportingProvider({
   const remoteReadyRef = useRef(false)
   const skipNextRemotePersistRef = useRef(false)
   const lastPersistedRawRef = useRef<string | null>(null)
+  const lastRemoteSerializedRef = useRef<string | null>(null)
   const pendingSaveChainRef = useRef<Promise<SaveStateResult>>(
     Promise.resolve({ ok: true }),
   )
@@ -403,8 +404,11 @@ export function ReportingProvider({
             if (parsed.status === "ok") {
               skipNextRemotePersistRef.current = true
               latestDataRef.current = parsed.data
+              lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
               setData(parsed.data)
             }
+          } else {
+            lastRemoteSerializedRef.current = JSON.stringify(stateToPersist)
           }
           hasUnsyncedChangesRef.current = false
           setServerConnected(true)
@@ -508,6 +512,7 @@ export function ReportingProvider({
         if (parsed.status === "ok") {
           skipNextRemotePersistRef.current = true
           latestDataRef.current = parsed.data
+          lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
           setLoadError(false)
           setData(parsed.data)
         }
@@ -521,22 +526,17 @@ export function ReportingProvider({
     await pushStateToServer(latestDataRef.current)
   }, [pushStateToServer])
 
-  // Re-pull fresh authoritative state whenever a user logs in / switches account
-  const lastSessionUserRef = useRef<string | null>(session?.userId ?? null)
-  useEffect(() => {
-    const nextUser = session?.userId ?? null
-    if (nextUser && nextUser !== lastSessionUserRef.current) {
-      lastSessionUserRef.current = nextUser
-      setSyncError("")
-      void refreshFromServer()
-    } else if (!nextUser) {
-      lastSessionUserRef.current = null
-    }
-  }, [session?.userId, refreshFromServer])
+  const sessionUserId = session?.userId ?? null
 
   useEffect(() => {
+    if (!sessionUserId) {
+      remoteReadyRef.current = false
+      return
+    }
+
     let cancelled = false
     const controller = new AbortController()
+    setSyncError("")
 
     let eventSource: EventSource | null = null
     let pollIntervalId: number | null = null
@@ -572,6 +572,8 @@ export function ReportingProvider({
         const parsed = parseStoredReportingData(raw)
         if (parsed.status === "ok") {
           skipNextRemotePersistRef.current = true
+          latestDataRef.current = parsed.data
+          lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
           setLoadError(false)
           setData(parsed.data)
         }
@@ -620,7 +622,7 @@ export function ReportingProvider({
       pollIntervalId = window.setInterval(() => {
         if (document.visibilityState !== "visible") return
         void checkRemoteVersionMeta()
-      }, 15_000)
+      }, 30_000)
       if (!visibilityListenerAttached) {
         visibilityListenerAttached = true
         document.addEventListener("visibilitychange", handleVisibilityChange)
@@ -713,31 +715,33 @@ export function ReportingProvider({
             setServerConnected(true)
             skipNextRemotePersistRef.current = true
             latestDataRef.current = parsed.data
+            lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
             setLoadError(false)
             setData(parsed.data)
           }
         } else {
           remoteReadyRef.current = true
           setServerConnected(true)
-          if (session) {
-            const putRes = await fetch("/api/state", {
-              method: "PUT",
-              credentials: "include",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                data: latestDataRef.current,
-                baseVersion: remoteVersionRef.current,
-              }),
-              signal: controller.signal,
-            }).catch(() => null)
-            if (putRes?.ok) {
-              const putBody = (await putRes.json().catch(() => null)) as {
-                version?: number
-              } | null
-              if (typeof putBody?.version === "number") {
-                remoteVersionRef.current = putBody.version
-              }
+          const putRes = await fetch("/api/state", {
+            method: "PUT",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              data: latestDataRef.current,
+              baseVersion: remoteVersionRef.current,
+            }),
+            signal: controller.signal,
+          }).catch(() => null)
+          if (putRes?.ok) {
+            const putBody = (await putRes.json().catch(() => null)) as {
+              version?: number
+            } | null
+            if (typeof putBody?.version === "number") {
+              remoteVersionRef.current = putBody.version
             }
+            lastRemoteSerializedRef.current = JSON.stringify(
+              latestDataRef.current,
+            )
           }
         }
         connectRealtimeStream()
@@ -757,7 +761,7 @@ export function ReportingProvider({
         document.removeEventListener("visibilitychange", handleVisibilityChange)
       }
     }
-  }, [])
+  }, [sessionUserId])
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -859,12 +863,15 @@ export function ReportingProvider({
   }, [data, loadError, senderTabId])
 
   useEffect(() => {
-    if (loadError || !remoteReadyRef.current) return
+    if (loadError || !remoteReadyRef.current || !session) return
     if (skipNextRemotePersistRef.current) {
       skipNextRemotePersistRef.current = false
       return
     }
-    if (!session) return
+    const serialized = JSON.stringify(data)
+    if (serialized === lastRemoteSerializedRef.current) {
+      return
+    }
     hasUnsyncedChangesRef.current = true
     if (pendingDebouncedTimerRef.current !== null) {
       window.clearTimeout(pendingDebouncedTimerRef.current)
@@ -872,7 +879,7 @@ export function ReportingProvider({
     pendingDebouncedTimerRef.current = window.setTimeout(() => {
       pendingDebouncedTimerRef.current = null
       void pushStateToServer(latestDataRef.current)
-    }, 250)
+    }, 1_200)
 
     return () => {
       if (pendingDebouncedTimerRef.current !== null) {

@@ -1186,6 +1186,189 @@ export async function loadReportingState(pool: pg.Pool): Promise<{
   }
 }
 
+type ExtractedAnnualTargetRow = {
+  targetKey: string
+  recordId: string
+  year: string
+  unitCode: string
+  unitName: string
+  officialUnitCode: string
+  parentUnit: string
+  bidangId: string
+  tier: number
+  tierLabel: string
+  isLeader: boolean
+  author: string
+  status: string
+  strategicGoalId: string
+  strategicGoalCode: string
+  strategicGoal: string
+  programId: string
+  programKerja: string
+  targetId: string
+  sasaranKinerja: string
+  monthStart: string
+  monthEnd: string
+  notes: string
+  capturedAt: string
+}
+
+function extractNormalizedStateRows(state: PersistedReportingState): {
+  goals: MasterStrategicGoal[]
+  goalJsonById: Map<string, string>
+  records: HistoryRecord[]
+  recordJsonById: Map<string, string>
+  targetRows: ExtractedAnnualTargetRow[]
+  targetJsonByKey: Map<string, string>
+  goalsFp: string
+  targetsFp: string
+} {
+  const rawGoals = Array.isArray(state.strategicGoals)
+    ? state.strategicGoals
+    : []
+  const uniqueGoalMap = new Map<string, MasterStrategicGoal>()
+  for (const goal of rawGoals) {
+    if (goal && typeof goal.id === "string" && goal.id.trim()) {
+      uniqueGoalMap.set(goal.id, goal)
+    }
+  }
+  const goals = Array.from(uniqueGoalMap.values())
+  const goalById = new Map<string, MasterStrategicGoal>()
+  const goalByName = new Map<string, MasterStrategicGoal>()
+  const goalJsonById = new Map<string, string>()
+  for (const goal of goals) {
+    goalById.set(goal.id, goal)
+    goalByName.set(goal.name.trim().toLowerCase(), goal)
+    goalJsonById.set(goal.id, JSON.stringify(goal))
+  }
+
+  const rawRecords = Array.isArray(state.records) ? state.records : []
+  const uniqueRecordMap = new Map<string, HistoryRecord>()
+  for (const record of rawRecords) {
+    if (record && typeof record.id === "string" && record.id.trim()) {
+      uniqueRecordMap.set(record.id, record)
+    }
+  }
+  const records = Array.from(uniqueRecordMap.values())
+  const recordJsonById = new Map<string, string>()
+  for (const record of records) {
+    recordJsonById.set(record.id, JSON.stringify(record))
+  }
+
+  const fallbackYear = typeof state.year === "string" ? state.year : "2026"
+  const annualRecords = records.filter((r) => r.type === "Sasaran Kinerja")
+  const seenTargetKeys = new Set<string>()
+  const targetRows: ExtractedAnnualTargetRow[] = []
+  const targetJsonByKey = new Map<string, string>()
+
+  for (const record of annualRecords) {
+    const org = resolveOrganization(record)
+    const docYear = extractRecordYear(record.period || "", fallbackYear)
+    const unitCode = org?.subUnit ?? record.subUnit ?? record.unit
+    const unitName = org?.name ?? unitCode
+    const officialUnitCode = org?.officialCode ?? ""
+    const parentUnit = org?.parentUnit ?? record.parentUnit ?? unitCode
+    const bidangId = org?.bidangId ?? parentUnit
+    const tier = org?.tier ?? 3
+    const tierLabel = org?.tierLabel ?? "Unit Kerja"
+    const isLeader = org?.isLeader ?? false
+    const author = record.author ?? ""
+
+    const extracted = extractAnnualSourcesFromRecord(record, docYear, unitCode)
+    extracted.forEach((item, index) => {
+      const strategicGoalName = (item.strategicGoal ?? "").trim()
+      if (
+        !strategicGoalName &&
+        !item.program.trim() &&
+        !item.target.trim()
+      ) {
+        return
+      }
+      const matchedGoal =
+        (item.strategicGoalId ? goalById.get(item.strategicGoalId) : undefined) ??
+        goalByName.get(strategicGoalName.toLowerCase())
+
+      const baseKey = `${record.id}:${item.criteriaId || "c"}:${item.strategyId || "s"}:${item.programId || "p"}:${item.targetId || index}`
+      const targetKey = seenTargetKeys.has(baseKey)
+        ? `${baseKey}#${index}`
+        : baseKey
+      seenTargetKeys.add(targetKey)
+
+      const row: ExtractedAnnualTargetRow = {
+        targetKey,
+        recordId: record.id,
+        year: docYear,
+        unitCode,
+        unitName,
+        officialUnitCode,
+        parentUnit,
+        bidangId,
+        tier,
+        tierLabel,
+        isLeader,
+        author,
+        status: record.status,
+        strategicGoalId: matchedGoal?.id ?? item.strategicGoalId ?? "",
+        strategicGoalCode: matchedGoal?.code ?? "",
+        strategicGoal: strategicGoalName,
+        programId: item.programId,
+        programKerja: item.program,
+        targetId: item.targetId,
+        sasaranKinerja: item.target,
+        monthStart: item.monthStart,
+        monthEnd: item.monthEnd,
+        notes: item.notes,
+        capturedAt: item.capturedAt,
+      }
+      targetRows.push(row)
+      targetJsonByKey.set(targetKey, JSON.stringify(row))
+    })
+  }
+
+  const goalsFp = computeDatasetFingerprint(
+    [...goals]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((g) => ({
+        id: g.id,
+        code: g.code,
+        name: g.name,
+        description: g.description ?? "",
+        active: g.active !== false,
+      })),
+  )
+
+  const targetsFp = computeDatasetFingerprint(
+    [...targetRows]
+      .sort((a, b) => a.targetKey.localeCompare(b.targetKey))
+      .map((r) => ({
+        target_key: r.targetKey,
+        record_id: r.recordId,
+        year: r.year,
+        unit_code: r.unitCode,
+        status: r.status,
+        strategic_goal_id: r.strategicGoalId,
+        strategic_goal_code: r.strategicGoalCode,
+        strategic_goal: r.strategicGoal,
+        program_kerja: r.programKerja,
+        sasaran_kinerja: r.sasaranKinerja,
+        month_start: r.monthStart,
+        month_end: r.monthEnd,
+        notes: r.notes,
+      })),
+  )
+
+  return {
+    goals,
+    goalJsonById,
+    records,
+    recordJsonById,
+    targetRows,
+    targetJsonByKey,
+    goalsFp,
+    targetsFp,
+  }
+}
+
 export async function saveReportingState(
   pool: pg.Pool,
   incomingState: PersistedReportingState,
@@ -1211,8 +1394,9 @@ export async function saveReportingState(
     const lockedRes = await client.query<{
       state_json: PersistedReportingState
       version: string | number
+      updated_at: Date
     }>(
-      "SELECT state_json, version FROM sipetri_app_state WHERE id = 'primary' FOR UPDATE",
+      "SELECT state_json, version, updated_at FROM sipetri_app_state WHERE id = 'primary' FOR UPDATE",
     )
 
     const existingRow = lockedRes.rows[0]
@@ -1226,40 +1410,6 @@ export async function saveReportingState(
       }
     }
 
-    const [prevGoalsRes, prevTargetsRes] = await Promise.all([
-      client.query<{
-        id: string
-        code: string
-        name: string
-        description: string
-        active: boolean
-      }>(
-        "SELECT id, code, name, description, active FROM sipetri_strategic_goals ORDER BY id ASC",
-      ),
-      client.query<{
-        target_key: string
-        record_id: string
-        year: string
-        unit_code: string
-        status: string
-        strategic_goal_id: string
-        strategic_goal_code: string
-        strategic_goal: string
-        program_kerja: string
-        sasaran_kinerja: string
-        month_start: string
-        month_end: string
-        notes: string
-      }>(
-        `SELECT target_key, record_id, year, unit_code, status, strategic_goal_id,
-                strategic_goal_code, strategic_goal, program_kerja, sasaran_kinerja,
-                month_start, month_end, notes
-         FROM sipetri_annual_targets
-         ORDER BY target_key ASC`,
-      ),
-    ])
-    const prevGoalsFp = computeDatasetFingerprint(prevGoalsRes.rows)
-    const prevTargetsFp = computeDatasetFingerprint(prevTargetsRes.rows)
     const currentVersion = existingRow ? Number(existingRow.version ?? 1) : 0
     const isStaleWrite =
       Boolean(existingRow) &&
@@ -1270,6 +1420,36 @@ export async function saveReportingState(
     const state = isStaleWrite
       ? mergeReportingStates(existingRow.state_json, incomingState)
       : incomingState
+
+    const nextSerialized = JSON.stringify(state)
+    const prevSerialized = existingRow
+      ? JSON.stringify(existingRow.state_json)
+      : null
+
+    const next = extractNormalizedStateRows(state)
+    const prev = existingRow
+      ? extractNormalizedStateRows(existingRow.state_json)
+      : null
+
+    // Skip all DB writes when incoming state is byte-for-byte identical (saves Neon storage, WAL & egress)
+    if (existingRow && !isStaleWrite && prevSerialized === nextSerialized) {
+      await client.query("COMMIT")
+      const existingUpdatedAt =
+        existingRow.updated_at instanceof Date
+          ? existingRow.updated_at.toISOString()
+          : new Date().toISOString()
+      return {
+        updatedAt: existingUpdatedAt,
+        version: currentVersion,
+        merged: false,
+        state: existingRow.state_json,
+        syncedTargets: next.targetRows.length,
+        syncedDocuments: next.records.length,
+        strategicGoalsChanged: false,
+        sasaranKinerjaChanged: false,
+      }
+    }
+
     const nextVersion = currentVersion + 1
 
     const stateRes = await client.query<{
@@ -1283,380 +1463,317 @@ export async function saveReportingState(
       DO UPDATE SET state_json = EXCLUDED.state_json, version = EXCLUDED.version, updated_at = NOW()
       RETURNING updated_at, version
       `,
-      [JSON.stringify(state), nextVersion],
+      [nextSerialized, nextVersion],
     )
 
-    const rawGoals = Array.isArray(state.strategicGoals)
-      ? state.strategicGoals
-      : []
-    const uniqueGoalMap = new Map<string, MasterStrategicGoal>()
-    for (const goal of rawGoals) {
-      if (goal && typeof goal.id === "string" && goal.id.trim()) {
-        uniqueGoalMap.set(goal.id, goal)
-      }
-    }
-    const goals = Array.from(uniqueGoalMap.values())
-    const goalById = new Map<string, MasterStrategicGoal>()
-    const goalByName = new Map<string, MasterStrategicGoal>()
-    for (const goal of goals) {
-      goalById.set(goal.id, goal)
-      goalByName.set(goal.name.trim().toLowerCase(), goal)
-    }
-
-    const rawRecords = Array.isArray(state.records) ? state.records : []
-    const uniqueRecordMap = new Map<string, HistoryRecord>()
-    for (const record of rawRecords) {
-      if (record && typeof record.id === "string" && record.id.trim()) {
-        uniqueRecordMap.set(record.id, record)
-      }
-    }
-    const records = Array.from(uniqueRecordMap.values())
     const fallbackYear = typeof state.year === "string" ? state.year : "2026"
-
-    const annualRecords = records.filter((r) => r.type === "Sasaran Kinerja")
-    const seenTargetKeys = new Set<string>()
-    const targetRows: {
-      targetKey: string
-      recordId: string
-      year: string
-      unitCode: string
-      unitName: string
-      officialUnitCode: string
-      parentUnit: string
-      bidangId: string
-      tier: number
-      tierLabel: string
-      isLeader: boolean
-      author: string
-      status: string
-      strategicGoalId: string
-      strategicGoalCode: string
-      strategicGoal: string
-      programId: string
-      programKerja: string
-      targetId: string
-      sasaranKinerja: string
-      monthStart: string
-      monthEnd: string
-      notes: string
-      capturedAt: string
-    }[] = []
-
-    for (const record of annualRecords) {
-      const org = resolveOrganization(record)
-      const docYear = extractRecordYear(record.period || "", fallbackYear)
-      const unitCode = org?.subUnit ?? record.subUnit ?? record.unit
-      const unitName = org?.name ?? unitCode
-      const officialUnitCode = org?.officialCode ?? ""
-      const parentUnit = org?.parentUnit ?? record.parentUnit ?? unitCode
-      const bidangId = org?.bidangId ?? parentUnit
-      const tier = org?.tier ?? 3
-      const tierLabel = org?.tierLabel ?? "Unit Kerja"
-      const isLeader = org?.isLeader ?? false
-      const author = record.author ?? ""
-
-      const extracted = extractAnnualSourcesFromRecord(record, docYear, unitCode)
-      extracted.forEach((item, index) => {
-        const strategicGoalName = (item.strategicGoal ?? "").trim()
-        if (
-          !strategicGoalName &&
-          !item.program.trim() &&
-          !item.target.trim()
-        ) {
-          return
-        }
-        const matchedGoal =
-          (item.strategicGoalId ? goalById.get(item.strategicGoalId) : undefined) ??
-          goalByName.get(strategicGoalName.toLowerCase())
-
-        const baseKey = `${record.id}:${item.criteriaId || "c"}:${item.strategyId || "s"}:${item.programId || "p"}:${item.targetId || index}`
-        const targetKey = seenTargetKeys.has(baseKey)
-          ? `${baseKey}#${index}`
-          : baseKey
-        seenTargetKeys.add(targetKey)
-
-        targetRows.push({
-          targetKey,
-          recordId: record.id,
-          year: docYear,
-          unitCode,
-          unitName,
-          officialUnitCode,
-          parentUnit,
-          bidangId,
-          tier,
-          tierLabel,
-          isLeader,
-          author,
-          status: record.status,
-          strategicGoalId: matchedGoal?.id ?? item.strategicGoalId ?? "",
-          strategicGoalCode: matchedGoal?.code ?? "",
-          strategicGoal: strategicGoalName,
-          programId: item.programId,
-          programKerja: item.program,
-          targetId: item.targetId,
-          sasaranKinerja: item.target,
-          monthStart: item.monthStart,
-          monthEnd: item.monthEnd,
-          notes: item.notes,
-          capturedAt: item.capturedAt,
-        })
-      })
-    }
-
     const syncOps: Promise<unknown>[] = []
 
-    if (goals.length === 0) {
-      syncOps.push(client.query("DELETE FROM sipetri_strategic_goals"))
+    // 1. Diff-only sync for sipetri_strategic_goals
+    if (next.goals.length === 0) {
+      if (!prev || prev.goals.length > 0) {
+        syncOps.push(client.query("DELETE FROM sipetri_strategic_goals"))
+      }
     } else {
-      syncOps.push(
-        client.query(
-          "DELETE FROM sipetri_strategic_goals WHERE NOT (id = ANY($1::text[]))",
-          [goals.map((g) => g.id)],
-        ),
-      )
-      syncOps.push(
-        client.query(
-          `
-          INSERT INTO sipetri_strategic_goals (id, code, name, description, active, payload, updated_at)
-          SELECT v.id, v.code, v.name, v.description, v.active, v.payload::jsonb, NOW()
-          FROM UNNEST(
-            $1::text[], $2::text[], $3::text[], $4::text[], $5::boolean[], $6::text[]
-          ) AS v(id, code, name, description, active, payload)
-          ON CONFLICT (id) DO UPDATE SET
-            code = EXCLUDED.code,
-            name = EXCLUDED.name,
-            description = EXCLUDED.description,
-            active = EXCLUDED.active,
-            payload = EXCLUDED.payload,
-            updated_at = NOW()
-          `,
-          [
-            goals.map((g) => g.id),
-            goals.map((g) => g.code),
-            goals.map((g) => g.name),
-            goals.map((g) => g.description ?? ""),
-            goals.map((g) => g.active !== false),
-            goals.map((g) => JSON.stringify(g)),
-          ],
-        ),
-      )
-    }
+      const removedGoalIds = prev
+        ? prev.goals
+            .map((g) => g.id)
+            .filter((id) => !next.goalJsonById.has(id))
+        : []
+      const changedGoals = prev
+        ? next.goals.filter(
+            (g) => prev.goalJsonById.get(g.id) !== next.goalJsonById.get(g.id),
+          )
+        : next.goals
 
-    if (records.length === 0) {
-      syncOps.push(client.query("DELETE FROM sipetri_documents"))
-    } else {
-      const docIds: string[] = []
-      const docTypes: string[] = []
-      const docYears: string[] = []
-      const docPeriods: string[] = []
-      const docUnits: string[] = []
-      const docParentUnits: string[] = []
-      const docSubUnits: string[] = []
-      const docStatuses: string[] = []
-      const docProgresses: number[] = []
-      const docSentAts: string[] = []
-      const docPayloads: string[] = []
-
-      for (const record of records) {
-        const org = resolveOrganization(record)
-        const docYear = extractRecordYear(record.period || "", fallbackYear)
-        const rawProgress = Number(record.progress)
-        const numericProgress = Number.isFinite(rawProgress)
-          ? Math.max(-9999.99, Math.min(9999.99, Math.round(rawProgress * 100) / 100))
-          : 0
-        docIds.push(record.id)
-        docTypes.push(record.type)
-        docYears.push(docYear)
-        docPeriods.push(record.period)
-        docUnits.push(record.unit)
-        docParentUnits.push(org?.parentUnit ?? record.parentUnit ?? "")
-        docSubUnits.push(org?.subUnit ?? record.subUnit ?? record.unit)
-        docStatuses.push(record.status)
-        docProgresses.push(numericProgress)
-        docSentAts.push(record.sentAt ?? "")
-        docPayloads.push(JSON.stringify(record))
+      if (!prev) {
+        syncOps.push(
+          client.query(
+            "DELETE FROM sipetri_strategic_goals WHERE NOT (id = ANY($1::text[]))",
+            [next.goals.map((g) => g.id)],
+          ),
+        )
+      } else if (removedGoalIds.length > 0) {
+        syncOps.push(
+          client.query(
+            "DELETE FROM sipetri_strategic_goals WHERE id = ANY($1::text[])",
+            [removedGoalIds],
+          ),
+        )
       }
 
-      syncOps.push(
-        client.query(
-          "DELETE FROM sipetri_documents WHERE NOT (id = ANY($1::text[]))",
-          [docIds],
-        ),
-      )
-      syncOps.push(
-        client.query(
-          `
-          INSERT INTO sipetri_documents (
-            id, doc_type, year, period, unit, parent_unit, sub_unit,
-            status, progress, sent_at, payload, updated_at
-          )
-          SELECT
-            v.id, v.doc_type, v.year, v.period, v.unit, v.parent_unit, v.sub_unit,
-            v.status, v.progress, v.sent_at, v.payload::jsonb, NOW()
-          FROM UNNEST(
-            $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[],
-            $8::text[], $9::numeric[], $10::text[], $11::text[]
-          ) AS v(
-            id, doc_type, year, period, unit, parent_unit, sub_unit,
-            status, progress, sent_at, payload
-          )
-          ON CONFLICT (id) DO UPDATE SET
-            doc_type = EXCLUDED.doc_type,
-            year = EXCLUDED.year,
-            period = EXCLUDED.period,
-            unit = EXCLUDED.unit,
-            parent_unit = EXCLUDED.parent_unit,
-            sub_unit = EXCLUDED.sub_unit,
-            status = EXCLUDED.status,
-            progress = EXCLUDED.progress,
-            sent_at = EXCLUDED.sent_at,
-            payload = EXCLUDED.payload,
-            updated_at = NOW()
-          `,
-          [
-            docIds,
-            docTypes,
-            docYears,
-            docPeriods,
-            docUnits,
-            docParentUnits,
-            docSubUnits,
-            docStatuses,
-            docProgresses,
-            docSentAts,
-            docPayloads,
-          ],
-        ),
-      )
+      if (changedGoals.length > 0) {
+        syncOps.push(
+          client.query(
+            `
+            INSERT INTO sipetri_strategic_goals (id, code, name, description, active, payload, updated_at)
+            SELECT v.id, v.code, v.name, v.description, v.active, v.payload::jsonb, NOW()
+            FROM UNNEST(
+              $1::text[], $2::text[], $3::text[], $4::text[], $5::boolean[], $6::text[]
+            ) AS v(id, code, name, description, active, payload)
+            ON CONFLICT (id) DO UPDATE SET
+              code = EXCLUDED.code,
+              name = EXCLUDED.name,
+              description = EXCLUDED.description,
+              active = EXCLUDED.active,
+              payload = EXCLUDED.payload,
+              updated_at = NOW()
+            `,
+            [
+              changedGoals.map((g) => g.id),
+              changedGoals.map((g) => g.code),
+              changedGoals.map((g) => g.name),
+              changedGoals.map((g) => g.description ?? ""),
+              changedGoals.map((g) => g.active !== false),
+              changedGoals.map((g) => next.goalJsonById.get(g.id) ?? JSON.stringify(g)),
+            ],
+          ),
+        )
+      }
     }
 
-    if (targetRows.length === 0) {
-      syncOps.push(client.query("DELETE FROM sipetri_annual_targets"))
+    // 2. Diff-only sync for sipetri_documents (only writes records that actually changed)
+    if (next.records.length === 0) {
+      if (!prev || prev.records.length > 0) {
+        syncOps.push(client.query("DELETE FROM sipetri_documents"))
+      }
     } else {
-      syncOps.push(
-        client.query(
-          "DELETE FROM sipetri_annual_targets WHERE NOT (target_key = ANY($1::text[]))",
-          [targetRows.map((row) => row.targetKey)],
-        ),
-      )
-      syncOps.push(
-        client.query(
-          `
-          INSERT INTO sipetri_annual_targets (
-            target_key, record_id, year, unit_code, unit_name, official_unit_code,
-            parent_unit, bidang_id, tier, tier_label, is_leader, author,
-            status, strategic_goal_id, strategic_goal_code, strategic_goal,
-            program_id, program_kerja, target_id, sasaran_kinerja,
-            month_start, month_end, notes, captured_at, updated_at
+      const removedRecordIds = prev
+        ? prev.records
+            .map((r) => r.id)
+            .filter((id) => !next.recordJsonById.has(id))
+        : []
+      const changedRecords = prev
+        ? next.records.filter(
+            (r) =>
+              prev.recordJsonById.get(r.id) !== next.recordJsonById.get(r.id),
           )
-          SELECT
-            v.target_key, v.record_id, v.year, v.unit_code, v.unit_name, v.official_unit_code,
-            v.parent_unit, v.bidang_id, v.tier, v.tier_label, v.is_leader, v.author,
-            v.status, v.strategic_goal_id, v.strategic_goal_code, v.strategic_goal,
-            v.program_id, v.program_kerja, v.target_id, v.sasaran_kinerja,
-            v.month_start, v.month_end, v.notes, v.captured_at, NOW()
-          FROM UNNEST(
-            $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
-            $7::text[], $8::text[], $9::smallint[], $10::text[], $11::boolean[], $12::text[],
-            $13::text[], $14::text[], $15::text[], $16::text[],
-            $17::text[], $18::text[], $19::text[], $20::text[],
-            $21::text[], $22::text[], $23::text[], $24::text[]
-          ) AS v(
-            target_key, record_id, year, unit_code, unit_name, official_unit_code,
-            parent_unit, bidang_id, tier, tier_label, is_leader, author,
-            status, strategic_goal_id, strategic_goal_code, strategic_goal,
-            program_id, program_kerja, target_id, sasaran_kinerja,
-            month_start, month_end, notes, captured_at
+        : next.records
+
+      if (!prev) {
+        syncOps.push(
+          client.query(
+            "DELETE FROM sipetri_documents WHERE NOT (id = ANY($1::text[]))",
+            [next.records.map((r) => r.id)],
+          ),
+        )
+      } else if (removedRecordIds.length > 0) {
+        syncOps.push(
+          client.query(
+            "DELETE FROM sipetri_documents WHERE id = ANY($1::text[])",
+            [removedRecordIds],
+          ),
+        )
+      }
+
+      if (changedRecords.length > 0) {
+        const docIds: string[] = []
+        const docTypes: string[] = []
+        const docYears: string[] = []
+        const docPeriods: string[] = []
+        const docUnits: string[] = []
+        const docParentUnits: string[] = []
+        const docSubUnits: string[] = []
+        const docStatuses: string[] = []
+        const docProgresses: number[] = []
+        const docSentAts: string[] = []
+        const docPayloads: string[] = []
+
+        for (const record of changedRecords) {
+          const org = resolveOrganization(record)
+          const docYear = extractRecordYear(record.period || "", fallbackYear)
+          const rawProgress = Number(record.progress)
+          const numericProgress = Number.isFinite(rawProgress)
+            ? Math.max(-9999.99, Math.min(9999.99, Math.round(rawProgress * 100) / 100))
+            : 0
+          docIds.push(record.id)
+          docTypes.push(record.type)
+          docYears.push(docYear)
+          docPeriods.push(record.period)
+          docUnits.push(record.unit)
+          docParentUnits.push(org?.parentUnit ?? record.parentUnit ?? "")
+          docSubUnits.push(org?.subUnit ?? record.subUnit ?? record.unit)
+          docStatuses.push(record.status)
+          docProgresses.push(numericProgress)
+          docSentAts.push(record.sentAt ?? "")
+          docPayloads.push(
+            next.recordJsonById.get(record.id) ?? JSON.stringify(record),
           )
-          ON CONFLICT (target_key) DO UPDATE SET
-            record_id = EXCLUDED.record_id,
-            year = EXCLUDED.year,
-            unit_code = EXCLUDED.unit_code,
-            unit_name = EXCLUDED.unit_name,
-            official_unit_code = EXCLUDED.official_unit_code,
-            parent_unit = EXCLUDED.parent_unit,
-            bidang_id = EXCLUDED.bidang_id,
-            tier = EXCLUDED.tier,
-            tier_label = EXCLUDED.tier_label,
-            is_leader = EXCLUDED.is_leader,
-            author = EXCLUDED.author,
-            status = EXCLUDED.status,
-            strategic_goal_id = EXCLUDED.strategic_goal_id,
-            strategic_goal_code = EXCLUDED.strategic_goal_code,
-            strategic_goal = EXCLUDED.strategic_goal,
-            program_id = EXCLUDED.program_id,
-            program_kerja = EXCLUDED.program_kerja,
-            target_id = EXCLUDED.target_id,
-            sasaran_kinerja = EXCLUDED.sasaran_kinerja,
-            month_start = EXCLUDED.month_start,
-            month_end = EXCLUDED.month_end,
-            notes = EXCLUDED.notes,
-            captured_at = EXCLUDED.captured_at,
-            updated_at = NOW()
-          `,
-          [
-            targetRows.map((row) => row.targetKey),
-            targetRows.map((row) => row.recordId),
-            targetRows.map((row) => row.year),
-            targetRows.map((row) => row.unitCode),
-            targetRows.map((row) => row.unitName),
-            targetRows.map((row) => row.officialUnitCode),
-            targetRows.map((row) => row.parentUnit),
-            targetRows.map((row) => row.bidangId),
-            targetRows.map((row) => row.tier),
-            targetRows.map((row) => row.tierLabel),
-            targetRows.map((row) => row.isLeader),
-            targetRows.map((row) => row.author),
-            targetRows.map((row) => row.status),
-            targetRows.map((row) => row.strategicGoalId),
-            targetRows.map((row) => row.strategicGoalCode),
-            targetRows.map((row) => row.strategicGoal),
-            targetRows.map((row) => row.programId),
-            targetRows.map((row) => row.programKerja),
-            targetRows.map((row) => row.targetId),
-            targetRows.map((row) => row.sasaranKinerja),
-            targetRows.map((row) => row.monthStart),
-            targetRows.map((row) => row.monthEnd),
-            targetRows.map((row) => row.notes),
-            targetRows.map((row) => row.capturedAt),
-          ],
-        ),
-      )
+        }
+
+        syncOps.push(
+          client.query(
+            `
+            INSERT INTO sipetri_documents (
+              id, doc_type, year, period, unit, parent_unit, sub_unit,
+              status, progress, sent_at, payload, updated_at
+            )
+            SELECT
+              v.id, v.doc_type, v.year, v.period, v.unit, v.parent_unit, v.sub_unit,
+              v.status, v.progress, v.sent_at, v.payload::jsonb, NOW()
+            FROM UNNEST(
+              $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[],
+              $8::text[], $9::numeric[], $10::text[], $11::text[]
+            ) AS v(
+              id, doc_type, year, period, unit, parent_unit, sub_unit,
+              status, progress, sent_at, payload
+            )
+            ON CONFLICT (id) DO UPDATE SET
+              doc_type = EXCLUDED.doc_type,
+              year = EXCLUDED.year,
+              period = EXCLUDED.period,
+              unit = EXCLUDED.unit,
+              parent_unit = EXCLUDED.parent_unit,
+              sub_unit = EXCLUDED.sub_unit,
+              status = EXCLUDED.status,
+              progress = EXCLUDED.progress,
+              sent_at = EXCLUDED.sent_at,
+              payload = EXCLUDED.payload,
+              updated_at = NOW()
+            `,
+            [
+              docIds,
+              docTypes,
+              docYears,
+              docPeriods,
+              docUnits,
+              docParentUnits,
+              docSubUnits,
+              docStatuses,
+              docProgresses,
+              docSentAts,
+              docPayloads,
+            ],
+          ),
+        )
+      }
     }
 
-    await Promise.all(syncOps)
+    // 3. Diff-only sync for sipetri_annual_targets (0 writes when only Triwulan/notifications changed)
+    if (next.targetRows.length === 0) {
+      if (!prev || prev.targetRows.length > 0) {
+        syncOps.push(client.query("DELETE FROM sipetri_annual_targets"))
+      }
+    } else {
+      const removedTargetKeys = prev
+        ? prev.targetRows
+            .map((r) => r.targetKey)
+            .filter((k) => !next.targetJsonByKey.has(k))
+        : []
+      const changedTargets = prev
+        ? next.targetRows.filter(
+            (r) =>
+              prev.targetJsonByKey.get(r.targetKey) !==
+              next.targetJsonByKey.get(r.targetKey),
+          )
+        : next.targetRows
 
-    const nextGoalsFp = computeDatasetFingerprint(
-      [...goals]
-        .sort((a, b) => a.id.localeCompare(b.id))
-        .map((g) => ({
-          id: g.id,
-          code: g.code,
-          name: g.name,
-          description: g.description ?? "",
-          active: g.active !== false,
-        })),
-    )
-    const nextTargetsFp = computeDatasetFingerprint(
-      [...targetRows]
-        .sort((a, b) => a.targetKey.localeCompare(b.targetKey))
-        .map((r) => ({
-          target_key: r.targetKey,
-          record_id: r.recordId,
-          year: r.year,
-          unit_code: r.unitCode,
-          status: r.status,
-          strategic_goal_id: r.strategicGoalId,
-          strategic_goal_code: r.strategicGoalCode,
-          strategic_goal: r.strategicGoal,
-          program_kerja: r.programKerja,
-          sasaran_kinerja: r.sasaranKinerja,
-          month_start: r.monthStart,
-          month_end: r.monthEnd,
-          notes: r.notes,
-        })),
-    )
+      if (!prev) {
+        syncOps.push(
+          client.query(
+            "DELETE FROM sipetri_annual_targets WHERE NOT (target_key = ANY($1::text[]))",
+            [next.targetRows.map((row) => row.targetKey)],
+          ),
+        )
+      } else if (removedTargetKeys.length > 0) {
+        syncOps.push(
+          client.query(
+            "DELETE FROM sipetri_annual_targets WHERE target_key = ANY($1::text[])",
+            [removedTargetKeys],
+          ),
+        )
+      }
+
+      if (changedTargets.length > 0) {
+        syncOps.push(
+          client.query(
+            `
+            INSERT INTO sipetri_annual_targets (
+              target_key, record_id, year, unit_code, unit_name, official_unit_code,
+              parent_unit, bidang_id, tier, tier_label, is_leader, author,
+              status, strategic_goal_id, strategic_goal_code, strategic_goal,
+              program_id, program_kerja, target_id, sasaran_kinerja,
+              month_start, month_end, notes, captured_at, updated_at
+            )
+            SELECT
+              v.target_key, v.record_id, v.year, v.unit_code, v.unit_name, v.official_unit_code,
+              v.parent_unit, v.bidang_id, v.tier, v.tier_label, v.is_leader, v.author,
+              v.status, v.strategic_goal_id, v.strategic_goal_code, v.strategic_goal,
+              v.program_id, v.program_kerja, v.target_id, v.sasaran_kinerja,
+              v.month_start, v.month_end, v.notes, v.captured_at, NOW()
+            FROM UNNEST(
+              $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
+              $7::text[], $8::text[], $9::smallint[], $10::text[], $11::boolean[], $12::text[],
+              $13::text[], $14::text[], $15::text[], $16::text[],
+              $17::text[], $18::text[], $19::text[], $20::text[],
+              $21::text[], $22::text[], $23::text[], $24::text[]
+            ) AS v(
+              target_key, record_id, year, unit_code, unit_name, official_unit_code,
+              parent_unit, bidang_id, tier, tier_label, is_leader, author,
+              status, strategic_goal_id, strategic_goal_code, strategic_goal,
+              program_id, program_kerja, target_id, sasaran_kinerja,
+              month_start, month_end, notes, captured_at
+            )
+            ON CONFLICT (target_key) DO UPDATE SET
+              record_id = EXCLUDED.record_id,
+              year = EXCLUDED.year,
+              unit_code = EXCLUDED.unit_code,
+              unit_name = EXCLUDED.unit_name,
+              official_unit_code = EXCLUDED.official_unit_code,
+              parent_unit = EXCLUDED.parent_unit,
+              bidang_id = EXCLUDED.bidang_id,
+              tier = EXCLUDED.tier,
+              tier_label = EXCLUDED.tier_label,
+              is_leader = EXCLUDED.is_leader,
+              author = EXCLUDED.author,
+              status = EXCLUDED.status,
+              strategic_goal_id = EXCLUDED.strategic_goal_id,
+              strategic_goal_code = EXCLUDED.strategic_goal_code,
+              strategic_goal = EXCLUDED.strategic_goal,
+              program_id = EXCLUDED.program_id,
+              program_kerja = EXCLUDED.program_kerja,
+              target_id = EXCLUDED.target_id,
+              sasaran_kinerja = EXCLUDED.sasaran_kinerja,
+              month_start = EXCLUDED.month_start,
+              month_end = EXCLUDED.month_end,
+              notes = EXCLUDED.notes,
+              captured_at = EXCLUDED.captured_at,
+              updated_at = NOW()
+            `,
+            [
+              changedTargets.map((row) => row.targetKey),
+              changedTargets.map((row) => row.recordId),
+              changedTargets.map((row) => row.year),
+              changedTargets.map((row) => row.unitCode),
+              changedTargets.map((row) => row.unitName),
+              changedTargets.map((row) => row.officialUnitCode),
+              changedTargets.map((row) => row.parentUnit),
+              changedTargets.map((row) => row.bidangId),
+              changedTargets.map((row) => row.tier),
+              changedTargets.map((row) => row.tierLabel),
+              changedTargets.map((row) => row.isLeader),
+              changedTargets.map((row) => row.author),
+              changedTargets.map((row) => row.status),
+              changedTargets.map((row) => row.strategicGoalId),
+              changedTargets.map((row) => row.strategicGoalCode),
+              changedTargets.map((row) => row.strategicGoal),
+              changedTargets.map((row) => row.programId),
+              changedTargets.map((row) => row.programKerja),
+              changedTargets.map((row) => row.targetId),
+              changedTargets.map((row) => row.sasaranKinerja),
+              changedTargets.map((row) => row.monthStart),
+              changedTargets.map((row) => row.monthEnd),
+              changedTargets.map((row) => row.notes),
+              changedTargets.map((row) => row.capturedAt),
+            ],
+          ),
+        )
+      }
+    }
+
+    if (syncOps.length > 0) {
+      await Promise.all(syncOps)
+    }
 
     await client.query("COMMIT")
     return {
@@ -1664,10 +1781,10 @@ export async function saveReportingState(
       version: Number(stateRes.rows[0].version ?? nextVersion),
       merged: isStaleWrite,
       state,
-      syncedTargets: targetRows.length,
-      syncedDocuments: records.length,
-      strategicGoalsChanged: prevGoalsFp !== nextGoalsFp,
-      sasaranKinerjaChanged: prevTargetsFp !== nextTargetsFp,
+      syncedTargets: next.targetRows.length,
+      syncedDocuments: next.records.length,
+      strategicGoalsChanged: prev ? prev.goalsFp !== next.goalsFp : next.goals.length > 0,
+      sasaranKinerjaChanged: prev ? prev.targetsFp !== next.targetsFp : next.targetRows.length > 0,
     }
   } catch (error) {
     await client.query("ROLLBACK")

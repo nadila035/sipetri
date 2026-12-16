@@ -529,10 +529,14 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
 
   const normalizeSql = (sql) => sql.replace(/\s+/g, " ").trim()
   let queryCount = 0
+  let lastDocUpsertCount = 0
 
   const queryHandler = async (sql, params = []) => {
     queryCount += 1
     const q = normalizeSql(sql)
+    if (q.startsWith("INSERT INTO sipetri_documents") && Array.isArray(params[0])) {
+      lastDocUpsertCount = params[0].length
+    }
     if (
       q.startsWith("CREATE TABLE") ||
       q.startsWith("ALTER TABLE") ||
@@ -1131,7 +1135,64 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
       `Expected <= 15 SQL queries for 150-record save, got ${queriesForBulkSave}`,
     )
 
-    // 8. Cold-start seedDefaultUsers must skip all loops once users_seeded_v2 exists (1 query only)
+    // 8. Diff-only write regression: updating 1 TW record out of 150 must upsert ONLY 1 row in <= 5 SQL queries
+    const updatedOneRecords = bulkRecords.map((r) =>
+      r.id === "LTW-I-2099-UNIT-1" ? { ...r, status: "Revisi" } : r,
+    )
+    lastDocUpsertCount = 0
+    const queriesBeforeDiffSave = queryCount
+    const diffSaveRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        data: {
+          ...appStateRow.state_json,
+          year: "2099",
+          availableYears: ["2026", "2099"],
+          records: updatedOneRecords,
+        },
+        baseVersion: bulkSaveBody.version,
+      }),
+    })
+    assert.equal(diffSaveRes.status, 200)
+    const diffSaveBody = await diffSaveRes.json()
+    assert.equal(diffSaveBody.ok, true)
+    assert.equal(
+      lastDocUpsertCount,
+      1,
+      `Expected diff-only sync to upsert 1 changed document, got ${lastDocUpsertCount}`,
+    )
+    const queriesForDiffSave = queryCount - queriesBeforeDiffSave
+    assert.ok(
+      queriesForDiffSave <= 6,
+      `Expected <= 6 SQL queries for 1-record diff save, got ${queriesForDiffSave}`,
+    )
+
+    // 9. No-op identical state save must skip writes and keep version unchanged
+    const versionBeforeNoop = diffSaveBody.version
+    const queriesBeforeNoop = queryCount
+    const noopRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        data: {
+          ...appStateRow.state_json,
+        },
+        baseVersion: versionBeforeNoop,
+      }),
+    })
+    assert.equal(noopRes.status, 200)
+    const noopBody = await noopRes.json()
+    assert.equal(noopBody.version, versionBeforeNoop)
+    assert.ok(queryCount - queriesBeforeNoop <= 3)
+
+    // 10. Cold-start seedDefaultUsers must skip all loops once users_seeded_v2 exists (1 query only)
     const { seedDefaultUsers } = await import("./server/db.ts")
     const queriesBeforeReseed = queryCount
     await seedDefaultUsers(mockPool, config)

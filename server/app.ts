@@ -161,11 +161,18 @@ export function createApiApp(options?: {
       }
 
       const message = error instanceof Error ? error.message : String(error)
+      const isQuotaExceeded =
+        /exceeded the quota|compute time quota|data transfer quota|storage quota|project has exceeded/i.test(
+          message,
+        )
       console.error(`[SIPETRI API] Error pada ${method} ${pathname}:`, message)
       sendJson(res, 503, {
         ok: false,
-        error: "Koneksi atau operasi database PostgreSQL gagal.",
+        error: isQuotaExceeded
+          ? "Kuota paket gratis database PostgreSQL (Neon) telah terlampaui. Periksa menu Usage di Neon Console, buat proyek Neon baru, atau perbarui DATABASE_URL di Vercel."
+          : "Koneksi atau operasi database PostgreSQL gagal.",
         detail: message,
+        ...(isQuotaExceeded ? { code: "DB_QUOTA_EXCEEDED" } : {}),
       })
     }
   }
