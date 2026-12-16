@@ -44,7 +44,14 @@ function loadServerConfig(env = process.env) {
 	const isVercel = env.VERCEL === "1" || (env.VERCEL || "").trim().toLowerCase() === "true" || Boolean(env.VERCEL_ENV);
 	const isServerless = isVercel || Boolean(env.AWS_LAMBDA_FUNCTION_NAME) || (env.SIPETRI_SERVERLESS || "").trim().toLowerCase() === "true";
 	const environment = (env.VERCEL_ENV || env.NODE_ENV || (isVercel ? "production" : "development")).trim();
-	const connectionString = (env.DATABASE_URL || env.POSTGRES_URL || env.POSTGRES_PRISMA_URL || env.POSTGRES_URL_NON_POOLING || "").trim();
+	const candidateUrls = [
+		env.DATABASE_URL_POOLED,
+		env.DATABASE_URL,
+		env.POSTGRES_URL,
+		env.POSTGRES_PRISMA_URL,
+		env.POSTGRES_URL_NON_POOLING
+	].map((val) => (val || "").trim()).filter(Boolean);
+	const connectionString = candidateUrls.find((u) => /^postgres(?:ql)?:\/\//i.test(u)) || candidateUrls[0] || "";
 	const urlDetails = parseConnectionStringDetails(connectionString);
 	const isCloudDatabase = Boolean(connectionString && (!urlDetails || !urlDetails.isLocalHost));
 	const dbPort = Number.parseInt(env.DB_PORT || "5432", 10);
@@ -4724,11 +4731,11 @@ function createApiApp(options) {
 				return;
 			}
 			const message = error instanceof Error ? error.message : String(error);
-			const isQuotaExceeded = /exceeded the quota|compute time quota|data transfer quota|storage quota|project has exceeded/i.test(message);
+			const isQuotaExceeded = /exceeded the quota|compute time quota|data transfer quota|storage quota|project has exceeded|operations limit|plan limit/i.test(message);
 			console.error(`[SIPETRI API] Error pada ${method} ${pathname}:`, message);
 			sendJson(res, 503, {
 				ok: false,
-				error: isQuotaExceeded ? "Kuota paket gratis database PostgreSQL (Neon) telah terlampaui. Periksa menu Usage di Neon Console, buat proyek Neon baru, atau perbarui DATABASE_URL di Vercel." : "Koneksi atau operasi database PostgreSQL gagal.",
+				error: isQuotaExceeded ? "Kuota paket gratis database PostgreSQL telah terlampaui. Periksa menu Usage di dashboard database Anda atau perbarui DATABASE_URL di Vercel." : "Koneksi atau operasi database PostgreSQL gagal.",
 				detail: message,
 				...isQuotaExceeded ? { code: "DB_QUOTA_EXCEEDED" } : {}
 			});

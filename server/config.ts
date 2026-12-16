@@ -110,13 +110,20 @@ export function loadServerConfig(
     (isVercel ? "production" : "development")
   ).trim()
 
-  const connectionString = (
-    env.DATABASE_URL ||
-    env.POSTGRES_URL ||
-    env.POSTGRES_PRISMA_URL ||
-    env.POSTGRES_URL_NON_POOLING ||
+  const candidateUrls = [
+    env.DATABASE_URL_POOLED,
+    env.DATABASE_URL,
+    env.POSTGRES_URL,
+    env.POSTGRES_PRISMA_URL,
+    env.POSTGRES_URL_NON_POOLING,
+  ]
+    .map((val) => (val || "").trim())
+    .filter(Boolean)
+
+  const connectionString =
+    candidateUrls.find((u) => /^postgres(?:ql)?:\/\//i.test(u)) ||
+    candidateUrls[0] ||
     ""
-  ).trim()
 
   const urlDetails = parseConnectionStringDetails(connectionString)
   const isCloudDatabase = Boolean(
