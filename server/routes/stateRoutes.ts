@@ -6,6 +6,7 @@ import {
   loadReportingState,
   queryStateVersionMeta,
   saveReportingState,
+  StateValidationError,
   type PersistedReportingState,
 } from "../db.ts"
 import {
@@ -221,20 +222,25 @@ export async function handleStateRoutes(
       return true
     }
 
-    const existingLoaded = await loadReportingState(ctx.pool)
-    const validationError = validateIncomingReportingPayload(
-      payload,
-      existingLoaded.state,
-    )
-    if (validationError) {
-      sendJson(res, 400, {
-        ok: false,
-        error: validationError,
-      })
-      return true
+    let saved: Awaited<ReturnType<typeof saveReportingState>>
+    try {
+      saved = await saveReportingState(
+        ctx.pool,
+        payload,
+        baseVersion,
+        (incoming, existing) =>
+          validateIncomingReportingPayload(incoming, existing),
+      )
+    } catch (error) {
+      if (error instanceof StateValidationError) {
+        sendJson(res, 400, {
+          ok: false,
+          error: error.message,
+        })
+        return true
+      }
+      throw error
     }
-
-    const saved = await saveReportingState(ctx.pool, payload, baseVersion)
 
     if (wrapped?.audit?.action && wrapped.audit.summary) {
       await appendAuditLog(ctx.pool, {

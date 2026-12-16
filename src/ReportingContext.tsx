@@ -358,7 +358,7 @@ export function ReportingProvider({
       const runRequest = async (): Promise<SaveStateResult> => {
         setSyncStatus("saving")
         const controller = new AbortController()
-        const timeoutId = window.setTimeout(() => controller.abort(), 15_000)
+        const timeoutId = window.setTimeout(() => controller.abort(), 28_000)
         try {
           const res = await fetch("/api/state", {
             method: "PUT",
@@ -415,7 +415,7 @@ export function ReportingProvider({
           window.clearTimeout(timeoutId)
           const errMsg =
             err instanceof Error && err.name === "AbortError"
-              ? "Penyimpanan ke server melebihi batas waktu (15 detik). Klik Coba Simpan Ulang."
+              ? "Gagal menyimpan data: koneksi ke server melebihi batas waktu (28 detik). Klik Coba Simpan Ulang."
               : "Koneksi ke server terputus saat menyimpan perubahan. Klik Coba Simpan Ulang."
           hasUnsyncedChangesRef.current = true
           setSyncStatus("error")
@@ -618,8 +618,9 @@ export function ReportingProvider({
     const startLightweightPolling = () => {
       if (cancelled || pollIntervalId !== null) return
       pollIntervalId = window.setInterval(() => {
+        if (document.visibilityState !== "visible") return
         void checkRemoteVersionMeta()
-      }, 5_000)
+      }, 15_000)
       if (!visibilityListenerAttached) {
         visibilityListenerAttached = true
         document.addEventListener("visibilitychange", handleVisibilityChange)

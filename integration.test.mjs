@@ -528,8 +528,10 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
   }
 
   const normalizeSql = (sql) => sql.replace(/\s+/g, " ").trim()
+  let queryCount = 0
 
   const queryHandler = async (sql, params = []) => {
+    queryCount += 1
     const q = normalizeSql(sql)
     if (
       q.startsWith("CREATE TABLE") ||
@@ -542,13 +544,74 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
     ) {
       return { rows: [], rowCount: 0 }
     }
+    if (q.includes("SELECT key FROM sipetri_app_meta WHERE key IN")) {
+      const matched = ["users_seeded_v1", "users_seeded_v2"]
+        .filter((k) => metaTable.has(k))
+        .map((key) => ({ key }))
+      return { rows: matched, rowCount: matched.length }
+    }
     if (q.includes("SELECT value FROM sipetri_app_meta WHERE key = $1")) {
       const val = metaTable.get(params[0])
       return { rows: val !== undefined ? [{ value: val }] : [], rowCount: val !== undefined ? 1 : 0 }
     }
     if (q.startsWith("INSERT INTO sipetri_app_meta")) {
-      metaTable.set(params[0], params[1])
+      if (params.length >= 2) {
+        metaTable.set(params[0], params[1])
+      } else {
+        if (q.includes("users_seeded_v1")) metaTable.set("users_seeded_v1", { seeded: true })
+        if (q.includes("users_seeded_v2")) metaTable.set("users_seeded_v2", { seeded: true })
+      }
       return { rows: [], rowCount: 1 }
+    }
+    if (q.startsWith("INSERT INTO sipetri_users") && q.includes("FROM UNNEST")) {
+      const [
+        usernames,
+        passwordHashes,
+        roles,
+        displayNames,
+        parentUnits,
+        subUnits,
+        unitCodes,
+        tiers,
+        tierLabels,
+        positionTitles,
+        hierarchyPaths,
+        monitoredSubUnitsList,
+      ] = params
+      const inserted = []
+      for (let i = 0; i < usernames.length; i += 1) {
+        const key = String(usernames[i]).toLowerCase()
+        if (usersTable.has(key)) continue
+        const row = {
+          username: key,
+          password_hash: passwordHashes[i],
+          role: roles[i],
+          display_name: displayNames[i],
+          parent_unit: parentUnits[i] ?? "",
+          sub_unit: subUnits[i] ?? "",
+          unit_code: unitCodes[i] ?? "",
+          tier: tiers[i] ?? 3,
+          tier_label: tierLabels[i] ?? "Unit Kerja",
+          position_title: positionTitles[i] ?? "",
+          hierarchy_path:
+            typeof hierarchyPaths[i] === "string"
+              ? JSON.parse(hierarchyPaths[i])
+              : hierarchyPaths[i] ?? [],
+          monitored_sub_units:
+            typeof monitoredSubUnitsList[i] === "string"
+              ? JSON.parse(monitoredSubUnitsList[i])
+              : monitoredSubUnitsList[i] ?? [],
+          active: true,
+          is_custom: false,
+          updated_at: new Date(),
+        }
+        usersTable.set(key, row)
+        inserted.push(row)
+      }
+      return { rows: inserted, rowCount: inserted.length }
+    }
+    if (q.startsWith("UPDATE sipetri_users AS u SET") && q.includes("FROM UNNEST")) {
+      return { rows: [], rowCount: 0 }
     }
     if (q.startsWith("INSERT INTO sipetri_users")) {
       const [
@@ -965,6 +1028,119 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
     assert.ok(actions.has("user_created"))
     assert.ok(actions.has("password_changed"))
     assert.ok(actions.has("evidence_verified"))
+
+    // 7. Bulk UNNEST performance regression: saving 150 records (75 SK + 75 TW) must use <= 15 SQL queries (not 300+ N+1 queries)
+    const bulkRecords = []
+    for (let i = 1; i <= 75; i += 1) {
+      const unitCode = `UNIT-${i}`
+      bulkRecords.push({
+        id: `SK-2099-${unitCode}`,
+        type: "Sasaran Kinerja",
+        title: "Sasaran Kinerja 2099",
+        period: "Tahun 2099",
+        unit: unitCode,
+        subUnit: unitCode,
+        status: "Disetujui",
+        progress: 100,
+        items: [],
+        criteriaData: [
+          {
+            id: `c-${i}`,
+            name: "Sasaran Aktif 2026",
+            strategies: [
+              {
+                id: `s-${i}`,
+                name: "Sasaran Aktif 2026",
+                strategicGoalId: "sg-active",
+                programs: [
+                  {
+                    id: `p-${i}`,
+                    name: `Program ${i}`,
+                    targets: [
+                      {
+                        id: `t-${i}`,
+                        name: `Target ${i}`,
+                        monthStart: "2099-01",
+                        monthEnd: "2099-03",
+                        notes: "",
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      })
+      bulkRecords.push({
+        id: `LTW-I-2099-${unitCode}`,
+        type: "Laporan Triwulan",
+        title: "Laporan Realisasi Triwulan I",
+        period: "Triwulan I · 2099",
+        unit: unitCode,
+        subUnit: unitCode,
+        status: "Disetujui",
+        progress: 100,
+        items: [],
+        triwulanPrograms: [
+          {
+            id: `tp-${i}`,
+            sasaranStrategis: "Sasaran Aktif 2026",
+            programKerja: `Program ${i}`,
+            sasaranList: [
+              {
+                id: `ts-${i}`,
+                sasaranKinerja: `Target ${i}`,
+                targetWaktu: "Jan-Mar 2099",
+                realisasiPersen: "100",
+                evidence: "https://drive.google.com/file/d/ok/view",
+                kendala: "",
+                rencanaPenyelesaian: "",
+                waktuPenyelesaian: "",
+              },
+            ],
+          },
+        ],
+      })
+    }
+
+    const queriesBeforeBulkSave = queryCount
+    const bulkSaveRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        data: {
+          ...appStateRow.state_json,
+          year: "2099",
+          availableYears: ["2026", "2099"],
+          records: bulkRecords,
+        },
+      }),
+    })
+    assert.equal(bulkSaveRes.status, 200)
+    const bulkSaveBody = await bulkSaveRes.json()
+    assert.equal(bulkSaveBody.ok, true)
+    assert.equal(bulkSaveBody.syncedDocuments, 150)
+    assert.equal(bulkSaveBody.syncedTargets, 75)
+    const queriesForBulkSave = queryCount - queriesBeforeBulkSave
+    assert.ok(
+      queriesForBulkSave <= 15,
+      `Expected <= 15 SQL queries for 150-record save, got ${queriesForBulkSave}`,
+    )
+
+    // 8. Cold-start seedDefaultUsers must skip all loops once users_seeded_v2 exists (1 query only)
+    const { seedDefaultUsers } = await import("./server/db.ts")
+    const queriesBeforeReseed = queryCount
+    await seedDefaultUsers(mockPool, config)
+    const queriesForReseed = queryCount - queriesBeforeReseed
+    assert.equal(
+      queriesForReseed,
+      1,
+      `Cold-start seedDefaultUsers should only run 1 meta SELECT once seeded, got ${queriesForReseed}`,
+    )
   } finally {
     await new Promise((resolve) => server.close(resolve))
     await app.close()

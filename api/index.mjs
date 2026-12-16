@@ -2123,8 +2123,17 @@ function mapUserRowToManagedAccount(row) {
 		updatedAt: row.updated_at ? row.updated_at.toISOString() : void 0
 	};
 }
+var StateValidationError = class extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "StateValidationError";
+	}
+};
 async function seedDefaultUsers(pool, config) {
-	const alreadySeeded = ((await pool.query("SELECT key FROM sipetri_app_meta WHERE key = 'users_seeded_v1'")).rowCount ?? 0) > 0;
+	const metaCheck = await pool.query("SELECT key FROM sipetri_app_meta WHERE key IN ('users_seeded_v1', 'users_seeded_v2')");
+	const seededKeys = new Set(metaCheck.rows.map((row) => row.key));
+	if (seededKeys.has("users_seeded_v2")) return;
+	const alreadySeededV1 = seededKeys.has("users_seeded_v1");
 	const seedAccounts = [
 		{
 			username: "admin",
@@ -2166,65 +2175,91 @@ async function seedDefaultUsers(pool, config) {
 			monitoredSubUnits: acc.monitoredSubUnits ?? []
 		}))
 	];
-	if (alreadySeeded) {
-		for (const user of seedAccounts) await pool.query(`
-        UPDATE sipetri_users
-        SET
-          parent_unit = CASE WHEN parent_unit = '' THEN $2 ELSE parent_unit END,
-          unit_code = CASE WHEN unit_code = '' THEN $3 ELSE unit_code END,
-          tier_label = CASE WHEN tier_label = '' THEN $4 ELSE tier_label END,
-          position_title = CASE WHEN position_title = '' THEN $5 ELSE position_title END,
-          hierarchy_path = CASE WHEN hierarchy_path = '[]'::jsonb THEN $6::jsonb ELSE hierarchy_path END,
-          monitored_sub_units = CASE WHEN monitored_sub_units = '[]'::jsonb THEN $7::jsonb ELSE monitored_sub_units END
-        WHERE username = $1 AND is_custom = FALSE
-        `, [
-			user.username,
-			user.parentUnit,
-			user.unitCode,
-			user.tierLabel,
-			user.positionTitle,
-			JSON.stringify(user.hierarchyPath),
-			JSON.stringify(user.monitoredSubUnits)
+	const usernames = seedAccounts.map((u) => u.username);
+	const parentUnits = seedAccounts.map((u) => u.parentUnit);
+	const unitCodes = seedAccounts.map((u) => u.unitCode);
+	const tierLabels = seedAccounts.map((u) => u.tierLabel);
+	const positionTitles = seedAccounts.map((u) => u.positionTitle);
+	const hierarchyPaths = seedAccounts.map((u) => JSON.stringify(u.hierarchyPath));
+	const monitoredLists = seedAccounts.map((u) => JSON.stringify(u.monitoredSubUnits));
+	if (alreadySeededV1) {
+		await pool.query(`
+      UPDATE sipetri_users AS u
+      SET
+        parent_unit = CASE WHEN u.parent_unit = '' THEN v.parent_unit ELSE u.parent_unit END,
+        unit_code = CASE WHEN u.unit_code = '' THEN v.unit_code ELSE u.unit_code END,
+        tier_label = CASE WHEN u.tier_label = '' THEN v.tier_label ELSE u.tier_label END,
+        position_title = CASE WHEN u.position_title = '' THEN v.position_title ELSE u.position_title END,
+        hierarchy_path = CASE WHEN u.hierarchy_path = '[]'::jsonb THEN v.hierarchy_path::jsonb ELSE u.hierarchy_path END,
+        monitored_sub_units = CASE WHEN u.monitored_sub_units = '[]'::jsonb THEN v.monitored_sub_units::jsonb ELSE u.monitored_sub_units END
+      FROM UNNEST(
+        $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[]
+      ) AS v(
+        username, parent_unit, unit_code, tier_label, position_title, hierarchy_path, monitored_sub_units
+      )
+      WHERE u.username = v.username AND u.is_custom = FALSE
+      `, [
+			usernames,
+			parentUnits,
+			unitCodes,
+			tierLabels,
+			positionTitles,
+			hierarchyPaths,
+			monitoredLists
 		]);
+		await pool.query(`
+      INSERT INTO sipetri_app_meta (key, value, updated_at)
+      VALUES ('users_seeded_v2', '{"seeded":true}'::jsonb, NOW())
+      ON CONFLICT (key) DO NOTHING
+      `);
 		return;
 	}
 	const adminHash = hashPassword(config.auth.adminPassword);
 	const unitHash = hashPassword(config.auth.defaultUserPassword);
-	for (const user of seedAccounts) {
-		const passwordHash = user.role === "admin" ? adminHash : unitHash;
-		await pool.query(`
-      INSERT INTO sipetri_users (
-        username, password_hash, role, display_name, parent_unit, sub_unit,
-        unit_code, tier, tier_label, position_title, hierarchy_path,
-        monitored_sub_units, is_custom, active, updated_at
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, FALSE, TRUE, NOW())
-      ON CONFLICT (username) DO UPDATE SET
-        parent_unit = CASE WHEN sipetri_users.parent_unit = '' THEN EXCLUDED.parent_unit ELSE sipetri_users.parent_unit END,
-        unit_code = CASE WHEN sipetri_users.unit_code = '' THEN EXCLUDED.unit_code ELSE sipetri_users.unit_code END,
-        tier = EXCLUDED.tier,
-        tier_label = CASE WHEN sipetri_users.tier_label = '' THEN EXCLUDED.tier_label ELSE sipetri_users.tier_label END,
-        position_title = CASE WHEN sipetri_users.position_title = '' THEN EXCLUDED.position_title ELSE sipetri_users.position_title END,
-        hierarchy_path = CASE WHEN sipetri_users.hierarchy_path = '[]'::jsonb THEN EXCLUDED.hierarchy_path ELSE sipetri_users.hierarchy_path END,
-        monitored_sub_units = CASE WHEN sipetri_users.monitored_sub_units = '[]'::jsonb THEN EXCLUDED.monitored_sub_units ELSE sipetri_users.monitored_sub_units END
-      `, [
-			user.username,
-			passwordHash,
-			user.role,
-			user.displayName,
-			user.parentUnit,
-			user.subUnit,
-			user.unitCode,
-			user.tier,
-			user.tierLabel,
-			user.positionTitle,
-			JSON.stringify(user.hierarchyPath),
-			JSON.stringify(user.monitoredSubUnits)
-		]);
-	}
+	await pool.query(`
+    INSERT INTO sipetri_users (
+      username, password_hash, role, display_name, parent_unit, sub_unit,
+      unit_code, tier, tier_label, position_title, hierarchy_path,
+      monitored_sub_units, is_custom, active, updated_at
+    )
+    SELECT
+      v.username, v.password_hash, v.role, v.display_name, v.parent_unit, v.sub_unit,
+      v.unit_code, v.tier, v.tier_label, v.position_title, v.hierarchy_path::jsonb,
+      v.monitored_sub_units::jsonb, FALSE, TRUE, NOW()
+    FROM UNNEST(
+      $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
+      $7::text[], $8::smallint[], $9::text[], $10::text[], $11::text[], $12::text[]
+    ) AS v(
+      username, password_hash, role, display_name, parent_unit, sub_unit,
+      unit_code, tier, tier_label, position_title, hierarchy_path, monitored_sub_units
+    )
+    ON CONFLICT (username) DO UPDATE SET
+      parent_unit = CASE WHEN sipetri_users.parent_unit = '' THEN EXCLUDED.parent_unit ELSE sipetri_users.parent_unit END,
+      unit_code = CASE WHEN sipetri_users.unit_code = '' THEN EXCLUDED.unit_code ELSE sipetri_users.unit_code END,
+      tier = EXCLUDED.tier,
+      tier_label = CASE WHEN sipetri_users.tier_label = '' THEN EXCLUDED.tier_label ELSE sipetri_users.tier_label END,
+      position_title = CASE WHEN sipetri_users.position_title = '' THEN EXCLUDED.position_title ELSE sipetri_users.position_title END,
+      hierarchy_path = CASE WHEN sipetri_users.hierarchy_path = '[]'::jsonb THEN EXCLUDED.hierarchy_path ELSE sipetri_users.hierarchy_path END,
+      monitored_sub_units = CASE WHEN sipetri_users.monitored_sub_units = '[]'::jsonb THEN EXCLUDED.monitored_sub_units ELSE sipetri_users.monitored_sub_units END
+    `, [
+		usernames,
+		seedAccounts.map((u) => u.role === "admin" ? adminHash : unitHash),
+		seedAccounts.map((u) => u.role),
+		seedAccounts.map((u) => u.displayName),
+		parentUnits,
+		seedAccounts.map((u) => u.subUnit),
+		unitCodes,
+		seedAccounts.map((u) => u.tier),
+		tierLabels,
+		positionTitles,
+		hierarchyPaths,
+		monitoredLists
+	]);
 	await pool.query(`
     INSERT INTO sipetri_app_meta (key, value, updated_at)
-    VALUES ('users_seeded_v1', '{"seeded":true}'::jsonb, NOW())
+    VALUES
+      ('users_seeded_v1', '{"seeded":true}'::jsonb, NOW()),
+      ('users_seeded_v2', '{"seeded":true}'::jsonb, NOW())
     ON CONFLICT (key) DO NOTHING
     `);
 }
@@ -2232,18 +2267,21 @@ async function seedDefaultStrategicGoalsIfEmpty(pool) {
 	const [stateCheck, goalsCheck] = await Promise.all([pool.query("SELECT COUNT(*)::text AS count FROM sipetri_app_state WHERE id = 'primary'"), pool.query("SELECT COUNT(*)::text AS count FROM sipetri_strategic_goals")]);
 	const hasState = Number(stateCheck.rows[0]?.count ?? 0) > 0;
 	const hasGoals = Number(goalsCheck.rows[0]?.count ?? 0) > 0;
-	if (hasState || hasGoals) return 0;
-	for (const goal of DEFAULT_STRATEGIC_GOALS) await pool.query(`
-      INSERT INTO sipetri_strategic_goals (id, code, name, description, active, payload, updated_at)
-      VALUES ($1, $2, $3, $4, $5, $6::jsonb, NOW())
-      ON CONFLICT (id) DO NOTHING
-      `, [
-		goal.id,
-		goal.code,
-		goal.name,
-		goal.description ?? "",
-		goal.active !== false,
-		JSON.stringify(goal)
+	if (hasState || hasGoals || DEFAULT_STRATEGIC_GOALS.length === 0) return 0;
+	await pool.query(`
+    INSERT INTO sipetri_strategic_goals (id, code, name, description, active, payload, updated_at)
+    SELECT v.id, v.code, v.name, v.description, v.active, v.payload::jsonb, NOW()
+    FROM UNNEST(
+      $1::text[], $2::text[], $3::text[], $4::text[], $5::boolean[], $6::text[]
+    ) AS v(id, code, name, description, active, payload)
+    ON CONFLICT (id) DO NOTHING
+    `, [
+		DEFAULT_STRATEGIC_GOALS.map((g) => g.id),
+		DEFAULT_STRATEGIC_GOALS.map((g) => g.code),
+		DEFAULT_STRATEGIC_GOALS.map((g) => g.name),
+		DEFAULT_STRATEGIC_GOALS.map((g) => g.description ?? ""),
+		DEFAULT_STRATEGIC_GOALS.map((g) => g.active !== false),
+		DEFAULT_STRATEGIC_GOALS.map((g) => JSON.stringify(g))
 	]);
 	return DEFAULT_STRATEGIC_GOALS.length;
 }
@@ -2556,17 +2594,20 @@ async function loadReportingState(pool) {
 		updatedAt: row.updated_at.toISOString()
 	};
 }
-async function saveReportingState(pool, incomingState, baseVersion) {
+async function saveReportingState(pool, incomingState, baseVersion, validateBeforeWrite) {
 	const client = await pool.connect();
 	try {
 		await client.query("BEGIN");
 		const existingRow = (await client.query("SELECT state_json, version FROM sipetri_app_state WHERE id = 'primary' FOR UPDATE")).rows[0];
-		const prevGoalsRes = await client.query("SELECT id, code, name, description, active FROM sipetri_strategic_goals ORDER BY id ASC");
-		const prevTargetsRes = await client.query(`SELECT target_key, record_id, year, unit_code, status, strategic_goal_id,
-              strategic_goal_code, strategic_goal, program_kerja, sasaran_kinerja,
-              month_start, month_end, notes
-       FROM sipetri_annual_targets
-       ORDER BY target_key ASC`);
+		if (validateBeforeWrite) {
+			const validationError = validateBeforeWrite(incomingState, existingRow?.state_json ?? null);
+			if (validationError) throw new StateValidationError(validationError);
+		}
+		const [prevGoalsRes, prevTargetsRes] = await Promise.all([client.query("SELECT id, code, name, description, active FROM sipetri_strategic_goals ORDER BY id ASC"), client.query(`SELECT target_key, record_id, year, unit_code, status, strategic_goal_id,
+                strategic_goal_code, strategic_goal, program_kerja, sasaran_kinerja,
+                month_start, month_end, notes
+         FROM sipetri_annual_targets
+         ORDER BY target_key ASC`)]);
 		const prevGoalsFp = computeDatasetFingerprint(prevGoalsRes.rows);
 		const prevTargetsFp = computeDatasetFingerprint(prevTargetsRes.rows);
 		const currentVersion = existingRow ? Number(existingRow.version ?? 1) : 0;
@@ -2580,77 +2621,21 @@ async function saveReportingState(pool, incomingState, baseVersion) {
       DO UPDATE SET state_json = EXCLUDED.state_json, version = EXCLUDED.version, updated_at = NOW()
       RETURNING updated_at, version
       `, [JSON.stringify(state), nextVersion]);
-		const goals = Array.isArray(state.strategicGoals) ? state.strategicGoals : [];
+		const rawGoals = Array.isArray(state.strategicGoals) ? state.strategicGoals : [];
+		const uniqueGoalMap = /* @__PURE__ */ new Map();
+		for (const goal of rawGoals) if (goal && typeof goal.id === "string" && goal.id.trim()) uniqueGoalMap.set(goal.id, goal);
+		const goals = Array.from(uniqueGoalMap.values());
 		const goalById = /* @__PURE__ */ new Map();
 		const goalByName = /* @__PURE__ */ new Map();
 		for (const goal of goals) {
 			goalById.set(goal.id, goal);
 			goalByName.set(goal.name.trim().toLowerCase(), goal);
 		}
-		if (goals.length === 0) await client.query("DELETE FROM sipetri_strategic_goals");
-		else {
-			await client.query("DELETE FROM sipetri_strategic_goals WHERE NOT (id = ANY($1::text[]))", [goals.map((g) => g.id)]);
-			for (const goal of goals) await client.query(`
-          INSERT INTO sipetri_strategic_goals (id, code, name, description, active, payload, updated_at)
-          VALUES ($1, $2, $3, $4, $5, $6::jsonb, NOW())
-          ON CONFLICT (id) DO UPDATE SET
-            code = EXCLUDED.code,
-            name = EXCLUDED.name,
-            description = EXCLUDED.description,
-            active = EXCLUDED.active,
-            payload = EXCLUDED.payload,
-            updated_at = NOW()
-          `, [
-				goal.id,
-				goal.code,
-				goal.name,
-				goal.description ?? "",
-				goal.active !== false,
-				JSON.stringify(goal)
-			]);
-		}
-		const records = Array.isArray(state.records) ? state.records : [];
+		const rawRecords = Array.isArray(state.records) ? state.records : [];
+		const uniqueRecordMap = /* @__PURE__ */ new Map();
+		for (const record of rawRecords) if (record && typeof record.id === "string" && record.id.trim()) uniqueRecordMap.set(record.id, record);
+		const records = Array.from(uniqueRecordMap.values());
 		const fallbackYear = typeof state.year === "string" ? state.year : "2026";
-		if (records.length === 0) await client.query("DELETE FROM sipetri_documents");
-		else {
-			await client.query("DELETE FROM sipetri_documents WHERE NOT (id = ANY($1::text[]))", [records.map((r) => r.id)]);
-			for (const record of records) {
-				const org = resolveOrganization(record);
-				const docYear = extractRecordYear(record.period || "", fallbackYear);
-				const numericProgress = Number.isFinite(Number(record.progress)) ? Number(record.progress) : 0;
-				await client.query(`
-          INSERT INTO sipetri_documents (
-            id, doc_type, year, period, unit, parent_unit, sub_unit,
-            status, progress, sent_at, payload, updated_at
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, NOW())
-          ON CONFLICT (id) DO UPDATE SET
-            doc_type = EXCLUDED.doc_type,
-            year = EXCLUDED.year,
-            period = EXCLUDED.period,
-            unit = EXCLUDED.unit,
-            parent_unit = EXCLUDED.parent_unit,
-            sub_unit = EXCLUDED.sub_unit,
-            status = EXCLUDED.status,
-            progress = EXCLUDED.progress,
-            sent_at = EXCLUDED.sent_at,
-            payload = EXCLUDED.payload,
-            updated_at = NOW()
-          `, [
-					record.id,
-					record.type,
-					docYear,
-					record.period,
-					record.unit,
-					org?.parentUnit ?? record.parentUnit ?? "",
-					org?.subUnit ?? record.subUnit ?? record.unit,
-					record.status,
-					numericProgress,
-					record.sentAt ?? "",
-					JSON.stringify(record)
-				]);
-			}
-		}
 		const annualRecords = records.filter((r) => r.type === "Sasaran Kinerja");
 		const seenTargetKeys = /* @__PURE__ */ new Set();
 		const targetRows = [];
@@ -2701,10 +2686,108 @@ async function saveReportingState(pool, incomingState, baseVersion) {
 				});
 			});
 		}
-		if (targetRows.length === 0) await client.query("DELETE FROM sipetri_annual_targets");
+		const syncOps = [];
+		if (goals.length === 0) syncOps.push(client.query("DELETE FROM sipetri_strategic_goals"));
 		else {
-			await client.query("DELETE FROM sipetri_annual_targets WHERE NOT (target_key = ANY($1::text[]))", [targetRows.map((row) => row.targetKey)]);
-			for (const row of targetRows) await client.query(`
+			syncOps.push(client.query("DELETE FROM sipetri_strategic_goals WHERE NOT (id = ANY($1::text[]))", [goals.map((g) => g.id)]));
+			syncOps.push(client.query(`
+          INSERT INTO sipetri_strategic_goals (id, code, name, description, active, payload, updated_at)
+          SELECT v.id, v.code, v.name, v.description, v.active, v.payload::jsonb, NOW()
+          FROM UNNEST(
+            $1::text[], $2::text[], $3::text[], $4::text[], $5::boolean[], $6::text[]
+          ) AS v(id, code, name, description, active, payload)
+          ON CONFLICT (id) DO UPDATE SET
+            code = EXCLUDED.code,
+            name = EXCLUDED.name,
+            description = EXCLUDED.description,
+            active = EXCLUDED.active,
+            payload = EXCLUDED.payload,
+            updated_at = NOW()
+          `, [
+				goals.map((g) => g.id),
+				goals.map((g) => g.code),
+				goals.map((g) => g.name),
+				goals.map((g) => g.description ?? ""),
+				goals.map((g) => g.active !== false),
+				goals.map((g) => JSON.stringify(g))
+			]));
+		}
+		if (records.length === 0) syncOps.push(client.query("DELETE FROM sipetri_documents"));
+		else {
+			const docIds = [];
+			const docTypes = [];
+			const docYears = [];
+			const docPeriods = [];
+			const docUnits = [];
+			const docParentUnits = [];
+			const docSubUnits = [];
+			const docStatuses = [];
+			const docProgresses = [];
+			const docSentAts = [];
+			const docPayloads = [];
+			for (const record of records) {
+				const org = resolveOrganization(record);
+				const docYear = extractRecordYear(record.period || "", fallbackYear);
+				const rawProgress = Number(record.progress);
+				const numericProgress = Number.isFinite(rawProgress) ? Math.max(-9999.99, Math.min(9999.99, Math.round(rawProgress * 100) / 100)) : 0;
+				docIds.push(record.id);
+				docTypes.push(record.type);
+				docYears.push(docYear);
+				docPeriods.push(record.period);
+				docUnits.push(record.unit);
+				docParentUnits.push(org?.parentUnit ?? record.parentUnit ?? "");
+				docSubUnits.push(org?.subUnit ?? record.subUnit ?? record.unit);
+				docStatuses.push(record.status);
+				docProgresses.push(numericProgress);
+				docSentAts.push(record.sentAt ?? "");
+				docPayloads.push(JSON.stringify(record));
+			}
+			syncOps.push(client.query("DELETE FROM sipetri_documents WHERE NOT (id = ANY($1::text[]))", [docIds]));
+			syncOps.push(client.query(`
+          INSERT INTO sipetri_documents (
+            id, doc_type, year, period, unit, parent_unit, sub_unit,
+            status, progress, sent_at, payload, updated_at
+          )
+          SELECT
+            v.id, v.doc_type, v.year, v.period, v.unit, v.parent_unit, v.sub_unit,
+            v.status, v.progress, v.sent_at, v.payload::jsonb, NOW()
+          FROM UNNEST(
+            $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[],
+            $8::text[], $9::numeric[], $10::text[], $11::text[]
+          ) AS v(
+            id, doc_type, year, period, unit, parent_unit, sub_unit,
+            status, progress, sent_at, payload
+          )
+          ON CONFLICT (id) DO UPDATE SET
+            doc_type = EXCLUDED.doc_type,
+            year = EXCLUDED.year,
+            period = EXCLUDED.period,
+            unit = EXCLUDED.unit,
+            parent_unit = EXCLUDED.parent_unit,
+            sub_unit = EXCLUDED.sub_unit,
+            status = EXCLUDED.status,
+            progress = EXCLUDED.progress,
+            sent_at = EXCLUDED.sent_at,
+            payload = EXCLUDED.payload,
+            updated_at = NOW()
+          `, [
+				docIds,
+				docTypes,
+				docYears,
+				docPeriods,
+				docUnits,
+				docParentUnits,
+				docSubUnits,
+				docStatuses,
+				docProgresses,
+				docSentAts,
+				docPayloads
+			]));
+		}
+		if (targetRows.length === 0) syncOps.push(client.query("DELETE FROM sipetri_annual_targets"));
+		else {
+			syncOps.push(client.query("DELETE FROM sipetri_annual_targets WHERE NOT (target_key = ANY($1::text[]))", [targetRows.map((row) => row.targetKey)]));
+			syncOps.push(client.query(`
           INSERT INTO sipetri_annual_targets (
             target_key, record_id, year, unit_code, unit_name, official_unit_code,
             parent_unit, bidang_id, tier, tier_label, is_leader, author,
@@ -2712,12 +2795,24 @@ async function saveReportingState(pool, incomingState, baseVersion) {
             program_id, program_kerja, target_id, sasaran_kinerja,
             month_start, month_end, notes, captured_at, updated_at
           )
-          VALUES (
-            $1, $2, $3, $4, $5, $6,
-            $7, $8, $9, $10, $11, $12,
-            $13, $14, $15, $16,
-            $17, $18, $19, $20,
-            $21, $22, $23, $24, NOW()
+          SELECT
+            v.target_key, v.record_id, v.year, v.unit_code, v.unit_name, v.official_unit_code,
+            v.parent_unit, v.bidang_id, v.tier, v.tier_label, v.is_leader, v.author,
+            v.status, v.strategic_goal_id, v.strategic_goal_code, v.strategic_goal,
+            v.program_id, v.program_kerja, v.target_id, v.sasaran_kinerja,
+            v.month_start, v.month_end, v.notes, v.captured_at, NOW()
+          FROM UNNEST(
+            $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
+            $7::text[], $8::text[], $9::smallint[], $10::text[], $11::boolean[], $12::text[],
+            $13::text[], $14::text[], $15::text[], $16::text[],
+            $17::text[], $18::text[], $19::text[], $20::text[],
+            $21::text[], $22::text[], $23::text[], $24::text[]
+          ) AS v(
+            target_key, record_id, year, unit_code, unit_name, official_unit_code,
+            parent_unit, bidang_id, tier, tier_label, is_leader, author,
+            status, strategic_goal_id, strategic_goal_code, strategic_goal,
+            program_id, program_kerja, target_id, sasaran_kinerja,
+            month_start, month_end, notes, captured_at
           )
           ON CONFLICT (target_key) DO UPDATE SET
             record_id = EXCLUDED.record_id,
@@ -2745,32 +2840,33 @@ async function saveReportingState(pool, incomingState, baseVersion) {
             captured_at = EXCLUDED.captured_at,
             updated_at = NOW()
           `, [
-				row.targetKey,
-				row.recordId,
-				row.year,
-				row.unitCode,
-				row.unitName,
-				row.officialUnitCode,
-				row.parentUnit,
-				row.bidangId,
-				row.tier,
-				row.tierLabel,
-				row.isLeader,
-				row.author,
-				row.status,
-				row.strategicGoalId,
-				row.strategicGoalCode,
-				row.strategicGoal,
-				row.programId,
-				row.programKerja,
-				row.targetId,
-				row.sasaranKinerja,
-				row.monthStart,
-				row.monthEnd,
-				row.notes,
-				row.capturedAt
-			]);
+				targetRows.map((row) => row.targetKey),
+				targetRows.map((row) => row.recordId),
+				targetRows.map((row) => row.year),
+				targetRows.map((row) => row.unitCode),
+				targetRows.map((row) => row.unitName),
+				targetRows.map((row) => row.officialUnitCode),
+				targetRows.map((row) => row.parentUnit),
+				targetRows.map((row) => row.bidangId),
+				targetRows.map((row) => row.tier),
+				targetRows.map((row) => row.tierLabel),
+				targetRows.map((row) => row.isLeader),
+				targetRows.map((row) => row.author),
+				targetRows.map((row) => row.status),
+				targetRows.map((row) => row.strategicGoalId),
+				targetRows.map((row) => row.strategicGoalCode),
+				targetRows.map((row) => row.strategicGoal),
+				targetRows.map((row) => row.programId),
+				targetRows.map((row) => row.programKerja),
+				targetRows.map((row) => row.targetId),
+				targetRows.map((row) => row.sasaranKinerja),
+				targetRows.map((row) => row.monthStart),
+				targetRows.map((row) => row.monthEnd),
+				targetRows.map((row) => row.notes),
+				targetRows.map((row) => row.capturedAt)
+			]));
 		}
+		await Promise.all(syncOps);
 		const nextGoalsFp = computeDatasetFingerprint([...goals].sort((a, b) => a.id.localeCompare(b.id)).map((g) => ({
 			id: g.id,
 			code: g.code,
@@ -4186,15 +4282,19 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			});
 			return true;
 		}
-		const validationError = validateIncomingReportingPayload(payload, (await loadReportingState(ctx.pool)).state);
-		if (validationError) {
-			sendJson(res, 400, {
-				ok: false,
-				error: validationError
-			});
-			return true;
+		let saved;
+		try {
+			saved = await saveReportingState(ctx.pool, payload, baseVersion, (incoming, existing) => validateIncomingReportingPayload(incoming, existing));
+		} catch (error) {
+			if (error instanceof StateValidationError) {
+				sendJson(res, 400, {
+					ok: false,
+					error: error.message
+				});
+				return true;
+			}
+			throw error;
 		}
-		const saved = await saveReportingState(ctx.pool, payload, baseVersion);
 		if (wrapped?.audit?.action && wrapped.audit.summary) await appendAuditLog(ctx.pool, {
 			action: wrapped.audit.action,
 			entityType: wrapped.audit.entityType || "state",
