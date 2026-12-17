@@ -177,7 +177,10 @@ export function AccountMenu({
         {variant === "sidebar" && (
           <div className="user-copy">
             <strong>{accountLabel}</strong>
-            {accountSubtitle && <span>{accountSubtitle}</span>}
+            {accountSubtitle &&
+              accountSubtitle.toLowerCase() !== accountLabel.toLowerCase() && (
+                <span>{accountSubtitle}</span>
+              )}
           </div>
         )}
         <span className="sidebar-user-chevron" aria-hidden="true">
