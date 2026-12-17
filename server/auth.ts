@@ -30,17 +30,30 @@ type SignedTokenPayload = {
   session: AuthSession
   iat: number
   exp: number
+  tv?: number
 }
 
 export function signSessionToken(
   session: AuthSession,
   secret: string,
   nowSeconds = Math.floor(Date.now() / 1000),
+  tokenVersion?: number,
 ): string {
+  const tv =
+    typeof tokenVersion === "number" && Number.isFinite(tokenVersion)
+      ? tokenVersion
+      : typeof session.tokenVersion === "number" && Number.isFinite(session.tokenVersion)
+        ? session.tokenVersion
+        : 1
+  const normalizedSession: AuthSession = {
+    ...session,
+    tokenVersion: tv,
+  }
   const payload: SignedTokenPayload = {
-    session,
+    session: normalizedSession,
     iat: nowSeconds,
     exp: nowSeconds + SESSION_TTL_SECONDS,
+    tv,
   }
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString(
     "base64url",
@@ -87,7 +100,17 @@ export function verifySessionToken(
     ) {
       return null
     }
-    return parsed.session
+    const tv =
+      typeof parsed.tv === "number" && Number.isFinite(parsed.tv)
+        ? parsed.tv
+        : typeof parsed.session.tokenVersion === "number" &&
+            Number.isFinite(parsed.session.tokenVersion)
+          ? parsed.session.tokenVersion
+          : 1
+    return {
+      ...parsed.session,
+      tokenVersion: tv,
+    }
   } catch {
     return null
   }

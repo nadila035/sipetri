@@ -70,7 +70,7 @@ test("authenticateCredentials supports admin, renbang, and all 75 locked unit ac
   if (renbangRes.ok) {
     assert.equal(renbangRes.session.role, "admin")
     assert.equal(renbangRes.session.username, "renbang")
-    assert.equal(renbangRes.session.displayName, "Admin Renbang")
+    assert.equal(renbangRes.session.displayName, "Admin")
   }
 
   const fketRes = authenticateCredentials(

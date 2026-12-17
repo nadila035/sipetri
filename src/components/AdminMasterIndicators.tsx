@@ -29,8 +29,10 @@ type StatusFilter = "Semua" | "Aktif" | "Nonaktif"
 
 export function AdminMasterSasaranStrategis({
   notify,
+  totalActiveUnits,
 }: {
   notify: NotifyFn
+  totalActiveUnits?: number
 }) {
   const { data, saveStateNow } = useReporting()
   const { session } = useAuth()
@@ -41,6 +43,8 @@ export function AdminMasterSasaranStrategis({
   const [deleteTarget, setDeleteTarget] = useState<MasterStrategicGoal | null>(
     null,
   )
+  const [deactivateTarget, setDeactivateTarget] =
+    useState<MasterStrategicGoal | null>(null)
 
   useDialog(
     Boolean(modalState),
@@ -57,6 +61,14 @@ export function AdminMasterSasaranStrategis({
       setDeleteTarget(null)
     },
     ".master-goal-delete-overlay",
+  )
+
+  useDialog(
+    Boolean(deactivateTarget),
+    () => {
+      setDeactivateTarget(null)
+    },
+    ".master-goal-deactivate-overlay",
   )
 
   const goals = data.strategicGoals ?? []
@@ -371,7 +383,7 @@ export function AdminMasterSasaranStrategis({
             <span className="workflow-meta-item">
               <span>Kendali Input Unit:</span>
               <span className="workflow-hierarchy-text is-strong-chip">
-                Pilihan Terpusat ({reportingUnits.length} Unit)
+                Pilihan Terpusat ({totalActiveUnits ?? reportingUnits.length} Unit)
               </span>
             </span>
           </div>
@@ -568,7 +580,13 @@ export function AdminMasterSasaranStrategis({
                                 ? `Nonaktifkan ${goal.code}`
                                 : `Aktifkan ${goal.code}`
                             }
-                            onClick={() => handleToggleGoalActive(goal)}
+                            onClick={() => {
+                              if (isActive) {
+                                setDeactivateTarget(goal)
+                              } else {
+                                void handleToggleGoalActive(goal)
+                              }
+                            }}
                           >
                             <Icon name="power" size={15} />
                           </button>
@@ -606,6 +624,7 @@ export function AdminMasterSasaranStrategis({
         >
           <form
             className="triwulan-row-modal is-clean-form-modal is-master-goal-modal"
+            noValidate
             onSubmit={handleSaveGoal}
           >
             <header className="triwulan-row-modal-head">
@@ -651,7 +670,7 @@ export function AdminMasterSasaranStrategis({
                     id="goal-code-input"
                     name="goalCode"
                     type="text"
-                    placeholder="Contoh: SS-07"
+                    placeholder="Contoh: SS05"
                     value={modalState.code}
                     onChange={(e) =>
                       setModalState((prev) =>
@@ -791,6 +810,51 @@ export function AdminMasterSasaranStrategis({
             className="overlay-close"
             aria-label="Tutup konfirmasi hapus"
             onClick={() => setDeleteTarget(null)}
+          />
+        </div>
+      )}
+      {deactivateTarget && (
+        <div
+          className="submit-success-overlay master-goal-deactivate-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="deactivate-goal-title"
+        >
+          <div className="submit-success-dialog">
+            <h2 id="deactivate-goal-title">
+              Nonaktifkan Sasaran Strategis [{deactivateTarget.code}]?
+            </h2>
+            <p>
+              Pilihan <strong>"{deactivateTarget.name}"</strong> akan disembunyikan
+              dari dropdown penyusunan Sasaran Kinerja baru. Dokumen unit yang
+              sudah tersimpan sebelumnya tidak akan berubah.
+            </p>
+            <div className="submit-success-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setDeactivateTarget(null)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="primary-button is-danger-btn"
+                onClick={() => {
+                  const target = deactivateTarget
+                  setDeactivateTarget(null)
+                  void handleToggleGoalActive(target)
+                }}
+              >
+                Ya, Nonaktifkan
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="overlay-close"
+            aria-label="Tutup konfirmasi nonaktifkan"
+            onClick={() => setDeactivateTarget(null)}
           />
         </div>
       )}

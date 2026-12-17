@@ -8876,18 +8876,39 @@ table.triwulan-grid-table tbody td.is-merged-cell {
 }
 
 .print-sheet table.sasaran-green-print-table thead th,
-.print-sheet table.sasaran-green-print-table tbody td,
 .print-sheet table.triwulan-color-print-table thead th,
-.print-sheet table.triwulan-color-print-table tbody td,
 #root .app-shell .print-sheet table.sasaran-green-print-table thead th,
-#root .app-shell .print-sheet table.sasaran-green-print-table tbody td,
-#root .app-shell .print-sheet table.triwulan-color-print-table thead th,
-#root .app-shell .print-sheet table.triwulan-color-print-table tbody td {
+#root .app-shell .print-sheet table.triwulan-color-print-table thead th {
   border: 1px solid #0f172a !important;
   print-color-adjust: exact !important;
   -webkit-print-color-adjust: exact !important;
   overflow-wrap: break-word !important;
   word-break: normal !important;
+}
+
+.print-sheet table.sasaran-green-print-table tbody td,
+.print-sheet table.triwulan-color-print-table tbody td,
+#root .app-shell .print-sheet table.sasaran-green-print-table tbody td,
+#root .app-shell .print-sheet table.triwulan-color-print-table tbody td {
+  border: 1px solid #0f172a !important;
+  print-color-adjust: exact !important;
+  -webkit-print-color-adjust: exact !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+}
+
+.print-sheet .print-signatures,
+.print-sheet .print-footer {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.print-sheet .print-signatures small {
+  display: block;
+  margin-top: 2px;
+  font-size: 9px;
+  color: #334155;
+  font-weight: 500;
 }
 
 .print-sheet table.sasaran-green-print-table thead th,

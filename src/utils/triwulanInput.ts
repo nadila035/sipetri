@@ -76,11 +76,12 @@ export function checkEvidenceLink(
         "Format tautan belum valid. Salin tautan lengkap yang diawali https:// atau unggah berkas bukti.",
     }
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+  if (parsed.protocol !== "https:") {
     return {
       ok: false,
       provider: "",
-      message: "Tautan bukti harus diawali https:// atau http://",
+      message:
+        "Tautan bukti wajib menggunakan protokol aman https:// (bukan http://).",
     }
   }
   const host = parsed.hostname.toLowerCase()

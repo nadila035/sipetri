@@ -226,7 +226,7 @@ export async function handleRiskIntegrationRoutes(
           role: role ?? "all",
           status:
             settings.sasaranKinerjaScope === "approved_only"
-              ? "Sudah Sesuai"
+              ? "Sudah Dilaporkan"
               : requestedStatus ??
                 (effectiveIncludeDraft ? "all" : "non-draft"),
         },

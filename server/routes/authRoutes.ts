@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
+import type { AuthSession } from "../../src/types/index.ts"
 import { formatSessionCookie, signSessionToken } from "../auth.ts"
 import { getManagedUser, verifyStoredUserCredentials } from "../db.ts"
 import {
@@ -7,6 +8,80 @@ import {
   sendJson,
 } from "../middleware/http.ts"
 import type { ApiContext } from "./types.ts"
+
+export async function requireVerifiedSession(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ctx: ApiContext,
+  options?: {
+    requireAdmin?: boolean
+    unauthenticatedMessage?: string
+    forbiddenMessage?: string
+  },
+): Promise<AuthSession | null> {
+  const tokenSession = getAuthenticatedSession(req, ctx.config)
+  if (!tokenSession) {
+    sendJson(res, 401, {
+      ok: false,
+      code: "UNAUTHENTICATED",
+      error:
+        options?.unauthenticatedMessage ||
+        "Sesi login diperlukan. Silakan masuk terlebih dahulu.",
+    })
+    return null
+  }
+
+  await ctx.ensureReady()
+  const liveAccount = await getManagedUser(ctx.pool, tokenSession.username)
+  if (!liveAccount || !liveAccount.active) {
+    res.setHeader(
+      "Set-Cookie",
+      formatSessionCookie("", ctx.config.auth.cookieSecure, 0),
+    )
+    sendJson(res, 401, {
+      ok: false,
+      code: "ACCOUNT_INACTIVE",
+      error: "Akun telah dihapus atau dinonaktifkan oleh Admin.",
+    })
+    return null
+  }
+
+  const liveVersion = liveAccount.tokenVersion ?? 1
+  const tokenVersion = tokenSession.tokenVersion ?? 1
+  if (liveVersion !== tokenVersion) {
+    res.setHeader(
+      "Set-Cookie",
+      formatSessionCookie("", ctx.config.auth.cookieSecure, 0),
+    )
+    sendJson(res, 401, {
+      ok: false,
+      code: "SESSION_REVOKED",
+      error:
+        "Sesi Anda berakhir karena kata sandi telah diubah atau sesi dicabut. Silakan masuk kembali.",
+    })
+    return null
+  }
+
+  const { active: _a, isCustom: _c, updatedAt: _u, ...summary } = liveAccount
+  const freshSession: AuthSession = {
+    ...summary,
+    tokenVersion: liveVersion,
+    loggedInAt: tokenSession.loggedInAt,
+  }
+
+  if (options?.requireAdmin && freshSession.role !== "admin") {
+    sendJson(res, 403, {
+      ok: false,
+      code: "FORBIDDEN",
+      error:
+        options?.forbiddenMessage ||
+        "Akses ditolak. Fitur ini hanya dapat diakses oleh Admin.",
+    })
+    return null
+  }
+
+  return freshSession
+}
 
 export async function handleAuthRoutes(
   req: IncomingMessage,
@@ -45,7 +120,12 @@ export async function handleAuthRoutes(
     }
 
     const session = verified.session
-    const token = signSessionToken(session, ctx.config.auth.sessionSecret)
+    const token = signSessionToken(
+      session,
+      ctx.config.auth.sessionSecret,
+      undefined,
+      session.tokenVersion ?? 1,
+    )
     res.setHeader(
       "Set-Cookie",
       formatSessionCookie(token, ctx.config.auth.cookieSecure),
@@ -55,39 +135,14 @@ export async function handleAuthRoutes(
   }
 
   if (method === "GET" && pathname === "/api/auth/me") {
-    const session = getAuthenticatedSession(req, ctx.config)
-    if (!session) {
-      sendJson(res, 401, {
-        ok: false,
-        error: "Sesi tidak aktif atau berakhir.",
-      })
-      return true
-    }
-    try {
-      await ctx.ensureReady()
-      const liveAccount = await getManagedUser(ctx.pool, session.username)
-      if (!liveAccount || !liveAccount.active) {
-        res.setHeader(
-          "Set-Cookie",
-          formatSessionCookie("", ctx.config.auth.cookieSecure, 0),
-        )
-        sendJson(res, 401, {
-          ok: false,
-          error: "Akun telah dihapus atau dinonaktifkan oleh Admin.",
-        })
-        return true
-      }
-      const { active: _a, isCustom: _c, updatedAt: _u, ...summary } = liveAccount
-      sendJson(res, 200, {
-        ok: true,
-        session: {
-          ...summary,
-          loggedInAt: session.loggedInAt,
-        },
-      })
-    } catch {
-      sendJson(res, 200, { ok: true, session })
-    }
+    const freshSession = await requireVerifiedSession(req, res, ctx, {
+      unauthenticatedMessage: "Sesi tidak aktif atau berakhir.",
+    })
+    if (!freshSession) return true
+    sendJson(res, 200, {
+      ok: true,
+      session: freshSession,
+    })
     return true
   }
 

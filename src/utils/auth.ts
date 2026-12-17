@@ -22,27 +22,27 @@ const ADMIN_ACCOUNTS: Record<string, AuthAccountSummary> = {
     username: "admin",
     displayName: "Admin",
     role: "admin",
-    parentUnit: "PRP",
+    parentUnit: "",
     subUnit: "",
-    unitCode: "A05",
+    unitCode: "ADM",
     tier: 2,
-    tierLabel: "Manajemen Atas",
-    positionTitle: "Administrator",
-    hierarchyPath: ["Rektor", "PRP"],
+    tierLabel: "Admin",
+    positionTitle: "Admin",
+    hierarchyPath: ["Admin"],
     monitoredSubUnits: ORGANIZATION_NODES.map((n) => n.id),
   },
   renbang: {
     userId: "renbang",
     username: "renbang",
-    displayName: "Admin Renbang",
+    displayName: "Admin",
     role: "admin",
-    parentUnit: "PRP",
+    parentUnit: "",
     subUnit: "",
-    unitCode: "A05",
+    unitCode: "ADM",
     tier: 2,
-    tierLabel: "Manajemen Atas",
-    positionTitle: "Administrator Renbang",
-    hierarchyPath: ["Rektor", "PRP"],
+    tierLabel: "Admin",
+    positionTitle: "Admin",
+    hierarchyPath: ["Admin"],
     monitoredSubUnits: ORGANIZATION_NODES.map((n) => n.id),
   },
   "admin.prp": {
@@ -50,13 +50,13 @@ const ADMIN_ACCOUNTS: Record<string, AuthAccountSummary> = {
     username: "admin",
     displayName: "Admin",
     role: "admin",
-    parentUnit: "PRP",
+    parentUnit: "",
     subUnit: "",
-    unitCode: "A05",
+    unitCode: "ADM",
     tier: 2,
-    tierLabel: "Manajemen Atas",
-    positionTitle: "Administrator",
-    hierarchyPath: ["Rektor", "PRP"],
+    tierLabel: "Admin",
+    positionTitle: "Admin",
+    hierarchyPath: ["Admin"],
     monitoredSubUnits: ORGANIZATION_NODES.map((n) => n.id),
   },
 }
@@ -154,7 +154,7 @@ export function getRoleDisplayLabel(role: AuthSession["role"]): string {
 
 export function formatSessionUnitLabel(session: AuthSession | null): string {
   if (!session) return "Belum masuk"
-  if (session.role === "admin") return "Admin (Semua Unit)"
+  if (session.role === "admin") return "Admin"
   if (session.hierarchyPath && session.hierarchyPath.length > 1) {
     return session.hierarchyPath.join(" > ")
   }
@@ -223,8 +223,7 @@ export function authenticateCredentials(
 
   return {
     ok: false,
-    error:
-      'Username tidak dikenali. Pilih salah satu jenis akses di atas atau gunakan "admin", kode pimpinan (rektor, wr1, fket), maupun kode unit/prodi (bpk, bpti, s1-ti).',
+    error: "Username atau kata sandi tidak sesuai.",
   }
 }
 
@@ -380,7 +379,7 @@ export const browserAuthAdapter: AuthAdapter = {
           } | null
           return {
             ok: false,
-            error: body?.error || "Username atau kata sandi tidak valid.",
+            error: body?.error || "Username atau kata sandi tidak sesuai.",
           }
         }
         if (res.status >= 500) {
@@ -502,7 +501,7 @@ export function getSessionLockedOrganization(session: AuthSession | null): {
   unitLabel: string
 } {
   if (!session || session.role === "admin") {
-    return { unit: "", subUnit: "", unitLabel: "Administrator" }
+    return { unit: "", subUnit: "", unitLabel: "Admin" }
   }
   const unit = session.parentUnit
   const subUnit = session.subUnit || session.parentUnit
@@ -634,7 +633,7 @@ export function getUserReadStorageKey(session: AuthSession | null): string {
 export function getSessionRoleSubtitle(
   session: Pick<AuthSession, "role" | "subUnit" | "positionTitle">,
 ): string {
-  if (session.role === "admin") return "Administrator"
+  if (session.role === "admin") return "Admin"
   if (session.role === "pimpinan") {
     const subUnit = session.subUnit.trim()
     if (subUnit === "Rektor") return "Pimpinan Institusi"

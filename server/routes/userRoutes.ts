@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { OrgTier, UserRole } from "../../src/types/index.ts"
+import { formatSessionCookie, signSessionToken } from "../auth.ts"
 import {
   appendAuditLog,
   changeOwnPassword,
@@ -10,10 +11,10 @@ import {
   updateManagedUser,
 } from "../db.ts"
 import {
-  getAuthenticatedSession,
   readJsonBody,
   sendJson,
 } from "../middleware/http.ts"
+import { requireVerifiedSession } from "./authRoutes.ts"
 import type { ApiContext } from "./types.ts"
 
 export async function handleUserRoutes(
@@ -51,15 +52,12 @@ export async function handleUserRoutes(
 
   // Self-service password change for any authenticated user (Unit, Pimpinan, Admin)
   if (method === "POST" && pathname === "/api/auth/change-password") {
-    const session = getAuthenticatedSession(req, ctx.config)
-    if (!session) {
-      sendJson(res, 401, {
-        ok: false,
-        error: "Sesi login diperlukan untuk mengganti kata sandi.",
-      })
-      return true
-    }
-    await ctx.ensureReady()
+    const session = await requireVerifiedSession(req, res, ctx, {
+      unauthenticatedMessage:
+        "Sesi login diperlukan untuk mengganti kata sandi.",
+    })
+    if (!session) return true
+
     const body = (await readJsonBody(req)) as {
       currentPassword?: unknown
       newPassword?: unknown
@@ -80,6 +78,21 @@ export async function handleUserRoutes(
       return true
     }
 
+    const rotatedSession = {
+      ...session,
+      tokenVersion: result.tokenVersion,
+    }
+    const rotatedToken = signSessionToken(
+      rotatedSession,
+      ctx.config.auth.sessionSecret,
+      undefined,
+      result.tokenVersion,
+    )
+    res.setHeader(
+      "Set-Cookie",
+      formatSessionCookie(rotatedToken, ctx.config.auth.cookieSecure),
+    )
+
     await appendAuditLog(ctx.pool, {
       action: "password_changed",
       entityType: "user",
@@ -87,27 +100,29 @@ export async function handleUserRoutes(
       actorUsername: session.username,
       actorName: session.displayName,
       actorRole: session.role,
-      summary: `Akun @${session.username} (${session.displayName}) memperbarui kata sandinya sendiri.`,
+      summary: `Akun @${session.username} (${session.displayName}) memperbarui kata sandi dan mencabut sesi perangkat lain.`,
+      details: { revokedOtherSessions: true, tokenVersion: result.tokenVersion },
     }).catch(() => {})
 
     sendJson(res, 200, {
       ok: true,
-      message: "Kata sandi berhasil diperbarui.",
+      session: rotatedSession,
+      token: rotatedToken,
+      tokenVersion: result.tokenVersion,
+      revokedOtherSessions: true,
+      message:
+        "Kata sandi berhasil diperbarui. Sesi login di perangkat atau browser lain telah dicabut.",
     })
     return true
   }
 
   // Admin Audit Logs
   if (pathname === "/api/admin/audit-logs") {
-    const session = getAuthenticatedSession(req, ctx.config)
-    if (!session || session.role !== "admin") {
-      sendJson(res, 403, {
-        ok: false,
-        error: "Akses ditolak. Log audit hanya dapat diakses oleh Admin.",
-      })
-      return true
-    }
-    await ctx.ensureReady()
+    const session = await requireVerifiedSession(req, res, ctx, {
+      requireAdmin: true,
+      forbiddenMessage: "Akses ditolak. Log audit hanya dapat diakses oleh Admin.",
+    })
+    if (!session) return true
 
     if (method === "GET") {
       const rawLimit = Number.parseInt(url.searchParams.get("limit") || "100", 10)
@@ -164,15 +179,12 @@ export async function handleUserRoutes(
     pathname === "/api/admin/users" ||
     pathname.startsWith("/api/admin/users/")
   ) {
-    const session = getAuthenticatedSession(req, ctx.config)
-    if (!session || session.role !== "admin") {
-      sendJson(res, 403, {
-        ok: false,
-        error: "Akses ditolak. Manajemen akun hanya dapat diakses oleh Admin.",
-      })
-      return true
-    }
-    await ctx.ensureReady()
+    const session = await requireVerifiedSession(req, res, ctx, {
+      requireAdmin: true,
+      forbiddenMessage:
+        "Akses ditolak. Manajemen akun hanya dapat diakses oleh Admin.",
+    })
+    if (!session) return true
 
     if (method === "GET" && pathname === "/api/admin/users") {
       const users = await listManagedUsers(ctx.pool)

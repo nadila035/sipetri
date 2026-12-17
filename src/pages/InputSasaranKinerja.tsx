@@ -197,6 +197,8 @@ export function InputSasaranKinerja({
   const [modalState, setModalState] = useState<ModalEditorState | null>(null)
   const [modalError, setModalError] = useState("")
   const [detailRow, setDetailRow] = useState<FlatSasaranRow | null>(null)
+  const [pendingDeleteRow, setPendingDeleteRow] =
+    useState<FlatSasaranRow | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [printPreviewRecord, setPrintPreviewRecord] =
     useState<HistoryRecord | null>(null)
@@ -211,6 +213,12 @@ export function InputSasaranKinerja({
       setModalError("")
     },
     ".sasaran-row-modal-overlay",
+  )
+
+  useDialog(
+    Boolean(pendingDeleteRow),
+    () => setPendingDeleteRow(null),
+    ".sasaran-delete-confirm-overlay",
   )
 
   const yearOptions = Array.from(
@@ -614,6 +622,34 @@ export function InputSasaranKinerja({
     const norm = (val: string) => val.trim().replace(/\s+/g, " ").toLowerCase()
     const goalKey = norm(resolvedGoalName)
     const progKey = norm(progName)
+    const targetKey = norm(sasText)
+    const notesKey = norm(ket)
+
+    // Item 2: Reject exact duplicate of (SS + Program Kerja + Sasaran Kinerja + Keterangan) on Tambah AND Edit;
+    // same SS with any differing Program/Sasaran/Keterangan remains allowed.
+    if (goalKey && progKey && targetKey) {
+      const duplicateRow = currentRows.find((existing, idx) => {
+        if (
+          modalState.mode === "edit" &&
+          typeof modalState.rowIndex === "number" &&
+          idx === modalState.rowIndex
+        ) {
+          return false
+        }
+        return (
+          norm(existing.strategicGoal) === goalKey &&
+          norm(existing.programName) === progKey &&
+          norm(existing.sasaranText) === targetKey &&
+          norm(existing.keterangan) === notesKey
+        )
+      })
+      if (duplicateRow) {
+        setModalError(
+          "Baris duplikat terdeteksi: kombinasi Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan yang persis sama sudah ada. Ubah minimal salah satu isian agar tidak ganda.",
+        )
+        return
+      }
+    }
 
     let nextFlatRows: FlatSasaranInputRow[]
 
@@ -639,9 +675,42 @@ export function InputSasaranKinerja({
         bulanSelesai: bSelesai,
         keterangan: ket,
       }
-      nextFlatRows = currentRows.map((item, idx) =>
-        idx === modalState.rowIndex ? updatedEntry : item,
-      )
+      if (sameGoal && sameProg) {
+        nextFlatRows = currentRows.map((item, idx) =>
+          idx === modalState.rowIndex ? updatedEntry : item,
+        )
+      } else {
+        // Item 11: Keep repeated SS/Program blocks contiguous after edit so merge cells stay aligned across grid, export, and print
+        const withoutTarget = currentRows.filter(
+          (_, idx) => idx !== modalState.rowIndex,
+        )
+        let insertAt = modalState.rowIndex
+        let lastMatchingGoalProg = -1
+        let lastMatchingGoal = -1
+        for (let i = 0; i < withoutTarget.length; i++) {
+          if (norm(withoutTarget[i].strategicGoal) === goalKey) {
+            lastMatchingGoal = i
+            if (norm(withoutTarget[i].programName) === progKey) {
+              lastMatchingGoalProg = i
+            }
+          }
+        }
+        if (lastMatchingGoalProg >= 0) {
+          insertAt = lastMatchingGoalProg + 1
+          updatedEntry.criteriaId = withoutTarget[lastMatchingGoalProg].criteriaId
+          updatedEntry.strategyId = withoutTarget[lastMatchingGoalProg].strategyId
+          updatedEntry.programId = withoutTarget[lastMatchingGoalProg].programId
+        } else if (lastMatchingGoal >= 0) {
+          insertAt = lastMatchingGoal + 1
+          updatedEntry.criteriaId = withoutTarget[lastMatchingGoal].criteriaId
+          updatedEntry.strategyId = withoutTarget[lastMatchingGoal].strategyId
+        }
+        nextFlatRows = insertItemAt(
+          withoutTarget,
+          Math.min(insertAt, withoutTarget.length),
+          updatedEntry,
+        )
+      }
     } else if (
       modalState.mode === "addSasaranToProgram" &&
       typeof modalState.rowIndex === "number" &&
@@ -827,7 +896,7 @@ export function InputSasaranKinerja({
     setConfirmInfo({
       title: "Konfirmasi Pengiriman Sasaran Kinerja",
       description:
-        "Setelah dikirim dan berstatus Sudah Sesuai dari Admin, seluruh Sasaran Strategis, Program Kerja, dan Sasaran Kinerja ini akan otomatis tertarik ke lembar kerja Laporan Triwulan unit Anda.",
+        "Setelah dikirim dan berstatus Sudah Dilaporkan dari Admin, seluruh Sasaran Strategis, Program Kerja, dan Sasaran Kinerja ini akan otomatis tertarik ke lembar kerja Laporan Triwulan unit Anda.",
       documentTitle: `Sasaran Kinerja Tahun ${draftYear}`,
       period: `Tahun ${draftYear}`,
       unit: lockedOrg.unitLabel,
@@ -1012,7 +1081,7 @@ export function InputSasaranKinerja({
           : "idle"
   const statusText = isAnnualLockedByStatus
     ? annualPrereq.status === "approved"
-      ? "Sudah Sesuai"
+      ? "Sudah Dilaporkan"
       : "Menunggu Verifikasi"
     : activeDraftId !== null
       ? storageError
@@ -1049,7 +1118,7 @@ export function InputSasaranKinerja({
     },
     {
       stepNumber: 3,
-      label: "Sudah Sesuai",
+      label: "Sudah Dilaporkan",
       state: annualPrereq.status === "approved" ? "done" : "upcoming",
     },
     {
@@ -1221,7 +1290,7 @@ export function InputSasaranKinerja({
           <div className="prerequisite-banner-copy">
             <strong>
               {annualPrereq.status === "approved"
-                ? `Sasaran Kinerja Tahun ${draftYear} Berstatus Sudah Sesuai`
+                ? `Sasaran Kinerja Tahun ${draftYear} Berstatus Sudah Dilaporkan`
                 : annualPrereq.status === "revision"
                   ? `Sasaran Kinerja Tahun ${draftYear} Perlu Diperbaiki (Revisi)`
                   : `Sasaran Kinerja Tahun ${draftYear} Menunggu Verifikasi Admin`}
@@ -1288,7 +1357,9 @@ export function InputSasaranKinerja({
             </h2>
             <p>
               Susun program kerja dan sasaran kinerja tahunan unit sebelum masuk
-              ke Laporan Triwulan.
+              ke Laporan Triwulan. <strong>Catatan eviden:</strong> unggah bukti
+              dukung tidak diwajibkan pada tahap Sasaran Kinerja (RKA); bukti
+              dukung dilampirkan saat pengisian realisasi Laporan Triwulan.
             </p>
           </div>
           {!isShowingApprovedView && (
@@ -1451,7 +1522,7 @@ export function InputSasaranKinerja({
                                 title={
                                   isShowingApprovedView
                                     ? annualPrereq.status === "approved"
-                                      ? "Sudah Sesuai · Terkunci"
+                                      ? "Sudah Dilaporkan · Terkunci"
                                       : "Terkirim · Terkunci"
                                     : "Periode Terkunci · Baca-saja"
                                 }
@@ -1489,7 +1560,7 @@ export function InputSasaranKinerja({
                                 className="matrix-icon-btn is-danger"
                                 title={`Hapus sasaran pada nomor ${span.groupNumber}`}
                                 aria-label={`Hapus sasaran pada nomor ${span.groupNumber}`}
-                                onClick={() => removeFlatRow(row)}
+                                onClick={() => setPendingDeleteRow(row)}
                               >
                                 <Icon name="trash" size={15} />
                               </button>
@@ -1904,8 +1975,24 @@ export function InputSasaranKinerja({
       <RowDetailModal
         open={Boolean(detailRow)}
         title="Detail Sasaran Kinerja"
-        statusText="Sudah Sesuai · Terkunci"
-        statusTone="approved"
+        statusText={
+          isShowingApprovedView
+            ? "Sudah Dilaporkan · Terkunci"
+            : annualPrereq.status === "waiting"
+              ? "Menunggu Verifikasi"
+              : annualPrereq.status === "revision"
+                ? "Perlu Revisi"
+                : "Draf Sasaran Kinerja"
+        }
+        statusTone={
+          isShowingApprovedView
+            ? "approved"
+            : annualPrereq.status === "waiting"
+              ? "progress"
+              : annualPrereq.status === "revision"
+                ? "late"
+                : "draft"
+        }
         onClose={() => setDetailRow(null)}
       >
         {detailRow && (
@@ -1952,6 +2039,59 @@ export function InputSasaranKinerja({
           </>
         )}
       </RowDetailModal>
+
+      {pendingDeleteRow && (
+        <div
+          className="submit-success-overlay sasaran-delete-confirm-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sasaran-delete-confirm-title"
+        >
+          <div className="admin-undo-dialog">
+            <header className="admin-undo-head">
+              <span className="admin-undo-icon" aria-hidden="true">
+                <Icon name="trash" size={20} />
+              </span>
+              <div>
+                <h2 id="sasaran-delete-confirm-title">Hapus Baris Sasaran Kinerja?</h2>
+                <p>{pendingDeleteRow.programName || "Program Kerja"}</p>
+              </div>
+            </header>
+            <p className="admin-undo-copy">
+              Baris sasaran <strong>"{pendingDeleteRow.sasaranText || "-"}"</strong> akan
+              dihapus dari tabel Sasaran Kinerja Tahun {draftYear}. Tindakan ini
+              tidak menghapus dokumen yang sudah dikirim sebelumnya.
+            </p>
+            <footer className="admin-undo-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setPendingDeleteRow(null)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="admin-undo-confirm-btn"
+                onClick={() => {
+                  removeFlatRow(pendingDeleteRow)
+                  setPendingDeleteRow(null)
+                  notify("Baris Sasaran Kinerja berhasil dihapus.")
+                }}
+              >
+                <Icon name="trash" size={15} />
+                <span>Ya, Hapus Baris</span>
+              </button>
+            </footer>
+          </div>
+          <button
+            type="button"
+            className="overlay-close"
+            aria-label="Tutup konfirmasi hapus baris"
+            onClick={() => setPendingDeleteRow(null)}
+          />
+        </div>
+      )}
 
       <DetailModal
         record={previewRecord}

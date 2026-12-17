@@ -11,9 +11,10 @@ export function formatStatusLabel(status?: string): string {
   if (
     trimmed === "Disetujui" ||
     trimmed === "Disetujui (ACC)" ||
-    trimmed === "Tervalidasi"
+    trimmed === "Tervalidasi" ||
+    trimmed === "Sudah Sesuai"
   ) {
-    return "Sudah Sesuai"
+    return "Sudah Dilaporkan"
   }
   return trimmed
 }
@@ -124,6 +125,14 @@ export function getPeriodState(
   }
 
   if (!period.open) {
+    if (!period.closedByAdmin && !hasStart && !hasDeadline) {
+      return {
+        status: "unscheduled",
+        canSubmit: false,
+        startAt: null,
+        deadlineAt: null,
+      }
+    }
     return {
       status: "closed",
       canSubmit: false,
@@ -190,6 +199,7 @@ export function formatPeriodStatusTag(status: PeriodStatus): string {
   switch (status) {
     case "open":
       return "Dibuka"
+    case "unscheduled":
     case "upcoming":
       return "Belum Dibuka"
     case "expired":
@@ -324,11 +334,13 @@ export function resolveActivePeriodAfterChange(params: {
 
   if (slotPart === "annual") {
     if (changedState.canSubmit && slotYear !== currentYear) {
-      const openQuarter =
-        [...QUARTER_KEYS]
-          .reverse()
-          .find((q) => getPeriodState(periods[`${slotYear}-${q}`], now).canSubmit) ??
-        "I"
+      const openQuarter = [...QUARTER_KEYS]
+        .reverse()
+        .find((q) => getPeriodState(periods[`${slotYear}-${q}`], now).canSubmit)
+      if (!openQuarter) {
+        // Membuka SK di tahun baru jangan memindahkan tampilan Triwulan aktif ke TW yang belum dibuka/tertutup
+        return { year: currentYear, quarter: currentQuarter, changed: false }
+      }
       return {
         year: slotYear,
         quarter: openQuarter,

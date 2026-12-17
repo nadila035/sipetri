@@ -17,6 +17,7 @@ import {
   sendServerlessSseSnapshot,
 } from "../middleware/http.ts"
 import { emitRealtimeIntegrationUpdates } from "../services/integrationService.ts"
+import { requireVerifiedSession } from "./authRoutes.ts"
 import type { ApiContext } from "./types.ts"
 
 function waitWithTimeout(promise: Promise<void>, timeoutMs: number): Promise<void> {
@@ -36,21 +37,55 @@ export function validateIncomingReportingPayload(
 ): string | null {
   const records = Array.isArray(payload.records) ? payload.records : []
 
-  // P2.9: Strictly reject any negative or > 100 percentage values on the server.
+  // P2.9 & Item 24: Strictly reject negative/out-of-range percentage & non-HTTPS evidence links on server.
+  const existingRecordMap = new Map<string, HistoryRecord>()
+  for (const prev of existingState?.records ?? []) {
+    existingRecordMap.set(prev.id, prev)
+  }
+
   for (const record of records) {
     if (record.type !== "Laporan Triwulan" || !Array.isArray(record.triwulanPrograms)) {
       continue
     }
+    const prevRecord = existingRecordMap.get(record.id)
+    const prevEvidenceSet = new Set<string>()
+    for (const pProg of prevRecord?.triwulanPrograms ?? []) {
+      for (const pSas of pProg.sasaranList ?? []) {
+        const prevEv = (pSas.evidence ?? "").trim()
+        if (prevEv) prevEvidenceSet.add(prevEv)
+      }
+    }
+
     for (const prog of record.triwulanPrograms) {
       for (const sas of prog.sasaranList ?? []) {
         const rawPct = (sas.percentage ?? "").trim()
-        if (!rawPct) continue
-        if (rawPct.startsWith("-")) {
-          return `Capaian persentase (${rawPct}%) pada "${prog.program || record.title}" tidak boleh negatif. Masukkan rentang 0 sampai 100.`
+        if (rawPct) {
+          if (rawPct.startsWith("-")) {
+            return `Capaian persentase (${rawPct}%) pada "${prog.program || record.title}" tidak boleh negatif. Masukkan rentang 0 sampai 100.`
+          }
+          const parsed = parsePercentValue(rawPct)
+          if (parsed === null || parsed < 0 || parsed > 100) {
+            return `Capaian persentase (${rawPct}%) pada "${prog.program || record.title}" di luar rentang valid 0 sampai 100.`
+          }
         }
-        const parsed = parsePercentValue(rawPct)
-        if (parsed === null || parsed < 0 || parsed > 100) {
-          return `Capaian persentase (${rawPct}%) pada "${prog.program || record.title}" di luar rentang valid 0 sampai 100.`
+
+        const rawEv = (sas.evidence ?? "").trim()
+        if (rawEv && !prevEvidenceSet.has(rawEv)) {
+          if (rawEv.startsWith("/api/evidence/")) {
+            if (!/^\/api\/evidence\/[a-zA-Z0-9_-]{4,80}$/.test(rawEv)) {
+              return `Tautan berkas bukti "${rawEv}" tidak valid.`
+            }
+          } else {
+            let parsedUrl: URL | null = null
+            try {
+              parsedUrl = new URL(rawEv)
+            } catch {
+              parsedUrl = null
+            }
+            if (!parsedUrl || parsedUrl.protocol !== "https:" || !parsedUrl.hostname) {
+              return `Tautan evidence pada "${prog.program || record.title}" wajib menggunakan protokol https:// yang valid (bukan http:// atau tautan tidak aman).`
+            }
+          }
         }
       }
     }
@@ -181,18 +216,173 @@ export async function handleStateRoutes(
     return true
   }
 
-  if (method === "PUT" && pathname === "/api/state") {
-    const session = getAuthenticatedSession(req, ctx.config)
-    if (ctx.config.auth.requireAuthForStateWrite && !session) {
-      sendJson(res, 401, {
+  // Item 21: Admin-only controlled QA cleanup endpoint (with mandatory confirmation phrase + reason + audit trail)
+  if (method === "POST" && pathname === "/api/admin/qa-cleanup") {
+    const session = await requireVerifiedSession(req, res, ctx, {
+      requireAdmin: true,
+      forbiddenMessage:
+        "Akses ditolak. Pembersihan data QA hanya dapat dilakukan oleh Admin.",
+    })
+    if (!session) return true
+
+    const body = (await readJsonBody(req)) as {
+      year?: unknown
+      recordIds?: unknown
+      reason?: unknown
+      confirmPhrase?: unknown
+    }
+    const confirmPhrase =
+      typeof body?.confirmPhrase === "string" ? body.confirmPhrase.trim() : ""
+    const reason = typeof body?.reason === "string" ? body.reason.trim() : ""
+    const targetYear = typeof body?.year === "string" ? body.year.trim() : ""
+    const targetRecordIds = Array.isArray(body?.recordIds)
+      ? body.recordIds
+          .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+          .map((id) => id.trim())
+      : []
+
+    if (confirmPhrase !== "HAPUS QA") {
+      sendJson(res, 400, {
         ok: false,
-        error:
-          "Sesi login server diperlukan untuk menyimpan perubahan. Silakan masuk ulang.",
+        error: 'Ketik frasa konfirmasi persis "HAPUS QA" untuk melanjutkan pembersihan terkendali.',
+      })
+      return true
+    }
+    if (reason.length < 5) {
+      sendJson(res, 400, {
+        ok: false,
+        error: "Alasan pembersihan QA wajib diisi minimal 5 karakter untuk catatan audit.",
+      })
+      return true
+    }
+    if (!targetYear && targetRecordIds.length === 0) {
+      sendJson(res, 400, {
+        ok: false,
+        error: "Pilih minimal satu tahun QA atau dokumen QA yang akan dibersihkan.",
       })
       return true
     }
 
-    await ctx.ensureReady()
+    const loaded = await loadReportingState(ctx.pool)
+    if (!loaded.state) {
+      sendJson(res, 404, {
+        ok: false,
+        error: "Data state SIPETRI belum tersedia di server.",
+      })
+      return true
+    }
+
+    const currentState = loaded.state
+    const existingRecords = Array.isArray(currentState.records)
+      ? currentState.records
+      : []
+    const nowIso = new Date().toISOString()
+    const targetIdSet = new Set(targetRecordIds)
+    const deletedIds: string[] = []
+    const remainingRecords = existingRecords.filter((rec) => {
+      const recYearMatch = targetYear
+        ? (rec.period || "").includes(targetYear)
+        : false
+      const matched = recYearMatch || targetIdSet.has(rec.id)
+      if (matched) deletedIds.push(rec.id)
+      return !matched
+    })
+
+    const nextDeletedRecordIds: Record<string, string> = {
+      ...(currentState.deletedRecordIds ?? {}),
+    }
+    for (const id of deletedIds) {
+      nextDeletedRecordIds[id] = nowIso
+    }
+
+    const nextAvailableYears = Array.isArray(currentState.availableYears)
+      ? currentState.availableYears.filter((y) => y !== targetYear)
+      : []
+    const nextDeletedYears = Array.from(
+      new Set([
+        ...(Array.isArray(currentState.deletedYears) ? currentState.deletedYears : []),
+        ...(targetYear ? [targetYear] : []),
+      ]),
+    )
+
+    const currentPeriods =
+      currentState.periods && typeof currentState.periods === "object"
+        ? { ...(currentState.periods as Record<string, unknown>) }
+        : {}
+    if (targetYear) {
+      for (const key of Object.keys(currentPeriods)) {
+        if (key === targetYear || key.endsWith(`_${targetYear}`) || key.includes(targetYear)) {
+          delete currentPeriods[key]
+        }
+      }
+    }
+
+    const safeNextYear =
+      targetYear && currentState.year === targetYear
+        ? nextAvailableYears[0] || String(new Date().getFullYear())
+        : currentState.year
+
+    const nextState: PersistedReportingState = {
+      ...currentState,
+      year: safeNextYear,
+      availableYears:
+        nextAvailableYears.length > 0 ? nextAvailableYears : [safeNextYear],
+      records: remainingRecords,
+      periods: currentPeriods,
+      deletedRecordIds: nextDeletedRecordIds,
+      deletedYears: nextDeletedYears,
+    }
+
+    const saved = await saveReportingState(ctx.pool, nextState, loaded.version)
+    await appendAuditLog(ctx.pool, {
+      action: "qa_cleanup",
+      entityType: targetYear ? "year" : "record",
+      entityId: targetYear || deletedIds.slice(0, 5).join(", "),
+      actorUsername: session.username,
+      actorName: session.displayName || "Admin",
+      actorRole: session.role,
+      summary: targetYear
+        ? `Admin melakukan pembersihan terkendali tahun QA ${targetYear} (${deletedIds.length} dokumen dihapus). Alasan: ${reason}`
+        : `Admin membersihkan ${deletedIds.length} dokumen QA terkendali. Alasan: ${reason}`,
+      details: {
+        targetYear: targetYear || null,
+        deletedCount: deletedIds.length,
+        deletedRecordIds: deletedIds.slice(0, 100),
+        reason,
+      },
+    }).catch(() => {})
+
+    ctx.eventHub.broadcastAppStateUpdate({
+      version: saved.version,
+      updatedAt: saved.updatedAt,
+    })
+
+    sendJson(res, 200, {
+      ok: true,
+      deletedRecordsCount: deletedIds.length,
+      removedCount: deletedIds.length,
+      deletedYear: targetYear || null,
+      message: targetYear
+        ? `Pembersihan QA Tahun ${targetYear} berhasil (${deletedIds.length} dokumen dihapus dan tercatat di log audit).`
+        : `Pembersihan ${deletedIds.length} dokumen QA berhasil dan tercatat di log audit.`,
+      version: saved.version,
+      updatedAt: saved.updatedAt,
+      data: saved.state,
+    })
+    return true
+  }
+
+  if (method === "PUT" && pathname === "/api/state") {
+    let session = getAuthenticatedSession(req, ctx.config)
+    if (ctx.config.auth.requireAuthForStateWrite) {
+      session = await requireVerifiedSession(req, res, ctx, {
+        unauthenticatedMessage:
+          "Sesi login server diperlukan untuk menyimpan perubahan. Silakan masuk ulang.",
+      })
+      if (!session) return true
+    } else {
+      await ctx.ensureReady()
+    }
     const body = await readJsonBody(req)
     const wrapped =
       body && typeof body === "object"

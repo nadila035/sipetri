@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
+import { getDescendantUnitIds } from "../../src/utils/organizations.ts"
 import {
   appendAuditLog,
   deleteEvidenceFile,
@@ -7,10 +8,10 @@ import {
   verifyEvidenceFile,
 } from "../db.ts"
 import {
-  getAuthenticatedSession,
   readJsonBody,
   sendJson,
 } from "../middleware/http.ts"
+import { requireVerifiedSession } from "./authRoutes.ts"
 import type { ApiContext } from "./types.ts"
 
 export const MAX_EVIDENCE_FILE_BYTES = 2 * 1024 * 1024 // 2 MB
@@ -35,6 +36,159 @@ const PREVIEWABLE_MIME = new Set([
   "image/webp",
 ])
 
+const WINDOWS_RESERVED_BASENAMES = new Set([
+  "con",
+  "prn",
+  "aux",
+  "nul",
+  "com1",
+  "com2",
+  "com3",
+  "com4",
+  "com5",
+  "com6",
+  "com7",
+  "com8",
+  "com9",
+  "lpt1",
+  "lpt2",
+  "lpt3",
+  "lpt4",
+  "lpt5",
+  "lpt6",
+  "lpt7",
+  "lpt8",
+  "lpt9",
+])
+
+export function sanitizeEvidenceFilename(rawName: string): string {
+  const normalized = (rawName || "").replace(/\\/g, "/").trim()
+  // Strip any directory segments / path traversal prefixes
+  const baseSegment = normalized.split("/").pop() || ""
+  let cleaned = baseSegment
+    .replace(/\.\.+/g, ".")
+    .replace(/[<>:"/\\|?*\u0000-\u001f\u007f]+/g, "_")
+    .replace(/\s+/g, " ")
+    .replace(/^[.\s]+|[.\s]+$/g, "")
+    .slice(0, 140)
+
+  if (!cleaned) return ""
+  const dotIdx = cleaned.lastIndexOf(".")
+  const stem = (dotIdx > 0 ? cleaned.slice(0, dotIdx) : cleaned).trim()
+  const ext = dotIdx > 0 ? cleaned.slice(dotIdx) : ""
+  if (WINDOWS_RESERVED_BASENAMES.has(stem.toLowerCase())) {
+    cleaned = `berkas_${stem}${ext}`
+  }
+  return cleaned
+}
+
+function startsWithBytes(buf: Buffer, bytes: number[], offset = 0): boolean {
+  if (buf.length < offset + bytes.length) return false
+  for (let i = 0; i < bytes.length; i += 1) {
+    if (buf[offset + i] !== bytes[i]) return false
+  }
+  return true
+}
+
+function isValidZipOoxml(buf: Buffer, requiredDirMarker: string): boolean {
+  // PK\x03\x04 local file header signature
+  if (!startsWithBytes(buf, [0x50, 0x4b, 0x03, 0x04])) return false
+  const hasContentTypes = buf.includes(Buffer.from("[Content_Types].xml", "ascii"))
+  const hasPayloadDir = buf.includes(Buffer.from(requiredDirMarker, "ascii"))
+  return hasContentTypes && hasPayloadDir
+}
+
+export function verifyEvidenceMagicBytes(
+  buf: Buffer,
+  mimeType: string,
+): { ok: true } | { ok: false; error: string } {
+  switch (mimeType) {
+    case "application/pdf": {
+      // Allow optional leading whitespace/BOM before %PDF- within first 16 bytes
+      const head = buf.subarray(0, Math.min(buf.length, 32))
+      const pdfMarker = Buffer.from("%PDF-", "ascii")
+      const idx = head.indexOf(pdfMarker)
+      if (idx < 0 || idx > 16) {
+        return {
+          ok: false,
+          error:
+            "Isi berkas bukan PDF yang valid (signature %PDF- tidak ditemukan). Unggah berkas PDF asli.",
+        }
+      }
+      return { ok: true }
+    }
+    case "image/png": {
+      if (!startsWithBytes(buf, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+        return {
+          ok: false,
+          error:
+            "Isi berkas bukan gambar PNG yang valid. Unggah gambar PNG asli.",
+        }
+      }
+      return { ok: true }
+    }
+    case "image/jpeg": {
+      if (!startsWithBytes(buf, [0xff, 0xd8, 0xff])) {
+        return {
+          ok: false,
+          error:
+            "Isi berkas bukan gambar JPG/JPEG yang valid. Unggah gambar JPG asli.",
+        }
+      }
+      return { ok: true }
+    }
+    case "image/webp": {
+      const hasRiff = startsWithBytes(buf, [0x52, 0x49, 0x46, 0x46], 0)
+      const hasWebp = startsWithBytes(buf, [0x57, 0x45, 0x42, 0x50], 8)
+      if (!hasRiff || !hasWebp) {
+        return {
+          ok: false,
+          error:
+            "Isi berkas bukan gambar WEBP yang valid. Unggah gambar WEBP asli.",
+        }
+      }
+      return { ok: true }
+    }
+    case "application/msword":
+    case "application/vnd.ms-excel": {
+      // OLE2 Compound File Binary Format: D0 CF 11 E0 A1 B1 1A E1
+      if (!startsWithBytes(buf, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])) {
+        return {
+          ok: false,
+          error:
+            "Isi berkas tidak sesuai format dokumen Office (.doc/.xls) yang valid.",
+        }
+      }
+      return { ok: true }
+    }
+    case "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+      if (!isValidZipOoxml(buf, "word/")) {
+        return {
+          ok: false,
+          error:
+            "Isi berkas bukan dokumen DOCX yang valid. Unggah berkas Word (.docx) asli.",
+        }
+      }
+      return { ok: true }
+    }
+    case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+      if (!isValidZipOoxml(buf, "xl/")) {
+        return {
+          ok: false,
+          error:
+            "Isi berkas bukan dokumen XLSX yang valid. Unggah berkas Excel (.xlsx) asli.",
+        }
+      }
+      return { ok: true }
+    }
+    default:
+      return {
+        ok: false,
+        error: "Tipe berkas tidak didukung untuk verifikasi isi.",
+      }
+  }
+}
+
 export function validateEvidenceUploadPayload(input: {
   filename: string
   mimeType: string
@@ -48,10 +202,7 @@ export function validateEvidenceUploadPayload(input: {
       cleanBase64: string
     }
   | { ok: false; error: string } {
-  const rawName = (input.filename || "").trim()
-  const cleanName = rawName
-    .replace(/[/\\<>:"|?*\u0000-\u001f]+/g, "_")
-    .slice(0, 140)
+  const cleanName = sanitizeEvidenceFilename(input.filename || "")
   if (!cleanName) {
     return { ok: false, error: "Nama berkas bukti tidak boleh kosong." }
   }
@@ -72,8 +223,8 @@ export function validateEvidenceUploadPayload(input: {
   const stripped = (input.dataBase64 || "")
     .replace(/^data:[^;]+;base64,/, "")
     .replace(/\s+/g, "")
-  if (!stripped) {
-    return { ok: false, error: "Isi berkas bukti kosong." }
+  if (!stripped || !/^[A-Za-z0-9+/]+={0,2}$/.test(stripped)) {
+    return { ok: false, error: "Data berkas bukti (base64) tidak valid." }
   }
 
   let buf: Buffer
@@ -88,8 +239,14 @@ export function validateEvidenceUploadPayload(input: {
   if (buf.length > MAX_EVIDENCE_FILE_BYTES) {
     return {
       ok: false,
-      error: "Ukuran berkas melebihi batas maksimum 2 MB. Kompres berkas atau gunakan tautan Cloud Storage.",
+      error:
+        "Ukuran berkas melebihi batas maksimum 2 MB. Kompres berkas atau gunakan tautan Cloud Storage (https://).",
     }
+  }
+
+  const magicCheck = verifyEvidenceMagicBytes(buf, mimeType)
+  if (!magicCheck.ok) {
+    return magicCheck
   }
 
   return {
@@ -101,29 +258,61 @@ export function validateEvidenceUploadPayload(input: {
   }
 }
 
+function canSessionReadEvidence(
+  session: {
+    role: string
+    username: string
+    subUnit: string
+    parentUnit: string
+    monitoredSubUnits?: string[]
+  },
+  ownerUnitCode: string,
+): boolean {
+  if (session.role === "admin") return true
+  const target = (ownerUnitCode || "").trim().toLowerCase()
+  if (!target) return true
+
+  const ownCandidates = new Set(
+    [session.subUnit, session.username]
+      .map((s) => (s || "").trim().toLowerCase())
+      .filter(Boolean),
+  )
+  if (ownCandidates.has(target)) return true
+
+  if (session.role === "pimpinan") {
+    const allowedUnits = new Set<string>(
+      [
+        ...(session.monitoredSubUnits ?? []),
+        ...(session.subUnit ? getDescendantUnitIds(session.subUnit) : []),
+      ]
+        .map((s) => (s || "").trim().toLowerCase())
+        .filter(Boolean),
+    )
+    if (session.subUnit.trim().toLowerCase() === "rektor") return true
+    if (allowedUnits.has(target)) return true
+  }
+
+  return false
+}
+
 export async function handleEvidenceRoutes(
   req: IncomingMessage,
   res: ServerResponse,
   method: string,
   pathname: string,
-  _url: URL,
+  url: URL,
   ctx: ApiContext,
 ): Promise<boolean> {
   if (pathname !== "/api/evidence" && !pathname.startsWith("/api/evidence/")) {
     return false
   }
 
-  await ctx.ensureReady()
-
   if (method === "POST" && pathname === "/api/evidence") {
-    const session = getAuthenticatedSession(req, ctx.config)
-    if (!session) {
-      sendJson(res, 401, {
-        ok: false,
-        error: "Sesi login diperlukan untuk mengunggah berkas bukti.",
-      })
-      return true
-    }
+    const session = await requireVerifiedSession(req, res, ctx, {
+      unauthenticatedMessage:
+        "Sesi login diperlukan untuk mengunggah berkas bukti.",
+    })
+    if (!session) return true
 
     const body = (await readJsonBody(req)) as {
       filename?: unknown
@@ -156,7 +345,7 @@ export async function handleEvidenceRoutes(
       actorUsername: session.username,
       actorName: session.displayName,
       actorRole: session.role,
-      summary: `${session.displayName} mengunggah berkas eviden "${saved.name}" (${Math.round(saved.size / 1024)} KB).`,
+      summary: `${session.displayName} mengunggah berkas eviden "${saved.name}" (${Math.max(1, Math.round(saved.size / 1024))} KB).`,
     }).catch(() => {})
 
     sendJson(res, 201, { ok: true, attachment: saved })
@@ -165,14 +354,12 @@ export async function handleEvidenceRoutes(
 
   const verifyMatch = pathname.match(/^\/api\/evidence\/([^/]+)\/verify$/)
   if (verifyMatch && (method === "PATCH" || method === "POST")) {
-    const session = getAuthenticatedSession(req, ctx.config)
-    if (!session || session.role !== "admin") {
-      sendJson(res, 403, {
-        ok: false,
-        error: "Hanya Admin yang dapat memverifikasi berkas bukti.",
-      })
-      return true
-    }
+    const session = await requireVerifiedSession(req, res, ctx, {
+      requireAdmin: true,
+      forbiddenMessage: "Hanya Admin yang dapat memverifikasi berkas bukti.",
+    })
+    if (!session) return true
+
     const fileId = decodeURIComponent(verifyMatch[1])
     const body = (await readJsonBody(req)) as { verified?: unknown }
     const verified = body?.verified !== false
@@ -180,7 +367,7 @@ export async function handleEvidenceRoutes(
       ctx.pool,
       fileId,
       verified,
-      session.displayName || session.username,
+      session.displayName || "Admin",
     )
     if (!updated) {
       sendJson(res, 404, { ok: false, error: "Berkas bukti tidak ditemukan." })
@@ -206,22 +393,46 @@ export async function handleEvidenceRoutes(
   const fileId = decodeURIComponent(singleMatch[1])
 
   if (method === "GET") {
+    const session = await requireVerifiedSession(req, res, ctx, {
+      unauthenticatedMessage:
+        "Sesi login diperlukan untuk melihat atau mengunduh berkas bukti.",
+    })
+    if (!session) return true
+
     const file = await getEvidenceFile(ctx.pool, fileId)
     if (!file) {
       sendJson(res, 404, { ok: false, error: "Berkas bukti tidak ditemukan." })
       return true
     }
+    if (!canSessionReadEvidence(session, file.unitCode)) {
+      sendJson(res, 403, {
+        ok: false,
+        error: "Anda tidak memiliki izin mengakses berkas bukti milik unit ini.",
+      })
+      return true
+    }
+
     const buf = Buffer.from(file.dataBase64, "base64")
-    const disposition = PREVIEWABLE_MIME.has(file.mimeType)
-      ? "inline"
-      : "attachment"
-    const encodedName = encodeURIComponent(file.filename)
+    const forceDownload =
+      url.searchParams.get("download") === "1" ||
+      url.searchParams.get("download") === "true"
+    const disposition =
+      !forceDownload && PREVIEWABLE_MIME.has(file.mimeType)
+        ? "inline"
+        : "attachment"
+    const safeFilename =
+      sanitizeEvidenceFilename(file.filename) || `${fileId}.bin`
+    const asciiFallback = safeFilename.replace(/["\\\r\n]/g, "_")
+    const encodedName = encodeURIComponent(safeFilename)
+
     res.statusCode = 200
     res.setHeader("Content-Type", file.mimeType)
     res.setHeader("Content-Length", String(buf.length))
+    res.setHeader("X-Frame-Options", "SAMEORIGIN")
+    res.setHeader("Content-Security-Policy", "frame-ancestors 'self'")
     res.setHeader(
       "Content-Disposition",
-      `${disposition}; filename="${file.filename.replace(/"/g, "")}"; filename*=UTF-8''${encodedName}`,
+      `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`,
     )
     res.setHeader("Cache-Control", "private, max-age=300")
     res.end(buf)
@@ -229,14 +440,12 @@ export async function handleEvidenceRoutes(
   }
 
   if (method === "DELETE") {
-    const session = getAuthenticatedSession(req, ctx.config)
-    if (!session) {
-      sendJson(res, 401, {
-        ok: false,
-        error: "Sesi login diperlukan untuk menghapus berkas bukti.",
-      })
-      return true
-    }
+    const session = await requireVerifiedSession(req, res, ctx, {
+      unauthenticatedMessage:
+        "Sesi login diperlukan untuk menghapus berkas bukti.",
+    })
+    if (!session) return true
+
     const existing = await getEvidenceFile(ctx.pool, fileId)
     if (!existing) {
       sendJson(res, 404, { ok: false, error: "Berkas bukti tidak ditemukan." })

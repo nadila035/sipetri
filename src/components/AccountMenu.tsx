@@ -167,8 +167,8 @@ export function AccountMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        aria-label={`Menu akun ${session.displayName}`}
-        title={session.displayName}
+        aria-label={`Menu akun ${accountLabel}`}
+        title={accountLabel}
         onClick={() => setOpen((prev) => !prev)}
       >
         <div className="avatar" aria-hidden="true">
@@ -176,8 +176,8 @@ export function AccountMenu({
         </div>
         {variant === "sidebar" && (
           <div className="user-copy">
-            <strong>{session.displayName}</strong>
-            <span>{accountSubtitle}</span>
+            <strong>{accountLabel}</strong>
+            {accountSubtitle && <span>{accountSubtitle}</span>}
           </div>
         )}
         <span className="sidebar-user-chevron" aria-hidden="true">

@@ -156,8 +156,9 @@ export function Sidebar({
     nowMs,
   }).filter(
     (item) =>
-      item.lateStatus === "Terlambat" ||
-      item.lateStatus === "Tidak Terselesaikan",
+      item.realStatus === "Tidak Terlaporkan" ||
+      item.realStatus === "Belum Selesai dan Terlewat" ||
+      item.realStatus === "Tidak Terselesaikan",
   ).length
 
   const menuGroups: Array<{ title: string; items: NavItem[] }> =
@@ -290,7 +291,7 @@ export function Sidebar({
                 const showLateBadge =
                   item.label === "Monitoring Keterlambatan" && overdueCount > 0
 
-                const lockTooltip = `Terkunci: Lengkapi pemilihan sasaran strategis & program kerja dan pastikan Sasaran Kinerja Tahun ${data.year} berstatus "Sudah Sesuai" dari Admin terlebih dahulu.`
+                const lockTooltip = `Terkunci: Lengkapi pemilihan sasaran strategis & program kerja dan pastikan Sasaran Kinerja Tahun ${data.year} berstatus "Sudah Dilaporkan" dari Admin terlebih dahulu.`
                 const navTooltip = isLockedTriwulan
                   ? lockTooltip
                   : showLateBadge

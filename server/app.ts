@@ -8,6 +8,7 @@ import {
   loadRiskIntegrationSettings,
   seedDefaultStrategicGoalsIfEmpty,
   seedDefaultUsers,
+  withTransientDbRetry,
 } from "./db.ts"
 import { createSlidingRateLimiter, RealtimeEventHub } from "./integration.ts"
 import {
@@ -19,7 +20,10 @@ import {
 import { handleAdminIntegrationRoutes } from "./routes/adminIntegrationRoutes.ts"
 import { handleAuthRoutes } from "./routes/authRoutes.ts"
 import { handleEvidenceRoutes } from "./routes/evidenceRoutes.ts"
-import { handleHealthRoutes } from "./routes/healthRoutes.ts"
+import {
+  classifyDbError,
+  handleHealthRoutes,
+} from "./routes/healthRoutes.ts"
 import { handleRiskIntegrationRoutes } from "./routes/riskIntegrationRoutes.ts"
 import { handleStateRoutes } from "./routes/stateRoutes.ts"
 import { handleUserRoutes } from "./routes/userRoutes.ts"
@@ -75,10 +79,12 @@ export function createApiApp(options?: {
         )
       }
 
-      await ensureDatabaseExists(config)
-      await initSchema(pool)
-      await seedDefaultUsers(pool, config)
-      await seedDefaultStrategicGoalsIfEmpty(pool)
+      await withTransientDbRetry(async () => {
+        await ensureDatabaseExists(config)
+        await initSchema(pool)
+        await seedDefaultUsers(pool, config)
+        await seedDefaultStrategicGoalsIfEmpty(pool)
+      })
 
       const loaded = await loadRiskIntegrationSettings(
         pool,
@@ -117,11 +123,13 @@ export function createApiApp(options?: {
     const pathname = url.pathname
     const method = (req.method || "GET").toUpperCase()
     const isIntegrationRoute = pathname.startsWith("/api/v1/integration/")
+    const isEvidenceRoute = pathname.startsWith("/api/evidence/")
 
     applySecurityHeaders(req, res, {
       config,
       extraOrigins: cachedExtraOrigins,
       isIntegrationRoute,
+      isEvidenceRoute,
     })
 
     if (method === "OPTIONS") {
@@ -160,19 +168,16 @@ export function createApiApp(options?: {
         return
       }
 
-      const message = error instanceof Error ? error.message : String(error)
-      const isQuotaExceeded =
-        /exceeded the quota|compute time quota|data transfer quota|storage quota|project has exceeded|operations limit|plan limit/i.test(
-          message,
-        )
-      console.error(`[SIPETRI API] Error pada ${method} ${pathname}:`, message)
+      const classified = classifyDbError(error)
+      console.error(
+        `[SIPETRI API] Error pada ${method} ${pathname} (${classified.code}):`,
+        classified.detail,
+      )
       sendJson(res, 503, {
         ok: false,
-        error: isQuotaExceeded
-          ? "Kuota paket gratis database PostgreSQL telah terlampaui. Periksa menu Usage di dashboard database Anda atau perbarui DATABASE_URL di Vercel."
-          : "Koneksi atau operasi database PostgreSQL gagal.",
-        detail: message,
-        ...(isQuotaExceeded ? { code: "DB_QUOTA_EXCEEDED" } : {}),
+        code: classified.code,
+        error: classified.userMessage,
+        detail: classified.detail,
       })
     }
   }

@@ -30,7 +30,7 @@ const DEADLINE_REMINDER_DAYS = 3
 export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> = {
   admin_reminder: "Pengingat Admin",
   revision_requested: "Laporan perlu revisi",
-  document_approved: "Dokumen sudah sesuai",
+  document_approved: "Sudah Dilaporkan",
   period_opened: "Periode dibuka",
   period_updated: "Jadwal diperbarui",
   period_locked: "Periode dikunci",
@@ -41,6 +41,7 @@ export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> 
   deadline_reminder: "Pengingat tenggat",
   master_strategy_updated: "Master Sasaran Strategis",
   validation_cancelled: "Validasi dibatalkan",
+  password_changed: "Keamanan kata sandi",
 }
 
 export type AdminReminderTemplate = {

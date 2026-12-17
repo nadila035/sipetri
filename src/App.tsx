@@ -30,11 +30,18 @@ import {
 import { StaffReminderBanner } from "./components/StaffReminderBanner"
 import {
   acknowledgeStoredNotifications,
+  appendNotifications,
+  createAppNotification,
   isAdminReminderActive,
   isNotificationReadForUnit,
   NOTIFICATION_CATEGORY_LABELS,
 } from "./utils/notifications"
-import { parseWorkspaceLocation, pushWorkspaceUrl } from "./utils/routes"
+import {
+  consumePendingDeepLink,
+  parseWorkspaceLocation,
+  pushWorkspaceUrl,
+  savePendingDeepLink,
+} from "./utils/routes"
 import { localNotificationTransport } from "./utils/notificationTransport"
 import { canNotificationReachSession, getUserReadStorageKey } from "./utils/auth"
 import type {
@@ -50,6 +57,7 @@ import type {
 } from "./types"
 
 type NoticeState = {
+  id: number
   message: string
   tone: NoticeTone
   targetMenu?: string
@@ -88,22 +96,36 @@ function AppWorkspace({
     saveStateNow,
     syncError,
     syncStatus,
+    dbHealth,
     retrySync,
   } = useReporting()
+  const { updateSession, multiTabWarning, dismissMultiTabWarning } = useAuth()
   const role = session.role
-  const initialRoute =
-    typeof window !== "undefined"
-      ? parseWorkspaceLocation(
-          window.location.pathname,
-          window.location.search,
-          role,
-        )
-      : {
-          menu: role === "admin" ? "Dashboard Monitoring" : "Dashboard",
-          docId: null,
-        }
+  const initialRoute = (() => {
+    if (typeof window === "undefined") {
+      return {
+        menu: role === "admin" ? "Dashboard Monitoring" : "Dashboard",
+        docId: null as string | null,
+        unauthorizedRoute: false,
+      }
+    }
+    const pending = consumePendingDeepLink()
+    const pathname = pending?.pathname ?? window.location.pathname
+    const search = pending?.search ?? window.location.search
+    return parseWorkspaceLocation(pathname, search, role)
+  })()
+  const noticeIdRef = useRef(0)
   const [active, setActive] = useState(initialRoute.menu)
-  const [notice, setNotice] = useState<NoticeState | null>(null)
+  const [notice, setNotice] = useState<NoticeState | null>(() =>
+    initialRoute.unauthorizedRoute
+      ? {
+          id: ++noticeIdRef.current,
+          message:
+            "Akses ditolak: tautan halaman tersebut khusus untuk akun Admin.",
+          tone: "error",
+        }
+      : null,
+  )
   const [resumeDraftId, setResumeDraftId] = useState<string | null>(null)
   const [requestedTriwulanPeriod, setRequestedTriwulanPeriod] = useState<{
     year: string
@@ -212,7 +234,7 @@ function AppWorkspace({
     const syncViewportMode = () => {
       const next = readViewportMode()
       setViewportMode(next)
-      if (next !== "tablet") {
+      if (next === "desktop") {
         setTabletDrawerOpen(false)
       }
     }
@@ -226,7 +248,7 @@ function AppWorkspace({
   }, [])
 
   useEffect(() => {
-    if (viewportMode !== "tablet" || !tabletDrawerOpen) return
+    if (viewportMode === "desktop" || !tabletDrawerOpen) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
@@ -251,11 +273,7 @@ function AppWorkspace({
   }, [desktopCollapsed, viewportMode])
 
   const isSidebarOpen =
-    viewportMode === "desktop"
-      ? !desktopCollapsed
-      : viewportMode === "tablet"
-        ? tabletDrawerOpen
-        : true
+    viewportMode === "desktop" ? !desktopCollapsed : tabletDrawerOpen
   const isSidebarCollapsed = viewportMode !== "mobile" && !isSidebarOpen
 
   const handleToggleSidebar = () => {
@@ -285,7 +303,7 @@ function AppWorkspace({
         // Abaikan jika penyimpanan lokal dibatasi.
       }
       focusTargetAfterToggle(!nextCollapsed)
-    } else if (viewportMode === "tablet") {
+    } else {
       const nextOpen = !tabletDrawerOpen
       setTabletDrawerOpen(nextOpen)
       focusTargetAfterToggle(nextOpen)
@@ -293,8 +311,22 @@ function AppWorkspace({
   }
 
   const notify: NotifyFn = (message, tone = "success") => {
-    setNotice(message ? { message, tone } : null)
+    setNotice(
+      message
+        ? { id: ++noticeIdRef.current, message, tone }
+        : null,
+    )
   }
+
+  useEffect(() => {
+    if (!notice) return
+    const durationMs =
+      notice.tone === "error" || notice.priority === "urgent" ? 9000 : 5500
+    const timer = window.setTimeout(() => {
+      setNotice((current) => (current?.id === notice.id ? null : current))
+    }, durationMs)
+    return () => window.clearTimeout(timer)
+  }, [notice])
 
   useEffect(() => {
     const list = data.notifications ?? []
@@ -326,6 +358,7 @@ function AppWorkspace({
           ? `Notifikasi baru dari ${senderLabel}: ${categoryLabel} - ${latest.title}`
           : `${incoming.length} notifikasi baru dari ${senderLabel} (terbaru: ${categoryLabel} - ${latest.title})`
     setNotice({
+      id: ++noticeIdRef.current,
       message: summary,
       tone: "info",
       targetMenu:
@@ -597,10 +630,15 @@ function AppWorkspace({
 
   return (
     <div
-      className={`app-shell${isSidebarCollapsed ? " is-sidebar-collapsed" : ""}${viewportMode === "tablet" && tabletDrawerOpen
-        ? " is-tablet-drawer-open"
-        : ""
-        }`}
+      className={`app-shell${isSidebarCollapsed ? " is-sidebar-collapsed" : ""}${
+        viewportMode === "tablet" && tabletDrawerOpen
+          ? " is-tablet-drawer-open"
+          : ""
+      }${
+        viewportMode === "mobile" && tabletDrawerOpen
+          ? " is-mobile-drawer-open"
+          : ""
+      }`}
     >
       <Sidebar
         active={active}
@@ -621,7 +659,7 @@ function AppWorkspace({
         onLogout={onLogout}
       />
 
-      {viewportMode === "tablet" && tabletDrawerOpen && (
+      {viewportMode !== "desktop" && tabletDrawerOpen && (
         <div
           className="sidebar-backdrop"
           aria-hidden="true"
@@ -633,6 +671,12 @@ function AppWorkspace({
         <Header
           active={active}
           session={session}
+          mobileMenuOpen={viewportMode === "mobile" && tabletDrawerOpen}
+          onToggleMobileMenu={
+            viewportMode === "mobile"
+              ? () => setTabletDrawerOpen((prev) => !prev)
+              : undefined
+          }
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onOpenHistory={() => selectMenu("Riwayat")}
           onOpenAccountInfo={() => setAccountInfoOpen(true)}
@@ -656,6 +700,30 @@ function AppWorkspace({
         />
 
         <div className="content" ref={content}>
+          {multiTabWarning && (
+            <div className="notice is-important" role="alert">
+              <span aria-hidden="true">!</span>
+              <p className="notice-text">{multiTabWarning}</p>
+              <div className="notice-actions">
+                <button
+                  type="button"
+                  className="notice-link-btn"
+                  onClick={() => window.location.reload()}
+                >
+                  Muat Ulang
+                </button>
+                <button
+                  type="button"
+                  className="notice-close-btn"
+                  aria-label="Tutup peringatan sesi"
+                  onClick={dismissMultiTabWarning}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          )}
+
           {syncError && (
             <div className="notice is-error" role="alert">
               <span aria-hidden="true">!</span>
@@ -675,10 +743,30 @@ function AppWorkspace({
             </div>
           )}
 
+          {!syncError && dbHealth.status === "degraded" && (
+            <div className="notice is-error" role="alert">
+              <span aria-hidden="true">!</span>
+              <p className="notice-text">
+                {dbHealth.message ||
+                  "Layanan database sedang terganggu. Data terakhir Anda tetap aman di server, coba hubungkan ulang."}
+              </p>
+              <div className="notice-actions">
+                <button
+                  type="button"
+                  className="notice-link-btn"
+                  disabled={syncStatus === "saving"}
+                  onClick={() => void retrySync()}
+                >
+                  Periksa Koneksi
+                </button>
+              </div>
+            </div>
+          )}
+
           <AnimatePresence mode="wait">
             {notice && (
               <motion.div
-                key={notice.message}
+                key={notice.id}
                 initial={{ opacity: 0, y: -10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
@@ -814,6 +902,29 @@ function AppWorkspace({
         open={accountInfoOpen}
         session={session}
         onClose={() => setAccountInfoOpen(false)}
+        onPasswordChanged={(updatedSession) => {
+          if (updatedSession) {
+            updateSession(updatedSession)
+          }
+          notify(
+            "Kata sandi berhasil diperbarui. Semua sesi lain di tab atau perangkat berbeda telah dicabut otomatis.",
+          )
+          const pwdNotif = createAppNotification({
+            recipient: role === "admin" ? "admin" : "staff",
+            category: "password_changed",
+            title: "Kata Sandi Akun Diperbarui",
+            message:
+              "Kata sandi akun berhasil diganti dan seluruh sesi lain di perangkat berbeda telah dicabut.",
+            actor: session.displayName || "Pengguna",
+            targetMenu: role === "admin" ? "Dashboard Monitoring" : "Dashboard",
+            targetUnit:
+              role === "admin" ? undefined : session.subUnit || session.username,
+          })
+          void saveStateNow((current) => ({
+            ...current,
+            notifications: appendNotifications(current.notifications, pwdNotif),
+          }))
+        }}
       />
       <HelpGuideModal
         open={helpGuideOpen}
@@ -834,8 +945,17 @@ function AppWorkspace({
 
 function readInitialAuthView(): "portal" | "login" {
   if (typeof window === "undefined") return "portal"
-  return window.location.pathname.endsWith("/login") ||
-    window.location.hash === "#login"
+  const pathname = window.location.pathname
+  const search = window.location.search
+  if (
+    pathname !== "/" &&
+    !pathname.endsWith("/login") &&
+    !pathname.startsWith("/api/")
+  ) {
+    savePendingDeepLink(pathname, search)
+    return "login"
+  }
+  return pathname.endsWith("/login") || window.location.hash === "#login"
     ? "login"
     : "portal"
 }

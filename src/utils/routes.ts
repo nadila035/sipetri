@@ -34,11 +34,52 @@ export function menuToUrlPath(
   return basePath
 }
 
+export const PENDING_DEEP_LINK_KEY = "sipetri-pending-deep-link-v1"
+
+export function savePendingDeepLink(pathname: string, search: string): void {
+  if (typeof sessionStorage === "undefined") return
+  try {
+    const cleanPath = (pathname || "/").replace(/\/+$/, "") || "/"
+    const params = new URLSearchParams(search || "")
+    const hasDocParam = Boolean(params.get("doc")?.trim())
+    const isDocPath = /^\/dokumen\/.+$/.test(cleanPath)
+    const isWorkspacePath =
+      cleanPath !== "/" && cleanPath !== "/login" && (isDocPath || hasDocParam || cleanPath.startsWith("/admin") || cleanPath.startsWith("/dashboard") || cleanPath.startsWith("/riwayat") || cleanPath.startsWith("/sasaran-kinerja") || cleanPath.startsWith("/laporan-triwulan") || cleanPath.startsWith("/monitoring-keterlambatan"))
+    if (isWorkspacePath) {
+      sessionStorage.setItem(
+        PENDING_DEEP_LINK_KEY,
+        `${cleanPath}${search || ""}`,
+      )
+    }
+  } catch {
+    // Abaikan jika sessionStorage dibatasi.
+  }
+}
+
+export function consumePendingDeepLink(): {
+  pathname: string
+  search: string
+} | null {
+  if (typeof sessionStorage === "undefined") return null
+  try {
+    const raw = sessionStorage.getItem(PENDING_DEEP_LINK_KEY)
+    if (!raw) return null
+    sessionStorage.removeItem(PENDING_DEEP_LINK_KEY)
+    const qIdx = raw.indexOf("?")
+    if (qIdx >= 0) {
+      return { pathname: raw.slice(0, qIdx), search: raw.slice(qIdx) }
+    }
+    return { pathname: raw, search: "" }
+  } catch {
+    return null
+  }
+}
+
 export function parseWorkspaceLocation(
   pathname: string,
   search: string,
   role: UserRole,
-): { menu: string; docId: string | null } {
+): { menu: string; docId: string | null; unauthorizedRoute?: boolean } {
   const cleanPath = (pathname || "/").replace(/\/+$/, "") || "/"
   const params = new URLSearchParams(search || "")
   let docId = params.get("doc")?.trim() || null
@@ -52,6 +93,15 @@ export function parseWorkspaceLocation(
     }
   }
 
+  // Staff / Pimpinan trying to access /admin/* routes
+  if (role !== "admin" && (cleanPath === "/admin" || cleanPath.startsWith("/admin/"))) {
+    return {
+      menu: docId ? "Riwayat" : "Dashboard",
+      docId,
+      unauthorizedRoute: !docId,
+    }
+  }
+
   const map = role === "admin" ? ADMIN_MENU_TO_PATH : STAFF_MENU_TO_PATH
   for (const [label, path] of Object.entries(map)) {
     if (path === cleanPath) {
@@ -60,7 +110,13 @@ export function parseWorkspaceLocation(
   }
 
   return {
-    menu: role === "admin" ? "Dashboard Monitoring" : "Dashboard",
+    menu: docId
+      ? role === "admin"
+        ? "Arsip dan Rekapitulasi"
+        : "Riwayat"
+      : role === "admin"
+        ? "Dashboard Monitoring"
+        : "Dashboard",
     docId,
   }
 }

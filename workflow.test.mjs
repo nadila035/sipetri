@@ -336,7 +336,7 @@ test("closed or expired period also locks resubmission under Option A until exte
 test("unconfigured period defaults locked until Admin opens it", () => {
   assert.equal(canSubmit(), false)
   assert.equal(getPeriodState().status, "unscheduled")
-  assert.equal(formatPeriodStatusTag(getPeriodState().status), "Ditutup")
+  assert.equal(formatPeriodStatusTag(getPeriodState().status), "Belum Dibuka")
 })
 
 test("empty deadline allows open period when Admin opens freely", () => {
@@ -903,7 +903,7 @@ test("SOP role isolation, chapter structure, and keyword search work accurately"
   )
   assert.deepEqual(
     staffStatusTable?.statusTable?.map((r) => r.status),
-    ["Draf", "Menunggu", "Revisi", "Sudah Sesuai"],
+    ["Draf", "Menunggu", "Revisi", "Sudah Dilaporkan"],
   )
 
   const adminExports = SOP_ADMIN_DOC.chapters.find(
@@ -911,7 +911,7 @@ test("SOP role isolation, chapter structure, and keyword search work accurately"
   )
   assert.deepEqual(
     adminExports?.exportTable?.map((r) => r.extension),
-    [".pdf", ".xlsx", ".zip", ".csv"],
+    [".pdf", ".xlsx", ".zip", ".xlsx"],
   )
   assert.equal(
     filterSopChapters(SOP_ADMIN_DOC.chapters, "kata-kunci-tidak-ada").length,
@@ -1185,7 +1185,7 @@ test("Independent Sasaran Strategis per row, merge spans, and XLSX mergeCells wo
 
 test("Master Sasaran Strategis CRUD and rename propagation work end-to-end", () => {
   const initial = structuredClone(DEFAULT_STRATEGIC_GOALS)
-  assert.equal(initial.length, 6)
+  assert.equal(initial.length, 4)
 
   const added = addMasterStrategicGoal(initial, {
     name: "Kemandirian Laboratorium Riset Energi Baru",
@@ -1193,8 +1193,8 @@ test("Master Sasaran Strategis CRUD and rename propagation work end-to-end", () 
   })
   assert.equal(added.ok, true)
   if (!added.ok) return
-  assert.equal(added.created.code, "SS-07")
-  assert.equal(added.list.length, 7)
+  assert.equal(added.created.code, "SS05")
+  assert.equal(added.list.length, 5)
 
   const duplicate = addMasterStrategicGoal(added.list, {
     name: "kemandirian laboratorium riset energi baru",
@@ -1258,7 +1258,7 @@ test("Master Sasaran Strategis CRUD and rename propagation work end-to-end", () 
   const removed = removeMasterStrategicGoal(edited.list, edited.updated.id)
   assert.equal(removed.ok, true)
   if (removed.ok) {
-    assert.equal(removed.list.length, 6)
+    assert.equal(removed.list.length, 4)
   }
 })
 
@@ -1646,7 +1646,7 @@ test("Sidebar profile labels, role subtitles, and avatar initials are clean acro
   assert.equal(getUserInitials(d3tlAuth.session), "TL")
 
   assert.equal(adminAuth.session.displayName, "Admin")
-  assert.equal(getSessionRoleSubtitle(adminAuth.session), "Administrator")
+  assert.equal(getSessionRoleSubtitle(adminAuth.session), "Admin")
   assert.equal(getUserInitials(adminAuth.session), "AD")
 })
 
@@ -2393,10 +2393,11 @@ test("Req 12 & 13: Per-row Admin revision notes flag all editable fields of a ro
   assert.equal(/name="note"/.test(adminSrc), false)
 })
 
-test("Req 14 & 15: Undo validation reverts Sudah Sesuai -> Revisi and unlocks later quarters; status labels standardize to Sudah Sesuai", () => {
-  assert.equal(formatStatusLabel("Disetujui"), "Sudah Sesuai")
-  assert.equal(formatStatusLabel("Disetujui (ACC)"), "Sudah Sesuai")
-  assert.equal(formatStatusLabel("Tervalidasi"), "Sudah Sesuai")
+test("Req 14 & 15: Undo validation reverts Sudah Dilaporkan -> Revisi and unlocks later quarters; status labels standardize to Sudah Dilaporkan", () => {
+  assert.equal(formatStatusLabel("Disetujui"), "Sudah Dilaporkan")
+  assert.equal(formatStatusLabel("Disetujui (ACC)"), "Sudah Dilaporkan")
+  assert.equal(formatStatusLabel("Tervalidasi"), "Sudah Dilaporkan")
+  assert.equal(formatStatusLabel("Sudah Sesuai"), "Sudah Dilaporkan")
   assert.equal(formatStatusLabel("Menunggu"), "Menunggu")
   assert.equal(formatStatusLabel("Revisi"), "Revisi")
 
@@ -2583,13 +2584,15 @@ test("Req 17 & 18: Standardized LTW document codes and isolated A4 Landscape PDF
   const pdfHtml = buildPrintablePdfHtml(tw4Rec)
   assert.ok(pdfHtml.includes("size: A4 landscape"))
   assert.ok(pdfHtml.includes("LTW-IV-2026-PRODI S1-TI-FTEN"))
-  assert.ok(pdfHtml.includes("Sudah Sesuai"))
+  assert.ok(pdfHtml.includes("Sudah Dilaporkan"))
   assert.ok(pdfHtml.includes("LAPORAN KINERJA TRIWULAN IV (LAPORAN AKHIR TAHUN)"))
   assert.ok(pdfHtml.includes('class="pdf-evidence-link" href="https://drive.google.com/file/d/pdf-test/view"'))
   assert.ok(pdfHtml.includes("Selesai di Triwulan IV"))
+  assert.ok(pdfHtml.includes('width:10.0%'))
+  assert.ok(pdfHtml.includes('width:11.8%'))
 })
 
-test("Req 19: Verified evidence archive automatically collects only Sudah Sesuai Triwulan links and drops undone records", () => {
+test("Req 19: Verified evidence archive automatically collects only Sudah Dilaporkan Triwulan links and drops undone records", () => {
   const sk = buildRevisionSk()
   const progs = structuredClone(
     syncTriwulanFromApprovedAnnual({
@@ -2613,7 +2616,7 @@ test("Req 19: Verified evidence archive automatically collects only Sudah Sesuai
 
   const archive = collectVerifiedEvidenceArchive([sk, approvedTw1, waitingTw2], { year: "2026" })
   assert.equal(archive.length, 2)
-  assert.equal(archive[0].statusLabel, "Sudah Sesuai")
+  assert.equal(archive[0].statusLabel, "Sudah Dilaporkan")
   assert.equal(archive[0].documentCode, "LTW-I-2026-FKET-Rektor")
   assert.equal(archive[0].providerLabel, "Google Drive")
   assert.equal(archive[1].providerLabel, "OneDrive / SharePoint")
@@ -2963,7 +2966,7 @@ test("Mode A auto-sync switches active unit period when Admin opens or closes sc
   })
   assert.deepEqual(afterCloseTW2, { year: "2026", quarter: "I", changed: true })
 
-  // Opening Sasaran Kinerja for a new year moves active unit year to 2027
+  // Item 17: Opening Sasaran Kinerja for a new year while its TW is closed MUST NOT move active view to a closed TW
   const opened2027Annual = {
     ...basePeriods,
     "2027-annual": { startDate: "", deadline: "", open: true },
@@ -2976,7 +2979,22 @@ test("Mode A auto-sync switches active unit period when Admin opens or closes sc
     periods: opened2027Annual,
     now,
   })
-  assert.deepEqual(afterOpen2027, { year: "2027", quarter: "I", changed: true })
+  assert.deepEqual(afterOpen2027, { year: "2026", quarter: "I", changed: false })
+
+  // Opening Sasaran Kinerja when TW I of 2027 IS open switches cleanly to 2027-I
+  const opened2027Both = {
+    ...basePeriods,
+    "2027-annual": { startDate: "", deadline: "", open: true },
+    "2027-I": { startDate: "", deadline: "", open: true },
+  }
+  const afterOpen2027Both = resolveActivePeriodAfterChange({
+    currentYear: "2026",
+    currentQuarter: "I",
+    changedSlotKey: "2027-annual",
+    periods: opened2027Both,
+    now,
+  })
+  assert.deepEqual(afterOpen2027Both, { year: "2027", quarter: "I", changed: true })
 
   // Card status labels stay concise and explicit
   assert.equal(
@@ -3350,7 +3368,10 @@ test("Revisi Final 12/10/2026: A2/A3 single active TW & validation gate, B4-B6 c
     parentUnit: "WR I",
     author: "Pegawai Lama",
   }
-  assert.equal(resolveUnitSuperiorLabel(perpusSubmittedDemo), "WR I")
+  assert.equal(
+    resolveUnitSuperiorLabel(perpusSubmittedDemo),
+    "Wakil Rektor I Bidang Akademik (WR I)",
+  )
   const unitPdf = buildPrintablePdfHtml(perpusSubmittedDemo, {
     printedDateText: "11 Desember 2026",
     printedAtText: "11 Desember 2026, 01.30 WIB",
@@ -3358,7 +3379,7 @@ test("Revisi Final 12/10/2026: A2/A3 single active TW & validation gate, B4-B6 c
   assert.equal(unitPdf.includes("LTW-IV-2026-Perpustakaan-WR I · Status:"), false)
   assert.ok(unitPdf.includes("<span>LTW-IV-2026-Perpustakaan-WR I</span>"))
   assert.ok(unitPdf.includes("<span>Mengetahui,</span>"))
-  assert.ok(unitPdf.includes("<b>WR I</b>"))
+  assert.ok(unitPdf.includes("<b>Wakil Rektor I Bidang Akademik (WR I)</b>"))
   assert.ok(unitPdf.includes("<b>Pembuat Laporan</b>"))
   assert.ok(!unitPdf.includes("<strong>Pegawai Lama</strong>") || unitPdf.includes("<b>PEMBUAT LAPORAN</b><span>:</span><strong>Pegawai Lama</strong>"))
   assert.equal(unitPdf.includes("<b>Penanggung Jawab</b>"), false)
@@ -3690,8 +3711,38 @@ test("P0-P3 & Revisi 1-3: tombstones, negative percent rejection, per-unit read 
       currentQuarter: "I",
       isUnsubmittedClosed: true,
     }),
-    "Tidak Melaporkan",
+    "Tidak Terlaporkan",
   )
+
+  // QA 29-Point Regression Checks: HTTPS evidence enforcement, empty/repeated SS merge spans, upcoming preservation, unauthorized admin route
+  assert.equal(checkEvidenceLink("http://drive.google.com/file/d/123").ok, false)
+  assert.equal(checkEvidenceLink("https://drive.google.com/file/d/123").ok, true)
+
+  const repeatedSpans = computeTableMergeSpans([
+    { strategicGoal: "", programName: "Prog A" },
+    { strategicGoal: "", programName: "Prog B" },
+    { strategicGoal: "SS01", programName: "Prog C" },
+    { strategicGoal: "SS01", programName: "Prog D" },
+  ])
+  assert.equal(repeatedSpans[0].goalSpan, 1)
+  assert.equal(repeatedSpans[1].goalSpan, 1)
+  assert.equal(repeatedSpans[2].goalSpan, 2)
+  assert.equal(repeatedSpans[3].goalSpan, 0)
+
+  const preservedSchedule = closeOtherQuarterFlags(
+    {
+      "2026-I": { startDate: "2026-01-01", deadline: "2026-03-31", open: true },
+      "2026-II": { startDate: "2026-04-01", deadline: "2026-06-30", open: true },
+    },
+    "2026-I",
+    Date.parse("2026-02-15T05:00:00.000Z"),
+  )
+  assert.equal(preservedSchedule["2026-II"].open, true)
+  assert.equal(preservedSchedule["2026-II"].startDate, "2026-04-01")
+
+  const staffAdminRoute = parseWorkspaceLocation("/admin/verifikasi-tw", "", "staff")
+  assert.equal(staffAdminRoute.unauthorizedRoute, true)
+  assert.equal(staffAdminRoute.menu, "Dashboard")
 
   // Real per-target breakdown on Dashboard
   const cond = summarizeQuarterRealCondition({

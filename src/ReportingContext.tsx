@@ -74,6 +74,14 @@ export type SaveStateResult = {
 
 export type SyncStatus = "idle" | "saving" | "saved" | "error"
 
+export type DbHealthStatus = {
+  status: "healthy" | "degraded" | "checking"
+  latencyMs?: number
+  code?: string
+  message?: string
+  checkedAt?: string
+}
+
 const ReportingContext = createContext<{
   data: ReportingData
   setData: Dispatch<SetStateAction<ReportingData>>
@@ -87,6 +95,7 @@ const ReportingContext = createContext<{
   syncStatus: SyncStatus
   syncError: string
   serverConnected: boolean
+  dbHealth: DbHealthStatus
   savedDraftUpdatedAt: Record<string, string>
   storageError: string
   nowMs: number
@@ -306,8 +315,10 @@ export function ReportingProvider({
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle")
   const [syncError, setSyncError] = useState("")
   const [serverConnected, setServerConnected] = useState(false)
+  const [dbHealth, setDbHealth] = useState<DbHealthStatus>({ status: "checking" })
   const skipNextPersistRef = useRef(false)
   const remoteReadyRef = useRef(false)
+  const serverOutageRef = useRef(false)
   const skipNextRemotePersistRef = useRef(false)
   const lastPersistedRawRef = useRef<string | null>(null)
   const lastRemoteSerializedRef = useRef<string | null>(null)
@@ -353,79 +364,123 @@ export function ReportingProvider({
       stateToPersist: ReportingData,
       audit?: StateAuditHint,
     ): Promise<SaveStateResult> => {
-      if (typeof fetch !== "function" || !remoteReadyRef.current) {
+      if (typeof fetch !== "function") {
+        return { ok: true }
+      }
+      if (!remoteReadyRef.current && !serverOutageRef.current) {
         return { ok: true }
       }
       const runRequest = async (): Promise<SaveStateResult> => {
         setSyncStatus("saving")
-        const controller = new AbortController()
-        const timeoutId = window.setTimeout(() => controller.abort(), 28_000)
-        try {
-          const res = await fetch("/api/state", {
-            method: "PUT",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              data: stateToPersist,
-              baseVersion: remoteVersionRef.current,
-              ...(audit ? { audit } : {}),
-            }),
-            signal: controller.signal,
-          })
-          window.clearTimeout(timeoutId)
+        let lastErrorMsg =
+          "Koneksi ke server terputus saat menyimpan perubahan. Klik Coba Simpan Ulang."
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const controller = new AbortController()
+          const timeoutId = window.setTimeout(() => controller.abort(), 28_000)
+          try {
+            const res = await fetch("/api/state", {
+              method: "PUT",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                data: stateToPersist,
+                baseVersion: remoteVersionRef.current,
+                ...(audit ? { audit } : {}),
+              }),
+              signal: controller.signal,
+            })
+            window.clearTimeout(timeoutId)
 
-          const body = (await res.json().catch(() => null)) as {
-            ok?: boolean
-            version?: number
-            merged?: boolean
-            data?: unknown
-            error?: string
-            detail?: string
-          } | null
+            const body = (await res.json().catch(() => null)) as {
+              ok?: boolean
+              version?: number
+              merged?: boolean
+              data?: unknown
+              code?: string
+              error?: string
+              detail?: string
+            } | null
 
-          if (!res.ok || !body?.ok) {
-            const errMsg =
-              res.status === 401
-                ? "Sesi login server berakhir. Masuk kembali agar perubahan tersimpan ke database."
-                : body?.error ||
-                  body?.detail ||
-                  `Gagal menyimpan ke server (HTTP ${res.status}).`
-            hasUnsyncedChangesRef.current = true
-            setSyncStatus("error")
-            setSyncError(errMsg)
-            return { ok: false, error: errMsg }
-          }
-
-          if (typeof body.version === "number") {
-            remoteVersionRef.current = body.version
-          }
-          if (body.merged && body.data) {
-            const parsed = parseStoredReportingData(JSON.stringify(body.data))
-            if (parsed.status === "ok") {
-              skipNextRemotePersistRef.current = true
-              latestDataRef.current = parsed.data
-              lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
-              setData(parsed.data)
+            if (!res.ok || !body?.ok) {
+              const isQuota = body?.code === "DB_QUOTA_EXCEEDED"
+              const isRetryable = res.status === 503 && !isQuota && attempt === 0
+              lastErrorMsg =
+                res.status === 401
+                  ? body?.error ||
+                    "Sesi login server berakhir. Masuk kembali agar perubahan tersimpan ke database."
+                  : body?.error ||
+                    body?.detail ||
+                    `Gagal menyimpan ke server (HTTP ${res.status}).`
+              if (res.status >= 500) {
+                serverOutageRef.current = true
+                setServerConnected(false)
+                setDbHealth({
+                  status: "degraded",
+                  code: body?.code || "DB_UNAVAILABLE",
+                  message: lastErrorMsg,
+                  checkedAt: new Date().toISOString(),
+                })
+              }
+              if (isRetryable) {
+                await new Promise((r) => window.setTimeout(r, 650))
+                continue
+              }
+              hasUnsyncedChangesRef.current = true
+              setSyncStatus("error")
+              setSyncError(lastErrorMsg)
+              return { ok: false, error: lastErrorMsg }
             }
-          } else {
-            lastRemoteSerializedRef.current = JSON.stringify(stateToPersist)
-          }
-          hasUnsyncedChangesRef.current = false
-          setServerConnected(true)
-          setSyncStatus("saved")
-          setSyncError("")
-          return { ok: true, version: body.version }
-        } catch (err: unknown) {
-          window.clearTimeout(timeoutId)
-          const errMsg =
-            err instanceof Error && err.name === "AbortError"
+
+            if (typeof body.version === "number") {
+              remoteVersionRef.current = body.version
+            }
+            if (body.merged && body.data) {
+              const parsed = parseStoredReportingData(JSON.stringify(body.data))
+              if (parsed.status === "ok") {
+                skipNextRemotePersistRef.current = true
+                latestDataRef.current = parsed.data
+                lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
+                setData(parsed.data)
+              }
+            } else {
+              lastRemoteSerializedRef.current = JSON.stringify(stateToPersist)
+            }
+            remoteReadyRef.current = true
+            serverOutageRef.current = false
+            hasUnsyncedChangesRef.current = false
+            setServerConnected(true)
+            setDbHealth({
+              status: "healthy",
+              checkedAt: new Date().toISOString(),
+            })
+            setSyncStatus("saved")
+            setSyncError("")
+            return { ok: true, version: body.version }
+          } catch (err: unknown) {
+            window.clearTimeout(timeoutId)
+            const isAbort = err instanceof Error && err.name === "AbortError"
+            lastErrorMsg = isAbort
               ? "Gagal menyimpan data: koneksi ke server melebihi batas waktu (28 detik). Klik Coba Simpan Ulang."
-              : "Koneksi ke server terputus saat menyimpan perubahan. Klik Coba Simpan Ulang."
-          hasUnsyncedChangesRef.current = true
-          setSyncStatus("error")
-          setSyncError(errMsg)
-          return { ok: false, error: errMsg }
+              : "Koneksi ke server terputus saat menyimpan perubahan. Perubahan disimpan sementara di browser; klik Coba Simpan Ulang."
+            if (!isAbort && attempt === 0) {
+              await new Promise((r) => window.setTimeout(r, 650))
+              continue
+            }
+            serverOutageRef.current = true
+            hasUnsyncedChangesRef.current = true
+            setServerConnected(false)
+            setDbHealth({
+              status: "degraded",
+              code: isAbort ? "DB_TIMEOUT" : "NETWORK_ERROR",
+              message: lastErrorMsg,
+              checkedAt: new Date().toISOString(),
+            })
+            setSyncStatus("error")
+            setSyncError(lastErrorMsg)
+            return { ok: false, error: lastErrorMsg }
+          }
         }
+        return { ok: false, error: lastErrorMsg }
       }
 
       const chained = pendingSaveChainRef.current.then(runRequest, runRequest)
@@ -493,7 +548,28 @@ export function ReportingProvider({
         headers: { Accept: "application/json" },
         cache: "no-store",
       })
-      if (!res.ok) return
+      if (!res.ok) {
+        if (res.status >= 500) {
+          const errBody = (await res.json().catch(() => null)) as {
+            error?: string
+            code?: string
+          } | null
+          const errMsg =
+            errBody?.error ||
+            "Database server sedang mengalami gangguan. Coba muat ulang beberapa saat lagi."
+          serverOutageRef.current = true
+          setServerConnected(false)
+          setSyncStatus("error")
+          setSyncError(errMsg)
+          setDbHealth({
+            status: "degraded",
+            code: errBody?.code || "DB_UNAVAILABLE",
+            message: errMsg,
+            checkedAt: new Date().toISOString(),
+          })
+        }
+        return
+      }
       const body = (await res.json()) as {
         ok?: boolean
         hasState?: boolean
@@ -502,7 +578,13 @@ export function ReportingProvider({
       }
       if (!body?.ok) return
       remoteReadyRef.current = true
+      serverOutageRef.current = false
       setServerConnected(true)
+      setDbHealth({ status: "healthy", checkedAt: new Date().toISOString() })
+      if (!hasUnsyncedChangesRef.current) {
+        setSyncError("")
+        setSyncStatus("saved")
+      }
       if (typeof body.version === "number") {
         remoteVersionRef.current = body.version
       }
@@ -518,13 +600,18 @@ export function ReportingProvider({
         }
       }
     } catch {
-      // Abaikan jika server sedang offline.
+      serverOutageRef.current = true
+      setServerConnected(false)
     }
   }, [])
 
   const retrySync = useCallback(async () => {
-    await pushStateToServer(latestDataRef.current)
-  }, [pushStateToServer])
+    if (hasUnsyncedChangesRef.current || remoteReadyRef.current) {
+      await pushStateToServer(latestDataRef.current)
+      return
+    }
+    await refreshFromServer()
+  }, [pushStateToServer, refreshFromServer])
 
   const sessionUserId = session?.userId ?? null
 
@@ -695,7 +782,29 @@ export function ReportingProvider({
       signal: controller.signal,
     })
       .then(async (res) => {
-        if (!res.ok) return
+        if (!res.ok) {
+          if (!cancelled && res.status >= 500) {
+            const errBody = (await res.json().catch(() => null)) as {
+              error?: string
+              code?: string
+            } | null
+            const errMsg =
+              errBody?.error ||
+              "Layanan database PostgreSQL sedang tidak dapat dijangkau. Data lokal aman sementara; klik Coba Simpan Ulang saat server pulih."
+            serverOutageRef.current = true
+            setServerConnected(false)
+            setSyncStatus("error")
+            setSyncError(errMsg)
+            setDbHealth({
+              status: "degraded",
+              code: errBody?.code || "DB_UNAVAILABLE",
+              message: errMsg,
+              checkedAt: new Date().toISOString(),
+            })
+            startLightweightPolling()
+          }
+          return
+        }
         const body = (await res.json()) as {
           ok?: boolean
           hasState?: boolean
@@ -703,6 +812,8 @@ export function ReportingProvider({
           data?: unknown
         }
         if (cancelled || !body?.ok) return
+        serverOutageRef.current = false
+        setDbHealth({ status: "healthy", checkedAt: new Date().toISOString() })
         if (typeof body.version === "number") {
           remoteVersionRef.current = body.version
         }
@@ -747,7 +858,26 @@ export function ReportingProvider({
         connectRealtimeStream()
       })
       .catch(() => {
-        // Fallback to localStorage when backend API is offline.
+        if (!cancelled) {
+          const isLocalDevHost =
+            typeof window !== "undefined" &&
+            (window.location.hostname === "localhost" ||
+              window.location.hostname === "127.0.0.1")
+          if (!isLocalDevHost) {
+            serverOutageRef.current = true
+            setServerConnected(false)
+            setSyncStatus("error")
+            setSyncError(
+              "Tidak dapat terhubung ke server database. Perubahan disimpan sementara di browser; klik Coba Simpan Ulang.",
+            )
+            setDbHealth({
+              status: "degraded",
+              code: "NETWORK_ERROR",
+              checkedAt: new Date().toISOString(),
+            })
+            startLightweightPolling()
+          }
+        }
       })
 
     return () => {
@@ -901,6 +1031,7 @@ export function ReportingProvider({
         syncStatus,
         syncError,
         serverConnected,
+        dbHealth,
         savedDraftUpdatedAt,
         storageError,
         nowMs,

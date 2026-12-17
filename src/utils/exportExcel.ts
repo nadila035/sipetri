@@ -949,9 +949,11 @@ export function buildMasterWorkbookBytes(
         sas.obstacle,
         sas.solution,
         sas.solutionTime,
-        sas.lateStatus ?? "Tepat Waktu",
+        sas.realStatus ?? sas.lateStatus ?? "Belum Selesai dan Belum Terlewat",
         buildTriwulanNotesText({ ...sas, lateStatus: undefined }),
-        sas.evidence,
+        sas.evidenceFile?.name
+          ? `${sas.evidenceFile.name} (${sas.evidence})`
+          : sas.evidence,
       ])
     })
   }

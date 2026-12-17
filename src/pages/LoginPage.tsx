@@ -160,9 +160,18 @@ export function LoginPage({
     if (submitting) return
     setError("")
     clearSessionNotice()
+    const cleanUser = username.trim()
+    if (!cleanUser) {
+      setError("Masukkan username atau kode akun terlebih dahulu.")
+      return
+    }
+    if (!password) {
+      setError("Masukkan kata sandi terlebih dahulu.")
+      return
+    }
     setSubmitting(true)
     try {
-      const result = await login(username, password)
+      const result = await login(cleanUser, password)
       if (!result.ok) {
         setError(result.error)
       }
@@ -380,7 +389,7 @@ export function LoginPage({
             </div>
           )}
 
-          <form className="login-form" onSubmit={handleSubmit}>
+          <form className="login-form" onSubmit={handleSubmit} noValidate>
             <div className="login-field">
               <div className="login-field-label-row">
                 <label htmlFor="login-username">
@@ -405,7 +414,10 @@ export function LoginPage({
                 autoComplete="username"
                 placeholder="Contoh: s1-ti, bpk, fket, wr1, atau admin"
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                onChange={(e) => {
+                  setUsername(e.target.value)
+                  if (error) setError("")
+                }}
                 required
               />
             </div>
@@ -452,7 +464,10 @@ export function LoginPage({
                   autoComplete="current-password"
                   placeholder="Masukkan kata sandi"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value)
+                    if (error) setError("")
+                  }}
                   required
                 />
                 <button

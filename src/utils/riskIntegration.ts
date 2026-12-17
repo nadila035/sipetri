@@ -190,7 +190,7 @@ export function buildIntegrationEndpointUrls(baseOrigin: string) {
 }
 
 export function formatIntegrationStatusLabel(status: string): string {
-  if (status === "Disetujui") return "Sudah Sesuai"
+  if (status === "Disetujui") return "Sudah Dilaporkan"
   if (status === "Menunggu") return "Menunggu Verifikasi"
   if (status === "Revisi") return "Perlu Revisi"
   return status

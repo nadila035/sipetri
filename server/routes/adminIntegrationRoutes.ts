@@ -228,7 +228,7 @@ export async function handleAdminIntegrationRoutes(
           year: year ?? "all",
           status:
             settings.sasaranKinerjaScope === "approved_only"
-              ? "Sudah Sesuai"
+              ? "Sudah Dilaporkan"
               : "non-draft",
         },
         total: sasaranKinerja?.length ?? 0,

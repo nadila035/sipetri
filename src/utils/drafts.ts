@@ -261,6 +261,12 @@ export function normalizeTriwulanPrograms(raw: unknown): TriwulanProgramItem[] {
           solution: s?.solution || "",
           solutionTime: s?.solutionTime || "",
           evidence: s?.evidence || "",
+          ...(s?.evidenceFile &&
+          typeof s.evidenceFile === "object" &&
+          typeof s.evidenceFile.id === "string" &&
+          s.evidenceFile.id
+            ? { evidenceFile: s.evidenceFile }
+            : {}),
         })),
       }
     }

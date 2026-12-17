@@ -144,7 +144,7 @@ export const PORTAL_FAQ_CATEGORIES: PortalFaqCategory[] = [
         id: "faq-isolasi-data",
         question: "Mengapa Unit Organisasi pada formulir terkunci otomatis dan menu Laporan Triwulan tidak bisa dibuka di awal?",
         answer:
-          "Nama unit kerja dikunci otomatis sesuai sesi akun unit yang sedang login. Selain itu, alur pelaporan bersifat hierarkis: unit wajib menuntaskan Sasaran Kinerja Tahunan dan memperoleh status Sudah Sesuai dari Admin terlebih dahulu sebelum lembar kerja Laporan Triwulan terbuka otomatis.",
+          "Nama unit kerja dikunci otomatis sesuai sesi akun unit yang sedang login. Selain itu, alur pelaporan bersifat hierarkis: unit wajib menuntaskan Sasaran Kinerja Tahunan dan memperoleh status Sudah Dilaporkan dari Admin terlebih dahulu sebelum lembar kerja Laporan Triwulan terbuka otomatis.",
       },
     ],
   },
@@ -197,7 +197,7 @@ export const PORTAL_FAQ_CATEGORIES: PortalFaqCategory[] = [
 export const PORTAL_GOVERNANCE_POINTS = [
   "Prinsip Good University Governance (GUG) dalam pelaporan kinerja tahunan dan triwulan.",
   `Pemetaan pelaporan ${PORTAL_UNIT_COUNT} unit kerja & prodi untuk menjaga ketertiban arsip dan pemantauan kinerja.`,
-  "Catatan pemeriksaan, riwayat revisi, dan status Sudah Sesuai terdokumentasi per baris kegiatan.",
+  "Catatan pemeriksaan, riwayat revisi, dan status Sudah Dilaporkan terdokumentasi per baris kegiatan.",
   "Penegakan tenggat periode berbasis kalender resmi Asia/Jakarta (WIB).",
 ]
 

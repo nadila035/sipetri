@@ -58,8 +58,8 @@ export function summarizeEvidenceArchiveCounts(
 }
 
 /**
- * Mengumpulkan seluruh tautan eviden secara otomatis dari Laporan Triwulan
- * yang telah disahkan berstatus "Sudah Sesuai" (Disetujui) oleh Admin.
+ * Mengumpulkan seluruh tautan dan berkas eviden secara otomatis dari Laporan Triwulan
+ * yang telah disahkan berstatus "Sudah Dilaporkan" (Disetujui) oleh Admin.
  */
 export function collectVerifiedEvidenceArchive(
   records: HistoryRecord[],
@@ -221,8 +221,9 @@ export function exportVerifiedEvidenceCsv(
     "Sasaran",
     "Capaian (%)",
     "Status",
-    "Penyedia Cloud",
-    "Link Evidence",
+    "Jenis Bukti",
+    "Sumber / Nama Berkas",
+    "Tautan / URL Eviden",
     "Waktu Disahkan",
   ]
   const rows = entries.map((e, idx) => [
@@ -236,6 +237,7 @@ export function exportVerifiedEvidenceCsv(
     e.target,
     e.percentage,
     e.statusLabel,
+    e.evidenceKind === "file" ? "Berkas Unggahan" : "Tautan Cloud",
     e.providerLabel,
     e.evidenceUrl,
     e.approvedAt,
@@ -258,5 +260,5 @@ export function exportVerifiedEvidenceCsv(
   }
 
   const summary = summarizeEvidenceArchiveCounts(entries)
-  return `Arsip eviden berstatus Sudah Sesuai (${summary.summaryLabel}, .csv) berhasil diunduh.`
+  return `Arsip eviden berstatus Sudah Dilaporkan (${summary.summaryLabel}, .csv) berhasil diunduh.`
 }

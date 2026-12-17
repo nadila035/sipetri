@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { AnnualSourceSummary } from "./AnnualSourceSummary"
 import { useReporting } from "../ReportingContext"
 import { formatUpdatedAtLabel } from "../utils/drafts"
@@ -8,15 +9,21 @@ import {
   getSasaranKinerjaDisplayRows,
   getTriwulanDisplayRows,
 } from "../utils/format"
+import { realStatusCssTone } from "../utils/statusRules"
+import { isUploadedEvidenceUrl } from "../utils/triwulanInput"
 import { formatStatusLabel } from "../utils/workflow"
 import {
   getTriwulanColumnHeaders,
   SASARAN_KINERJA_HEADERS,
 } from "../utils/tableColumns"
 import { useDialog } from "../utils/useDialog"
+import {
+  EvidencePreviewModal,
+  type EvidencePreviewTarget,
+} from "./EvidencePreviewModal"
 import { Icon } from "./Icon"
 import { buildGoalCodeLookup, resolveGoalCode } from "./WorkflowHeroCard"
-import type { HistoryRecord } from "../types"
+import type { EvidenceAttachment, HistoryRecord } from "../types"
 
 type DetailModalProps = {
   record: HistoryRecord | null
@@ -58,7 +65,9 @@ export function DetailModal({
   onUndoValidation,
 }: DetailModalProps) {
   const { data } = useReporting()
-  useDialog(!!record, onClose, ".detail-overlay")
+  const [evidencePreview, setEvidencePreview] =
+    useState<EvidencePreviewTarget | null>(null)
+  useDialog(!!record && !evidencePreview, onClose, ".detail-overlay")
   if (!record) return null
   const canEdit = editing && !revisionLocked
   const isUnsavedTemp = isDraftPreview && record.id === "PRATINJAU-SEMENTARA"
@@ -93,6 +102,8 @@ export function DetailModal({
       isStrategicGoal?: boolean
       goalCode?: string
       isLink?: boolean
+      evidenceFile?: EvidenceAttachment
+      evidenceTitle?: string
       centerText?: boolean
       boldText?: boolean
       formatMonthRange?: boolean
@@ -193,9 +204,46 @@ export function DetailModal({
       (options?.isStrategicGoal
         ? resolveGoalCode(goalCodeMap, undefined, trimmed)
         : "")
+    const isUploadedFileLink =
+      Boolean(options?.evidenceFile) || isUploadedEvidenceUrl(trimmed)
+    const isExternalHttpsLink = /^https:\/\/\S+$/i.test(trimmed)
     return (
       <>
-        {options?.isLink && /^https?:\/\/\S+$/i.test(trimmed) ? (
+        {options?.isLink && isUploadedFileLink ? (
+          <div className="detail-evidence-cell-actions">
+            <button
+              type="button"
+              className="secondary-button is-compact"
+              onClick={() =>
+                setEvidencePreview({
+                  title:
+                    options.evidenceTitle ||
+                    options.evidenceFile?.name ||
+                    "Berkas Eviden",
+                  subtitle: `${record.subUnit || record.unit} · ${record.period}`,
+                  url: options.evidenceFile?.url || trimmed,
+                  attachment: options.evidenceFile,
+                  canVerify: isAdmin,
+                })
+              }
+            >
+              <Icon name="eye" size={13} />
+              <span>
+                {options.evidenceFile?.name
+                  ? `Lihat: ${options.evidenceFile.name}`
+                  : "Pratinjau / Unduh Berkas"}
+              </span>
+            </button>
+            <a
+              href={`${options.evidenceFile?.url || trimmed}${(options.evidenceFile?.url || trimmed).includes("?") ? "&" : "?"}download=1`}
+              download={options.evidenceFile?.name || true}
+              className="detail-evidence-dl-link"
+            >
+              <Icon name="download" size={12} />
+              <span>Unduh</span>
+            </a>
+          </div>
+        ) : options?.isLink && isExternalHttpsLink ? (
           <a
             href={trimmed}
             target="_blank"
@@ -651,14 +699,21 @@ export function DetailModal({
                               {sas.lateStatus &&
                                 sas.lateStatus !== "Tepat Waktu" && (
                                   <span
-                                    className={
+                                    className={`late-badge is-real-${realStatusCssTone(
+                                      sas.realStatus ??
+                                        (sas.lateStatus === "Tidak Terselesaikan"
+                                          ? "Tidak Terselesaikan"
+                                          : sas.lateStatus === "Terlambat"
+                                            ? "Belum Selesai dan Terlewat"
+                                            : "Selesai Terlambat"),
+                                    )} ${
                                       sas.lateStatus === "Terlambat" ||
                                       sas.lateStatus === "Tidak Terselesaikan"
-                                        ? "late-badge is-overdue"
-                                        : "late-badge is-late-done"
-                                    }
+                                        ? "is-overdue"
+                                        : "is-late-done"
+                                    }`}
                                   >
-                                    {sas.lateStatus}
+                                    {sas.realStatus || sas.lateStatus}
                                   </span>
                                 )}
                               {renderEditableCell(
@@ -670,14 +725,18 @@ export function DetailModal({
                             <td
                               style={{
                                 verticalAlign: "top",
-                                wordBreak: "break-all",
+                                wordBreak: "break-word",
                               }}
                             >
                               {renderEditableCell(
                                 row.evidenceItemIdx,
                                 sas.evidence,
                                 `Revisi Link Evidence #${row.rowNumber}`,
-                                { isLink: true },
+                                {
+                                  isLink: true,
+                                  evidenceFile: sas.evidenceFile,
+                                  evidenceTitle: `${row.programName} · ${sas.target}`,
+                                },
                               )}
                             </td>
                             {showRowNoteCol && (
@@ -896,6 +955,10 @@ export function DetailModal({
           )}
         </div>
       </aside>
+      <EvidencePreviewModal
+        target={evidencePreview}
+        onClose={() => setEvidencePreview(null)}
+      />
     </div>
   )
 }

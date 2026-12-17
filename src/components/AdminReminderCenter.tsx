@@ -86,6 +86,11 @@ export function AdminReminderModal({
 
   const [modalTab, setModalTab] = useState<"compose" | "history">("compose")
   const [scopeYear, setScopeYear] = useState(data.year)
+  const [scopeQuarter, setScopeQuarter] = useState(data.quarter)
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{
+    id: string
+    title: string
+  } | null>(null)
   const [recipientSelectValue, setRecipientSelectValue] =
     useState<string>("all")
   const [targetScope, setTargetScope] =
@@ -111,6 +116,7 @@ export function AdminReminderModal({
     setModalTab("compose")
     setFormError("")
     setScopeYear(presetRequest.year || data.year)
+    setScopeQuarter(presetRequest.quarter || data.quarter)
 
     if (
       presetRequest.scope === "specific_units" &&
@@ -159,6 +165,7 @@ export function AdminReminderModal({
   }
 
   const effectiveYear = scopeYear || data.year
+  const effectiveQuarter = scopeQuarter || data.quarter
 
   const overdueUnits = useMemo(
     () =>
@@ -166,10 +173,10 @@ export function AdminReminderModal({
         scope: "overdue_units",
         records: data.records,
         year: effectiveYear,
-        quarter: data.quarter,
+        quarter: effectiveQuarter,
         periods: data.periods,
       }),
-    [data.records, effectiveYear, data.quarter, data.periods],
+    [data.records, effectiveYear, effectiveQuarter, data.periods],
   )
 
   const missingUnits = useMemo(
@@ -178,9 +185,9 @@ export function AdminReminderModal({
         scope: "missing_report",
         records: data.records,
         year: effectiveYear,
-        quarter: data.quarter,
+        quarter: effectiveQuarter,
       }),
-    [data.records, effectiveYear, data.quarter],
+    [data.records, effectiveYear, effectiveQuarter],
   )
 
   const revisionUnits = useMemo(
@@ -189,9 +196,9 @@ export function AdminReminderModal({
         scope: "revision_only",
         records: data.records,
         year: effectiveYear,
-        quarter: data.quarter,
+        quarter: effectiveQuarter,
       }),
-    [data.records, effectiveYear, data.quarter],
+    [data.records, effectiveYear, effectiveQuarter],
   )
 
   const resolvedUnits = useMemo(
@@ -200,7 +207,7 @@ export function AdminReminderModal({
         scope: targetScope,
         records: data.records,
         year: effectiveYear,
-        quarter: data.quarter,
+        quarter: effectiveQuarter,
         periods: data.periods,
         specificUnits: selectedUnits,
       }),
@@ -208,7 +215,7 @@ export function AdminReminderModal({
       targetScope,
       data.records,
       effectiveYear,
-      data.quarter,
+      effectiveQuarter,
       data.periods,
       selectedUnits,
     ],
@@ -306,12 +313,12 @@ export function AdminReminderModal({
     const periodLabel =
       targetMenu === "Isi Sasaran Kinerja"
         ? `Tahun ${effectiveYear}`
-        : `Triwulan ${data.quarter} · ${effectiveYear}`
+        : `Triwulan ${effectiveQuarter} · ${effectiveYear}`
 
     const result = createAdminReminderNotification({
       title,
       message,
-      actor: `${session?.displayName || "Admin"} (Admin)`,
+      actor: session?.displayName || "Admin",
       priority,
       targetScope,
       targetUnits: resolvedUnits,
@@ -394,13 +401,7 @@ export function AdminReminderModal({
     )
   }
 
-  const handleDelete = async (id: string, stillActive: boolean) => {
-    if (
-      stillActive &&
-      !window.confirm("Pengingat masih aktif. Hapus dari daftar?")
-    ) {
-      return
-    }
+  const commitDeleteReminder = async (id: string) => {
     const saved = await saveStateNow((current) => ({
       ...current,
       notifications: deleteAdminReminder(current.notifications, id),
@@ -415,6 +416,14 @@ export function AdminReminderModal({
       active: false,
     })
     notify("Pengingat dihapus.")
+  }
+
+  const handleDelete = (id: string, titleText: string, stillActive: boolean) => {
+    if (stillActive) {
+      setDeleteConfirmTarget({ id, title: titleText })
+      return
+    }
+    void commitDeleteReminder(id)
   }
 
   const isMultiPickerVisible = recipientSelectValue === "specific_units"
@@ -528,7 +537,7 @@ export function AdminReminderModal({
                         Unit Memiliki Tunggakan ({overdueUnits.length} Unit)
                       </option>
                       <option value="missing_report">
-                        Unit Belum Melapor TW {data.quarter} · {effectiveYear} (
+                        Unit Belum Melapor TW {effectiveQuarter} · {effectiveYear} (
                         {missingUnits.length} Unit)
                       </option>
                       <option value="revision_only">
@@ -706,7 +715,7 @@ export function AdminReminderModal({
                       setTitle(e.target.value)
                       setFormError("")
                     }}
-                    placeholder={`Contoh: Segera Lengkapi Laporan Triwulan ${data.quarter} ${effectiveYear}`}
+                    placeholder={`Contoh: Segera Lengkapi Laporan Triwulan ${effectiveQuarter} ${effectiveYear}`}
                     required
                   />
                 </label>
@@ -804,7 +813,7 @@ export function AdminReminderModal({
                       ? "Belum ada pengingat terkirim."
                       : historyTab === "Aktif"
                         ? "Belum ada pengingat aktif."
-                        : "Belum ada pengingat terkirim."}
+                        : "Belum ada pengingat yang diarsipkan."}
                   </p>
                 </div>
               ) : (
@@ -854,7 +863,9 @@ export function AdminReminderModal({
                               className="admin-reminder-icon-btn is-danger"
                               title="Hapus pengingat"
                               aria-label={`Hapus ${item.title}`}
-                              onClick={() => handleDelete(item.id, activeNow)}
+                              onClick={() =>
+                                handleDelete(item.id, item.title, activeNow)
+                              }
                             >
                               <Icon name="trash" size={16} />
                             </button>
@@ -888,6 +899,48 @@ export function AdminReminderModal({
         aria-label="Tutup siaran pengingat"
         onClick={onClose}
       />
+      {deleteConfirmTarget && (
+        <div
+          className="submit-success-overlay admin-reminder-delete-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reminder-delete-confirm-title"
+        >
+          <div className="submit-success-dialog">
+            <h2 id="reminder-delete-confirm-title">Hapus Pengingat Aktif?</h2>
+            <p>
+              Pengingat <strong>"{deleteConfirmTarget.title}"</strong> masih
+              aktif tampil di unit. Yakin ingin menghapusnya dari daftar?
+            </p>
+            <div className="submit-success-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setDeleteConfirmTarget(null)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="primary-button is-danger-btn"
+                onClick={() => {
+                  const id = deleteConfirmTarget.id
+                  setDeleteConfirmTarget(null)
+                  void commitDeleteReminder(id)
+                }}
+              >
+                Ya, Hapus Pengingat
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="overlay-close"
+            aria-label="Tutup konfirmasi hapus pengingat"
+            onClick={() => setDeleteConfirmTarget(null)}
+          />
+        </div>
+      )}
     </div>
   )
 }

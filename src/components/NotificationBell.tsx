@@ -39,7 +39,7 @@ export function NotificationBell({
   onSelectNotification: (notification: AppNotification) => void
 }) {
   const { session } = useAuth()
-  const { data, saveStateNow } = useReporting()
+  const { data, saveStateNow, nowMs } = useReporting()
   const detailsRef = useRef<HTMLDetailsElement>(null)
   const [allOpen, setAllOpen] = useState(false)
   const [filterTab, setFilterTab] = useState<"Semua" | "Belum dibaca">("Semua")
@@ -115,6 +115,8 @@ export function NotificationBell({
       ? filterRecordsForSession(data.records, session)
       : data.records
 
+  const effectiveSubUnit = session?.subUnit || session?.username
+
   const items = collectRecipientNotifications({
     recipient,
     storedNotifications: data.notifications,
@@ -122,8 +124,9 @@ export function NotificationBell({
     periods: data.periods,
     year: data.year,
     quarter: data.quarter,
-    sessionSubUnit: session?.subUnit,
+    sessionSubUnit: effectiveSubUnit,
     legacyReadKeys: readIds,
+    nowMs,
   })
 
   const unreadCount = items.filter((item) => !item.isRead).length
@@ -131,24 +134,11 @@ export function NotificationBell({
   const modalItems =
     filterTab === "Belum dibaca" ? items.filter((item) => !item.isRead) : items
 
-  const markItemsRead = (targets: DisplayNotification[]) => {
+  const markItemsRead = async (targets: DisplayNotification[]) => {
     const newKeys = targets.flatMap((t) =>
       [t.notification.id, t.legacyReadKey].filter((k): k is string => Boolean(k)),
     )
     if (newKeys.length === 0) return
-
-    const nextUserRead = [
-      ...new Set([...loadStoredStringArray(userReadKey), ...newKeys]),
-    ]
-    try {
-      localStorage.setItem(userReadKey, JSON.stringify(nextUserRead))
-      setReadIds([
-        ...new Set([...readIds, ...newKeys]),
-      ])
-      setSaveError(false)
-    } catch {
-      setSaveError(true)
-    }
 
     const storedIds = targets
       .filter((t) => !t.isSyntheticReminder && !t.legacyReadKey)
@@ -158,10 +148,8 @@ export function NotificationBell({
       const acknowledgedBy =
         session?.displayName || (recipient === "admin" ? "Admin" : "Staf Unit")
       const unitKey =
-        recipient === "staff"
-          ? session?.subUnit || session?.username || ""
-          : null
-      void saveStateNow((current) => ({
+        recipient === "staff" ? effectiveSubUnit || "" : null
+      const saved = await saveStateNow((current) => ({
         ...current,
         notifications: acknowledgeStoredNotifications(
           current.notifications,
@@ -172,6 +160,10 @@ export function NotificationBell({
           unitKey,
         ),
       }))
+      if (!saved.ok) {
+        setSaveError(true)
+        return
+      }
       if (recipient === "staff") {
         localNotificationTransport.publishEvent({
           type: "reminder_acknowledged",
@@ -181,11 +173,22 @@ export function NotificationBell({
         })
       }
     }
+
+    const nextUserRead = [
+      ...new Set([...loadStoredStringArray(userReadKey), ...newKeys]),
+    ]
+    try {
+      localStorage.setItem(userReadKey, JSON.stringify(nextUserRead))
+      setReadIds((prev) => [...new Set([...prev, ...newKeys])])
+      setSaveError(false)
+    } catch {
+      setSaveError(true)
+    }
   }
 
   const handleItemClick = (item: DisplayNotification) => {
     if (!item.isRead) {
-      markItemsRead([item])
+      void markItemsRead([item])
     }
     if (detailsRef.current) {
       detailsRef.current.open = false
@@ -275,7 +278,7 @@ export function NotificationBell({
           </div>
           {saveError && (
             <p role="alert">
-              Status baca belum tersimpan. Penyimpanan browser tidak tersedia.
+              Status baca gagal disimpan ke server. Periksa koneksi lalu coba lagi.
             </p>
           )}
           <div className="staff-notification-list">

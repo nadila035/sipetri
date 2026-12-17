@@ -8,6 +8,7 @@ import type {
 } from "../types"
 import {
   getDescendantUnitIds,
+  getOrganizationNode,
   ORGANIZATION_NODES,
   unitOptions,
 } from "../utils/organizations"
@@ -44,13 +45,40 @@ const ROLE_LABELS: Record<UserRole, string> = {
   admin: "Admin",
 }
 
+const ROLE_CARDS: Array<{
+  value: UserRole
+  title: string
+  desc: string
+  icon: "target" | "eye" | "shield"
+}> = [
+  {
+    value: "staff",
+    title: "Unit Pelapor",
+    desc: "Susun SK Tahunan, isi Laporan Triwulan, dan unggah bukti eviden.",
+    icon: "target",
+  },
+  {
+    value: "pimpinan",
+    title: "Pimpinan",
+    desc: "Pantau kepatuhan dan laporan seluruh unit di bawah koordinasinya.",
+    icon: "eye",
+  },
+  {
+    value: "admin",
+    title: "Admin",
+    desc: "Verifikasi dokumen, atur periode, master SS, dan manajemen akun.",
+    icon: "shield",
+  },
+]
+
 const AUDIT_ACTION_LABELS: Record<string, string> = {
-  document_approved: "Validasi Sudah Sesuai",
+  document_approved: "Validasi Sudah Dilaporkan",
   revision_requested: "Permintaan Revisi",
   validation_cancelled: "Batal Validasi",
   period_updated: "Perubahan Periode",
   year_added: "Tambah Tahun",
   year_deleted: "Hapus Tahun",
+  qa_cleanup: "Pembersihan Data QA",
   draft_deleted: "Hapus Draf",
   master_goal_created: "Tambah Master SS",
   master_goal_updated: "Ubah Master SS",
@@ -76,7 +104,70 @@ function formatAuditTime(iso: string): string {
   })
 }
 
-export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
+function generateReadablePassword(): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+  const lower = "abcdefghijkmnpqrstuvwxyz"
+  const digits = "23456789"
+  const symbols = "@#$%&"
+  const pick = (pool: string) => {
+    const arr = new Uint32Array(1)
+    if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+      crypto.getRandomValues(arr)
+      return pool[arr[0] % pool.length]
+    }
+    return pool[Math.floor(Math.random() * pool.length)]
+  }
+  const chars = [
+    pick(upper),
+    pick(upper),
+    pick(lower),
+    pick(lower),
+    pick(lower),
+    pick(digits),
+    pick(digits),
+    pick(symbols),
+    pick(lower),
+    pick(digits),
+    pick(upper),
+    pick(lower),
+  ]
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const tmp = chars[i]
+    chars[i] = chars[j]
+    chars[j] = tmp
+  }
+  return chars.join("")
+}
+
+function evaluatePasswordStrength(pwd: string): {
+  level: 0 | 1 | 2 | 3
+  label: string
+  tone: "weak" | "fair" | "strong"
+} {
+  const trimmed = pwd.trim()
+  if (!trimmed) return { level: 0, label: "", tone: "weak" }
+  if (trimmed.length < 6) {
+    return { level: 1, label: "Terlalu pendek (min. 6 karakter)", tone: "weak" }
+  }
+  let score = 1
+  if (trimmed.length >= 10) score += 1
+  if (/[A-Z]/.test(trimmed) && /[a-z]/.test(trimmed) && /\d/.test(trimmed)) {
+    score += 1
+  }
+  if (score >= 3) {
+    return { level: 3, label: "Kuat", tone: "strong" }
+  }
+  return { level: 2, label: "Cukup (disarankan kombinasi huruf & angka)", tone: "fair" }
+}
+
+export function AdminUserManagement({
+  notify,
+  onUsersChanged,
+}: {
+  notify: NotifyFn
+  onUsersChanged?: (users: ManagedUserAccount[]) => void
+}) {
   const { session } = useAuth()
   const [activeTab, setActiveTab] = useState<ManagementTab>("users")
 
@@ -95,11 +186,16 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
 
   const [modalMode, setModalMode] = useState<"create" | "edit" | null>(null)
   const [form, setForm] = useState<UserFormState>(EMPTY_FORM)
+  const [presetQuery, setPresetQuery] = useState("")
+  const [selectedPresetId, setSelectedPresetId] = useState("")
   const [showPassword, setShowPassword] = useState(false)
+  const [copiedPassword, setCopiedPassword] = useState(false)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState("")
 
   const [deleteTarget, setDeleteTarget] = useState<ManagedUserAccount | null>(null)
+  const [deactivateTarget, setDeactivateTarget] =
+    useState<ManagedUserAccount | null>(null)
   const [deleting, setDeleting] = useState(false)
 
   const parentUnitNames = useMemo(
@@ -112,7 +208,6 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
           "WR II",
           "WR III",
           "WR IV",
-          "Administrasi",
         ]),
       ),
     [],
@@ -122,6 +217,20 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
     () => ORGANIZATION_NODES.filter((n) => n.tier <= 2),
     [],
   )
+
+  const filteredPresetNodes = useMemo(() => {
+    const q = presetQuery.trim().toLowerCase()
+    const pool =
+      form.role === "pimpinan"
+        ? ORGANIZATION_NODES.filter((n) => n.tier <= 2)
+        : ORGANIZATION_NODES
+    if (!q) return pool
+    return pool.filter((node) =>
+      `${node.id} ${node.name} ${node.username} ${node.parentId ?? ""} ${node.bidangId}`
+        .toLowerCase()
+        .includes(q),
+    )
+  }, [presetQuery, form.role])
 
   const loadUsers = useCallback(async () => {
     setUsersLoading(true)
@@ -139,7 +248,9 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
           payload?.error || `Gagal memuat daftar akun (HTTP ${res.status}).`,
         )
       }
-      setUsers(Array.isArray(payload.users) ? payload.users : [])
+      const nextUsers = Array.isArray(payload.users) ? payload.users : []
+      setUsers(nextUsers)
+      onUsersChanged?.(nextUsers)
     } catch (err) {
       setUsersError(
         err instanceof Error
@@ -149,7 +260,7 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
     } finally {
       setUsersLoading(false)
     }
-  }, [])
+  }, [onUsersChanged])
 
   const loadAuditLogs = useCallback(async () => {
     setAuditLoading(true)
@@ -208,6 +319,14 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
     ".admin-user-delete-overlay",
   )
 
+  useDialog(
+    deactivateTarget !== null,
+    () => {
+      if (!saving) setDeactivateTarget(null)
+    },
+    ".admin-user-deactivate-overlay",
+  )
+
   const filteredUsers = useMemo(() => {
     const q = userQuery.trim().toLowerCase()
     return users.filter((u) => {
@@ -215,12 +334,16 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
       if (statusFilter === "active" && !u.active) return false
       if (statusFilter === "inactive" && u.active) return false
       if (!q) return true
+      const mapped =
+        u.role === "admin" ||
+        Boolean(getOrganizationNode(u.subUnit || u.parentUnit))
       const hay = [
         u.username,
         u.displayName,
         u.parentUnit ?? "",
         u.subUnit ?? "",
         ROLE_LABELS[u.role],
+        mapped ? "terpetakan" : "belum dipetakan",
       ]
         .join(" ")
         .toLowerCase()
@@ -232,16 +355,24 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
     let staffCount = 0
     let leaderOrAdminCount = 0
     let inactiveCount = 0
+    let unmappedCount = 0
     for (const u of users) {
       if (u.role === "staff") staffCount += 1
       else leaderOrAdminCount += 1
       if (!u.active) inactiveCount += 1
+      if (
+        u.role !== "admin" &&
+        !getOrganizationNode(u.subUnit || u.parentUnit)
+      ) {
+        unmappedCount += 1
+      }
     }
     return {
       total: users.length,
       staffCount,
       leaderOrAdminCount,
       inactiveCount,
+      unmappedCount,
     }
   }, [users])
 
@@ -271,7 +402,10 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
 
   const openCreateModal = () => {
     setForm(EMPTY_FORM)
+    setPresetQuery("")
+    setSelectedPresetId("")
     setShowPassword(false)
+    setCopiedPassword(false)
     setFormError("")
     setModalMode("create")
   }
@@ -282,34 +416,108 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
       password: "",
       displayName: u.displayName,
       role: u.role,
-      parentUnit: u.parentUnit ?? "",
-      subUnit: u.subUnit ?? "",
+      parentUnit: u.role === "admin" ? "" : (u.parentUnit ?? ""),
+      subUnit: u.role === "admin" ? "Admin" : (u.subUnit ?? ""),
       unitCode: u.unitCode ?? "",
       active: u.active,
     })
+    setPresetQuery("")
+    setSelectedPresetId("")
     setShowPassword(false)
+    setCopiedPassword(false)
     setFormError("")
     setModalMode("edit")
   }
 
+  const handleRoleChange = (nextRole: UserRole) => {
+    if (modalMode === "edit" && form.username === session?.username) return
+    setFormError("")
+    setForm((current) => {
+      if (nextRole === "admin") {
+        return {
+          ...current,
+          role: "admin",
+          displayName: current.displayName || "Admin",
+          subUnit: "Admin",
+          parentUnit: "",
+          unitCode: "",
+        }
+      }
+      if (current.role === "admin") {
+        return {
+          ...current,
+          role: nextRole,
+          displayName: current.displayName === "Admin" ? "" : current.displayName,
+          subUnit: "",
+          parentUnit: "",
+        }
+      }
+      return {
+        ...current,
+        role: nextRole,
+      }
+    })
+  }
+
   const handleApplyOrgPreset = (orgId: string) => {
+    setSelectedPresetId(orgId)
     if (!orgId) return
     const node = ORGANIZATION_NODES.find((n) => n.id === orgId)
     if (!node) return
-    const nextRole: UserRole =
-      node.tier === 1 ? "pimpinan" : "staff"
+    const nextRole: UserRole = node.tier === 1 ? "pimpinan" : "staff"
     const parentLabel =
       node.parentId && node.parentId !== node.id ? node.parentId : node.bidangId
+    setFormError("")
     setForm((current) => ({
       ...current,
-      username: current.username || node.username,
+      username: node.username,
       displayName: node.name,
       role: nextRole,
       parentUnit: parentLabel,
       subUnit: node.id,
-      unitCode: node.officialCode || "",
+      unitCode: node.officialCode && node.officialCode !== "-" ? node.officialCode : "",
     }))
   }
+
+  const handleGeneratePassword = () => {
+    const generated = generateReadablePassword()
+    setForm((cur) => ({ ...cur, password: generated }))
+    setShowPassword(true)
+    setCopiedPassword(false)
+    setFormError("")
+  }
+
+  const handleCopyPassword = async () => {
+    if (!form.password.trim()) return
+    try {
+      await navigator.clipboard.writeText(form.password.trim())
+      setCopiedPassword(true)
+      window.setTimeout(() => setCopiedPassword(false), 2200)
+    } catch {
+      notify("Gagal menyalin otomatis. Salin kata sandi secara manual.", "info")
+    }
+  }
+
+  const resolvedOrgNode = useMemo(
+    () =>
+      form.role !== "admin" && form.subUnit.trim()
+        ? getOrganizationNode(form.subUnit.trim())
+        : undefined,
+    [form.role, form.subUnit],
+  )
+
+  const leaderDescendantCount = useMemo(
+    () =>
+      form.role === "pimpinan" && form.subUnit.trim()
+        ? getDescendantUnitIds(form.subUnit.trim()).length
+        : 0,
+    [form.role, form.subUnit],
+  )
+
+  const pwdStrength = useMemo(
+    () => evaluatePasswordStrength(form.password),
+    [form.password],
+  )
 
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -317,12 +525,21 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
     setFormError("")
 
     const username = form.username.trim().toLowerCase()
-    const displayName = form.displayName.trim()
-    const subUnit = form.subUnit.trim()
-    const parentUnit = (form.parentUnit || subUnit).trim()
-    const unitCode = form.unitCode.trim()
+    const isAdminRole = form.role === "admin"
+    const displayName = isAdminRole
+      ? "Admin"
+      : form.displayName.trim()
+    const subUnit = isAdminRole ? "Admin" : form.subUnit.trim()
+    const parentUnit = isAdminRole
+      ? ""
+      : (form.parentUnit || subUnit).trim()
+    const unitCode = isAdminRole ? "" : form.unitCode.trim()
 
     if (modalMode === "create") {
+      if (!username) {
+        setFormError("Username login wajib diisi.")
+        return
+      }
       if (!/^[a-z0-9._-]{2,64}$/.test(username)) {
         setFormError(
           "Username harus 2-64 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).",
@@ -339,11 +556,15 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
     }
 
     if (!displayName) {
-      setFormError("Nama tampilan wajib diisi.")
+      setFormError("Nama resmi unit / nama tampilan wajib diisi.")
       return
     }
-    if (!subUnit) {
-      setFormError("Nama atau kode unit wajib diisi.")
+    if (!isAdminRole && !subUnit) {
+      setFormError(
+        form.role === "pimpinan"
+          ? "Lingkup koordinasi pimpinan wajib dipilih."
+          : "Kode / nama unit wajib diisi.",
+      )
       return
     }
 
@@ -376,8 +597,11 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
               parentUnit,
               subUnit,
               ...(unitCode ? { unitCode } : {}),
+              ...(form.role === "pimpinan" ? { monitoredSubUnits } : {}),
               active: form.active,
-              ...(form.password.trim() ? { newPassword: form.password.trim() } : {}),
+              ...(form.password.trim()
+                ? { newPassword: form.password.trim() }
+                : {}),
             }
 
       const res = await fetch(endpoint, {
@@ -401,8 +625,8 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
       setModalMode(null)
       notify(
         modalMode === "create"
-          ? `Akun ${username} (${displayName}) berhasil dibuat dan disimpan ke server.`
-          : `Akun ${username} berhasil diperbarui${form.password.trim() ? " beserta kata sandi barunya" : ""}.`,
+          ? `Akun @${username} (${displayName}) berhasil dibuat dan disimpan ke server.`
+          : `Akun @${username} berhasil diperbarui${form.password.trim() ? " beserta kata sandi barunya (sesi lama dicabut)" : ""}.`,
       )
       await loadUsers()
       if (activeTab === "audit") void loadAuditLogs()
@@ -415,7 +639,7 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
     }
   }
 
-  const handleToggleActive = async (target: ManagedUserAccount) => {
+  const commitToggleActive = async (target: ManagedUserAccount) => {
     if (target.username === session?.username) return
     try {
       const res = await fetch(
@@ -434,10 +658,12 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
         | { ok?: boolean; error?: string }
         | null
       if (!res.ok || !payload?.ok) {
-        throw new Error(payload?.error || `Gagal memperbarui status (HTTP ${res.status}).`)
+        throw new Error(
+          payload?.error || `Gagal memperbarui status (HTTP ${res.status}).`,
+        )
       }
       notify(
-        `Akun ${target.username} ${!target.active ? "diaktifkan kembali" : "dinonaktifkan"}.`,
+        `Akun @${target.username} ${!target.active ? "diaktifkan kembali" : "dinonaktifkan dan seluruh sesinya dicabut"}.`,
       )
       await loadUsers()
     } catch (err) {
@@ -464,10 +690,12 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
         | { ok?: boolean; error?: string }
         | null
       if (!res.ok || !payload?.ok) {
-        throw new Error(payload?.error || `Gagal menghapus akun (HTTP ${res.status}).`)
+        throw new Error(
+          payload?.error || `Gagal menghapus akun (HTTP ${res.status}).`,
+        )
       }
       notify(
-        `Akun ${deleteTarget.username} (${deleteTarget.displayName}) dihapus permanen dari server dan tercatat di log audit.`,
+        `Akun @${deleteTarget.username} (${deleteTarget.displayName}) dihapus permanen dari server dan tercatat di log audit.`,
         "info",
       )
       setDeleteTarget(null)
@@ -507,9 +735,9 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
         </div>
         <div>
           <p>
-            Akun Nonaktif
+            Nonaktif / Belum Dipetakan
             <strong className="stat-num-amber">
-              {userSummary.inactiveCount}
+              {userSummary.inactiveCount + userSummary.unmappedCount}
             </strong>
           </p>
         </div>
@@ -560,7 +788,7 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
                   onClick={openCreateModal}
                 >
                   <Icon name="plus" size={14} />
-                  <span>Tambah Akun Unit / Admin</span>
+                  <span>Tambah Akun</span>
                 </button>
               </>
             ) : (
@@ -589,7 +817,7 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
                   id="admin-user-search"
                   name="userQuery"
                   type="search"
-                  placeholder="Cari username, nama unit, atau induk unit..."
+                  placeholder="Cari username, nama unit, induk unit, atau status pemetaan..."
                   value={userQuery}
                   onChange={(e) => setUserQuery(e.target.value)}
                 />
@@ -648,7 +876,7 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
                     <th>USERNAME</th>
                     <th>NAMA TAMPILAN</th>
                     <th>PERAN</th>
-                    <th>UNIT / INDUK</th>
+                    <th>UNIT / PEMETAAN</th>
                     <th>STATUS</th>
                     <th>AKSI</th>
                   </tr>
@@ -665,11 +893,15 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
                   ) : filteredUsers.length > 0 ? (
                     filteredUsers.map((u) => {
                       const isSelf = u.username === session?.username
+                      const mappedNode =
+                        u.role === "admin"
+                          ? null
+                          : getOrganizationNode(u.subUnit || u.parentUnit)
                       return (
                         <tr key={u.username}>
                           <td>
                             <strong className="admin-unit-main">
-                              {u.username}
+                              @{u.username}
                             </strong>
                             {isSelf && (
                               <small className="admin-unit-parent">
@@ -678,7 +910,9 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
                             )}
                           </td>
                           <td>
-                            <strong>{u.displayName}</strong>
+                            <strong>
+                              {u.role === "admin" ? "Admin" : u.displayName}
+                            </strong>
                             {u.isCustom && (
                               <small className="admin-unit-parent">
                                 Akun tambahan Admin
@@ -693,11 +927,24 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
                             </span>
                           </td>
                           <td>
-                            <strong>{u.subUnit || u.parentUnit}</strong>
-                            {u.parentUnit && u.parentUnit !== u.subUnit && (
-                              <small className="admin-unit-parent">
-                                {u.parentUnit}
-                              </small>
+                            {u.role === "admin" ? (
+                              <span className="aum-map-pill is-admin">
+                                Pusat Kendali
+                              </span>
+                            ) : (
+                              <div className="aum-unit-cell">
+                                <strong>{u.subUnit || u.parentUnit}</strong>
+                                {u.parentUnit && u.parentUnit !== u.subUnit && (
+                                  <small className="admin-unit-parent">
+                                    {u.parentUnit}
+                                  </small>
+                                )}
+                                <span
+                                  className={`aum-map-pill ${mappedNode ? "is-mapped" : "is-unmapped"}`}
+                                >
+                                  {mappedNode ? "Terpetakan" : "Belum dipetakan"}
+                                </span>
+                              </div>
                             )}
                           </td>
                           <td>
@@ -734,9 +981,18 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
                                     ? `Nonaktifkan akun ${u.username}`
                                     : `Aktifkan akun ${u.username}`
                                 }
-                                onClick={() => void handleToggleActive(u)}
+                                onClick={() => {
+                                  if (u.active) {
+                                    setDeactivateTarget(u)
+                                  } else {
+                                    void commitToggleActive(u)
+                                  }
+                                }}
                               >
-                                <Icon name={u.active ? "lock" : "check"} size={15} />
+                                <Icon
+                                  name={u.active ? "lock" : "check"}
+                                  size={15}
+                                />
                               </button>
                               <button
                                 type="button"
@@ -761,9 +1017,12 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
                     <tr className="admin-empty-row">
                       <td colSpan={6} className="admin-empty-cell">
                         <div className="empty-history" role="status">
-                          <strong>Tidak ada akun yang cocok dengan pencarian</strong>
+                          <strong>
+                            Tidak ada akun yang cocok dengan pencarian
+                          </strong>
                           <span>
-                            Ubah kata kunci atau reset filter peran/status di atas.
+                            Ubah kata kunci atau reset filter peran/status di
+                            atas.
                           </span>
                         </div>
                       </td>
@@ -853,7 +1112,8 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
                           <strong>{log.actorName || log.actorUsername}</strong>
                           <small className="admin-unit-parent">
                             {log.actorUsername} ·{" "}
-                            {ROLE_LABELS[log.actorRole as UserRole] ?? log.actorRole}
+                            {ROLE_LABELS[log.actorRole as UserRole] ??
+                              log.actorRole}
                           </small>
                         </td>
                         <td>
@@ -897,232 +1157,544 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
           aria-modal="true"
           aria-labelledby="admin-user-modal-title"
         >
-          <form className="admin-undo-dialog admin-user-form-dialog" onSubmit={handleSubmitForm}>
-            <header className="admin-undo-head">
-              <span className="admin-undo-icon is-blue" aria-hidden="true">
-                <Icon name="users" size={20} />
-              </span>
-              <div>
-                <h2 id="admin-user-modal-title">
-                  {modalMode === "create"
-                    ? "Tambah Akun Pengguna Baru"
-                    : `Kelola Akun: ${form.username}`}
-                </h2>
-                <p>
-                  {modalMode === "create"
-                    ? "Buat akun unit, pimpinan, atau admin beserta kata sandi awal di database."
-                    : "Perbarui identitas unit, status aktif, atau atur ulang kata sandi pengguna."}
-                </p>
-              </div>
-            </header>
-
-            {modalMode === "create" && (
-              <label className="modal-form-field" htmlFor="admin-user-org-preset">
-                <span>Isi cepat dari struktur unit ITPLN (opsional)</span>
-                <select
-                  id="admin-user-org-preset"
-                  defaultValue=""
-                  onChange={(e) => handleApplyOrgPreset(e.target.value)}
-                >
-                  <option value="">Pilih unit bawaan untuk isi otomatis...</option>
-                  {ORGANIZATION_NODES.map((node) => (
-                    <option key={node.id} value={node.id}>
-                      {node.id} · {node.name} ({node.username})
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-
-            <div className="admin-user-form-grid">
-              <label className="modal-form-field" htmlFor="admin-user-username">
-                <span>Username Login *</span>
-                <input
-                  id="admin-user-username"
-                  type="text"
-                  required
-                  disabled={modalMode === "edit"}
-                  placeholder="Contoh: bpti atau s1-ti"
-                  value={form.username}
-                  onChange={(e) =>
-                    setForm((cur) => ({ ...cur, username: e.target.value }))
-                  }
-                />
-              </label>
-
-              <label className="modal-form-field" htmlFor="admin-user-role">
-                <span>Peran Akses *</span>
-                <select
-                  id="admin-user-role"
-                  value={form.role}
-                  disabled={
-                    modalMode === "edit" && form.username === session?.username
-                  }
-                  onChange={(e) =>
-                    setForm((cur) => ({
-                      ...cur,
-                      role: e.target.value as UserRole,
-                    }))
-                  }
-                >
-                  <option value="staff">Unit Pelapor</option>
-                  <option value="pimpinan">Pimpinan</option>
-                  <option value="admin">Admin</option>
-                </select>
-              </label>
-
-              <label className="modal-form-field is-full" htmlFor="admin-user-display">
-                <span>Nama Resmi Unit / Nama Tampilan *</span>
-                <input
-                  id="admin-user-display"
-                  type="text"
-                  required
-                  maxLength={140}
-                  placeholder="Contoh: Bagian Pengembangan Teknologi Informasi"
-                  value={form.displayName}
-                  onChange={(e) =>
-                    setForm((cur) => ({ ...cur, displayName: e.target.value }))
-                  }
-                />
-              </label>
-
-              <label className="modal-form-field" htmlFor="admin-user-subunit">
-                <span>Kode / Nama Unit *</span>
-                <input
-                  id="admin-user-subunit"
-                  type="text"
-                  required
-                  maxLength={80}
-                  placeholder="Contoh: BPTI"
-                  value={form.subUnit}
-                  onChange={(e) =>
-                    setForm((cur) => ({
-                      ...cur,
-                      subUnit: e.target.value,
-                    }))
-                  }
-                />
-              </label>
-
-              <label className="modal-form-field" htmlFor="admin-user-parent">
-                <span>Induk Unit / Bidang</span>
-                <input
-                  id="admin-user-parent"
-                  type="text"
-                  list="admin-parent-unit-list"
-                  maxLength={80}
-                  placeholder="Contoh: PMA atau FTEN"
-                  value={form.parentUnit}
-                  onChange={(e) =>
-                    setForm((cur) => ({ ...cur, parentUnit: e.target.value }))
-                  }
-                />
-                <datalist id="admin-parent-unit-list">
-                  {parentUnitNames.map((name) => (
-                    <option key={name} value={name} />
-                  ))}
-                </datalist>
-              </label>
-
-              {form.role === "pimpinan" && (
-                <label className="modal-form-field is-full" htmlFor="admin-user-leader">
-                  <span>Cakupan Koordinasi Pimpinan</span>
-                  <select
-                    id="admin-user-leader"
-                    value={form.subUnit}
-                    onChange={(e) =>
-                      setForm((cur) => ({
-                        ...cur,
-                        subUnit: e.target.value,
-                      }))
-                    }
-                  >
-                    <option value="">Pilih lingkup koordinasi...</option>
-                    {leaderUnitOptions.map((n) => (
-                      <option key={n.id} value={n.id}>
-                        {n.id} · {n.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-
-              <label className="modal-form-field is-full" htmlFor="admin-user-password">
-                <span>
-                  {modalMode === "create"
-                    ? "Kata Sandi Awal (min. 6 karakter) *"
-                    : "Reset Kata Sandi Baru (kosongkan bila tidak diubah)"}
+          <form
+            className="aum-modal"
+            noValidate
+            onSubmit={handleSubmitForm}
+          >
+            <header className="aum-modal-head">
+              <div className="aum-modal-head-left">
+                <span className="aum-modal-badge" aria-hidden="true">
+                  <Icon
+                    name={modalMode === "create" ? "users" : "edit"}
+                    size={20}
+                  />
                 </span>
-                <div className="admin-password-input-row">
-                  <input
-                    id="admin-user-password"
-                    type={showPassword ? "text" : "password"}
-                    required={modalMode === "create"}
-                    minLength={modalMode === "create" ? 6 : undefined}
-                    autoComplete="new-password"
-                    placeholder={
-                      modalMode === "create"
-                        ? "Masukkan kata sandi minimal 6 karakter"
-                        : "Isi jika ingin mengganti kata sandi pengguna"
-                    }
-                    value={form.password}
-                    onChange={(e) =>
-                      setForm((cur) => ({ ...cur, password: e.target.value }))
-                    }
-                  />
-                  <button
-                    type="button"
-                    className="admin-secondary-btn"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                  >
-                    {showPassword ? "Sembunyikan" : "Lihat"}
-                  </button>
-                </div>
-              </label>
-
-              {modalMode === "edit" && form.username !== session?.username && (
-                <label className="admin-user-checkbox-field">
-                  <input
-                    type="checkbox"
-                    checked={form.active}
-                    onChange={(e) =>
-                      setForm((cur) => ({ ...cur, active: e.target.checked }))
-                    }
-                  />
-                  <span>Akun aktif dan diizinkan masuk ke SIPETRI</span>
-                </label>
-              )}
-            </div>
-
-            {formError && (
-              <div className="admin-slot-gate-alert" role="alert">
-                <div className="admin-slot-gate-copy">
-                  <Icon name="alert" size={16} />
-                  <span>{formError}</span>
+                <div>
+                  <h2 id="admin-user-modal-title">
+                    {modalMode === "create"
+                      ? "Tambah Akun Pengguna"
+                      : `Kelola Akun · @${form.username}`}
+                  </h2>
+                  <p>
+                    {modalMode === "create"
+                      ? "Daftarkan akun unit, pimpinan, atau admin ke database server SIPETRI."
+                      : "Perbarui identitas unit, cakupan koordinasi, atau reset kata sandi."}
+                  </p>
                 </div>
               </div>
-            )}
-
-            <footer className="admin-undo-actions">
               <button
                 type="button"
-                className="secondary-button"
+                className="aum-modal-close"
+                aria-label="Tutup dialog akun"
                 disabled={saving}
                 onClick={() => setModalMode(null)}
               >
-                Batal
+                <Icon name="x" size={18} />
               </button>
-              <button
-                type="submit"
-                className="admin-primary"
-                disabled={saving}
-              >
-                {saving
-                  ? "Menyimpan..."
-                  : modalMode === "create"
-                    ? "Buat Akun"
-                    : "Simpan Perubahan"}
-              </button>
+            </header>
+
+            <div className="aum-modal-body" data-lenis-prevent>
+              {formError && (
+                <div className="aum-form-error" role="alert">
+                  <Icon name="alert" size={16} />
+                  <span>{formError}</span>
+                </div>
+              )}
+
+              <section className="aum-section" aria-labelledby="aum-sec-role">
+                <div className="aum-section-head">
+                  <span className="aum-section-kicker" id="aum-sec-role">
+                    1. PERAN AKSES
+                  </span>
+                  {modalMode === "edit" &&
+                    form.username === session?.username && (
+                      <span className="aum-section-note">
+                        Peran akun sendiri terkunci
+                      </span>
+                    )}
+                </div>
+                <div
+                  className="aum-role-grid"
+                  role="radiogroup"
+                  aria-labelledby="aum-sec-role"
+                >
+                  {ROLE_CARDS.map((card) => {
+                    const selected = form.role === card.value
+                    const disabled =
+                      modalMode === "edit" &&
+                      form.username === session?.username
+                    return (
+                      <button
+                        key={card.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        disabled={disabled}
+                        className={`aum-role-card${selected ? " is-selected" : ""}`}
+                        onClick={() => handleRoleChange(card.value)}
+                      >
+                        <div className="aum-role-card-top">
+                          <span className="aum-role-icon" aria-hidden="true">
+                            <Icon name={card.icon} size={16} />
+                          </span>
+                          <span className="aum-role-radio" aria-hidden="true" />
+                        </div>
+                        <strong>{card.title}</strong>
+                        <small>{card.desc}</small>
+                      </button>
+                    )
+                  })}
+                </div>
+              </section>
+
+              <section className="aum-section" aria-labelledby="aum-sec-identity">
+                <div className="aum-section-head">
+                  <span className="aum-section-kicker" id="aum-sec-identity">
+                    2. IDENTITAS &amp; STRUKTUR ORGANISASI
+                  </span>
+                </div>
+
+                {modalMode === "create" && form.role !== "admin" && (
+                  <div className="aum-preset-box">
+                    <div className="aum-preset-head">
+                      <label htmlFor="admin-user-org-preset">
+                        Isi Cepat dari Struktur ITPLN (Opsional)
+                      </label>
+                      {selectedPresetId && (
+                        <button
+                          type="button"
+                          className="aum-link-reset"
+                          onClick={() => {
+                            setSelectedPresetId("")
+                            setPresetQuery("")
+                            setForm((cur) => ({
+                              ...EMPTY_FORM,
+                              role: cur.role,
+                              password: cur.password,
+                            }))
+                          }}
+                        >
+                          Kosongkan isian
+                        </button>
+                      )}
+                    </div>
+                    <div className="aum-preset-controls">
+                      <label
+                        className="aum-preset-search"
+                        htmlFor="admin-user-preset-search"
+                      >
+                        <Icon name="search" size={14} />
+                        <input
+                          id="admin-user-preset-search"
+                          type="search"
+                          placeholder="Cari kode/nama unit (mis. BPTI, S1-TI, WR I)..."
+                          value={presetQuery}
+                          onChange={(e) => setPresetQuery(e.target.value)}
+                        />
+                      </label>
+                      <select
+                        id="admin-user-org-preset"
+                        aria-label="Pilih unit bawaan ITPLN"
+                        value={selectedPresetId}
+                        onChange={(e) => handleApplyOrgPreset(e.target.value)}
+                      >
+                        <option value="">
+                          Pilih unit bawaan ({filteredPresetNodes.length}{" "}
+                          tersedia)...
+                        </option>
+                        {filteredPresetNodes.map((node) => (
+                          <option key={node.id} value={node.id}>
+                            {node.id} · {node.name} (@{node.username})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                <div className="aum-grid-2">
+                  <div className="aum-field">
+                    <label htmlFor="admin-user-username">
+                      Username Login <b aria-hidden="true">*</b>
+                    </label>
+                    <div
+                      className={`aum-input-prefix${modalMode === "edit" ? " is-locked" : ""}`}
+                    >
+                      <span aria-hidden="true">@</span>
+                      <input
+                        id="admin-user-username"
+                        type="text"
+                        disabled={modalMode === "edit"}
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="contoh: bpti atau s1-ti"
+                        value={form.username}
+                        onChange={(e) => {
+                          setFormError("")
+                          setForm((cur) => ({
+                            ...cur,
+                            username: e.target.value.toLowerCase(),
+                          }))
+                        }}
+                      />
+                      {modalMode === "edit" && (
+                        <small className="aum-locked-tag">Terkunci</small>
+                      )}
+                    </div>
+                    <small className="aum-field-hint">
+                      2-64 karakter huruf kecil, angka, titik, -, atau _
+                    </small>
+                  </div>
+
+                  {form.role !== "admin" ? (
+                    <div className="aum-field">
+                      <label htmlFor="admin-user-unitcode">
+                        Kode Resmi Unit (Opsional)
+                      </label>
+                      <input
+                        id="admin-user-unitcode"
+                        type="text"
+                        maxLength={24}
+                        placeholder="Contoh: A01, B12, atau F04"
+                        value={form.unitCode}
+                        onChange={(e) =>
+                          setForm((cur) => ({
+                            ...cur,
+                            unitCode: e.target.value,
+                          }))
+                        }
+                      />
+                      <small className="aum-field-hint">
+                        Kode surat atau kode organisasi ITPLN bila ada
+                      </small>
+                    </div>
+                  ) : (
+                    <div className="aum-field">
+                      <label htmlFor="admin-user-display-readonly">
+                        Nama Tampilan Sistem
+                      </label>
+                      <input
+                        id="admin-user-display-readonly"
+                        type="text"
+                        value="Admin"
+                        disabled
+                      />
+                      <small className="aum-field-hint">
+                        Akun Admin selalu tampil seragam sebagai &quot;Admin&quot;
+                      </small>
+                    </div>
+                  )}
+
+                  {form.role !== "admin" && (
+                    <div className="aum-field is-full">
+                      <div className="aum-label-row">
+                        <label htmlFor="admin-user-display">
+                          Nama Resmi Unit / Nama Tampilan{" "}
+                          <b aria-hidden="true">*</b>
+                        </label>
+                        <small className="aum-char-count">
+                          {form.displayName.length}/140
+                        </small>
+                      </div>
+                      <input
+                        id="admin-user-display"
+                        type="text"
+                        maxLength={140}
+                        placeholder="Contoh: Bagian Pengembangan Teknologi Informasi"
+                        value={form.displayName}
+                        onChange={(e) => {
+                          setFormError("")
+                          setForm((cur) => ({
+                            ...cur,
+                            displayName: e.target.value,
+                          }))
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {form.role === "staff" && (
+                    <>
+                      <div className="aum-field">
+                        <label htmlFor="admin-user-subunit">
+                          Kode / Singkatan Unit <b aria-hidden="true">*</b>
+                        </label>
+                        <input
+                          id="admin-user-subunit"
+                          type="text"
+                          maxLength={80}
+                          placeholder="Contoh: BPTI atau Prodi S1-TI"
+                          value={form.subUnit}
+                          onChange={(e) => {
+                            setFormError("")
+                            setForm((cur) => ({
+                              ...cur,
+                              subUnit: e.target.value,
+                            }))
+                          }}
+                        />
+                      </div>
+
+                      <div className="aum-field">
+                        <label htmlFor="admin-user-parent">
+                          Induk Unit / Fakultas / Bidang
+                        </label>
+                        <input
+                          id="admin-user-parent"
+                          type="text"
+                          list="admin-parent-unit-list"
+                          maxLength={80}
+                          placeholder="Contoh: FTEN, PMA, atau WR I"
+                          value={form.parentUnit}
+                          onChange={(e) =>
+                            setForm((cur) => ({
+                              ...cur,
+                              parentUnit: e.target.value,
+                            }))
+                          }
+                        />
+                        <datalist id="admin-parent-unit-list">
+                          {parentUnitNames.map((name) => (
+                            <option key={name} value={name} />
+                          ))}
+                        </datalist>
+                      </div>
+                    </>
+                  )}
+
+                  {form.role === "pimpinan" && (
+                    <>
+                      <div className="aum-field">
+                        <label htmlFor="admin-user-leader">
+                          Lingkup Koordinasi Pimpinan{" "}
+                          <b aria-hidden="true">*</b>
+                        </label>
+                        <select
+                          id="admin-user-leader"
+                          value={form.subUnit}
+                          onChange={(e) => {
+                            const nextId = e.target.value
+                            const node = ORGANIZATION_NODES.find(
+                              (n) => n.id === nextId,
+                            )
+                            setFormError("")
+                            setForm((cur) => ({
+                              ...cur,
+                              subUnit: nextId,
+                              parentUnit:
+                                node?.parentId || node?.bidangId || cur.parentUnit,
+                              displayName:
+                                cur.displayName || node?.name || "",
+                            }))
+                          }}
+                        >
+                          <option value="">Pilih lingkup koordinasi...</option>
+                          {leaderUnitOptions.map((n) => (
+                            <option key={n.id} value={n.id}>
+                              {n.id} · {n.name}
+                            </option>
+                          ))}
+                        </select>
+                        {form.subUnit && (
+                          <small className="aum-field-hint">
+                            Memantau {leaderDescendantCount} unit naungan secara
+                            otomatis
+                          </small>
+                        )}
+                      </div>
+
+                      <div className="aum-field">
+                        <label htmlFor="admin-user-parent">
+                          Induk / Atasan Langsung
+                        </label>
+                        <input
+                          id="admin-user-parent"
+                          type="text"
+                          list="admin-parent-unit-list"
+                          maxLength={80}
+                          placeholder="Contoh: Rektor"
+                          value={form.parentUnit}
+                          onChange={(e) =>
+                            setForm((cur) => ({
+                              ...cur,
+                              parentUnit: e.target.value,
+                            }))
+                          }
+                        />
+                        <datalist id="admin-parent-unit-list">
+                          {parentUnitNames.map((name) => (
+                            <option key={name} value={name} />
+                          ))}
+                        </datalist>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {form.role !== "admin" && form.subUnit.trim() !== "" && (
+                  <div
+                    className={`aum-mapping-card ${resolvedOrgNode ? "is-mapped" : "is-unmapped"}`}
+                    role="status"
+                  >
+                    <Icon
+                      name={resolvedOrgNode ? "check" : "alert"}
+                      size={16}
+                    />
+                    <div>
+                      <strong>
+                        {resolvedOrgNode
+                          ? `Terpetakan di Struktur ITPLN (${resolvedOrgNode.bidangId})`
+                          : "Unit Baru (Belum Dipetakan di Struktur Bawaan)"}
+                      </strong>
+                      <span>
+                        {resolvedOrgNode
+                          ? `Otomatis masuk grafik kepatuhan, matriks tahunan, dan monitoring keterlambatan di bawah ${resolvedOrgNode.parentId || resolvedOrgNode.bidangId}.`
+                          : "Akun tetap dapat menyusun SK dan Laporan Triwulan penuh, serta tampil dengan label 'Belum dipetakan' di Monitoring."}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {form.role === "admin" && (
+                  <div className="aum-mapping-card is-mapped">
+                    <Icon name="shield" size={16} />
+                    <div>
+                      <strong>Akses Penuh Pusat Kendali Admin</strong>
+                      <span>
+                        Dapat memverifikasi dokumen, mengatur periode WIB,
+                        mengelola Master SS, dan mengaudit seluruh akun.
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              <section className="aum-section" aria-labelledby="aum-sec-security">
+                <div className="aum-section-head">
+                  <span className="aum-section-kicker" id="aum-sec-security">
+                    3. KEAMANAN &amp; KATA SANDI
+                  </span>
+                </div>
+
+                <div className="aum-field">
+                  <div className="aum-label-row">
+                    <label htmlFor="admin-user-password">
+                      {modalMode === "create" ? (
+                        <>
+                          Kata Sandi Awal <b aria-hidden="true">*</b>
+                        </>
+                      ) : (
+                        "Reset Kata Sandi Baru (Opsional)"
+                      )}
+                    </label>
+                    <div className="aum-pwd-tools">
+                      <button
+                        type="button"
+                        className="aum-tool-btn"
+                        onClick={handleGeneratePassword}
+                      >
+                        Buat Sandi Acak
+                      </button>
+                      {form.password.trim() !== "" && (
+                        <button
+                          type="button"
+                          className="aum-tool-btn"
+                          onClick={() => void handleCopyPassword()}
+                        >
+                          {copiedPassword ? "Tersalin" : "Salin"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="aum-password-box">
+                    <input
+                      id="admin-user-password"
+                      type={showPassword ? "text" : "password"}
+                      autoComplete="new-password"
+                      placeholder={
+                        modalMode === "create"
+                          ? "Minimal 6 karakter (atau klik Buat Sandi Acak)"
+                          : "Kosongkan bila tidak ingin mengubah kata sandi"
+                      }
+                      value={form.password}
+                      onChange={(e) => {
+                        setFormError("")
+                        setForm((cur) => ({ ...cur, password: e.target.value }))
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="aum-eye-btn"
+                      aria-label={
+                        showPassword
+                          ? "Sembunyikan kata sandi"
+                          : "Tampilkan kata sandi"
+                      }
+                      onClick={() => setShowPassword((prev) => !prev)}
+                    >
+                      <Icon name="eye" size={16} />
+                      <span>{showPassword ? "Tutup" : "Lihat"}</span>
+                    </button>
+                  </div>
+
+                  {pwdStrength.level > 0 && (
+                    <div className={`aum-pwd-strength is-${pwdStrength.tone}`}>
+                      <div className="aum-pwd-bars" aria-hidden="true">
+                        <span className={pwdStrength.level >= 1 ? "on" : ""} />
+                        <span className={pwdStrength.level >= 2 ? "on" : ""} />
+                        <span className={pwdStrength.level >= 3 ? "on" : ""} />
+                      </div>
+                      <small>{pwdStrength.label}</small>
+                    </div>
+                  )}
+                </div>
+
+                {modalMode === "edit" && form.username !== session?.username && (
+                  <label className="aum-status-toggle">
+                    <input
+                      type="checkbox"
+                      checked={form.active}
+                      onChange={(e) =>
+                        setForm((cur) => ({ ...cur, active: e.target.checked }))
+                      }
+                    />
+                    <div>
+                      <strong>Akun aktif dan diizinkan masuk ke SIPETRI</strong>
+                      <small>
+                        Menonaktifkan akun akan langsung mencabut sesi aktifnya.
+                      </small>
+                    </div>
+                  </label>
+                )}
+              </section>
+            </div>
+
+            <footer className="aum-modal-foot">
+              <span className="aum-foot-note">
+                Tersimpan di server database &amp; dicatat pada Log Audit.
+              </span>
+              <div className="aum-foot-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={saving}
+                  onClick={() => setModalMode(null)}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="admin-primary"
+                  disabled={saving}
+                >
+                  {saving
+                    ? "Menyimpan..."
+                    : modalMode === "create"
+                      ? "Buat Akun"
+                      : "Simpan Perubahan"}
+                </button>
+              </div>
             </footer>
           </form>
           <button
@@ -1130,6 +1702,61 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
             className="overlay-close"
             aria-label="Tutup dialog akun"
             onClick={() => !saving && setModalMode(null)}
+          />
+        </div>
+      )}
+
+      {deactivateTarget && (
+        <div
+          className="submit-success-overlay admin-user-deactivate-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-user-deactivate-title"
+        >
+          <div className="admin-undo-dialog">
+            <header className="admin-undo-head">
+              <span className="admin-undo-icon" aria-hidden="true">
+                <Icon name="lock" size={20} />
+              </span>
+              <div>
+                <h2 id="admin-user-deactivate-title">Nonaktifkan Akun?</h2>
+                <p>
+                  @{deactivateTarget.username} · {deactivateTarget.displayName}
+                </p>
+              </div>
+            </header>
+            <p className="admin-undo-copy">
+              Akun <strong>@{deactivateTarget.username}</strong> tidak akan dapat
+              masuk ke SIPETRI dan seluruh sesi aktifnya di perangkat lain akan
+              langsung dicabut. Akun tetap dapat diaktifkan kembali kapan saja.
+            </p>
+            <footer className="admin-undo-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setDeactivateTarget(null)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="admin-undo-confirm-btn"
+                onClick={() => {
+                  const target = deactivateTarget
+                  setDeactivateTarget(null)
+                  void commitToggleActive(target)
+                }}
+              >
+                <Icon name="lock" size={15} />
+                <span>Ya, Nonaktifkan Akun</span>
+              </button>
+            </footer>
+          </div>
+          <button
+            type="button"
+            className="overlay-close"
+            aria-label="Tutup konfirmasi nonaktifkan akun"
+            onClick={() => setDeactivateTarget(null)}
           />
         </div>
       )}
@@ -1149,15 +1776,15 @@ export function AdminUserManagement({ notify }: { notify: NotifyFn }) {
               <div>
                 <h2 id="admin-user-delete-title">Hapus Akun Pengguna?</h2>
                 <p>
-                  {deleteTarget.username} · {deleteTarget.displayName}
+                  @{deleteTarget.username} · {deleteTarget.displayName}
                 </p>
               </div>
             </header>
             <p className="admin-undo-copy">
-              Akun <strong>{deleteTarget.username}</strong> akan dihapus permanen
-              dari database server dan tidak lagi dapat digunakan untuk masuk.
-              Riwayat dokumen pelaporan unit tetap tersimpan, dan Admin dapat
-              membuat ulang akun dengan kata sandi baru kapan saja.
+              Akun <strong>@{deleteTarget.username}</strong> akan dihapus
+              permanen dari database server dan tidak lagi dapat digunakan untuk
+              masuk. Riwayat dokumen pelaporan unit tetap tersimpan, dan Admin
+              dapat membuat ulang akun dengan kata sandi baru kapan saja.
             </p>
             <footer className="admin-undo-actions">
               <button

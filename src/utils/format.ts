@@ -1,7 +1,14 @@
-import type { HistoryRecord, LateStatus } from "../types/index.ts"
+import type {
+  EvidenceAttachment,
+  HistoryRecord,
+  LateStatus,
+  ReportRealStatus,
+} from "../types/index.ts"
 import { formatStageWithTargetTime } from "./drafts.ts"
 import { resolveOrganization } from "./organizations.ts"
 import { getSasaranKinerjaReviewCriteria } from "./review.ts"
+import { deriveTargetRealStatus } from "./statusRules.ts"
+import { quarterFromMonth } from "./workflow.ts"
 
 /**
  * Standar baku kode dokumen Laporan Triwulan:
@@ -217,10 +224,10 @@ export function computeTableMergeSpans(
     let programSpan = 1
     let programEndIndex = i
     if (pKey) {
-      const sameGoalPrev = i > 0 && goalKeys[i - 1] === gKey
+      const sameGoalPrev = i > 0 && Boolean(gKey) && goalKeys[i - 1] === gKey
       if (sameGoalPrev && progKeys[i - 1] === pKey) {
         programSpan = 0
-      } else {
+      } else if (gKey) {
         let j = i
         while (
           j + 1 < n &&
@@ -336,7 +343,9 @@ export type TriwulanDisplaySasaran = {
   solutionTime: string
   notes: string
   evidence: string
+  evidenceFile?: EvidenceAttachment
   lateStatus?: LateStatus
+  realStatus?: ReportRealStatus
   adminLateNote?: string
   isLockedCompleted?: boolean
   completedInQuarter?: string
@@ -515,6 +524,22 @@ export function getTriwulanData(
               isSubmitted: record.status !== "Draf",
             },
           )
+          const pctNumeric = sas.isLockedCompleted
+            ? 100
+            : Number.parseFloat((sas.percentage ?? "").replace("%", "").replace(",", ".")) || 0
+          const targetQ =
+            sas.targetQuarter ||
+            quarterFromMonth(sas.monthEnd || sas.monthStart) ||
+            recordQuarter ||
+            "I"
+          const resolvedRealStatus = deriveTargetRealStatus({
+            percentage: pctNumeric,
+            targetQuarter: targetQ,
+            currentQuarter: recordQuarter || "I",
+            completedInQuarter: sas.completedInQuarter,
+            isTw4Ended: recordQuarter === "IV" && record.status !== "Draf",
+            adminLateStatus: resolvedLateStatus,
+          })
           return {
             id: sasId,
             strategicGoal:
@@ -533,7 +558,9 @@ export function getTriwulanData(
             solutionTime: sas.solutionTime || "-",
             notes: sas.notes || "-",
             evidence: sas.evidence || "-",
+            evidenceFile: sas.evidenceFile,
             lateStatus: resolvedLateStatus,
+            realStatus: resolvedRealStatus,
             adminLateNote: sas.adminLateNote,
             isLockedCompleted: sas.isLockedCompleted,
             completedInQuarter: sas.completedInQuarter,
@@ -556,7 +583,6 @@ export function getTriwulanData(
   }
 
   const items = record.items || []
-  const progsMap: { [progKey: string]: TriwulanDisplayProgram } = {}
   const progsList: TriwulanDisplayProgram[] = []
 
   for (let i = 0; i < items.length; i += stride) {
@@ -621,18 +647,20 @@ export function getTriwulanData(
       baseIdx: i,
     }
 
-    const groupKey = `${goalVal}||${progVal}`
-    if (!progsMap[groupKey]) {
-      const newProg: TriwulanDisplayProgram = {
+    const lastProg = progsList[progsList.length - 1]
+    if (
+      lastProg &&
+      lastProg.strategicGoal === goalVal &&
+      lastProg.program === progVal
+    ) {
+      lastProg.sasaranList.push(sasObj)
+    } else {
+      progsList.push({
         id: `prog-${progsList.length + 1}`,
         strategicGoal: goalVal,
         program: progVal,
         sasaranList: [sasObj],
-      }
-      progsMap[groupKey] = newProg
-      progsList.push(newProg)
-    } else {
-      progsMap[groupKey].sasaranList.push(sasObj)
+      })
     }
   }
 

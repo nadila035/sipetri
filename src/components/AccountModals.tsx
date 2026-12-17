@@ -21,10 +21,12 @@ export function AccountInfoModal({
   open,
   session,
   onClose,
+  onPasswordChanged,
 }: {
   open: boolean
   session: AuthSession
   onClose: () => void
+  onPasswordChanged?: (rotatedSession?: AuthSession) => void
 }) {
   const [showPasswordForm, setShowPasswordForm] = useState(false)
   const [currentPassword, setCurrentPassword] = useState("")
@@ -95,7 +97,12 @@ export function AccountInfoModal({
         }),
       })
       const payload = (await res.json().catch(() => null)) as
-        | { ok?: boolean; error?: string }
+        | {
+            ok?: boolean
+            error?: string
+            message?: string
+            session?: AuthSession
+          }
         | null
       if (!res.ok || !payload?.ok) {
         setPwError(
@@ -108,9 +115,11 @@ export function AccountInfoModal({
       setNewPassword("")
       setConfirmPassword("")
       setPwSuccess(
-        "Kata sandi berhasil diperbarui dan tersimpan aman di server. Gunakan kata sandi baru pada sesi masuk berikutnya.",
+        payload.message ||
+          "Kata sandi berhasil diperbarui. Sesi di perangkat atau browser lain telah dicabut.",
       )
       setShowPasswordForm(false)
+      onPasswordChanged?.(payload.session)
     } catch {
       setPwError(
         "Tidak dapat terhubung ke server untuk mengganti kata sandi. Periksa koneksi Anda.",
@@ -143,9 +152,9 @@ export function AccountInfoModal({
             <dt>Peran Akun</dt>
             <dd>{getRoleDisplayLabel(session.role)}</dd>
           </div>
-          {session.tier && (
+          {session.role !== "admin" && session.tier && (
             <div>
-              <dt>Jenjang & Jabatan</dt>
+              <dt>Jenjang &amp; Jabatan</dt>
               <dd>
                 Tingkat {session.tier} · {session.tierLabel}
                 {session.positionTitle ? ` (${session.positionTitle})` : ""}

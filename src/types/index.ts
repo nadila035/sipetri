@@ -79,6 +79,7 @@ export type AuditLogEntry = {
 export type ManagedUserAccount = AuthAccountSummary & {
   active: boolean
   isCustom?: boolean
+  tokenVersion?: number
   updatedAt?: string
 }
 
@@ -116,7 +117,7 @@ export type ReportRealStatus =
   | "Belum Selesai dan Terlewat"
   | "Selesai Terlambat"
   | "Tidak Terselesaikan"
-  | "Tidak Melaporkan"
+  | "Tidak Terlaporkan"
 
 export type ReportRow = {
   strategicGoal?: string
@@ -291,6 +292,7 @@ export type BroadcastPresetOptions = {
   scope: NotificationTargetScope
   targetUnit?: string
   year?: string
+  quarter?: string
   priority?: NotificationPriority
   targetMenu?: string
   templateLabel?: string
@@ -312,6 +314,7 @@ export type NotificationCategory =
   | "deadline_reminder"
   | "master_strategy_updated"
   | "validation_cancelled"
+  | "password_changed"
 
 export type AppNotification = {
   id: string
@@ -360,6 +363,7 @@ export type AuthAccountSummary = {
 
 export type AuthSession = AuthAccountSummary & {
   loggedInAt: string
+  tokenVersion?: number
 }
 
 export type LoginResult =

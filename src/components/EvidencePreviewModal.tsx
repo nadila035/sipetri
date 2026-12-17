@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import type { EvidenceAttachment } from "../types"
 import { useDialog } from "../utils/useDialog"
 import { isUploadedEvidenceUrl } from "../utils/triwulanInput"
@@ -20,6 +20,21 @@ function formatFileSize(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
+function inferMimeFromName(nameOrUrl?: string): string {
+  const clean = (nameOrUrl || "").split("?")[0].toLowerCase()
+  if (clean.endsWith(".pdf")) return "application/pdf"
+  if (clean.endsWith(".png")) return "image/png"
+  if (clean.endsWith(".jpg") || clean.endsWith(".jpeg")) return "image/jpeg"
+  if (clean.endsWith(".webp")) return "image/webp"
+  if (clean.endsWith(".docx"))
+    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  if (clean.endsWith(".doc")) return "application/msword"
+  if (clean.endsWith(".xlsx"))
+    return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  if (clean.endsWith(".xls")) return "application/vnd.ms-excel"
+  return ""
+}
+
 export function EvidencePreviewModal({
   target,
   onClose,
@@ -32,20 +47,70 @@ export function EvidencePreviewModal({
   const [localAttachment, setLocalAttachment] = useState<
     EvidenceAttachment | undefined
   >(target?.attachment)
+  const [detectedMime, setDetectedMime] = useState("")
+  const [previewError, setPreviewError] = useState("")
+
+  // Reset modal state whenever target changes (Item 27: no stale error/attachment)
+  useEffect(() => {
+    setVerifyError("")
+    setPreviewError("")
+    setVerifying(false)
+    setLocalAttachment(target?.attachment)
+    setDetectedMime(
+      target?.attachment?.mimeType ||
+        inferMimeFromName(target?.attachment?.name || target?.url) ||
+        "",
+    )
+  }, [target?.url, target?.attachment?.id, target?.attachment?.mimeType, target?.attachment?.name])
+
+  const attachment =
+    localAttachment?.id && localAttachment.id === target?.attachment?.id
+      ? localAttachment
+      : target?.attachment
+  const url = (attachment?.url || target?.url || "").trim()
+  const isUploaded = Boolean(attachment || isUploadedEvidenceUrl(url))
+
+  // Sniff Content-Type for uploaded files when attachment metadata was omitted
+  useEffect(() => {
+    if (!target || !isUploaded || !url || detectedMime) return
+    let cancelled = false
+    fetch(url, { method: "GET", credentials: "include" })
+      .then((res) => {
+        if (cancelled) return
+        if (!res.ok) {
+          setPreviewError(
+            res.status === 403
+              ? "Anda tidak memiliki izin mengakses berkas bukti ini."
+              : res.status === 404
+                ? "Berkas bukti tidak ditemukan di server."
+                : `Gagal memuat berkas bukti (HTTP ${res.status}).`,
+          )
+          return
+        }
+        const ct = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase()
+        if (ct) setDetectedMime(ct)
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPreviewError("Gagal memeriksa pratinjau berkas dari server.")
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [target, isUploaded, url, detectedMime])
 
   useDialog(Boolean(target), onClose, ".evidence-preview-overlay")
 
   if (!target) return null
 
-  const attachment =
-    localAttachment?.id === target.attachment?.id
-      ? localAttachment
-      : target.attachment
-  const url = (attachment?.url || target.url || "").trim()
-  const isUploaded = Boolean(attachment || isUploadedEvidenceUrl(url))
-  const mime = (attachment?.mimeType || "").toLowerCase()
+  const mime = (attachment?.mimeType || detectedMime || inferMimeFromName(attachment?.name || url)).toLowerCase()
   const isImage = mime.startsWith("image/")
   const isPdf = mime === "application/pdf"
+  const downloadHref = isUploaded
+    ? `${url}${url.includes("?") ? "&" : "?"}download=1`
+    : url
+  const downloadFilename = attachment?.name || "berkas-eviden"
 
   const handleToggleVerify = async () => {
     if (!attachment?.id || verifying) return
@@ -135,9 +200,32 @@ export function EvidencePreviewModal({
             </div>
           )}
 
-          {isUploaded && isImage ? (
+          {previewError ? (
+            <div className="evidence-preview-external-box" role="alert">
+              <Icon name="alert" size={28} />
+              <strong>Pratinjau tidak dapat ditampilkan</strong>
+              <p className="evidence-preview-url">{previewError}</p>
+              <a
+                href={downloadHref}
+                download={isUploaded ? downloadFilename : undefined}
+                target={isUploaded ? undefined : "_blank"}
+                rel={isUploaded ? undefined : "noopener noreferrer"}
+                className="primary-button"
+              >
+                {isUploaded ? "Unduh Berkas" : "Buka Tautan Bukti"}
+              </a>
+            </div>
+          ) : isUploaded && isImage ? (
             <div className="evidence-preview-canvas">
-              <img src={url} alt={attachment?.name || target.title} />
+              <img
+                src={url}
+                alt={attachment?.name || target.title}
+                onError={() =>
+                  setPreviewError(
+                    "Gambar gagal dimuat di pratinjau. Gunakan tombol Unduh Berkas di bawah.",
+                  )
+                }
+              />
             </div>
           ) : isUploaded && isPdf ? (
             <div className="evidence-preview-canvas is-pdf">
@@ -154,14 +242,19 @@ export function EvidencePreviewModal({
                   ? attachment?.name || "Dokumen Eviden"
                   : "Tautan Penyimpanan Cloud"}
               </strong>
-              <p className="evidence-preview-url">{url}</p>
+              <p className="evidence-preview-url">
+                {isUploaded
+                  ? "Format dokumen Office (.doc/.docx/.xls/.xlsx) dapat langsung diunduh untuk dibuka di aplikasi perangkat Anda."
+                  : url}
+              </p>
               <a
-                href={url}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={downloadHref}
+                download={isUploaded ? downloadFilename : undefined}
+                target={isUploaded ? undefined : "_blank"}
+                rel={isUploaded ? undefined : "noopener noreferrer"}
                 className="primary-button"
               >
-                {isUploaded ? "Unduh / Buka Berkas" : "Buka Tautan Bukti"}
+                {isUploaded ? "Unduh Berkas" : "Buka Tautan Bukti"}
               </a>
             </div>
           )}
@@ -170,14 +263,26 @@ export function EvidencePreviewModal({
         <footer className="evidence-preview-foot">
           <div className="evidence-preview-foot-left">
             <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
+              href={downloadHref}
+              download={isUploaded ? downloadFilename : undefined}
+              target={isUploaded ? undefined : "_blank"}
+              rel={isUploaded ? undefined : "noopener noreferrer"}
               className="secondary-button"
             >
               <Icon name="download" size={14} />
               <span>{isUploaded ? "Unduh Berkas" : "Buka di Tab Baru"}</span>
             </a>
+            {isUploaded && (
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="secondary-button"
+              >
+                <Icon name="eye" size={14} />
+                <span>Buka Tab Baru</span>
+              </a>
+            )}
             {target.canVerify && attachment?.id && (
               <button
                 type="button"

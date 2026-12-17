@@ -269,8 +269,17 @@ export function Dashboard({
   })
   const overduePendingCount = lateItems.filter(
     (item) =>
-      item.lateStatus === "Terlambat" ||
-      item.lateStatus === "Tidak Terselesaikan",
+      item.lateTrigger !== "unsubmitted_period" &&
+      (item.realStatus === "Tidak Terselesaikan" ||
+        item.realStatus === "Belum Selesai dan Terlewat"),
+  ).length
+  const unsubmittedPeriodCount = lateItems.filter(
+    (item) => item.lateTrigger === "unsubmitted_period",
+  ).length
+  const completedLateCount = lateItems.filter(
+    (item) =>
+      item.realStatus === "Selesai Terlambat" ||
+      item.lateStatus === "Pencapaian Terlambat",
   ).length
 
   const annualRecord = unitRecords.find(
@@ -294,6 +303,13 @@ export function Dashboard({
       !record.unsubmittedClosed &&
       record.period === `Triwulan ${quarter} · ${year}` &&
       record.status !== "Draf",
+  )
+  const activeQuarterDraft = unitRecords.find(
+    (record) =>
+      record.type === "Laporan Triwulan" &&
+      !record.unsubmittedClosed &&
+      record.period === `Triwulan ${quarter} · ${year}` &&
+      record.status === "Draf",
   )
 
   const activeAchievement = useMemo(
@@ -348,7 +364,7 @@ export function Dashboard({
 
   const annualRkaStatusLabel =
     prereq.status === "approved"
-      ? "Status RKA: Sudah Sesuai"
+      ? "Status RKA: Sudah Dilaporkan"
       : prereq.status === "waiting"
         ? "Status RKA: Menunggu Verifikasi"
         : prereq.status === "revision"
@@ -395,18 +411,40 @@ export function Dashboard({
   const approvedDocCount = yearUnitRecords.filter(
     (r) => r.status === "Disetujui" && !r.unsubmittedClosed,
   ).length
+  const waitingDocCount = yearUnitRecords.filter(
+    (r) => r.status === "Menunggu" && !r.unsubmittedClosed,
+  ).length
+  const revisionDocCount = yearUnitRecords.filter(
+    (r) => r.status === "Revisi" && !r.unsubmittedClosed,
+  ).length
   const draftDocCount = yearUnitRecords.filter((r) => r.status === "Draf").length
 
+  const archiveSummaryParts: string[] = []
+  if (approvedDocCount > 0 || yearUnitRecords.length === 0) {
+    archiveSummaryParts.push(`${approvedDocCount} sudah dilaporkan`)
+  }
+  if (waitingDocCount > 0) {
+    archiveSummaryParts.push(`${waitingDocCount} menunggu`)
+  }
+  if (revisionDocCount > 0) {
+    archiveSummaryParts.push(`${revisionDocCount} revisi`)
+  }
+  if (draftDocCount > 0) {
+    archiveSummaryParts.push(`${draftDocCount} draf`)
+  }
+  const archiveSummaryText = archiveSummaryParts.join(" · ")
+
+  const activeConditionRecord = activeQuarterSubmitted ?? activeQuarterDraft
   const activeConditionSummary = useMemo(
     () =>
       summarizeQuarterRealCondition({
-        record: activeQuarterSubmitted,
+        record: activeConditionRecord,
         quarter,
         year,
         periods: data.periods,
         nowMs,
       }),
-    [activeQuarterSubmitted, quarter, year, data.periods, nowMs],
+    [activeConditionRecord, quarter, year, data.periods, nowMs],
   )
 
   const annualRawStatus =
@@ -447,12 +485,13 @@ export function Dashboard({
           Boolean(record.unsubmittedClosed) &&
           record.period === `Triwulan ${q} · ${year}`,
       )
-      const hasDraft = yearUnitRecords.some(
+      const draftRecord = yearUnitRecords.find(
         (record) =>
           record.type === "Laporan Triwulan" &&
           record.period === `Triwulan ${q} · ${year}` &&
           record.status === "Draf",
       )
+      const hasDraft = Boolean(draftRecord)
       const qPeriod = data.periods[`${year}-${q}`]
       const qPeriodState = getPeriodState(qPeriod, nowMs)
       const isClosedUnsubmitted =
@@ -484,7 +523,10 @@ export function Dashboard({
                 (prereq.canAccessTriwulan
                   ? qPeriodState.canSubmit
                     ? "Siap Diisi"
-                    : "Terkunci"
+                    : qPeriodState.status === "unscheduled" ||
+                        qPeriodState.status === "upcoming"
+                      ? "Belum Dibuka"
+                      : "Terkunci"
                   : "Terkunci"))
 
       const displayStatus =
@@ -492,11 +534,12 @@ export function Dashboard({
           ? "Sudah Dilaporkan"
           : formatStatusLabel(rawStatus)
 
+      const conditionRecord = submitted ?? draftRecord
       const conditionNote = isClosedUnsubmitted
         ? "Periode sudah tutup"
-        : submitted
+        : conditionRecord
           ? summarizeQuarterRealCondition({
-              record: submitted,
+              record: conditionRecord,
               quarter: q,
               year,
               periods: data.periods,
@@ -524,24 +567,25 @@ export function Dashboard({
 
   const welcomeStatusNote = !prereq.canAccessTriwulan
     ? prereq.status === "waiting"
-      ? `Sasaran Kinerja Tahun ${year} ${ownTargetPhrase} sedang menunggu verifikasi Admin. Modul Laporan Triwulan akan terbuka otomatis setelah berstatus Sudah Sesuai.`
+      ? `Sasaran Kinerja Tahun ${year} ${ownTargetPhrase} sedang menunggu verifikasi Admin. Modul Laporan Triwulan akan terbuka otomatis setelah berstatus Sudah Dilaporkan.`
       : prereq.status === "revision"
         ? `Sasaran Kinerja Tahun ${year} memerlukan perbaikan revisi. Tuntaskan revisi agar Laporan Triwulan dapat dibuka otomatis.`
         : prereq.status === "incomplete"
           ? `Sasaran Kinerja Tahun ${year} belum melengkapi pemilihan Sasaran Strategis dan Program Kerja. Lengkapi dokumen agar Laporan Triwulan terbuka.`
-          : `Langkah wajib tahap pertama: susun dan kirim Sasaran Kinerja Tahun ${year} untuk ${ownTargetPhrase}. Setelah berstatus Sudah Sesuai dari Admin, data sasaran otomatis masuk ke Laporan Triwulan.`
-    : periodState.status === "upcoming"
-      ? "Pengisian baru belum dimulai. Gunakan Riwayat untuk melihat dokumen sebelumnya."
-      : periodState.status === "expired"
-        ? activeQuarterSubmitted
-          ? "Periode sudah tutup. Laporan yang telah dikirim tetap tersimpan di Riwayat."
-          : "Periode sudah tutup. Laporan periode ini ditetapkan Tidak Terlaporkan."
-        : periodState.status === "closed" ||
-          periodState.status === "unscheduled"
-          ? "Periode sudah tutup untuk pengiriman baru."
-          : periodState.status === "invalid"
-            ? "Rentang tanggal periode belum valid. Hubungi Admin."
-            : `Sasaran Kinerja ${year} telah berstatus Sudah Sesuai. Data program kerja siap dilaporkan pada Triwulan ${quarter}.`
+          : `Langkah wajib tahap pertama: susun dan kirim Sasaran Kinerja Tahun ${year} untuk ${ownTargetPhrase}. Setelah berstatus Sudah Dilaporkan dari Admin, data sasaran otomatis masuk ke Laporan Triwulan.`
+    : periodState.status === "unscheduled"
+      ? `Periode Triwulan ${quarter} Tahun ${year} belum dibuka oleh Admin. Gunakan Riwayat untuk melihat dokumen sebelumnya.`
+      : periodState.status === "upcoming"
+        ? "Pengisian baru belum dimulai. Gunakan Riwayat untuk melihat dokumen sebelumnya."
+        : periodState.status === "expired"
+          ? activeQuarterSubmitted
+            ? "Periode sudah tutup. Laporan yang telah dikirim tetap tersimpan di Riwayat."
+            : "Periode sudah tutup. Laporan periode ini ditetapkan Tidak Terlaporkan."
+          : periodState.status === "closed"
+            ? "Periode sudah tutup untuk pengiriman baru."
+            : periodState.status === "invalid"
+              ? "Rentang tanggal periode belum valid. Hubungi Admin."
+              : `Sasaran Kinerja ${year} telah berstatus Sudah Dilaporkan. Data program kerja siap dilaporkan pada Triwulan ${quarter}.`
 
   const revisionRecords = yearUnitRecords.filter(
     (record) => record.status === "Revisi",
@@ -761,7 +805,9 @@ export function Dashboard({
           </strong>
           <small>
             {activeConditionSummary.summaryText ||
-              `Rata-rata ${activeAchievement.totalSasaran} sasaran`}
+              (activeAchievement.totalSasaran > 0
+                ? `${activeAchievement.totalSasaran} sasaran belum dilaporkan`
+                : "Belum ada sasaran aktif")}
           </small>
         </article>
 
@@ -769,10 +815,14 @@ export function Dashboard({
           <div className="unit-kpi-head">
             <span className="kpi-label">Pekerjaan Tidak Terselesaikan</span>
             <span
-              className={`action-icon ${overduePendingCount === 0 ? "teal" : "amber"}`}
+              className={`action-icon ${overduePendingCount === 0 && unsubmittedPeriodCount === 0 ? "teal" : "amber"}`}
             >
               <Icon
-                name={overduePendingCount === 0 ? "check" : "alert"}
+                name={
+                  overduePendingCount === 0 && unsubmittedPeriodCount === 0
+                    ? "check"
+                    : "alert"
+                }
                 size={16}
               />
             </span>
@@ -780,12 +830,18 @@ export function Dashboard({
           <strong>{overduePendingCount}</strong>
           <small
             className={
-              overduePendingCount === 0 ? "kpi-note-approved" : "kpi-note-late"
+              overduePendingCount === 0 && unsubmittedPeriodCount === 0
+                ? "kpi-note-approved"
+                : "kpi-note-late"
             }
           >
-            {overduePendingCount === 0
-              ? "Bebas keterlambatan aktif"
-              : `${overduePendingCount} item perlu tindak lanjut`}
+            {overduePendingCount > 0
+              ? `${overduePendingCount} item butuh tindak lanjut${unsubmittedPeriodCount > 0 ? ` · ${unsubmittedPeriodCount} tidak terlaporkan` : ""}`
+              : unsubmittedPeriodCount > 0
+                ? `${unsubmittedPeriodCount} periode tidak terlaporkan`
+                : completedLateCount > 0
+                  ? `${completedLateCount} selesai terlambat`
+                  : "Semua sasaran sesuai jadwal"}
           </small>
         </article>
 
@@ -797,9 +853,7 @@ export function Dashboard({
             </span>
           </div>
           <strong>{yearUnitRecords.length}</strong>
-          <small>
-            {approvedDocCount} sudah dilaporkan · {draftDocCount} draf
-          </small>
+          <small>{archiveSummaryText}</small>
         </article>
       </section>
 
@@ -862,6 +916,7 @@ export function Dashboard({
               document.status === "Disetujui"
                 ? "is-approved"
                 : document.status === "Belum Dimulai" ||
+                  document.status === "Belum Dibuka" ||
                   document.status === "Terkunci"
                   ? "is-not-started"
                   : document.status === "Revisi" ||
@@ -1027,9 +1082,9 @@ export function Dashboard({
                 })()
               ) : (
                 <p className="chart-note is-boxed">
-                  Belum ada program kerja Sasaran Kinerja berstatus Sudah Sesuai
-                  untuk {lockedOrg.subUnit || lockedOrg.unitLabel} pada tahun{" "}
-                  {year}.
+                  Belum ada program kerja Sasaran Kinerja berstatus Sudah
+                  Dilaporkan untuk {lockedOrg.subUnit || lockedOrg.unitLabel}{" "}
+                  pada tahun {year}.
                 </p>
               )}
             </div>
@@ -1277,10 +1332,13 @@ export function Dashboard({
             <button
               type="button"
               className="admin-csv-summary-btn"
+              title={`Unduh ringkasan kepatuhan ${leaderMonitoringSummary.scopedUnits.length} unit naungan untuk Triwulan ${monitoringQuarter} ${monitoringYear} dalam format CSV`}
               onClick={handleDownloadLeaderMonitoringCsv}
             >
               <Icon name="download" size={15} />
-              <span>Unduh Ringkasan (CSV)</span>
+              <span>
+                Unduh CSV (TW {monitoringQuarter} {monitoringYear})
+              </span>
             </button>
           </div>
 
@@ -1337,7 +1395,7 @@ export function Dashboard({
 
             <article className="panel admin-dash-kpi-card">
               <div className="admin-dash-kpi-head">
-                <span className="admin-kpi-label">Dokumen Sudah Sesuai</span>
+                <span className="admin-kpi-label">Dokumen Sudah Dilaporkan</span>
                 <span className="admin-kpi-icon admin-kpi-icon-green">
                   <Icon name="check" size={17} />
                 </span>
@@ -1377,7 +1435,7 @@ export function Dashboard({
             quarter={monitoringQuarter}
             leaderUnitId={canonicalOwnSubUnit}
             periods={data.periods}
-            approvedLabel="Sudah Sesuai"
+            approvedLabel="Sudah Dilaporkan"
           />
 
           <section
@@ -1449,7 +1507,7 @@ export function Dashboard({
                 <option value="not-started">Belum Diajukan</option>
                 <option value="waiting">Menunggu Verifikasi</option>
                 <option value="revision">Perlu Revisi</option>
-                <option value="approved">Sasaran Sudah Sesuai</option>
+                <option value="approved">Sasaran Sudah Dilaporkan</option>
                 <option value="quarter-missing">
                   Triwulan {monitoringQuarter} Belum Dikirim
                 </option>

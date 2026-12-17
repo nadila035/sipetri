@@ -7,6 +7,8 @@ import { StaffNotifications } from "./StaffNotifications"
 type HeaderProps = {
   active: string
   session: AuthSession
+  mobileMenuOpen?: boolean
+  onToggleMobileMenu?: () => void
   onOpenCommandPalette?: () => void
   onOpenHistory: () => void
   onSelectStaffNotification?: (notification: AppNotification) => void
@@ -20,6 +22,8 @@ type HeaderProps = {
 export function Header({
   active,
   session,
+  mobileMenuOpen = false,
+  onToggleMobileMenu,
   onOpenCommandPalette,
   onOpenHistory,
   onSelectStaffNotification,
@@ -72,9 +76,24 @@ export function Header({
   return (
     <header className="topbar">
       <div className="topbar-heading">
-        <div className="page-title">{title}</div>
-        <div className="breadcrumb">
-          {isUnitRole ? staffBreadcrumb : adminBreadcrumb}
+        {onToggleMobileMenu && (
+          <button
+            type="button"
+            className="topbar-mobile-menu-btn"
+            aria-controls="app-sidebar"
+            aria-expanded={mobileMenuOpen}
+            aria-label={mobileMenuOpen ? "Tutup menu navigasi" : "Buka menu navigasi"}
+            onClick={onToggleMobileMenu}
+          >
+            <Icon name={mobileMenuOpen ? "x" : "sidebarOpen"} size={18} />
+            <span>Menu</span>
+          </button>
+        )}
+        <div className="topbar-heading-copy">
+          <div className="page-title">{title}</div>
+          <div className="breadcrumb">
+            {isUnitRole ? staffBreadcrumb : adminBreadcrumb}
+          </div>
         </div>
       </div>
       <div className="topbar-actions">

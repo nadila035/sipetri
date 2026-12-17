@@ -126,7 +126,7 @@ export function buildLeaderMonitorRows({
 
     const annualBadgeText =
       annualStatus === "approved"
-        ? "Sudah Sesuai"
+        ? "Sudah Dilaporkan"
         : annualStatus === "waiting"
           ? "Menunggu"
           : annualStatus === "revision"

@@ -12,6 +12,7 @@ import {
 import {
   formatPrintDateTime,
   printRecordPdf,
+  resolveReportCreatorMeta,
   resolveUnitSuperiorLabel,
 } from "../utils/exportPdf"
 import { isUploadedEvidenceUrl, isValidEvidenceLink } from "../utils/triwulanInput"
@@ -288,19 +289,19 @@ export function PrintPreviewModal({
           return (
             <table className="official-report-table triwulan-official-table triwulan-color-print-table">
               <colgroup>
-                <col style={{ width: "3.2%" }} />
-                <col style={{ width: "10.3%" }} />
-                <col style={{ width: "9.5%" }} />
-                <col style={{ width: "9.5%" }} />
-                <col style={{ width: "7%" }} />
-                <col style={{ width: "9.5%" }} />
-                <col style={{ width: "9.5%" }} />
-                <col style={{ width: "7%" }} />
-                <col style={{ width: "8%" }} />
-                <col style={{ width: "8.5%" }} />
-                <col style={{ width: "6.5%" }} />
-                <col style={{ width: "6.5%" }} />
-                <col style={{ width: "5%" }} />
+                <col style={{ width: "2.8%" }} />
+                <col style={{ width: "9.2%" }} />
+                <col style={{ width: "8.6%" }} />
+                <col style={{ width: "8.6%" }} />
+                <col style={{ width: "6.0%" }} />
+                <col style={{ width: "8.4%" }} />
+                <col style={{ width: "8.4%" }} />
+                <col style={{ width: "5.2%" }} />
+                <col style={{ width: "7.4%" }} />
+                <col style={{ width: "7.6%" }} />
+                <col style={{ width: "6.0%" }} />
+                <col style={{ width: "10.0%" }} />
+                <col style={{ width: "11.8%" }} />
               </colgroup>
               <thead>
                 <tr>
@@ -456,6 +457,8 @@ export function PrintPreviewModal({
                         style={{
                           textAlign: textCellAlign(notesText),
                           verticalAlign: "top",
+                          overflowWrap: "anywhere",
+                          wordBreak: "break-word",
                         }}
                       >
                         {notesText}
@@ -477,7 +480,7 @@ export function PrintPreviewModal({
                             className="print-evidence-link"
                           >
                             {isUploadedEvidenceUrl(evidenceText)
-                              ? "Berkas Bukti Terunggah"
+                              ? sas.evidenceFile?.name || "Berkas Bukti Terunggah"
                               : evidenceText}
                           </a>
                         ) : (
@@ -495,6 +498,7 @@ export function PrintPreviewModal({
       {(() => {
         const now = new Date()
         const superiorLabel = resolveUnitSuperiorLabel(record)
+        const creatorMeta = resolveReportCreatorMeta(record)
         const previewPrintedDate = new Intl.DateTimeFormat("id-ID", {
           day: "numeric",
           month: "long",
@@ -514,8 +518,14 @@ export function PrintPreviewModal({
               <div>
                 <span>Jakarta, {previewPrintedDate}</span>
                 <b>Pembuat Laporan</b>
+                {creatorMeta.roleUnitLabel && (
+                  <small>{creatorMeta.roleUnitLabel}</small>
+                )}
                 <i />
-                <strong>( ........................................ )</strong>
+                <strong>
+                  {creatorMeta.signatureName ||
+                    "( ........................................ )"}
+                </strong>
               </div>
             </div>
             <footer className="print-footer">

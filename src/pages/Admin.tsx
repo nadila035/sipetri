@@ -95,6 +95,7 @@ import type {
   HistoryStatus,
   HistoryType,
   LateStatus,
+  ManagedUserAccount,
   NotificationTargetScope,
   NotifyFn,
 } from "../types"
@@ -130,8 +131,46 @@ export function Admin({
     preset?: NotificationTargetScope | BroadcastPresetOptions,
   ) => void
 }) {
-  const { data, saveStateNow } = useReporting()
+  const { data, saveStateNow, refreshFromServer, nowMs } = useReporting()
   const { session } = useAuth()
+  const [liveUsers, setLiveUsers] = useState<ManagedUserAccount[]>([])
+
+  const loadLiveUsers = async () => {
+    try {
+      const res = await fetch("/api/admin/users", { credentials: "same-origin" })
+      if (!res.ok) return
+      const payload = (await res.json()) as {
+        ok?: boolean
+        users?: ManagedUserAccount[]
+      }
+      if (payload.ok && Array.isArray(payload.users)) {
+        setLiveUsers(payload.users)
+      }
+    } catch {
+      // Keep static fallback if network temporarily unavailable
+    }
+  }
+
+  useEffect(() => {
+    void loadLiveUsers()
+  }, [])
+
+  const liveUnitUsers = useMemo(
+    () => liveUsers.filter((u) => u.active && u.role !== "admin"),
+    [liveUsers],
+  )
+  const liveExtraUnits = useMemo(
+    () =>
+      liveUnitUsers.map((u) => ({
+        unit: u.subUnit || u.parentUnit || u.username,
+        parentUnit: u.parentUnit || u.subUnit || u.username,
+        subUnit: u.subUnit || u.parentUnit || u.username,
+        name: u.displayName,
+      })),
+    [liveUnitUsers],
+  )
+  const liveTotalActiveUnits =
+    liveUnitUsers.length > 0 ? liveUnitUsers.length : reportingUnits.length
   const goalCodeMap = useMemo(
     () => buildGoalCodeLookup(data.strategicGoals ?? []),
     [data.strategicGoals],
@@ -173,6 +212,19 @@ export function Admin({
   const [detailRecord, setDetailRecord] = useState<HistoryRecord | null>(null)
   const [undoTarget, setUndoTarget] = useState<HistoryRecord | null>(null)
   const [undoReason, setUndoReason] = useState("")
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string
+    message: string
+    confirmLabel: string
+    danger?: boolean
+    onConfirm: () => void | Promise<void>
+  } | null>(null)
+  const [qaCleanupOpen, setQaCleanupOpen] = useState(false)
+  const [qaCleanupYear, setQaCleanupYear] = useState("")
+  const [qaCleanupReason, setQaCleanupReason] = useState("")
+  const [qaCleanupPhrase, setQaCleanupPhrase] = useState("")
+  const [qaCleanupError, setQaCleanupError] = useState("")
+  const [qaCleanupBusy, setQaCleanupBusy] = useState(false)
   const [periodGateAlert, setPeriodGateAlert] = useState<{
     slotKey: string
     reason: string
@@ -234,6 +286,18 @@ export function Admin({
       setNotes({})
       setActiveNoteIndex(null)
       setReviewReturnTarget("page")
+    } else {
+      notify(
+        `Dokumen "${openRecordRequest.id}" tidak ditemukan atau masih berstatus draf.`,
+        "error",
+      )
+      if (typeof window !== "undefined") {
+        const url = new URL(window.location.href)
+        if (url.searchParams.has("doc")) {
+          url.searchParams.delete("doc")
+          window.history.replaceState({}, "", `${url.pathname}${url.search}`)
+        }
+      }
     }
   }
 
@@ -270,11 +334,14 @@ export function Admin({
     open: slot?.open ?? false,
   })
 
-  const draftToPeriodObj = (draft: PeriodCardDraft) => ({
+  const draftToPeriodObj = (
+    draft: PeriodCardDraft,
+    existing?: { closedByAdmin?: boolean },
+  ) => ({
     startDate: draft.startDate,
     deadline: draft.deadline,
     open: draft.open,
-    closedByAdmin: !draft.open,
+    closedByAdmin: draft.open ? false : Boolean(existing?.closedByAdmin),
   })
 
   const [periodDrafts, setPeriodDrafts] = useState<
@@ -302,7 +369,6 @@ export function Admin({
   const hasDirtyPeriodCards = Object.keys(periodDrafts).some(isSlotDirty)
 
   const selectPeriodYear = (nextYear: string) => {
-    setPeriodDrafts({})
     setPeriodGateAlert(null)
     setPeriodYear(nextYear)
   }
@@ -330,11 +396,20 @@ export function Admin({
     "Catatan revisi belum dikirim. Tinggalkan halaman dan buang catatan?",
   )
 
-  const confirmReviewDiscard = () =>
-    !hasUnsavedReviewNotes ||
-    window.confirm(
-      "Catatan revisi belum dikirim. Tutup pemeriksaan dan buang catatan?",
-    )
+  const requestReviewDiscard = (onProceed: () => void) => {
+    if (!hasUnsavedReviewNotes) {
+      onProceed()
+      return
+    }
+    setConfirmDialog({
+      title: "Buang Catatan Revisi?",
+      message:
+        "Catatan revisi yang sudah ditulis belum dikirim ke unit. Tutup pemeriksaan dan buang catatan?",
+      confirmLabel: "Ya, Buang Catatan",
+      danger: true,
+      onConfirm: onProceed,
+    })
+  }
 
   const reviewPrograms = selected ? getReviewPrograms(selected) : []
   const reviewRowTargets = selected ? getReviewRowTargets(selected) : []
@@ -362,28 +437,29 @@ export function Admin({
   }
 
   const closeReview = () => {
-    if (!confirmReviewDiscard()) return
-    resetReviewSelection()
+    requestReviewDiscard(() => resetReviewSelection())
   }
 
   const backFromReview = () => {
-    if (!confirmReviewDiscard()) return
-    if (reviewReturnTarget === "detail" && selected) {
-      setDetailRecord(selected)
-    }
-    resetReviewSelection()
+    requestReviewDiscard(() => {
+      if (reviewReturnTarget === "detail" && selected) {
+        setDetailRecord(selected)
+      }
+      resetReviewSelection()
+    })
   }
 
   const openReviewModal = (
     record: HistoryRecord,
     returnTarget: "detail" | "page" = "page",
   ) => {
-    if (!confirmReviewDiscard()) return
-    setSelectedId(record.id)
-    setNotes({})
-    setLateOverrides(record.lateNotes ?? {})
-    setActiveNoteIndex(null)
-    setReviewReturnTarget(returnTarget)
+    requestReviewDiscard(() => {
+      setSelectedId(record.id)
+      setNotes({})
+      setLateOverrides(record.lateNotes ?? {})
+      setActiveNoteIndex(null)
+      setReviewReturnTarget(returnTarget)
+    })
   }
 
   const handleDialogEscape = () => {
@@ -402,6 +478,21 @@ export function Admin({
       setUndoReason("")
     },
     ".admin-undo-overlay",
+  )
+  useDialog(
+    !!confirmDialog,
+    () => setConfirmDialog(null),
+    ".admin-confirm-overlay",
+  )
+  useDialog(
+    qaCleanupOpen,
+    () => {
+      if (!qaCleanupBusy) {
+        setQaCleanupOpen(false)
+        setQaCleanupError("")
+      }
+    },
+    ".admin-qa-cleanup-overlay",
   )
 
   const effectiveQuarter =
@@ -477,10 +568,13 @@ export function Admin({
     periods: data.periods,
     year: monitoringYear,
     activeQuarter: monitoringQuarter,
+    extraUnits: liveExtraUnits,
+    nowMs,
   }).filter(
     (item) =>
-      item.lateStatus === "Terlambat" ||
-      item.lateStatus === "Tidak Terselesaikan",
+      item.lateTrigger !== "unsubmitted_period" &&
+      (item.realStatus === "Tidak Terselesaikan" ||
+        item.realStatus === "Belum Selesai dan Terlewat"),
   ).length
 
   const quarterLabels = ["I", "II", "III", "IV"]
@@ -605,9 +699,20 @@ export function Admin({
         latestSent?.sentAt ?? "-",
       ]
     })
+    const metaRows: (string | number)[][] = [
+      ["RINGKASAN MONITORING KEPATUHAN PELAPORAN SIPETRI ITPLN"],
+      [
+        "Cakupan Ekspor",
+        `Tahun ${monitoringYear} (SK & Triwulan I-IV · Sorotan TW ${monitoringQuarter})`,
+      ],
+      ["Jumlah Unit Terpetakan", reportingUnits.length],
+      [],
+    ]
     const csvContent =
       "\uFEFF" +
-      [header, ...body].map((row) => row.map(csvEscape).join(",")).join("\r\n")
+      [...metaRows, header, ...body]
+        .map((row) => row.map(csvEscape).join(","))
+        .join("\r\n")
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" })
     const url = URL.createObjectURL(blob)
     const link = document.createElement("a")
@@ -616,7 +721,7 @@ export function Admin({
     link.click()
     URL.revokeObjectURL(url)
     notify(
-      `Ringkasan monitoring Triwulan ${monitoringQuarter} ${monitoringYear} (${reportingUnits.length} unit, .csv) berhasil diunduh.`,
+      `Ringkasan monitoring Tahun ${monitoringYear} (SK & TW I-IV, ${reportingUnits.length} unit, .csv) berhasil diunduh.`,
     )
   }
 
@@ -628,13 +733,13 @@ export function Admin({
     deadline: "",
     open: false,
   }
-  const deadlineModel = getDeadlineCardModel(activeDeadline)
+  const deadlineModel = getDeadlineCardModel(activeDeadline, nowMs)
   const annualPeriod = data.periods[`${periodYearSelection}-annual`] ?? {
     startDate: "",
     deadline: "",
     open: false,
   }
-  const annualPeriodState = getPeriodState(annualPeriod)
+  const annualPeriodState = getPeriodState(annualPeriod, nowMs)
 
   const decide = async (action: HistoryStatus) => {
     if (!selected || selected.status !== "Menunggu" || busyAction) return
@@ -687,8 +792,8 @@ export function Admin({
           : isValidatingUnsubmitted
             ? `${unitLabel} · ${selected.period} ditetapkan Tidak Terlaporkan karena tidak melapor hingga periode tutup. Laporan periode ini tidak dapat dikirim lagi.`
             : isApprovingSasaranKinerja
-              ? `${unitLabel} · ${selected.period} berstatus Sudah Sesuai. Modul Laporan Triwulan kini terbuka dan terisi otomatis.`
-              : `${unitLabel} · ${selected.period} berstatus Sudah Sesuai`,
+              ? `${unitLabel} · ${selected.period} berstatus Sudah Dilaporkan. Modul Laporan Triwulan kini terbuka dan terisi otomatis.`
+              : `${unitLabel} · ${selected.period} berstatus Sudah Dilaporkan`,
       actor: review.actor,
       createdAt: review.at,
       targetMenu:
@@ -697,7 +802,7 @@ export function Admin({
           : isApprovingSasaranKinerja
             ? "Isi Laporan Triwulan"
             : "Riwayat",
-      recordId: isApprovingSasaranKinerja ? undefined : selected.id,
+      recordId: selected.id,
       openRevision: action === "Revisi",
       unitLabel,
       periodLabel: selected.period,
@@ -817,7 +922,7 @@ export function Admin({
           action === "Disetujui" ? "document_approved" : "revision_requested",
         entityType: "record",
         entityId: selected.id,
-        summary: `${action === "Disetujui" ? "Validasi Sudah Sesuai" : `Revisi (${noteCount} catatan)`} untuk ${selected.title} (${targetUnit} · ${selected.period})`,
+        summary: `${action === "Disetujui" ? "Validasi Sudah Dilaporkan" : `Revisi (${noteCount} catatan)`} untuk ${selected.title} (${targetUnit} · ${selected.period})`,
       },
     )
     setBusyAction(false)
@@ -835,9 +940,9 @@ export function Admin({
       isValidatingUnsubmitted
         ? `${selected.title} (${targetUnit}): divalidasi sebagai Tidak Terlaporkan.`
         : isApprovingSasaranKinerja
-          ? `${selected.title} berstatus Sudah Sesuai. Data otomatis disinkronkan ke Laporan Triwulan ${targetUnit}.`
+          ? `${selected.title} berstatus Sudah Dilaporkan. Data otomatis disinkronkan ke Laporan Triwulan ${targetUnit}.`
           : action === "Disetujui"
-            ? `${selected.title}: Sudah Sesuai dan tersimpan di server.`
+            ? `${selected.title}: Sudah Dilaporkan dan tersimpan di server.`
             : `${selected.title}: dikembalikan untuk revisi.`,
     )
 
@@ -1015,72 +1120,25 @@ export function Admin({
     })
   }
 
-  const handleCardToggleOpen = async (
+  const commitCardToggleOpen = async (
     slotKey: string,
     slotLabel: string,
     openNow: boolean,
-  ) => {
-    if (busyAction) return
-    setPeriodGateAlert(null)
-    const draft = getSlotDraft(slotKey)
-    let nextPeriod: {
+    nextPeriod: {
       startDate: string
       deadline: string
       open: boolean
       closedByAdmin?: boolean
-    }
-    let feedbackMessage: string
-
-    if (!openNow) {
-      nextPeriod = {
-        startDate: draft.startDate,
-        deadline: draft.deadline,
-        open: false,
-        closedByAdmin: true,
-      }
-      feedbackMessage = `${slotLabel} (${periodYear}) dikunci untuk seluruh unit.`
-    } else {
-      const scheduledCandidate = {
-        startDate: draft.startDate,
-        deadline: draft.deadline,
-        open: true,
-        closedByAdmin: false,
-      }
-      const hasScheduleDates = Boolean(
-        draft.startDate.trim() || draft.deadline.trim(),
-      )
-      const canSubmitOnSchedule =
-        hasScheduleDates && getPeriodState(scheduledCandidate).canSubmit
-
-      if (canSubmitOnSchedule) {
-        nextPeriod = scheduledCandidate
-        feedbackMessage = `${slotLabel} (${periodYear}) dibuka sesuai jadwal (${formatPeriodWindow(nextPeriod)}).`
-      } else {
-        if (
-          hasScheduleDates &&
-          isSlotDirty(slotKey) &&
-          !window.confirm(
-            `Draf tanggal pada ${slotLabel} (${periodYear}) berada di luar rentang aktif hari ini. Buka bebas tanpa tanggal dan hapus draf tanggal?`,
-          )
-        ) {
-          return
-        }
-        nextPeriod = {
-          startDate: "",
-          deadline: "",
-          open: true,
-          closedByAdmin: false,
-        }
-        feedbackMessage = `${slotLabel} (${periodYear}) dibuka bebas tanpa batas tanggal untuk seluruh unit.`
-      }
-    }
-
+    },
+    feedbackMessage: string,
+  ) => {
     const quarterMatch = slotKey.match(/^(\d{4})-(I|II|III|IV)$/)
     if (openNow && quarterMatch) {
       const gate = validateQuarterOpenRequest({
         targetSlotKey: slotKey,
         nextPeriod,
         periods: data.periods,
+        now: nowMs,
       })
       if (!gate.ok) {
         setPeriodGateAlert({
@@ -1101,6 +1159,7 @@ export function Admin({
               [slotKey]: nextPeriod,
             },
             slotKey,
+            nowMs,
           )
         : {
             ...data.periods,
@@ -1112,6 +1171,7 @@ export function Admin({
       currentQuarter: data.quarter,
       changedSlotKey: slotKey,
       periods: baseNextPeriods,
+      now: nowMs,
     })
     const syncedMessage = previewResolved.changed
       ? ` Tampilan unit otomatis pindah ke Triwulan ${previewResolved.quarter} · ${previewResolved.year}.`
@@ -1126,12 +1186,9 @@ export function Admin({
         }
         const nextPeriods =
           openNow && quarterMatch
-            ? closeOtherQuarterFlags(rawPeriods, slotKey)
+            ? closeOtherQuarterFlags(rawPeriods, slotKey, nowMs)
             : rawPeriods
 
-        // P1.5: Jangan pernah membuat dokumen Menunggu palsu untuk unit yang belum melapor.
-        // Saat membuka periode, bersihkan sisa catatan unsubmittedClosed lama; saat menutup,
-        // hanya hapus draf lokal yang tidak sempat dikirim agar status awal tetap Belum Melapor / Tidak Terlaporkan.
         let finalizedRecords = current.records
         const removedIds: string[] = []
         if (quarterMatch) {
@@ -1169,31 +1226,33 @@ export function Admin({
           currentQuarter: current.quarter,
           changedSlotKey: slotKey,
           periods: nextPeriods,
+          now: nowMs,
         })
+        const adminActor = session?.displayName || "Admin"
         const periodNotif = buildPeriodNotification({
           previousPeriod: current.periods[slotKey],
           nextPeriod,
           slotLabel,
           year: periodYear,
           isAnnual: slotKey.endsWith("-annual"),
-          actor: `${session?.displayName || "Admin"} (Admin)`,
+          actor: adminActor,
         })
-        const syncNotif = resolved.changed
-          ? createAppNotification({
-              recipient: "staff",
-              category: "default_period_changed",
-              title: `Triwulan ${resolved.quarter} · Tahun ${resolved.year}`,
-              message: `Tampilan aktif unit otomatis diarahkan ke jadwal yang dibuka Admin.`,
-              actor: `${session?.displayName || "Admin"} (Admin)`,
-              targetMenu: "Dashboard",
-              periodLabel: `Triwulan ${resolved.quarter} · ${resolved.year}`,
-            })
-          : null
+        const syncNotif =
+          !periodNotif && resolved.changed
+            ? createAppNotification({
+                recipient: "staff",
+                category: "default_period_changed",
+                title: `Triwulan ${resolved.quarter} · Tahun ${resolved.year}`,
+                message: `Tampilan aktif unit otomatis diarahkan ke jadwal yang dibuka Admin.`,
+                actor: adminActor,
+                targetMenu: "Dashboard",
+                periodLabel: `Triwulan ${resolved.quarter} · ${resolved.year}`,
+              })
+            : null
         let nextNotifications = current.notifications
         if (periodNotif) {
           nextNotifications = appendNotifications(nextNotifications, periodNotif)
-        }
-        if (syncNotif) {
+        } else if (syncNotif) {
           nextNotifications = appendNotifications(nextNotifications, syncNotif)
         }
         const deletedAtIso = new Date().toISOString()
@@ -1235,6 +1294,102 @@ export function Admin({
     notify(`${feedbackMessage}${syncedMessage}`)
   }
 
+  const handleCardToggleOpen = async (
+    slotKey: string,
+    slotLabel: string,
+    openNow: boolean,
+  ) => {
+    if (busyAction) return
+    setPeriodGateAlert(null)
+    const draft = getSlotDraft(slotKey)
+
+    if (!openNow) {
+      const nextPeriod = {
+        startDate: draft.startDate,
+        deadline: draft.deadline,
+        open: false,
+        closedByAdmin: true,
+      }
+      await commitCardToggleOpen(
+        slotKey,
+        slotLabel,
+        false,
+        nextPeriod,
+        `${slotLabel} (${periodYear}) dikunci untuk seluruh unit.`,
+      )
+      return
+    }
+
+    const scheduledCandidate = {
+      startDate: draft.startDate,
+      deadline: draft.deadline,
+      open: true,
+      closedByAdmin: false,
+    }
+    const hasScheduleDates = Boolean(
+      draft.startDate.trim() || draft.deadline.trim(),
+    )
+    const candidateState = getPeriodState(scheduledCandidate, nowMs)
+
+    if (
+      hasScheduleDates &&
+      (candidateState.canSubmit || candidateState.status === "upcoming")
+    ) {
+      await commitCardToggleOpen(
+        slotKey,
+        slotLabel,
+        true,
+        scheduledCandidate,
+        candidateState.status === "upcoming"
+          ? `${slotLabel} (${periodYear}) dijadwalkan otomatis (${formatPeriodWindow(scheduledCandidate)}).`
+          : `${slotLabel} (${periodYear}) dibuka sesuai jadwal (${formatPeriodWindow(scheduledCandidate)}).`,
+      )
+      return
+    }
+
+    if (hasScheduleDates && candidateState.status === "invalid") {
+      return notify(
+        "Rentang tanggal mulai dan tenggat belum valid. Perbaiki tanggal terlebih dahulu.",
+        "error",
+      )
+    }
+
+    if (hasScheduleDates && candidateState.status === "expired") {
+      setConfirmDialog({
+        title: `Tenggat ${slotLabel} Sudah Lewat`,
+        message: `Tanggal tenggat (${formatPeriodWindow(scheduledCandidate)}) sudah melewati hari ini. Buka ${slotLabel} (${periodYear}) secara bebas tanpa batas tanggal dan hapus tanggal lama?`,
+        confirmLabel: "Buka Tanpa Batas Tanggal",
+        onConfirm: () =>
+          commitCardToggleOpen(
+            slotKey,
+            slotLabel,
+            true,
+            {
+              startDate: "",
+              deadline: "",
+              open: true,
+              closedByAdmin: false,
+            },
+            `${slotLabel} (${periodYear}) dibuka bebas tanpa batas tanggal untuk seluruh unit.`,
+          ),
+      })
+      return
+    }
+
+    await commitCardToggleOpen(
+      slotKey,
+      slotLabel,
+      true,
+      {
+        startDate: "",
+        deadline: "",
+        open: true,
+        closedByAdmin: false,
+      },
+      `${slotLabel} (${periodYear}) dibuka bebas tanpa batas tanggal untuk seluruh unit.`,
+    )
+  }
+
   const handleCardDateChange = (
     slotKey: string,
     field: "startDate" | "deadline",
@@ -1271,8 +1426,14 @@ export function Admin({
         "error",
       )
     }
-    const nextPeriod = draftToPeriodObj(draft)
-    const nextState = getPeriodState(nextPeriod)
+    const hasDates = Boolean(draft.startDate.trim() || draft.deadline.trim())
+    const nextPeriod = {
+      startDate: draft.startDate,
+      deadline: draft.deadline,
+      open: hasDates ? true : draft.open,
+      closedByAdmin: hasDates ? false : !draft.open,
+    }
+    const nextState = getPeriodState(nextPeriod, nowMs)
     const quarterMatch = slotKey.match(/^(\d{4})-(I|II|III|IV)$/)
     setPeriodGateAlert(null)
     if (nextPeriod.open && quarterMatch) {
@@ -1280,6 +1441,7 @@ export function Admin({
         targetSlotKey: slotKey,
         nextPeriod,
         periods: data.periods,
+        now: nowMs,
       })
       if (!gate.ok) {
         setPeriodGateAlert({
@@ -1299,6 +1461,7 @@ export function Admin({
               [slotKey]: nextPeriod,
             },
             slotKey,
+            nowMs,
           )
         : {
             ...data.periods,
@@ -1309,6 +1472,7 @@ export function Admin({
       currentQuarter: data.quarter,
       changedSlotKey: slotKey,
       periods: baseNextPeriods,
+      now: nowMs,
     })
     const syncedMessage = previewResolved.changed
       ? ` Tampilan unit otomatis diarahkan ke Triwulan ${previewResolved.quarter} · ${previewResolved.year}.`
@@ -1323,7 +1487,7 @@ export function Admin({
         }
         const nextPeriods =
           nextPeriod.open && quarterMatch
-            ? closeOtherQuarterFlags(rawPeriods, slotKey)
+            ? closeOtherQuarterFlags(rawPeriods, slotKey, nowMs)
             : rawPeriods
 
         let finalizedRecords = current.records
@@ -1363,31 +1527,33 @@ export function Admin({
           currentQuarter: current.quarter,
           changedSlotKey: slotKey,
           periods: nextPeriods,
+          now: nowMs,
         })
+        const adminActor = session?.displayName || "Admin"
         const periodNotif = buildPeriodNotification({
           previousPeriod: current.periods[slotKey],
           nextPeriod,
           slotLabel,
           year: periodYear,
           isAnnual: slotKey.endsWith("-annual"),
-          actor: `${session?.displayName || "Admin"} (Admin)`,
+          actor: adminActor,
         })
-        const syncNotif = resolved.changed
-          ? createAppNotification({
-              recipient: "staff",
-              category: "default_period_changed",
-              title: `Triwulan ${resolved.quarter} · Tahun ${resolved.year}`,
-              message: `Tampilan aktif unit otomatis diarahkan ke jadwal yang dibuka Admin.`,
-              actor: `${session?.displayName || "Admin"} (Admin)`,
-              targetMenu: "Dashboard",
-              periodLabel: `Triwulan ${resolved.quarter} · ${resolved.year}`,
-            })
-          : null
+        const syncNotif =
+          !periodNotif && resolved.changed
+            ? createAppNotification({
+                recipient: "staff",
+                category: "default_period_changed",
+                title: `Triwulan ${resolved.quarter} · Tahun ${resolved.year}`,
+                message: `Tampilan aktif unit otomatis diarahkan ke jadwal yang dibuka Admin.`,
+                actor: adminActor,
+                targetMenu: "Dashboard",
+                periodLabel: `Triwulan ${resolved.quarter} · ${resolved.year}`,
+              })
+            : null
         let nextNotifications = current.notifications
         if (periodNotif) {
           nextNotifications = appendNotifications(nextNotifications, periodNotif)
-        }
-        if (syncNotif) {
+        } else if (syncNotif) {
           nextNotifications = appendNotifications(nextNotifications, syncNotif)
         }
         const deletedAtIso = new Date().toISOString()
@@ -1430,43 +1596,44 @@ export function Admin({
     )
   }
 
-  const handleResetPeriodSlot = async (slotKey: string, slotLabel: string) => {
+  const handleResetPeriodSlot = (slotKey: string, slotLabel: string) => {
     if (busyAction) return
-    if (
-      !window.confirm(
-        `Reset jadwal ${slotLabel} Tahun ${periodYear}? Tanggal mulai & tenggat akan dikosongkan dan status menjadi dikunci.`,
-      )
-    ) {
-      return
-    }
-    setBusyAction(true)
-    const saveResult = await saveStateNow(
-      (current) => ({
-        ...current,
-        periods: {
-          ...current.periods,
-          [slotKey]: {
-            startDate: "",
-            deadline: "",
-            open: false,
-            closedByAdmin: true,
+    setConfirmDialog({
+      title: `Reset Jadwal ${slotLabel}?`,
+      message: `Tanggal mulai & tenggat ${slotLabel} Tahun ${periodYear} akan dikosongkan dan status dikembalikan menjadi Belum Dibuka.`,
+      confirmLabel: "Ya, Reset Jadwal",
+      danger: true,
+      onConfirm: async () => {
+        setBusyAction(true)
+        const saveResult = await saveStateNow(
+          (current) => ({
+            ...current,
+            periods: {
+              ...current.periods,
+              [slotKey]: {
+                startDate: "",
+                deadline: "",
+                open: false,
+                closedByAdmin: false,
+              },
+            },
+          }),
+          {
+            action: "period_updated",
+            entityType: "period",
+            entityId: slotKey,
+            summary: `Reset jadwal ${slotLabel} Tahun ${periodYear}`,
           },
-        },
-      }),
-      {
-        action: "period_updated",
-        entityType: "period",
-        entityId: slotKey,
-        summary: `Reset jadwal & kunci ${slotLabel} Tahun ${periodYear}`,
+        )
+        setBusyAction(false)
+        if (!saveResult.ok) {
+          notify(saveResult.error || "Gagal mereset jadwal periode.", "error")
+          return
+        }
+        clearSlotDraft(slotKey)
+        notify(`Jadwal ${slotLabel} ${periodYear} berhasil direset.`, "info")
       },
-    )
-    setBusyAction(false)
-    if (!saveResult.ok) {
-      notify(saveResult.error || "Gagal mereset jadwal periode.", "error")
-      return
-    }
-    clearSlotDraft(slotKey)
-    notify(`Jadwal ${slotLabel} ${periodYear} berhasil direset.`, "info")
+    })
   }
 
   const handleAddNewYear = async (e: React.FormEvent) => {
@@ -1504,7 +1671,7 @@ export function Admin({
           category: "year_added",
           title: `Tahun Pelaporan ${candidate}`,
           message: `Sudah ditambahkan oleh Admin; pengiriman mengikuti jadwal tiap periode.`,
-          actor: `${session?.displayName || "Admin"} (Admin)`,
+          actor: session?.displayName || "Admin",
           targetMenu: "Dashboard",
           periodLabel: `Tahun ${candidate}`,
         })
@@ -1569,101 +1736,169 @@ export function Admin({
         "error",
       )
     }
-    if (
-      !window.confirm(
-        `Hapus tahun pelaporan ${targetYear} beserta seluruh jadwal kosong dan draf tahun tersebut? Tindakan ini tercatat di log audit.`,
-      )
-    ) {
-      return
-    }
+    setConfirmDialog({
+      title: `Hapus Tahun Pelaporan ${targetYear}?`,
+      message: `Seluruh jadwal kosong dan draf pada Tahun ${targetYear} akan dihapus dari server dan dicatat di log audit.`,
+      confirmLabel: `Ya, Hapus Tahun ${targetYear}`,
+      danger: true,
+      onConfirm: async () => {
+        setBusyAction(true)
+        const saveResult = await saveStateNow(
+          (current) => {
+            const nextPeriods = { ...current.periods }
+            for (const slot of ["annual", "I", "II", "III", "IV"]) {
+              delete nextPeriods[`${targetYear}-${slot}`]
+            }
+            const removedDraftIds: string[] = []
+            const nextRecords = current.records.filter((r) => {
+              const isYearDraft =
+                r.status === "Draf" && r.period.includes(targetYear)
+              if (isYearDraft) removedDraftIds.push(r.id)
+              return !isYearDraft
+            })
+            const deletedAtIso = new Date().toISOString()
+            const nextDeletedMap: Record<string, string> = {
+              ...(current.deletedRecordIds ?? {}),
+            }
+            for (const rid of removedDraftIds) {
+              nextDeletedMap[rid] = deletedAtIso
+            }
+            return {
+              ...current,
+              records: nextRecords,
+              deletedRecordIds: nextDeletedMap,
+              availableYears: (current.availableYears ?? []).filter(
+                (y) => y !== targetYear,
+              ),
+              deletedYears: Array.from(
+                new Set([...(current.deletedYears ?? []), targetYear]),
+              ),
+              periods: nextPeriods,
+            }
+          },
+          {
+            action: "year_deleted",
+            entityType: "year",
+            entityId: targetYear,
+            summary: `Menghapus tahun pelaporan kosong ${targetYear} beserta jadwalnya`,
+          },
+        )
+        setBusyAction(false)
 
-    setBusyAction(true)
-    const saveResult = await saveStateNow(
-      (current) => {
-        const nextPeriods = { ...current.periods }
-        for (const slot of ["annual", "I", "II", "III", "IV"]) {
-          delete nextPeriods[`${targetYear}-${slot}`]
+        if (!saveResult.ok) {
+          notify(saveResult.error || "Gagal menghapus tahun di server.", "error")
+          return
         }
-        const removedDraftIds: string[] = []
-        const nextRecords = current.records.filter((r) => {
-          const isYearDraft =
-            r.status === "Draf" && r.period.includes(targetYear)
-          if (isYearDraft) removedDraftIds.push(r.id)
-          return !isYearDraft
-        })
-        const deletedAtIso = new Date().toISOString()
-        const nextDeletedMap: Record<string, string> = {
-          ...(current.deletedRecordIds ?? {}),
-        }
-        for (const rid of removedDraftIds) {
-          nextDeletedMap[rid] = deletedAtIso
-        }
-        return {
-          ...current,
-          records: nextRecords,
-          deletedRecordIds: nextDeletedMap,
-          availableYears: (current.availableYears ?? []).filter(
-            (y) => y !== targetYear,
-          ),
-          deletedYears: Array.from(
-            new Set([...(current.deletedYears ?? []), targetYear]),
-          ),
-          periods: nextPeriods,
-        }
+        const fallbackYear =
+          allYears.find((y) => y !== targetYear) ?? data.year
+        selectPeriodYear(fallbackYear)
+        notify(`Tahun pelaporan ${targetYear} berhasil dihapus.`, "info")
       },
-      {
-        action: "year_deleted",
-        entityType: "year",
-        entityId: targetYear,
-        summary: `Menghapus tahun pelaporan kosong ${targetYear} beserta jadwalnya`,
-      },
-    )
-    setBusyAction(false)
-
-    if (!saveResult.ok) {
-      notify(saveResult.error || "Gagal menghapus tahun di server.", "error")
-      return
-    }
-    const fallbackYear =
-      allYears.find((y) => y !== targetYear) ?? data.year
-    selectPeriodYear(fallbackYear)
-    notify(`Tahun pelaporan ${targetYear} berhasil dihapus.`, "info")
+    })
   }
 
-  const handleDeleteDraftRecord = async (record: HistoryRecord) => {
+  const handleSubmitQaCleanup = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (qaCleanupBusy) return
+    setQaCleanupError("")
+    const targetYr = qaCleanupYear.trim()
+    if (!/^\d{4}$/.test(targetYr)) {
+      setQaCleanupError("Pilih tahun pelaporan QA yang valid.")
+      return
+    }
+    if (targetYr === data.year) {
+      setQaCleanupError(
+        `Tahun ${targetYr} sedang menjadi tahun aktif unit. Pindahkan periode aktif terlebih dahulu.`,
+      )
+      return
+    }
+    if (qaCleanupReason.trim().length < 5) {
+      setQaCleanupError("Alasan pembersihan minimal 5 karakter.")
+      return
+    }
+    if (qaCleanupPhrase.trim().toUpperCase() !== "HAPUS QA") {
+      setQaCleanupError('Ketik tepat frasa konfirmasi "HAPUS QA".')
+      return
+    }
+
+    setQaCleanupBusy(true)
+    try {
+      const response = await fetch("/api/admin/qa-cleanup", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          year: targetYr,
+          reason: qaCleanupReason.trim(),
+          confirmPhrase: qaCleanupPhrase.trim().toUpperCase(),
+        }),
+      })
+      const payload = (await response.json().catch(() => ({}))) as {
+        ok?: boolean
+        error?: string
+        removedCount?: number
+        message?: string
+      }
+      if (!response.ok || !payload.ok) {
+        setQaCleanupError(
+          payload.error || "Gagal menjalankan pembersihan data QA di server.",
+        )
+        setQaCleanupBusy(false)
+        return
+      }
+      await refreshFromServer()
+      setQaCleanupBusy(false)
+      setQaCleanupOpen(false)
+      setQaCleanupReason("")
+      setQaCleanupPhrase("")
+      if (periodYear === targetYr) {
+        selectPeriodYear(data.year)
+      }
+      notify(
+        payload.message ||
+          `Pembersihan QA Tahun ${targetYr} berhasil (${payload.removedCount ?? 0} dokumen dihapus dan tercatat di log audit).`,
+      )
+    } catch {
+      setQaCleanupBusy(false)
+      setQaCleanupError("Gagal terhubung ke server saat pembersihan QA.")
+    }
+  }
+
+  const handleDeleteDraftRecord = (record: HistoryRecord) => {
     if (busyAction || record.status !== "Draf") return
     const docCode = formatDisplayDocumentCode(record)
-    if (
-      !window.confirm(
-        `Hapus dokumen draf ${docCode} (${record.unit} · ${record.period})? Draf akan dihapus dari server dan tercatat di log audit.`,
-      )
-    ) {
-      return
-    }
-    setBusyAction(true)
-    const deletedAtIso = new Date().toISOString()
-    const saveResult = await saveStateNow(
-      (current) => ({
-        ...current,
-        records: current.records.filter((r) => r.id !== record.id),
-        deletedRecordIds: {
-          ...(current.deletedRecordIds ?? {}),
-          [record.id]: deletedAtIso,
-        },
-      }),
-      {
-        action: "draft_deleted",
-        entityType: "record",
-        entityId: record.id,
-        summary: `Menghapus draf ${docCode} (${record.unit} · ${record.period})`,
+    setConfirmDialog({
+      title: `Hapus Draf ${docCode}?`,
+      message: `Dokumen draf ${record.unit} · ${record.period} akan dihapus permanen dari server dan tercatat di log audit.`,
+      confirmLabel: "Ya, Hapus Draf",
+      danger: true,
+      onConfirm: async () => {
+        setBusyAction(true)
+        const deletedAtIso = new Date().toISOString()
+        const saveResult = await saveStateNow(
+          (current) => ({
+            ...current,
+            records: current.records.filter((r) => r.id !== record.id),
+            deletedRecordIds: {
+              ...(current.deletedRecordIds ?? {}),
+              [record.id]: deletedAtIso,
+            },
+          }),
+          {
+            action: "draft_deleted",
+            entityType: "record",
+            entityId: record.id,
+            summary: `Menghapus draf ${docCode} (${record.unit} · ${record.period})`,
+          },
+        )
+        setBusyAction(false)
+        if (!saveResult.ok) {
+          notify(saveResult.error || "Gagal menghapus draf di server.", "error")
+          return
+        }
+        notify(`Draf ${docCode} berhasil dihapus.`, "info")
       },
-    )
-    setBusyAction(false)
-    if (!saveResult.ok) {
-      notify(saveResult.error || "Gagal menghapus draf di server.", "error")
-      return
-    }
-    notify(`Draf ${docCode} berhasil dihapus.`, "info")
+    })
   }
 
   const handleEvidenceVerifiedChange = async (
@@ -1729,7 +1964,7 @@ export function Admin({
               category: "default_period_changed",
               title: `Triwulan ${targetQuarter} · Tahun ${targetYear}`,
               message: `Tampilan utama beranda dan input unit diarahkan ke jadwal ini.`,
-              actor: `${session?.displayName || "Admin"} (Admin)`,
+              actor: session?.displayName || "Admin",
               targetMenu: "Dashboard",
               periodLabel: `Triwulan ${targetQuarter} · ${targetYear}`,
             })
@@ -1770,18 +2005,21 @@ export function Admin({
       deadline: "",
       open: false,
     }
-    const savedState = getPeriodState(savedPeriod)
+    const savedState = getPeriodState(savedPeriod, nowMs)
     const draft = getSlotDraft(slotKey)
-    const previewObj = draftToPeriodObj(draft)
-    const previewState = getPeriodState(previewObj)
+    const previewObj = draftToPeriodObj(draft, savedPeriod)
+    const previewState = getPeriodState(previewObj, nowMs)
     const isDirty = isSlotDirty(slotKey)
-    const isLiveOpen = savedState.canSubmit
+    const isLiveOpen = Boolean(
+      savedPeriod.open &&
+        (savedState.canSubmit || savedState.status === "upcoming"),
+    )
     const isPrimaryUnitPeriod =
       !slot.isAnnual &&
       periodYear === data.year &&
       slot.key === data.quarter
 
-    const statusLabel = formatPeriodCardStatusNote(previewObj)
+    const statusLabel = formatPeriodCardStatusNote(previewObj, nowMs)
 
     return (
       <form
@@ -1801,6 +2039,7 @@ export function Admin({
           <button
             type="button"
             role="switch"
+            disabled={busyAction}
             aria-checked={isLiveOpen}
             aria-label={
               isLiveOpen
@@ -2073,13 +2312,13 @@ export function Admin({
       yearTag: year || data.year,
       leftLabel: "Tahap 1 · Perencanaan Tahunan (RKA Unit)",
       rightLabel:
-        "Dokumen berstatus Sudah Sesuai otomatis membuka lembar Laporan Triwulan unit terkait.",
+        "Dokumen berstatus Sudah Dilaporkan otomatis membuka lembar Laporan Triwulan unit terkait.",
     },
     "Arsip dan Rekapitulasi": {
       title: "Arsip & Rekapitulasi Dokumen",
       leftLabel:
         "Arsip resmi dokumen Sasaran Kinerja & Laporan Triwulan lintas tahun.",
-      rightLabel: `Total ${reportingUnits.length} Unit Pelapor ITPLN`,
+      rightLabel: `Total ${liveTotalActiveUnits} Unit Pelapor ITPLN`,
     },
     "Periode dan Tenggat Waktu": {
       title: `Periode & Tenggat ${periodYear}`,
@@ -2187,12 +2426,14 @@ export function Admin({
 
   const activeUnitPeriodState = getPeriodState(
     data.periods[`${data.year}-${data.quarter}`],
+    nowMs,
   )
   const openQuarterCountForYear = (["I", "II", "III", "IV"] as const).filter(
-    (q) => getPeriodState(data.periods[`${periodYear}-${q}`]).canSubmit,
+    (q) => getPeriodState(data.periods[`${periodYear}-${q}`], nowMs).canSubmit,
   ).length
   const annualOpenForYear = getPeriodState(
     data.periods[`${periodYear}-annual`],
+    nowMs,
   ).canSubmit
 
   return (
@@ -2321,10 +2562,10 @@ export function Admin({
                         >
                           <strong>
                             <span>Ringkasan Daftar Dokumen</span>
-                            <span className="sop-ext-pill">.csv</span>
+                            <span className="sop-ext-pill">.xlsx</span>
                           </strong>
                           <small>
-                            Tabel cepat daftar status, waktu kirim, &amp;
+                            Tabel Excel cepat daftar status, waktu kirim, &amp;
                             kelengkapan
                           </small>
                         </button>
@@ -2348,15 +2589,23 @@ export function Admin({
             </header>
           )}
         {active === "Master Sasaran Strategis" ? (
-          <AdminMasterSasaranStrategis notify={notify} />
+          <AdminMasterSasaranStrategis
+            notify={notify}
+            totalActiveUnits={liveTotalActiveUnits}
+          />
         ) : active === "Manajemen Akun" ? (
-          <AdminUserManagement notify={notify} />
+          <AdminUserManagement
+            notify={notify}
+            onUsersChanged={(users) => setLiveUsers(users)}
+          />
         ) : active === "Integrasi API" ? (
           <AdminApiIntegration notify={notify} />
         ) : active === "Monitoring Keterlambatan" ? (
           <LateMonitoringPage
             role="admin"
             notify={notify}
+            extraUnits={liveExtraUnits}
+            totalActiveUnits={liveTotalActiveUnits}
             onOpenBroadcast={onOpenBroadcast}
             onOpenDocument={(recId) => {
               const target = submittedRecords.find((r) => r.id === recId)
@@ -2458,6 +2707,25 @@ export function Admin({
                     <span>Hapus Tahun {periodYear}</span>
                   </button>
                 )}
+                {allYears.some((y) => y !== data.year) && (
+                  <button
+                    type="button"
+                    className="admin-secondary-btn is-danger-inline"
+                    disabled={busyAction}
+                    onClick={() => {
+                      const candidate =
+                        allYears.find((y) => y !== data.year) ?? ""
+                      setQaCleanupYear(candidate)
+                      setQaCleanupReason("")
+                      setQaCleanupPhrase("")
+                      setQaCleanupError("")
+                      setQaCleanupOpen(true)
+                    }}
+                  >
+                    <Icon name="trash" size={14} />
+                    <span>Pembersihan QA</span>
+                  </button>
+                )}
               </div>
             </section>
 
@@ -2514,7 +2782,7 @@ export function Admin({
                       PELAPOR
                     </div>
                     <h1 className="welcome-title">
-                      Selamat datang, Administrator
+                      Selamat datang, Admin
                     </h1>
                     <p>
                       Pantau kelengkapan pelaporan, antrean verifikasi, dan
@@ -2606,10 +2874,11 @@ export function Admin({
                   <button
                     type="button"
                     className="admin-csv-summary-btn"
+                    title={`Unduh ringkasan kepatuhan ${reportingUnits.length} unit untuk SK dan TW I-IV Tahun ${monitoringYear} dalam format CSV`}
                     onClick={handleDownloadMonitoringCsv}
                   >
                     <Icon name="download" size={15} />
-                    <span>Unduh Ringkasan (CSV)</span>
+                    <span>Unduh CSV (SK &amp; TW {monitoringYear})</span>
                   </button>
                 </div>
 
@@ -2669,7 +2938,7 @@ export function Admin({
                   <article className="panel admin-dash-kpi-card">
                     <div className="admin-dash-kpi-head">
                       <span className="admin-kpi-label">
-                        Dokumen Sudah Sesuai
+                        Dokumen Sudah Dilaporkan
                       </span>
                       <span className="admin-kpi-icon admin-kpi-icon-green">
                         <Icon name="check" size={17} />
@@ -2928,7 +3197,7 @@ export function Admin({
                     </div>
                     <div>
                       <p>
-                        Sudah Sesuai
+                        Sudah Dilaporkan
                         <strong className="stat-num-green">
                           {queueCounts.Disetujui}
                         </strong>
@@ -3054,7 +3323,7 @@ export function Admin({
                                   )
                                 }
                               >
-                                Unduh Terpilih (CSV)
+                                Unduh Terpilih (.xlsx)
                               </button>
                             </div>
                           )}
@@ -3138,7 +3407,9 @@ export function Admin({
                                   </small>
                                 </td>
                                 <td>
-                                  <strong>{ev.percentage}%</strong>
+                                  <strong>
+                                    {String(ev.percentage).replace(/%/g, "").trim() || "0"}%
+                                  </strong>
                                 </td>
                                 <td>
                                   <div className="late-status-cell-stack">
@@ -3201,7 +3472,7 @@ export function Admin({
                                 >
                                   <span>
                                     Belum ada bukti eviden dari Laporan Triwulan
-                                    berstatus Sudah Sesuai untuk filter ini.
+                                    berstatus Sudah Dilaporkan untuk filter ini.
                                   </span>
                                 </div>
                               </td>
@@ -3538,7 +3809,7 @@ export function Admin({
                 ) => {
                   const trimmedVal = (displayValue || "").trim()
                   const isUrl =
-                    Boolean(options?.isLink) && /^https?:\/\/\S+$/i.test(trimmedVal)
+                    Boolean(options?.isLink) && /^https:\/\/\S+$/i.test(trimmedVal)
                   const goalCode = options?.isStrategicGoal
                     ? resolveGoalCode(goalCodeMap, undefined, trimmedVal)
                     : ""
@@ -3635,7 +3906,9 @@ export function Admin({
                         </div>
                       ) : (
                         <span className="admin-row-ok-tag">
-                          {selected.status === "Disetujui" ? "Sudah Sesuai" : "-"}
+                          {selected.status === "Disetujui"
+                            ? "Sudah Dilaporkan"
+                            : "-"}
                         </span>
                       )}
                     </div>
@@ -3754,13 +4027,13 @@ export function Admin({
                         <thead>
                           <tr>
                             <th
-                              className="th-blue sticky-no"
+                              className="th-blue"
                               style={{ width: "46px", textAlign: "center" }}
                             >
                               No
                             </th>
                             <th className="th-blue">Sasaran Strategis</th>
-                            <th className="th-blue sticky-program">
+                            <th className="th-blue">
                               Program Kerja {docYear}
                             </th>
                             <th className="th-blue">Sasaran</th>
@@ -3834,7 +4107,7 @@ export function Admin({
                                 {span.noSpan > 0 && (
                                   <td
                                     rowSpan={span.noSpan}
-                                    className="sticky-no admin-review-num-cell is-merged-cell"
+                                    className="admin-review-num-cell is-merged-cell"
                                   >
                                     {span.groupNumber}
                                   </td>
@@ -3852,7 +4125,7 @@ export function Admin({
                                 {span.programSpan > 0 && (
                                   <td
                                     rowSpan={span.programSpan}
-                                    className="sticky-program is-merged-cell"
+                                    className="is-merged-cell"
                                   >
                                     {renderReadonlyValue(row.programName)}
                                   </td>
@@ -4055,7 +4328,7 @@ export function Admin({
                               ? "Unit tidak melapor hingga periode tutup (capaian 0%). Validasi untuk menetapkan status Tidak Terlaporkan agar TW berikutnya dapat dibuka."
                               : "Dokumen telah ditetapkan sebagai Tidak Terlaporkan dan laporan periode ini tidak dapat diterima lagi."
                             : canEditReview
-                              ? "Mode pemeriksaan baca-saja. Klik tombol Beri Catatan di ujung kanan setiap baris kegiatan untuk menulis catatan revisi, atau validasi dokumen menjadi Sudah Sesuai."
+                              ? "Mode pemeriksaan baca-saja. Klik tombol Beri Catatan di ujung kanan setiap baris kegiatan untuk menulis catatan revisi, atau validasi dokumen menjadi Sudah Dilaporkan."
                               : "Menampilkan dokumen secara baca-saja beserta riwayat catatan pemeriksaan."}
                         </p>
                         <div className="admin-review-table-badges">
@@ -4218,7 +4491,7 @@ export function Admin({
                                   ? "Menyimpan..."
                                   : selected.unsubmittedClosed
                                     ? "Validasi (Tidak Terlaporkan)"
-                                    : "Validasi (Sudah Sesuai)"}
+                                    : "Validasi (Sudah Dilaporkan)"}
                               </span>
                             </button>
                           </div>
@@ -4288,7 +4561,7 @@ export function Admin({
             </header>
             <p className="admin-undo-copy">
               Status dokumen akan dikembalikan dari{" "}
-              <strong>Sudah Sesuai</strong> menjadi <strong>Revisi</strong>{" "}
+              <strong>Sudah Dilaporkan</strong> menjadi <strong>Revisi</strong>{" "}
               sehingga unit dapat memperbaiki data dan mengirim ulang untuk
               diverifikasi kembali.
             </p>
@@ -4337,6 +4610,152 @@ export function Admin({
             onClick={() => {
               setUndoTarget(null)
               setUndoReason("")
+            }}
+          />
+        </div>
+      )}
+      {confirmDialog && (
+        <div
+          className="submit-success-overlay admin-confirm-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-confirm-title"
+        >
+          <div className="submit-success-dialog">
+            <h2 id="admin-confirm-title">{confirmDialog.title}</h2>
+            <p>{confirmDialog.message}</p>
+            <div className="submit-success-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setConfirmDialog(null)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className={`primary-button${confirmDialog.danger ? " is-danger-btn" : ""}`}
+                onClick={() => {
+                  const action = confirmDialog.onConfirm
+                  setConfirmDialog(null)
+                  void action()
+                }}
+              >
+                {confirmDialog.confirmLabel}
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="overlay-close"
+            aria-label="Tutup dialog konfirmasi"
+            onClick={() => setConfirmDialog(null)}
+          />
+        </div>
+      )}
+
+      {qaCleanupOpen && (
+        <div
+          className="submit-success-overlay admin-qa-cleanup-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-qa-cleanup-title"
+        >
+          <form className="admin-undo-dialog" noValidate onSubmit={handleSubmitQaCleanup}>
+            <header className="admin-undo-head">
+              <span className="admin-undo-icon" aria-hidden="true">
+                <Icon name="trash" size={20} />
+              </span>
+              <div>
+                <h2 id="admin-qa-cleanup-title">Pembersihan Data QA Terkendali</h2>
+                <p>Hapus seluruh dokumen dan jadwal tahun uji coba dengan catatan log audit.</p>
+              </div>
+            </header>
+            {qaCleanupError && (
+              <div className="login-error" role="alert">
+                <span aria-hidden="true">!</span>
+                <span>{qaCleanupError}</span>
+              </div>
+            )}
+            <label className="modal-form-field" htmlFor="qa-cleanup-year">
+              <span>Tahun Uji Coba (non-aktif)</span>
+              <select
+                id="qa-cleanup-year"
+                value={qaCleanupYear}
+                onChange={(e) => {
+                  setQaCleanupYear(e.target.value)
+                  setQaCleanupError("")
+                }}
+              >
+                {allYears
+                  .filter((y) => y !== data.year)
+                  .map((y) => (
+                    <option key={y} value={y}>
+                      Tahun {y}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="modal-form-field" htmlFor="qa-cleanup-reason">
+              <span>Alasan Pembersihan (wajib, min. 5 karakter)</span>
+              <input
+                id="qa-cleanup-reason"
+                type="text"
+                maxLength={240}
+                placeholder="Contoh: Pembersihan data uji coba QA sebelum serah terima BPTI"
+                value={qaCleanupReason}
+                onChange={(e) => {
+                  setQaCleanupReason(e.target.value)
+                  setQaCleanupError("")
+                }}
+              />
+            </label>
+            <label className="modal-form-field" htmlFor="qa-cleanup-phrase">
+              <span>
+                Ketik <strong>HAPUS QA</strong> untuk konfirmasi
+              </span>
+              <input
+                id="qa-cleanup-phrase"
+                type="text"
+                placeholder="HAPUS QA"
+                value={qaCleanupPhrase}
+                onChange={(e) => {
+                  setQaCleanupPhrase(e.target.value)
+                  setQaCleanupError("")
+                }}
+              />
+            </label>
+            <footer className="admin-undo-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={qaCleanupBusy}
+                onClick={() => {
+                  setQaCleanupOpen(false)
+                  setQaCleanupError("")
+                }}
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="admin-undo-confirm-btn"
+                disabled={qaCleanupBusy}
+              >
+                <Icon name="trash" size={15} />
+                <span>{qaCleanupBusy ? "Membersihkan..." : "Bersihkan Data QA"}</span>
+              </button>
+            </footer>
+          </form>
+          <button
+            type="button"
+            className="overlay-close"
+            aria-label="Tutup dialog pembersihan QA"
+            onClick={() => {
+              if (!qaCleanupBusy) {
+                setQaCleanupOpen(false)
+                setQaCleanupError("")
+              }
             }}
           />
         </div>

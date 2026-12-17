@@ -1,7 +1,7 @@
 export type SopRole = "staff" | "admin"
 
 export type SopStatusRow = {
-  status: "Draf" | "Menunggu" | "Revisi" | "Sudah Sesuai"
+  status: "Draf" | "Menunggu" | "Revisi" | "Sudah Dilaporkan"
   badgeTone: "draf" | "menunggu" | "revisi" | "disetujui"
   meaning: string
   action: string
@@ -100,13 +100,14 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
         'Pilih tahun pelaporan pada dropdown "Tahun RKA / Sasaran" yang berstatus "[Dibuka]".',
         'Klik "+ Tambah Program / Sasaran" untuk membuka formulir input baris pada tabel resmi 6 kolom berheader hijau.',
         'Pilih "Sasaran Strategis" dari daftar aktif yang dikelola Admin (kode SS01, SS02, SS03, SS04, dst.). Master yang sudah dihapus Admin tidak lagi muncul pada pilihan dropdown.',
-        'Isi nama "Program Kerja", uraian "Sasaran Kinerja", "Bulan Mulai", "Bulan Selesai", serta "Keterangan" (opsional). Perhatikan penghitung batas karakter di pojok kolom teks agar uraian tetap ringkas dan terbaca rapi pada tabel maupun PDF.',
-        'Untuk menambahkan sasaran kinerja kedua pada Program Kerja yang sama, klik tombol tambah sasaran pada baris program terkait agar kolom No, Sasaran Strategis, dan Program Kerja otomatis tergabung (merge cell).',
-        'Klik "Simpan Draf" untuk menyimpan progres ke server, cek tampilan berkop ITPLN lewat tombol "Pratinjau", lalu klik "Kirim Sasaran" setelah seluruh isian lengkap. Begitu berstatus "Sudah Sesuai" dari Admin, menu "Isi Laporan Triwulan" otomatis terbuka dan terisi dari data RKA ini.',
+        'Isi nama "Program Kerja", uraian "Sasaran Kinerja", "Bulan Mulai", "Bulan Selesai", serta "Keterangan" (opsional). Pada tahap penyusunan RKA/Sasaran Kinerja, lampiran bukti eviden tidak diwajibkan (bukti eviden wajib dilampirkan saat pelaporan realisasi Triwulan).',
+        'Untuk menambahkan sasaran kinerja kedua pada Program Kerja yang sama, klik tombol tambah sasaran pada baris program terkait agar kolom No, Sasaran Strategis, dan Program Kerja otomatis tergabung (merge cell). Duplikat persis (SS + Program + Sasaran + Keterangan sama) otomatis ditolak sistem.',
+        'Klik "Simpan Draf" untuk menyimpan progres ke server, cek tampilan berkop ITPLN lewat tombol "Pratinjau", lalu klik "Kirim Sasaran" setelah seluruh isian lengkap. Begitu berstatus "Sudah Dilaporkan" dari Admin, menu "Isi Laporan Triwulan" otomatis terbuka dan terisi dari data RKA ini.',
       ],
       mandatoryTitle: "Aturan Prasyarat RKA & Validasi Server",
       mandatoryRules: [
-        "Menu Isi Laporan Triwulan terkunci otomatis selama Sasaran Kinerja tahun berjalan belum dikirim dan belum berstatus Sudah Sesuai dari Admin.",
+        "Menu Isi Laporan Triwulan terkunci otomatis selama Sasaran Kinerja tahun berjalan belum dikirim dan belum berstatus Sudah Dilaporkan dari Admin.",
+        "Bukti eviden tidak diwajibkan pada tahap penyusunan Sasaran Kinerja Tahunan (RKA); bukti eviden wajib diunggah atau ditautkan pada tahap Laporan Realisasi Triwulan.",
         "Seluruh Sasaran Strategis yang dikirim divalidasi di sisi server terhadap daftar master aktif. Jika ada baris yang masih menggunakan master nonaktif/terhapus, perbarui ke Sasaran Strategis aktif sebelum mengirim.",
         "Setiap penyimpanan draf dan pengiriman menunggu konfirmasi server database. Jika koneksi terputus, pesan kesalahan akan tampil bersama tombol Coba Simpan Ulang.",
       ],
@@ -117,7 +118,7 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
         },
         {
           issue: "Menu Isi Laporan Triwulan masih menampilkan status terkunci",
-          fix: "Periksa menu Riwayat dan pastikan dokumen Sasaran Kinerja tahun aktif Anda sudah berstatus Sudah Sesuai dari Admin (bukan masih Draf, Menunggu, atau Revisi).",
+          fix: "Periksa menu Riwayat dan pastikan dokumen Sasaran Kinerja tahun aktif Anda sudah berstatus Sudah Dilaporkan dari Admin (bukan masih Draf, Menunggu, atau Revisi).",
         },
       ],
     },
@@ -171,9 +172,9 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
       ],
       mandatoryTitle: "Aturan Revisi, Batal Validasi, & Pengarsipan",
       mandatoryRules: [
-        "Dokumen berstatus Menunggu maupun Sudah Sesuai bersifat baca-saja, kecuali Admin menjalankan Batal Validasi yang otomatis membuka kembali formulir perbaikan unit.",
+        "Dokumen berstatus Menunggu maupun Sudah Dilaporkan bersifat baca-saja, kecuali Admin menjalankan Batal Validasi yang otomatis membuka kembali formulir perbaikan unit.",
         "Pengiriman ulang revisi wajib terkonfirmasi server sebelum menampilkan pesan sukses; status dokumen dan pesan konfirmasi selalu konsisten.",
-        "Arsip Eviden otomatis mengumpulkan seluruh tautan cloud dan berkas bukti dari Laporan Triwulan yang telah disahkan berstatus Sudah Sesuai.",
+        "Arsip Eviden otomatis mengumpulkan seluruh tautan cloud dan berkas bukti dari Laporan Triwulan yang telah disahkan berstatus Sudah Dilaporkan.",
       ],
       statusTable: [
         {
@@ -198,10 +199,10 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
           action: 'Klik "Perbaiki", sesuaikan isian yang ditandai, lalu klik "Kirim Perbaikan".',
         },
         {
-          status: "Sudah Sesuai",
+          status: "Sudah Dilaporkan",
           badgeTone: "disetujui",
           meaning:
-            "Dokumen telah disahkan Admin (tampil sebagai Sudah Dilaporkan pada Alur Dashboard) dan masuk ke Arsip Eviden resmi.",
+            "Dokumen telah disahkan Admin dan masuk ke Arsip Eviden resmi.",
           action: 'Klik "Lihat Detail" untuk mencetak PDF A4 Landscape atau mengunduh Excel.',
         },
       ],
@@ -256,11 +257,11 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
   role: "admin",
   docCode: "MB-SIPETRI-ADMIN-02",
   shortLabel: "Manual Book Admin",
-  roleBadge: "Administrator & Verifikator SIPETRI",
+  roleBadge: "Admin SIPETRI",
   title: "Manual Book & Panduan Operasional Admin SIPETRI",
   subtitle:
     "Panduan resmi pengelolaan Master Sasaran Strategis, jadwal periode WIB (aturan 1 triwulan aktif), verifikasi dokumen & Batal Validasi, siaran pengingat 75 unit, manajemen akun & log audit, arsip eviden, rekap master, serta integrasi API BPTI.",
-  audience: "Administrator Sistem Pelaporan Triwulan ITPLN",
+  audience: "Admin Sistem Pelaporan Triwulan ITPLN",
   scopeSummary: "6 Bab Operasional · Kendali 75 Unit Kerja & Prodi ITPLN",
   chapters: [
     {
@@ -303,7 +304,7 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
       purpose:
         "Memantau tingkat kepatuhan pelaporan lintas 75 unit kerja per tahun dan triwulan, menganalisis tren antartriwulan, serta mengawasi pekerjaan tidak terselesaikan dan terlambat.",
       steps: [
-        'Buka menu "Dashboard Monitoring" untuk melihat Cakupan Pelaporan Unit, Antrean Verifikasi, Dokumen Sudah Sesuai, serta Revisi & Tidak Terselesaikan yang dipisah ketat berdasarkan tahun aktif.',
+        'Buka menu "Dashboard Monitoring" untuk melihat Cakupan Pelaporan Unit, Antrean Verifikasi, Dokumen Sudah Dilaporkan, serta Revisi & Tidak Terselesaikan yang dipisah ketat berdasarkan tahun aktif.',
         'Periksa grafik "Status Pelaporan per Induk Unit", panel "Perlu Tindak Lanjut" (tab Belum, Menunggu, Revisi), dan "Matriks Kepatuhan Pelaporan" sepanjang tahun (SK serta TW I sampai TW IV).',
         'Klik tombol "Unduh Ringkasan (CSV)" untuk mengunduh tabel kepatuhan 75 unit secara cepat.',
         'Buka menu "Monitoring Keterlambatan" untuk memantau 2 pemicu resmi: (1) unit tidak melapor hingga periode ditutup (Tidak Terlaporkan) dan (2) program kerja melewati target waktu dengan capaian < 100% (Tidak Terselesaikan) atau selesai 100% melewati batas waktu (Terlambat).',
@@ -332,15 +333,15 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
       menuRef: "Verifikasi Sasaran Kinerja & Verifikasi Laporan Triwulan",
       title: "Verifikasi Dokumen, Catatan Revisi per Baris, Verifikasi Berkas, & Batal Validasi",
       purpose:
-        "Memeriksa kiriman Sasaran Kinerja dan Laporan Triwulan secara baca-saja tanpa mengubah data unit, memverifikasi berkas/tautan bukti eviden, meminta revisi per baris kegiatan, mengesahkan Sudah Sesuai, atau membatalkan validasi.",
+        "Memeriksa kiriman Sasaran Kinerja dan Laporan Triwulan secara baca-saja tanpa mengubah data unit, memverifikasi berkas/tautan bukti eviden, meminta revisi per baris kegiatan, mengesahkan Sudah Dilaporkan, atau membatalkan validasi.",
       steps: [
         'Buka menu "Verifikasi Sasaran Kinerja" atau "Verifikasi Laporan Triwulan", lalu saring status "Menunggu".',
         'Klik ikon mata pada baris dokumen untuk melihat detail, lalu klik "Periksa & Verifikasi" untuk membuka meja pemeriksaan baca-saja (Admin tidak memiliki tombol Edit atas isian unit).',
         'Periksa kesesuaian Sasaran Strategis, Program Kerja, Sasaran Kinerja, Realisasi (%), Kendala/Rencana Penyelesaian (untuk capaian < 100%), serta klik tautan atau tombol pratinjau berkas pada kolom "Link Evidence".',
         'Khusus bukti berupa berkas terunggah (PDF/gambar/dokumen), buka jendela Pratinjau Bukti lalu klik "Tandai Terverifikasi Peninjau" untuk mencatat status verifikasi berkas di server.',
         'Jika terdapat baris yang perlu diperbaiki unit: klik tombol "Beri Catatan" di ujung kanan baris kegiatan, tuliskan catatan revisi (maksimal 500 karakter), klik "Selesai", lalu klik "Kirim Revisi (...)".',
-        'Jika seluruh isian dan bukti sudah benar, klik "Validasi (Sudah Sesuai)". Pesan sukses hanya tampil setelah server mengonfirmasi data tersimpan permanen di database.',
-        'Apabila ditemukan kekeliruan setelah dokumen disahkan, klik tombol "Batal Validasi" (tersedia pada meja detail, verifikasi, maupun baris Arsip), isi alasan pembatalan, lalu konfirmasi. Status dokumen langsung berubah dari Sudah Sesuai menjadi Revisi, formulir unit terbuka kembali, satu notifikasi terkirim ke unit, dan peristiwa tercatat di Log Audit.',
+        'Jika seluruh isian dan bukti sudah benar, klik "Validasi (Sudah Dilaporkan)". Pesan sukses hanya tampil setelah server mengonfirmasi data tersimpan permanen di database.',
+        'Apabila ditemukan kekeliruan setelah dokumen disahkan, klik tombol "Batal Validasi" (tersedia pada meja detail, verifikasi, maupun baris Arsip), isi alasan pembatalan, lalu konfirmasi. Status dokumen langsung berubah dari Sudah Dilaporkan menjadi Revisi, formulir unit terbuka kembali, satu notifikasi terkirim ke unit, dan peristiwa tercatat di Log Audit.',
       ],
       mandatoryTitle: "Prinsip Pemisahan Tugas Verifikator & Persistensi Transaksional",
       mandatoryRules: [
@@ -354,7 +355,7 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
           fix: "Sistem akan menampilkan pesan error tanpa menutup jendela pemeriksaan. Periksa koneksi jaringan Anda lalu klik tombol Validasi kembali hingga pesan konfirmasi tersimpan di server muncul.",
         },
         {
-          issue: "Salah mengesahkan dokumen unit menjadi Sudah Sesuai",
+          issue: "Salah mengesahkan dokumen unit menjadi Sudah Dilaporkan",
           fix: 'Buka dokumen tersebut di menu Verifikasi atau Arsip dan Rekapitulasi, lalu klik ikon "Batal Validasi" untuk mengembalikannya ke status Revisi.',
         },
       ],
@@ -397,18 +398,18 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
       menuRef: "Menu: Arsip dan Rekapitulasi",
       title: "Arsip Dokumen, Arsip Eviden, Penghapusan Draf, & Unduh Rekap Master",
       purpose:
-        "Mengelola arsip resmi dokumen lintas tahun, meninjau dan memverifikasi seluruh tautan/berkas eviden dari dokumen Sudah Sesuai, membersihkan draf unit secara terkontrol, serta mengunduh paket rekap master.",
+        "Mengelola arsip resmi dokumen lintas tahun, meninjau dan memverifikasi seluruh tautan/berkas eviden dari dokumen Sudah Dilaporkan, membersihkan draf unit secara terkontrol, serta mengunduh paket rekap master.",
       steps: [
         'Buka menu "Arsip dan Rekapitulasi". Pilih salah satu dari 3 mode tab: "Arsip Dokumen", "Arsip Eviden", atau "Draf Unit".',
-        'Pada tab "Arsip Dokumen", gunakan filter Tahun, Triwulan, Unit, Status, dan Jenis Dokumen. Setiap baris menyediakan aksi Lihat Detail, Batal Validasi (untuk dokumen Sudah Sesuai), Unduh Excel (.xlsx), dan Pratinjau/Cetak PDF.',
+        'Pada tab "Arsip Dokumen", gunakan filter Tahun, Triwulan, Unit, Status, dan Jenis Dokumen. Setiap baris menyediakan aksi Lihat Detail, Batal Validasi (untuk dokumen Sudah Dilaporkan), Unduh Excel (.xlsx), dan Pratinjau/Cetak PDF.',
         'Pada tab "Arsip Eviden", lihat ringkasan akurat jumlah tautan cloud dan berkas terunggah (contoh: "14 bukti (10 tautan · 4 berkas)"). Klik ikon mata untuk membuka Pratinjau & Verifikasi Bukti, atau klik "Unduh Daftar Eviden (CSV)".',
         'Pada tab "Draf Unit", Admin dapat meninjau dan menghapus draf usang unit secara terkontrol melalui ikon hapus; setiap penghapusan dicatat pada Log Audit.',
-        'Klik tombol "Unduh Rekap Master" di kanan atas untuk mengunduh laporan konsolidasi dalam format PDF, Excel multi-sheet (.xlsx), Paket ZIP per unit (.zip), atau Ringkasan CSV (.csv) yang nilainya selalu sama persis dengan data terkonfirmasi di layar.',
+        'Klik tombol "Unduh Rekap Master" di kanan atas untuk mengunduh laporan konsolidasi dalam format PDF, Excel multi-sheet (.xlsx), Paket ZIP per unit (.zip), atau Ringkasan Excel (.xlsx) yang nilainya selalu sama persis dengan data terkonfirmasi di layar.',
       ],
       mandatoryTitle: "Aturan Konsistensi Ekspor & Arsip Eviden",
       mandatoryRules: [
-        "Hasil ekspor PDF, Excel, ZIP, dan CSV selalu mencerminkan status terkonfirmasi server yang tampil di layar sesuai filter aktif.",
-        "Arsip Eviden otomatis menarik seluruh tautan dan berkas bukti dari Laporan Triwulan berstatus Sudah Sesuai tanpa menduplikasi item carry-over yang telah tuntas di triwulan sebelumnya.",
+        "Hasil ekspor PDF, Excel, dan ZIP selalu mencerminkan status terkonfirmasi server yang tampil di layar sesuai filter aktif.",
+        "Arsip Eviden otomatis menarik seluruh tautan dan berkas bukti dari Laporan Triwulan berstatus Sudah Dilaporkan tanpa menduplikasi item carry-over yang telah tuntas di triwulan sebelumnya.",
         "Penghapusan draf melalui tab Draf Unit mencatat tombstone di server sehingga draf terhapus tidak muncul kembali setelah muat ulang.",
       ],
       exportTable: [
@@ -435,10 +436,10 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
         },
         {
           label: "Ringkasan Daftar Dokumen",
-          extension: ".csv",
+          extension: ".xlsx",
           purpose: "Pengecekan cepat daftar status & waktu pengiriman",
           contents:
-            "Tabel ringkas 1 lembar (ID Dokumen, Jenis, Judul, Periode, Unit, Pembuat Laporan, Waktu Kirim, Status, dan Kelengkapan).",
+            "Tabel Excel ringkas 1 lembar (ID Dokumen, Jenis, Judul, Periode, Unit, Pembuat Laporan, Waktu Kirim, Status, dan Kelengkapan).",
         },
       ],
       quickFixes: [
@@ -448,7 +449,7 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
         },
         {
           issue: "Eviden suatu unit belum muncul pada tab Arsip Eviden",
-          fix: "Pastikan Laporan Triwulan unit tersebut sudah divalidasi menjadi Sudah Sesuai oleh Admin; dokumen berstatus Menunggu atau Revisi belum masuk ke Arsip Eviden.",
+          fix: "Pastikan Laporan Triwulan unit tersebut sudah divalidasi menjadi Sudah Dilaporkan oleh Admin; dokumen berstatus Menunggu atau Revisi belum masuk ke Arsip Eviden.",
         },
       ],
     },

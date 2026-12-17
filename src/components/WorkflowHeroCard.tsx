@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import type { AuthSession, MasterStrategicGoal } from "../types"
+import { formatStrategicGoalCode } from "../utils/strategicGoals"
 import { Icon } from "./Icon"
 import { UnitIdentityMeta } from "./LockedUnitIdentityCard"
 
@@ -13,10 +14,11 @@ export function buildGoalCodeLookup(
 ): GoalCodeLookup {
   const byId = new Map<string, string>()
   const byName = new Map<string, string>()
-  for (const goal of goals) {
-    if (goal.id) byId.set(goal.id, goal.code)
-    if (goal.name) byName.set(goal.name.trim().toLowerCase(), goal.code)
-  }
+  goals.forEach((goal, idx) => {
+    const compactCode = formatStrategicGoalCode(goal.code, idx + 1)
+    if (goal.id) byId.set(goal.id, compactCode)
+    if (goal.name) byName.set(goal.name.trim().toLowerCase(), compactCode)
+  })
   return { byId, byName }
 }
 

@@ -107,11 +107,16 @@ export function applySecurityHeaders(
     config: ServerConfig
     extraOrigins: string[]
     isIntegrationRoute?: boolean
+    isEvidenceRoute?: boolean
   },
 ) {
   const isIntegrationRoute = Boolean(options.isIntegrationRoute)
+  const isEvidenceRoute = Boolean(options.isEvidenceRoute)
   res.setHeader("X-Content-Type-Options", "nosniff")
-  res.setHeader("X-Frame-Options", "DENY")
+  res.setHeader("X-Frame-Options", isEvidenceRoute ? "SAMEORIGIN" : "DENY")
+  if (isEvidenceRoute) {
+    res.setHeader("Content-Security-Policy", "frame-ancestors 'self'")
+  }
   res.setHeader(
     "Referrer-Policy",
     isIntegrationRoute ? "no-referrer" : "strict-origin-when-cross-origin",

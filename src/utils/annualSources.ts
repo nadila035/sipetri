@@ -249,6 +249,7 @@ export function computeLateStatus({
   completedInQuarter,
   explicitOverride,
   hasRealInput = false,
+  isTw4Ended = false,
 }: {
   currentQuarter: string
   targetQuarter: string
@@ -256,6 +257,7 @@ export function computeLateStatus({
   completedInQuarter?: string
   explicitOverride?: LateStatus
   hasRealInput?: boolean
+  isTw4Ended?: boolean
 }): LateStatus {
   if (explicitOverride) return explicitOverride
   if (completedInQuarter) {
@@ -266,9 +268,11 @@ export function computeLateStatus({
   const qNorm = currentQuarter.trim().toUpperCase()
   if (compareQuarters(qNorm, targetQuarter) > 0) {
     if (percentage >= 100) return "Pencapaian Terlambat"
-    return qNorm === "IV" ? "Tidak Terselesaikan" : "Terlambat"
+    return qNorm === "IV" && (isTw4Ended || hasRealInput)
+      ? "Tidak Terselesaikan"
+      : "Terlambat"
   }
-  if (qNorm === "IV" && hasRealInput && percentage < 100) {
+  if (qNorm === "IV" && (isTw4Ended || hasRealInput) && percentage < 100) {
     return "Tidak Terselesaikan"
   }
   return "Tepat Waktu"

@@ -17,14 +17,43 @@ export function resolveUnitSuperiorLabel(
   const org = resolveOrganization(record)
   const subId = org?.subUnit || record.subUnit || record.unit
   const node = getOrganizationNode(subId)
-  if (node?.parentId) return node.parentId
-  if (org?.parentUnit && org.parentUnit !== org.subUnit) {
-    return org.parentUnit
+  const parentId =
+    node?.parentId ||
+    (org?.parentUnit && org.parentUnit !== org.subUnit ? org.parentUnit : null) ||
+    (record.parentUnit && record.parentUnit !== record.unit
+      ? record.parentUnit
+      : null) ||
+    "Rektor"
+  const parentNode = getOrganizationNode(parentId)
+  if (!parentNode) return parentId
+  const title = parentNode.positionTitle.trim()
+  const name = parentNode.name.trim()
+  if (name.toLowerCase().startsWith(title.toLowerCase())) {
+    return parentNode.id === "Rektor" ? name : `${name} (${parentNode.id})`
   }
-  if (record.parentUnit && record.parentUnit !== record.unit) {
-    return record.parentUnit
+  if (parentNode.id.toLowerCase() === name.toLowerCase()) {
+    return `${title} ${name}`
   }
-  return "Rektor"
+  return `${title} ${name} (${parentNode.id})`
+}
+
+export function resolveReportCreatorMeta(
+  record: Pick<HistoryRecord, "unit" | "parentUnit" | "subUnit" | "author">,
+): { roleUnitLabel: string; signatureName: string } {
+  const org = resolveOrganization(record)
+  const subId = org?.subUnit || record.subUnit || record.unit
+  const node = getOrganizationNode(subId)
+  const roleUnitLabel = node
+    ? node.name.toLowerCase().startsWith(node.positionTitle.toLowerCase())
+      ? node.name
+      : `${node.positionTitle} ${node.name}`
+    : record.unit || ""
+  const rawAuthor = record.author?.trim() ?? ""
+  const signatureName =
+    rawAuthor && rawAuthor !== "-" && rawAuthor.toLowerCase() !== "admin"
+      ? rawAuthor
+      : ""
+  return { roleUnitLabel, signatureName }
 }
 
 export function formatPrintDateTime(now = new Date()): string {
@@ -65,12 +94,15 @@ function formatMultilineHtml(raw?: string | null): string {
   return escapeHtml(formatCellText(raw)).replace(/\r?\n/g, "<br/>")
 }
 
-function renderEvidenceHtml(raw?: string | null): string {
+function renderEvidenceHtml(raw?: string | null, fileName?: string | null): string {
   const trimmed = formatCellText(raw)
   if (isValidEvidenceLink(trimmed) || isUploadedEvidenceUrl(trimmed)) {
     const safeHref = escapeHtml(trimmed)
     const label = isUploadedEvidenceUrl(trimmed)
-      ? `Berkas Terunggah (${checkEvidenceLink(trimmed).provider || "Server SIPETRI"})`
+      ? escapeHtml(
+          fileName?.trim() ||
+            `Berkas Terunggah (${checkEvidenceLink(trimmed).provider || "Server SIPETRI"})`,
+        )
       : safeHref
     return `<a class="pdf-evidence-link" href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a>`
   }
@@ -79,7 +111,7 @@ function renderEvidenceHtml(raw?: string | null): string {
 
 /**
  * Membangun dokumen HTML A4 Landscape siap cetak/simpan PDF yang terisolasi
- * agar tabel 6/13 kolom, merge sel vertikal, header berulang, status "Sudah Sesuai",
+ * agar tabel 6/13 kolom, merge sel vertikal, header berulang, status "Sudah Dilaporkan",
  * dan tautan dokumen (evidence) tercetak rapi tanpa terpotong.
  */
 export function buildPrintablePdfHtml(
@@ -117,6 +149,7 @@ export function buildPrintablePdfHtml(
     }).format(now)
   const printedDateTime = options?.printedAtText ?? formatPrintDateTime(now)
   const superiorLabel = resolveUnitSuperiorLabel(record)
+  const creatorMeta = resolveReportCreatorMeta(record)
 
   const unitWithParent =
     record.parentUnit && record.parentUnit !== record.unit
@@ -237,7 +270,7 @@ export function buildPrintablePdfHtml(
           <td class="c-${textAlignFor(solutionText)}">${formatMultilineHtml(solutionText)}</td>
           <td class="c-center">${formatMultilineHtml(solutionTimeText)}</td>
           <td class="c-${textAlignFor(notesText)}">${formatMultilineHtml(notesText)}</td>
-          <td class="c-link-cell">${renderEvidenceHtml(sas.evidence)}</td>
+          <td class="c-link-cell">${renderEvidenceHtml(sas.evidence, sas.evidenceFile?.name)}</td>
         </tr>`
       })
       .join("")
@@ -245,19 +278,19 @@ export function buildPrintablePdfHtml(
     tableHtml = `
       <table class="pdf-table pdf-triwulan-table">
         <colgroup>
-          <col style="width:3.2%"/>
-          <col style="width:10.3%"/>
-          <col style="width:9.5%"/>
-          <col style="width:9.3%"/>
-          <col style="width:6.8%"/>
-          <col style="width:9.4%"/>
-          <col style="width:9.4%"/>
-          <col style="width:6.8%"/>
-          <col style="width:7.8%"/>
-          <col style="width:8.3%"/>
-          <col style="width:6.4%"/>
-          <col style="width:6.8%"/>
-          <col style="width:6%"/>
+          <col style="width:2.8%"/>
+          <col style="width:9.2%"/>
+          <col style="width:8.6%"/>
+          <col style="width:8.6%"/>
+          <col style="width:6.0%"/>
+          <col style="width:8.4%"/>
+          <col style="width:8.4%"/>
+          <col style="width:5.2%"/>
+          <col style="width:7.4%"/>
+          <col style="width:7.6%"/>
+          <col style="width:6.0%"/>
+          <col style="width:10.0%"/>
+          <col style="width:11.8%"/>
         </colgroup>
         <thead>
           <tr>
@@ -291,8 +324,9 @@ export function buildPrintablePdfHtml(
           <div>
             <span>Jakarta, ${escapeHtml(printedDate)}</span>
             <b>Pembuat Laporan</b>
+            ${creatorMeta.roleUnitLabel ? `<small>${escapeHtml(creatorMeta.roleUnitLabel)}</small>` : ""}
             <i></i>
-            <strong>( ........................................ )</strong>
+            <strong>${creatorMeta.signatureName ? escapeHtml(creatorMeta.signatureName) : "( ........................................ )"}</strong>
           </div>
         </div>`
 
@@ -396,9 +430,9 @@ export function buildPrintablePdfHtml(
       overflow-wrap: break-word;
     }
     .pdf-sasaran-table th { font-size: 8.8px; }
-    .pdf-sasaran-table td { font-size: 8.5px; overflow-wrap: break-word; }
-    .pdf-triwulan-table th { font-size: 7.3px; }
-    .pdf-triwulan-table td { font-size: 7.4px; overflow-wrap: break-word; }
+    .pdf-sasaran-table td { font-size: 8.5px; overflow-wrap: anywhere; word-break: break-word; }
+    .pdf-triwulan-table th { font-size: 7.1px; }
+    .pdf-triwulan-table td { font-size: 7.2px; overflow-wrap: anywhere; word-break: break-word; }
     .th-green-full { background: #3fd24a; color: #0b1f0d; }
     .th-blue { background: #8ed8f8; color: #0c2231; }
     .th-pink { background: #f2cde5; color: #2b1223; }
@@ -809,7 +843,7 @@ export function buildAdminRecapPdfHtml(
         <p><b>JENIS DOKUMEN</b><span>:</span><strong>${escapeHtml(docTypeScope)}</strong></p>
       </div>
       <div class="meta-col">
-        <p><b>TOTAL DOKUMEN</b><span>:</span><strong>${records.length} (${approvedCount} Sudah Sesuai · ${waitingCount} Menunggu · ${revisionCount} Revisi${unsubmittedCount > 0 ? ` · ${unsubmittedCount} Tidak Terlaporkan` : ""})</strong></p>
+        <p><b>TOTAL DOKUMEN</b><span>:</span><strong>${records.length} (${approvedCount} Sudah Dilaporkan · ${waitingCount} Menunggu · ${revisionCount} Revisi${unsubmittedCount > 0 ? ` · ${unsubmittedCount} Tidak Terlaporkan` : ""})</strong></p>
         <p><b>DICETAK OLEH</b><span>:</span><strong>${escapeHtml(printedBy)}</strong></p>
         <p><b>WAKTU CETAK</b><span>:</span><strong>${escapeHtml(printedDateTime)}</strong></p>
       </div>

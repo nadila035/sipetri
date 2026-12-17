@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
+import { useDialog } from "../utils/useDialog"
+import { pushWorkspaceUrl } from "../utils/routes"
 import {
   confirmNavigation,
   useUnsavedChanges,
@@ -231,6 +233,19 @@ export function RiwayatLaporan({
 
   const [lastRecordSeq, setLastRecordSeq] = useState(0)
   const [lastUnitSeq, setLastUnitSeq] = useState(0)
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<
+    | { kind: "deleteDraft"; record: HistoryRecord }
+    | { kind: "closeRevision" }
+    | { kind: "cancelRevision" }
+    | null
+  >(null)
+
+  useDialog(
+    Boolean(pendingConfirmAction),
+    () => setPendingConfirmAction(null),
+    ".riwayat-confirm-overlay",
+  )
+
   useEffect(() => {
     if (!unitFilterRequest || unitFilterRequest.seq === lastUnitSeq) return
     setLastUnitSeq(unitFilterRequest.seq)
@@ -255,8 +270,19 @@ export function RiwayatLaporan({
           canEditRecordForSession(target, session),
         ),
       )
+      return
     }
-  }, [openRecordRequest, lastRecordSeq, visibleRecords, session])
+    const existsInAll = data.records.some((r) => r.id === openRecordRequest.id)
+    if (session) {
+      pushWorkspaceUrl("Riwayat", session.role, { docId: null, replace: true })
+    }
+    notify(
+      existsInAll
+        ? "Akses ditolak: Anda tidak memiliki izin untuk membuka dokumen milik unit lain."
+        : `Dokumen "${openRecordRequest.id}" tidak ditemukan atau telah dihapus.`,
+      "error",
+    )
+  }, [openRecordRequest, lastRecordSeq, visibleRecords, data.records, session, notify])
 
   const exportExcel = (record: HistoryRecord) => {
     notify(exportRecordExcel(record))
@@ -387,17 +413,7 @@ export function RiwayatLaporan({
     })
   }
 
-  const handleDeleteDraft = async (record: HistoryRecord) => {
-    if (record.status !== "Draf" || !canEditRecordForSession(record, session)) {
-      return
-    }
-    if (
-      !window.confirm(
-        `Hapus draf "${record.title} (${record.period})"? Tindakan ini tercatat pada log audit.`,
-      )
-    ) {
-      return
-    }
+  const executeDeleteDraft = async (record: HistoryRecord) => {
     const nowIso = new Date().toISOString()
     const saved = await saveStateNow(
       (current) => ({
@@ -419,7 +435,17 @@ export function RiwayatLaporan({
       notify(saved.error || "Gagal menghapus draf di server.", "error")
       return
     }
+    if (selected?.id === record.id) {
+      setSelected(null)
+    }
     notify(`Draf ${record.title} (${record.period}) berhasil dihapus.`)
+  }
+
+  const handleDeleteDraft = (record: HistoryRecord) => {
+    if (record.status !== "Draf" || !canEditRecordForSession(record, session)) {
+      return
+    }
+    setPendingConfirmAction({ kind: "deleteDraft", record })
   }
 
   const counts = {
@@ -583,7 +609,7 @@ export function RiwayatLaporan({
         </div>
         <div>
           <p>
-            Sudah Sesuai
+            Sudah Dilaporkan
             <strong className="stat-num-green">{counts.Disetujui}</strong>
             <small className="stat-note-green">Arsip resmi terkunci</small>
           </p>
@@ -636,7 +662,7 @@ export function RiwayatLaporan({
                   onClick={() => setTab(item)}
                 >
                   {item === "Arsip Eviden"
-                    ? `Arsip Eviden (${verifiedEvidenceList.length})`
+                    ? `Arsip Eviden (${evidenceCounts.summaryLabel})`
                     : item}
                 </button>
               ))}
@@ -666,7 +692,7 @@ export function RiwayatLaporan({
                 <option value="Laporan Triwulan">Laporan Triwulan</option>
                 <option value="Sasaran Kinerja">Sasaran Kinerja</option>
                 <option value="Arsip Eviden">
-                  Arsip Eviden ({verifiedEvidenceList.length})
+                  Arsip Eviden ({evidenceCounts.summaryLabel})
                 </option>
               </select>
             )}
@@ -694,7 +720,7 @@ export function RiwayatLaporan({
               <option value="Semua">Semua Status</option>
               <option value="Draf">Draf</option>
               <option value="Menunggu">Menunggu</option>
-              <option value="Disetujui">Sudah Sesuai</option>
+              <option value="Disetujui">Sudah Dilaporkan</option>
               <option value="Revisi">Revisi</option>
             </select>
           </div>
@@ -705,7 +731,7 @@ export function RiwayatLaporan({
             <div className="riwayat-evidence-bar">
               <span>
                 Terkumpul otomatis dari Laporan Triwulan berstatus{" "}
-                <strong>Sudah Sesuai</strong> ({evidenceCounts.summaryLabel}).
+                <strong>Sudah Dilaporkan</strong> ({evidenceCounts.summaryLabel}).
               </span>
               <button
                 type="button"
@@ -797,11 +823,11 @@ export function RiwayatLaporan({
               </div>
             ) : (
               <div className="empty-history" role="status">
-                <strong>Belum ada berkas eviden berstatus Sudah Sesuai</strong>
+                <strong>Belum ada berkas eviden berstatus Sudah Dilaporkan</strong>
                 <span>
-                  Tautan eviden dari program kerja akan otomatis muncul di sini
-                  setelah Laporan Triwulan disahkan berstatus Sudah Sesuai oleh
-                  Admin.
+                  Tautan dan berkas eviden dari program kerja akan otomatis muncul
+                  di sini setelah Laporan Triwulan disahkan berstatus Sudah
+                  Dilaporkan oleh Admin.
                 </span>
               </div>
             )}
@@ -1062,24 +1088,20 @@ export function RiwayatLaporan({
         revisionLockReason={revisionLockReason}
         revisionError={revisionError}
         onClose={() => {
-          if (
-            hasRevisionEdits &&
-            !window.confirm(
-              "Perubahan revisi belum dikirim. Tutup detail dan batalkan perubahan?",
-            )
-          )
+          if (hasRevisionEdits) {
+            setPendingConfirmAction({ kind: "closeRevision" })
             return
+          }
           setSelected(null)
           setEditing(false)
           setRevisionError("")
           setEdits({})
         }}
         onCancelEditing={() => {
-          if (
-            hasRevisionEdits &&
-            !window.confirm("Batalkan perubahan revisi yang belum dikirim?")
-          )
+          if (hasRevisionEdits) {
+            setPendingConfirmAction({ kind: "cancelRevision" })
             return
+          }
           if (selected) {
             setEdits(
               Object.fromEntries(
@@ -1116,6 +1138,97 @@ export function RiwayatLaporan({
         target={evidencePreview}
         onClose={() => setEvidencePreview(null)}
       />
+
+      {pendingConfirmAction && (
+        <div
+          className="submit-success-overlay riwayat-confirm-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="riwayat-confirm-title"
+        >
+          <div className="admin-undo-dialog">
+            <header className="admin-undo-head">
+              <span className="admin-undo-icon" aria-hidden="true">
+                <Icon
+                  name={
+                    pendingConfirmAction.kind === "deleteDraft"
+                      ? "trash"
+                      : "alert"
+                  }
+                  size={20}
+                />
+              </span>
+              <div>
+                <h2 id="riwayat-confirm-title">
+                  {pendingConfirmAction.kind === "deleteDraft"
+                    ? "Hapus Draf Dokumen?"
+                    : "Batalkan Perubahan Revisi?"}
+                </h2>
+                <p>
+                  {pendingConfirmAction.kind === "deleteDraft"
+                    ? `${pendingConfirmAction.record.title} · ${pendingConfirmAction.record.period}`
+                    : "Perubahan yang belum dikirim akan dibuang."}
+                </p>
+              </div>
+            </header>
+            <p className="admin-undo-copy">
+              {pendingConfirmAction.kind === "deleteDraft"
+                ? `Draf "${pendingConfirmAction.record.title} (${pendingConfirmAction.record.period})" akan dihapus dari server dan tercatat pada log audit.`
+                : "Seluruh perubahan revisi yang belum dikirim akan dibatalkan."}
+            </p>
+            <footer className="admin-undo-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setPendingConfirmAction(null)}
+              >
+                Kembali
+              </button>
+              <button
+                type="button"
+                className="admin-undo-confirm-btn"
+                onClick={() => {
+                  const act = pendingConfirmAction
+                  setPendingConfirmAction(null)
+                  if (act.kind === "deleteDraft") {
+                    void executeDeleteDraft(act.record)
+                  } else if (act.kind === "closeRevision") {
+                    setSelected(null)
+                    setEditing(false)
+                    setRevisionError("")
+                    setEdits({})
+                  } else if (act.kind === "cancelRevision") {
+                    if (selected) {
+                      setEdits(
+                        Object.fromEntries(
+                          selected.items.map((item, index) => [
+                            index,
+                            item.value,
+                          ]),
+                        ),
+                      )
+                    }
+                    setRevisionError("")
+                    setEditing(false)
+                  }
+                }}
+              >
+                <span>
+                  {pendingConfirmAction.kind === "deleteDraft"
+                    ? "Ya, Hapus Draf"
+                    : "Ya, Batalkan Perubahan"}
+                </span>
+              </button>
+            </footer>
+          </div>
+          <button
+            type="button"
+            className="overlay-close"
+            aria-label="Tutup dialog konfirmasi"
+            onClick={() => setPendingConfirmAction(null)}
+          />
+        </div>
+      )}
     </div>
   )
 }

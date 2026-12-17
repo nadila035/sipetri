@@ -1146,27 +1146,27 @@ const ADMIN_ACCOUNTS = {
 		username: "admin",
 		displayName: "Admin",
 		role: "admin",
-		parentUnit: "PRP",
+		parentUnit: "",
 		subUnit: "",
-		unitCode: "A05",
+		unitCode: "ADM",
 		tier: 2,
-		tierLabel: "Manajemen Atas",
-		positionTitle: "Administrator",
-		hierarchyPath: ["Rektor", "PRP"],
+		tierLabel: "Admin",
+		positionTitle: "Admin",
+		hierarchyPath: ["Admin"],
 		monitoredSubUnits: ORGANIZATION_NODES.map((n) => n.id)
 	},
 	renbang: {
 		userId: "renbang",
 		username: "renbang",
-		displayName: "Admin Renbang",
+		displayName: "Admin",
 		role: "admin",
-		parentUnit: "PRP",
+		parentUnit: "",
 		subUnit: "",
-		unitCode: "A05",
+		unitCode: "ADM",
 		tier: 2,
-		tierLabel: "Manajemen Atas",
-		positionTitle: "Administrator Renbang",
-		hierarchyPath: ["Rektor", "PRP"],
+		tierLabel: "Admin",
+		positionTitle: "Admin",
+		hierarchyPath: ["Admin"],
 		monitoredSubUnits: ORGANIZATION_NODES.map((n) => n.id)
 	},
 	"admin.prp": {
@@ -1174,13 +1174,13 @@ const ADMIN_ACCOUNTS = {
 		username: "admin",
 		displayName: "Admin",
 		role: "admin",
-		parentUnit: "PRP",
+		parentUnit: "",
 		subUnit: "",
-		unitCode: "A05",
+		unitCode: "ADM",
 		tier: 2,
-		tierLabel: "Manajemen Atas",
-		positionTitle: "Administrator",
-		hierarchyPath: ["Rektor", "PRP"],
+		tierLabel: "Admin",
+		positionTitle: "Admin",
+		hierarchyPath: ["Admin"],
 		monitoredSubUnits: ORGANIZATION_NODES.map((n) => n.id)
 	}
 };
@@ -1239,7 +1239,7 @@ const DEFAULT_TIMESTAMP = "2026-01-01T00:00:00.000Z";
 const DEFAULT_STRATEGIC_GOALS = [
 	{
 		id: "ss-itpln-01",
-		code: "SS-01",
+		code: "SS01",
 		name: "Peningkatan Mutu Pendidikan, Kurikulum, dan Akreditasi Unggul",
 		description: "Pengembangan kualitas pembelajaran, akreditasi program studi, dan kompetensi lulusan.",
 		createdAt: DEFAULT_TIMESTAMP,
@@ -1247,7 +1247,7 @@ const DEFAULT_STRATEGIC_GOALS = [
 	},
 	{
 		id: "ss-itpln-02",
-		code: "SS-02",
+		code: "SS02",
 		name: "Penguatan Riset Terapan Transisi Energi dan Inovasi Pengabdian",
 		description: "Peningkatan publikasi ilmiah, hilirisasi inovasi ketenagalistrikan, dan kemitraan pengabdian masyarakat.",
 		createdAt: DEFAULT_TIMESTAMP,
@@ -1255,7 +1255,7 @@ const DEFAULT_STRATEGIC_GOALS = [
 	},
 	{
 		id: "ss-itpln-03",
-		code: "SS-03",
+		code: "SS03",
 		name: "Pengembangan Kapasitas SDM dan Budaya Kerja Berkinerja Tinggi",
 		description: "Peningkatan kualifikasi dosen, tenaga kependidikan, sertifikasi keahlian, dan kesejahteraan kerja.",
 		createdAt: DEFAULT_TIMESTAMP,
@@ -1263,25 +1263,9 @@ const DEFAULT_STRATEGIC_GOALS = [
 	},
 	{
 		id: "ss-itpln-04",
-		code: "SS-04",
+		code: "SS04",
 		name: "Transformasi Digital, Tata Kelola Institusi, dan Penjaminan Mutu",
 		description: "Integrasi sistem informasi kampus, pengawasan mutu internal, kearsipan, dan kepatuhan regulasi.",
-		createdAt: DEFAULT_TIMESTAMP,
-		updatedAt: DEFAULT_TIMESTAMP
-	},
-	{
-		id: "ss-itpln-05",
-		code: "SS-05",
-		name: "Peningkatan Prestasi Kemahasiswaan, Karier Alumni, dan Kerjasama Industri",
-		description: "Pembinaan prestasi mahasiswa, keterserapan lulusan di dunia kerja, dan jejaring mitra strategis.",
-		createdAt: DEFAULT_TIMESTAMP,
-		updatedAt: DEFAULT_TIMESTAMP
-	},
-	{
-		id: "ss-itpln-06",
-		code: "SS-06",
-		name: "Optimalisasi Pengelolaan Keuangan, Sarana Prasarana, dan Usaha Strategis",
-		description: "Efisiensi anggaran, keandalan fasilitas laboratorium serta kampus, dan pertumbuhan pendapatan usaha.",
 		createdAt: DEFAULT_TIMESTAMP,
 		updatedAt: DEFAULT_TIMESTAMP
 	}
@@ -1303,11 +1287,16 @@ function verifyPassword(password, storedHash) {
 	if (actualBuf.length !== expectedBuf.length) return false;
 	return timingSafeEqual(actualBuf, expectedBuf);
 }
-function signSessionToken(session, secret, nowSeconds = Math.floor(Date.now() / 1e3)) {
+function signSessionToken(session, secret, nowSeconds = Math.floor(Date.now() / 1e3), tokenVersion) {
+	const tv = typeof tokenVersion === "number" && Number.isFinite(tokenVersion) ? tokenVersion : typeof session.tokenVersion === "number" && Number.isFinite(session.tokenVersion) ? session.tokenVersion : 1;
 	const payload = {
-		session,
+		session: {
+			...session,
+			tokenVersion: tv
+		},
 		iat: nowSeconds,
-		exp: nowSeconds + SESSION_TTL_SECONDS
+		exp: nowSeconds + SESSION_TTL_SECONDS,
+		tv
 	};
 	const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
 	return `${encoded}.${createHmac("sha256", secret).update(encoded).digest("base64url")}`;
@@ -1325,7 +1314,11 @@ function verifySessionToken(token, secret, nowSeconds = Math.floor(Date.now() / 
 	try {
 		const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
 		if (!parsed || typeof parsed.exp !== "number" || parsed.exp < nowSeconds || !parsed.session || typeof parsed.session.username !== "string") return null;
-		return parsed.session;
+		const tv = typeof parsed.tv === "number" && Number.isFinite(parsed.tv) ? parsed.tv : typeof parsed.session.tokenVersion === "number" && Number.isFinite(parsed.session.tokenVersion) ? parsed.session.tokenVersion : 1;
+		return {
+			...parsed.session,
+			tokenVersion: tv
+		};
 	} catch {
 		return null;
 	}
@@ -1892,17 +1885,32 @@ async function ensureDatabaseExists(config) {
 		await adminClient.end();
 	}
 }
+function isTransientDbError(error) {
+	const msg = error instanceof Error ? error.message : String(error);
+	const code = error && typeof error === "object" && "code" in error ? String(error.code || "") : "";
+	if (/exceeded the quota|compute time quota|data transfer quota|storage quota|operations limit|plan limit/i.test(msg)) return false;
+	return code === "57P01" || code === "57P02" || code === "57P03" || code === "08006" || code === "08003" || code === "08001" || code === "ECONNRESET" || code === "ETIMEDOUT" || code === "EPIPE" || /connection terminated unexpectedly|ECONNRESET|Connection terminated due to connection timeout|socket hang up/i.test(msg);
+}
+async function withTransientDbRetry(operation, maxRetries = 2, baseDelayMs = 220) {
+	let attempt = 0;
+	while (true) try {
+		return await operation();
+	} catch (error) {
+		if (attempt >= maxRetries || !isTransientDbError(error)) throw error;
+		attempt += 1;
+		await new Promise((resolve) => setTimeout(resolve, baseDelayMs * attempt));
+	}
+}
 function createDbPool(config) {
 	const sslOption = config.db.ssl ? { rejectUnauthorized: false } : false;
-	if (config.db.connectionString) return new Pool({
+	const pool = config.db.connectionString ? new Pool({
 		connectionString: config.db.connectionString,
 		ssl: sslOption,
 		max: config.db.maxPoolSize,
 		idleTimeoutMillis: config.db.idleTimeoutMs,
 		connectionTimeoutMillis: config.db.connectionTimeoutMs,
 		allowExitOnIdle: config.runtime.isServerless
-	});
-	return new Pool({
+	}) : new Pool({
 		host: config.db.host,
 		port: config.db.port,
 		user: config.db.user,
@@ -1914,6 +1922,10 @@ function createDbPool(config) {
 		connectionTimeoutMillis: config.db.connectionTimeoutMs,
 		allowExitOnIdle: config.runtime.isServerless
 	});
+	pool.on("error", (err) => {
+		console.error("[SIPETRI DB] Idle pool client error:", err.message);
+	});
+	return pool;
 }
 async function initSchema(pool) {
 	await pool.query(`
@@ -1948,6 +1960,7 @@ async function initSchema(pool) {
       monitored_sub_units JSONB NOT NULL DEFAULT '[]'::jsonb,
       is_custom BOOLEAN NOT NULL DEFAULT FALSE,
       active BOOLEAN NOT NULL DEFAULT TRUE,
+      token_version INTEGER NOT NULL DEFAULT 1,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
@@ -1961,6 +1974,7 @@ async function initSchema(pool) {
       ADD COLUMN IF NOT EXISTS hierarchy_path JSONB NOT NULL DEFAULT '[]'::jsonb,
       ADD COLUMN IF NOT EXISTS monitored_sub_units JSONB NOT NULL DEFAULT '[]'::jsonb,
       ADD COLUMN IF NOT EXISTS is_custom BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1,
       ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
     CREATE TABLE IF NOT EXISTS sipetri_evidence_files (
@@ -2105,6 +2119,12 @@ function extractRecordYear(period, fallbackYear) {
 	const match = period.match(/\b(\d{4})\b/);
 	return match ? match[1] : fallbackYear;
 }
+function sanitizeAdminDisplayName(raw, fallback = "Admin") {
+	const cleaned = (raw || "").trim();
+	if (!cleaned) return fallback;
+	if (/^(admin\s*(prp|renbang|pr|sistem.*)?|administrator(\s*(prp|renbang))?|admin\s*\(admin\))$/i.test(cleaned)) return "Admin";
+	return cleaned;
+}
 function mapUserRowToManagedAccount(row) {
 	const staticPreview = resolveAccountPreview(row.username);
 	const role = row.role === "admin" || row.role === "pimpinan" ? row.role : "staff";
@@ -2112,21 +2132,23 @@ function mapUserRowToManagedAccount(row) {
 	const rawMonitored = Array.isArray(row.monitored_sub_units) ? row.monitored_sub_units.filter((v) => typeof v === "string") : [];
 	const tierNum = Number(row.tier);
 	const tier = tierNum === 1 || tierNum === 2 || tierNum === 3 ? tierNum : staticPreview?.tier;
+	const isAdmin = role === "admin";
 	return {
 		userId: row.username,
 		username: row.username,
-		displayName: row.display_name || staticPreview?.displayName || row.username,
+		displayName: isAdmin ? sanitizeAdminDisplayName(row.display_name || "Admin", "Admin") : row.display_name || staticPreview?.displayName || row.username,
 		role,
-		parentUnit: row.parent_unit || staticPreview?.parentUnit || row.sub_unit || "ITPLN",
-		subUnit: row.sub_unit || staticPreview?.subUnit || "",
+		parentUnit: isAdmin ? "" : row.parent_unit || staticPreview?.parentUnit || row.sub_unit || "ITPLN",
+		subUnit: isAdmin ? "" : row.sub_unit || staticPreview?.subUnit || "",
 		unitCode: row.unit_code || staticPreview?.unitCode || "-",
 		tier,
-		tierLabel: row.tier_label || staticPreview?.tierLabel || "Unit Kerja",
-		positionTitle: row.position_title || staticPreview?.positionTitle || "",
-		hierarchyPath: rawHierarchy.length > 0 ? rawHierarchy : staticPreview?.hierarchyPath ?? (row.sub_unit ? [row.sub_unit] : []),
+		tierLabel: isAdmin ? "Admin" : row.tier_label || staticPreview?.tierLabel || "Unit Kerja",
+		positionTitle: isAdmin ? "Admin" : row.position_title || staticPreview?.positionTitle || "",
+		hierarchyPath: isAdmin ? ["Admin"] : rawHierarchy.length > 0 ? rawHierarchy : staticPreview?.hierarchyPath ?? (row.sub_unit ? [row.sub_unit] : []),
 		monitoredSubUnits: rawMonitored.length > 0 ? rawMonitored : staticPreview?.monitoredSubUnits ?? [],
 		active: Boolean(row.active),
 		isCustom: Boolean(row.is_custom),
+		tokenVersion: Number(row.token_version ?? 1),
 		updatedAt: row.updated_at ? row.updated_at.toISOString() : void 0
 	};
 }
@@ -2146,26 +2168,26 @@ async function seedDefaultUsers(pool, config) {
 			username: "admin",
 			role: "admin",
 			displayName: "Admin",
-			parentUnit: "PRP",
+			parentUnit: "",
 			subUnit: "",
-			unitCode: "A05",
+			unitCode: "ADM",
 			tier: 2,
-			tierLabel: "Manajemen Atas",
-			positionTitle: "Administrator",
-			hierarchyPath: ["Rektor", "PRP"],
+			tierLabel: "Admin",
+			positionTitle: "Admin",
+			hierarchyPath: ["Admin"],
 			monitoredSubUnits: reportingUnits.map((u) => u.subUnit)
 		},
 		{
 			username: "renbang",
 			role: "admin",
-			displayName: "Admin Renbang",
-			parentUnit: "PRP",
+			displayName: "Admin",
+			parentUnit: "",
 			subUnit: "",
-			unitCode: "A05",
+			unitCode: "ADM",
 			tier: 2,
-			tierLabel: "Manajemen Atas",
-			positionTitle: "Administrator",
-			hierarchyPath: ["Rektor", "PRP"],
+			tierLabel: "Admin",
+			positionTitle: "Admin",
+			hierarchyPath: ["Admin"],
 			monitoredSubUnits: reportingUnits.map((u) => u.subUnit)
 		},
 		...UNIT_ACCOUNTS.map((acc) => ({
@@ -2303,7 +2325,7 @@ async function verifyStoredUserCredentials(pool, rawUsername, password) {
 	const row = (await pool.query(`SELECT * FROM sipetri_users WHERE LOWER(username) = ANY($1::text[]) OR LOWER(sub_unit) = $2 LIMIT 1`, [candidates, cleaned])).rows[0];
 	if (!row) return {
 		ok: false,
-		error: "Username tidak ditemukan atau akun telah dihapus."
+		error: "Username atau kata sandi tidak sesuai."
 	};
 	if (!row.active) return {
 		ok: false,
@@ -2311,14 +2333,16 @@ async function verifyStoredUserCredentials(pool, rawUsername, password) {
 	};
 	if (!verifyPassword(password, row.password_hash)) return {
 		ok: false,
-		error: "Username atau kata sandi tidak valid."
+		error: "Username atau kata sandi tidak sesuai."
 	};
-	const { active: _active, isCustom: _custom, updatedAt: _u, ...summary } = mapUserRowToManagedAccount(row);
+	const account = mapUserRowToManagedAccount(row);
+	const { active: _active, isCustom: _custom, updatedAt: _u, ...summary } = account;
 	return {
 		ok: true,
 		username: row.username,
 		session: {
 			...summary,
+			tokenVersion: account.tokenVersion ?? 1,
 			loggedInAt: (/* @__PURE__ */ new Date()).toISOString()
 		}
 	};
@@ -2348,12 +2372,12 @@ async function createManagedUser(pool, input) {
 	const staticPreview = resolveAccountPreview(username);
 	const role = input.role === "admin" || input.role === "pimpinan" ? input.role : "staff";
 	const subUnit = (input.subUnit ?? staticPreview?.subUnit ?? (role === "admin" ? "" : username.toUpperCase())).trim();
-	const parentUnit = (input.parentUnit ?? staticPreview?.parentUnit ?? (role === "admin" ? "PRP" : subUnit || "ITPLN")).trim();
-	const unitCode = (input.unitCode ?? staticPreview?.unitCode ?? "-").trim();
+	const parentUnit = role === "admin" ? "" : (input.parentUnit ?? staticPreview?.parentUnit ?? (subUnit || "ITPLN")).trim();
+	const unitCode = (input.unitCode ?? staticPreview?.unitCode ?? (role === "admin" ? "ADM" : "-")).trim();
 	const tier = input.tier ?? staticPreview?.tier ?? (role === "pimpinan" ? 2 : 3);
-	const tierLabel = input.tierLabel?.trim() || staticPreview?.tierLabel || (tier === 1 ? "Pimpinan" : tier === 2 ? "Manajemen Atas" : "Unit Kerja");
-	const positionTitle = (input.positionTitle ?? staticPreview?.positionTitle ?? (role === "admin" ? "Administrator" : "Kepala Unit")).trim();
-	const hierarchyPath = input.hierarchyPath && input.hierarchyPath.length > 0 ? input.hierarchyPath : staticPreview?.hierarchyPath ?? (parentUnit && parentUnit !== subUnit ? [parentUnit, subUnit] : [subUnit || displayName]);
+	const tierLabel = role === "admin" ? "Admin" : input.tierLabel?.trim() || staticPreview?.tierLabel || (tier === 1 ? "Pimpinan" : tier === 2 ? "Manajemen Atas" : "Unit Kerja");
+	const positionTitle = (role === "admin" ? "Admin" : input.positionTitle ?? staticPreview?.positionTitle ?? "Kepala Unit").trim();
+	const hierarchyPath = role === "admin" ? ["Admin"] : input.hierarchyPath && input.hierarchyPath.length > 0 ? input.hierarchyPath : staticPreview?.hierarchyPath ?? (parentUnit && parentUnit !== subUnit ? [parentUnit, subUnit] : [subUnit || displayName]);
 	const monitoredSubUnits = input.monitoredSubUnits && input.monitoredSubUnits.length > 0 ? input.monitoredSubUnits : staticPreview?.monitoredSubUnits ?? [];
 	if (((await pool.query("SELECT 1 FROM sipetri_users WHERE LOWER(username) = $1", [username])).rowCount ?? 0) > 0) throw new Error(`Username "${username}" sudah terdaftar.`);
 	const passwordHash = hashPassword(input.password);
@@ -2389,6 +2413,9 @@ async function updateManagedUser(pool, rawUsername, patch) {
 		if (patch.newPassword.length < 6) throw new Error("Kata sandi baru wajib minimal 6 karakter.");
 	}
 	const nextPasswordHash = patch.newPassword && patch.newPassword.length >= 6 ? hashPassword(patch.newPassword) : existing.password_hash;
+	const nextActive = patch.active !== void 0 ? patch.active : existing.active;
+	const nextRole = patch.role ?? existing.role;
+	const shouldRevokeSessions = Boolean(patch.newPassword && patch.newPassword.length >= 6) || !nextActive || nextRole !== existing.role;
 	return mapUserRowToManagedAccount((await pool.query(`
     UPDATE sipetri_users
     SET
@@ -2402,21 +2429,23 @@ async function updateManagedUser(pool, rawUsername, patch) {
       tier_label = $9,
       position_title = $10,
       active = $11,
+      token_version = CASE WHEN $12::boolean THEN COALESCE(token_version, 1) + 1 ELSE COALESCE(token_version, 1) END,
       updated_at = NOW()
     WHERE LOWER(username) = $1
     RETURNING *
     `, [
 		username,
 		nextPasswordHash,
-		patch.role ?? existing.role,
+		nextRole,
 		patch.displayName?.trim() || existing.display_name,
-		patch.parentUnit !== void 0 ? patch.parentUnit.trim() : existing.parent_unit,
-		patch.subUnit !== void 0 ? patch.subUnit.trim() : existing.sub_unit,
+		nextRole === "admin" ? "" : patch.parentUnit !== void 0 ? patch.parentUnit.trim() : existing.parent_unit,
+		nextRole === "admin" ? "" : patch.subUnit !== void 0 ? patch.subUnit.trim() : existing.sub_unit,
 		patch.unitCode !== void 0 ? patch.unitCode.trim() : existing.unit_code,
 		patch.tier ?? existing.tier ?? 3,
-		patch.tierLabel?.trim() || existing.tier_label,
-		patch.positionTitle !== void 0 ? patch.positionTitle.trim() : existing.position_title,
-		patch.active !== void 0 ? patch.active : existing.active
+		nextRole === "admin" ? "Admin" : patch.tierLabel?.trim() || existing.tier_label,
+		nextRole === "admin" ? "Admin" : patch.positionTitle !== void 0 ? patch.positionTitle.trim() : existing.position_title,
+		nextActive,
+		shouldRevokeSessions
 	])).rows[0]);
 }
 async function changeOwnPassword(pool, rawUsername, currentPassword, newPassword) {
@@ -2443,8 +2472,21 @@ async function changeOwnPassword(pool, rawUsername, currentPassword, newPassword
 		error: "Kata sandi saat ini tidak sesuai."
 	};
 	const nextHash = hashPassword(newPassword);
-	await pool.query("UPDATE sipetri_users SET password_hash = $2, updated_at = NOW() WHERE LOWER(username) = $1", [username, nextHash]);
-	return { ok: true };
+	const account = mapUserRowToManagedAccount((await pool.query(`UPDATE sipetri_users
+     SET password_hash = $2,
+         token_version = COALESCE(token_version, 1) + 1,
+         updated_at = NOW()
+     WHERE LOWER(username) = $1
+     RETURNING *`, [username, nextHash])).rows[0] ?? {
+		...row,
+		password_hash: nextHash,
+		token_version: Number(row.token_version ?? 1) + 1
+	});
+	return {
+		ok: true,
+		tokenVersion: account.tokenVersion ?? Number(row.token_version ?? 1) + 1,
+		account
+	};
 }
 async function deleteManagedUser(pool, rawUsername) {
 	const username = rawUsername.trim().toLowerCase();
@@ -2958,14 +3000,14 @@ async function saveReportingState(pool, incomingState, baseVersion, validateBefo
 }
 function normalizeStatusFilter(raw) {
 	const cleaned = raw.trim().toLowerCase();
-	if (cleaned === "sudah sesuai" || cleaned === "approved" || cleaned === "acc") return "disetujui";
+	if (cleaned === "sudah dilaporkan" || cleaned === "sudah sesuai" || cleaned === "approved" || cleaned === "acc") return "disetujui";
 	if (cleaned === "menunggu verifikasi" || cleaned === "pending") return "menunggu";
 	if (cleaned === "perlu revisi" || cleaned === "revision") return "revisi";
 	if (cleaned === "draft") return "draf";
 	return cleaned;
 }
 function formatStatusLabel(status) {
-	if (status === "Disetujui") return "Sudah Sesuai";
+	if (status === "Disetujui") return "Sudah Dilaporkan";
 	if (status === "Menunggu") return "Menunggu Verifikasi";
 	if (status === "Revisi") return "Perlu Revisi";
 	return status;
@@ -3366,8 +3408,10 @@ function isSameOriginHeader(origin, req, fallbackHost) {
 }
 function applySecurityHeaders(req, res, options) {
 	const isIntegrationRoute = Boolean(options.isIntegrationRoute);
+	const isEvidenceRoute = Boolean(options.isEvidenceRoute);
 	res.setHeader("X-Content-Type-Options", "nosniff");
-	res.setHeader("X-Frame-Options", "DENY");
+	res.setHeader("X-Frame-Options", isEvidenceRoute ? "SAMEORIGIN" : "DENY");
+	if (isEvidenceRoute) res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
 	res.setHeader("Referrer-Policy", isIntegrationRoute ? "no-referrer" : "strict-origin-when-cross-origin");
 	const origin = req.headers.origin;
 	if (!origin) return;
@@ -3667,7 +3711,7 @@ async function handleAdminIntegrationRoutes(req, res, method, pathname, url, ctx
 				updatedAt: meta.updatedAt,
 				filters: {
 					year: year ?? "all",
-					status: settings.sasaranKinerjaScope === "approved_only" ? "Sudah Sesuai" : "non-draft"
+					status: settings.sasaranKinerjaScope === "approved_only" ? "Sudah Dilaporkan" : "non-draft"
 				},
 				total: sasaranKinerja?.length ?? 0,
 				data: sasaranKinerja ?? []
@@ -3696,6 +3740,53 @@ async function handleAdminIntegrationRoutes(req, res, method, pathname, url, ctx
 	return false;
 }
 // server/routes/authRoutes.ts
+async function requireVerifiedSession(req, res, ctx, options) {
+	const tokenSession = getAuthenticatedSession(req, ctx.config);
+	if (!tokenSession) {
+		sendJson(res, 401, {
+			ok: false,
+			code: "UNAUTHENTICATED",
+			error: options?.unauthenticatedMessage || "Sesi login diperlukan. Silakan masuk terlebih dahulu."
+		});
+		return null;
+	}
+	await ctx.ensureReady();
+	const liveAccount = await getManagedUser(ctx.pool, tokenSession.username);
+	if (!liveAccount || !liveAccount.active) {
+		res.setHeader("Set-Cookie", formatSessionCookie("", ctx.config.auth.cookieSecure, 0));
+		sendJson(res, 401, {
+			ok: false,
+			code: "ACCOUNT_INACTIVE",
+			error: "Akun telah dihapus atau dinonaktifkan oleh Admin."
+		});
+		return null;
+	}
+	const liveVersion = liveAccount.tokenVersion ?? 1;
+	if (liveVersion !== (tokenSession.tokenVersion ?? 1)) {
+		res.setHeader("Set-Cookie", formatSessionCookie("", ctx.config.auth.cookieSecure, 0));
+		sendJson(res, 401, {
+			ok: false,
+			code: "SESSION_REVOKED",
+			error: "Sesi Anda berakhir karena kata sandi telah diubah atau sesi dicabut. Silakan masuk kembali."
+		});
+		return null;
+	}
+	const { active: _a, isCustom: _c, updatedAt: _u, ...summary } = liveAccount;
+	const freshSession = {
+		...summary,
+		tokenVersion: liveVersion,
+		loggedInAt: tokenSession.loggedInAt
+	};
+	if (options?.requireAdmin && freshSession.role !== "admin") {
+		sendJson(res, 403, {
+			ok: false,
+			code: "FORBIDDEN",
+			error: options?.forbiddenMessage || "Akses ditolak. Fitur ini hanya dapat diakses oleh Admin."
+		});
+		return null;
+	}
+	return freshSession;
+}
 async function handleAuthRoutes(req, res, method, pathname, ctx) {
 	if (method === "POST" && pathname === "/api/auth/login") {
 		await ctx.ensureReady();
@@ -3718,7 +3809,7 @@ async function handleAuthRoutes(req, res, method, pathname, ctx) {
 			return true;
 		}
 		const session = verified.session;
-		const token = signSessionToken(session, ctx.config.auth.sessionSecret);
+		const token = signSessionToken(session, ctx.config.auth.sessionSecret, void 0, session.tokenVersion ?? 1);
 		res.setHeader("Set-Cookie", formatSessionCookie(token, ctx.config.auth.cookieSecure));
 		sendJson(res, 200, {
 			ok: true,
@@ -3728,39 +3819,12 @@ async function handleAuthRoutes(req, res, method, pathname, ctx) {
 		return true;
 	}
 	if (method === "GET" && pathname === "/api/auth/me") {
-		const session = getAuthenticatedSession(req, ctx.config);
-		if (!session) {
-			sendJson(res, 401, {
-				ok: false,
-				error: "Sesi tidak aktif atau berakhir."
-			});
-			return true;
-		}
-		try {
-			await ctx.ensureReady();
-			const liveAccount = await getManagedUser(ctx.pool, session.username);
-			if (!liveAccount || !liveAccount.active) {
-				res.setHeader("Set-Cookie", formatSessionCookie("", ctx.config.auth.cookieSecure, 0));
-				sendJson(res, 401, {
-					ok: false,
-					error: "Akun telah dihapus atau dinonaktifkan oleh Admin."
-				});
-				return true;
-			}
-			const { active: _a, isCustom: _c, updatedAt: _u, ...summary } = liveAccount;
-			sendJson(res, 200, {
-				ok: true,
-				session: {
-					...summary,
-					loggedInAt: session.loggedInAt
-				}
-			});
-		} catch {
-			sendJson(res, 200, {
-				ok: true,
-				session
-			});
-		}
+		const freshSession = await requireVerifiedSession(req, res, ctx, { unauthenticatedMessage: "Sesi tidak aktif atau berakhir." });
+		if (!freshSession) return true;
+		sendJson(res, 200, {
+			ok: true,
+			session: freshSession
+		});
 		return true;
 	}
 	if (method === "POST" && pathname === "/api/auth/logout") {
@@ -3786,8 +3850,147 @@ const PREVIEWABLE_MIME = /* @__PURE__ */ new Set([
 	"image/jpeg",
 	"image/webp"
 ]);
+const WINDOWS_RESERVED_BASENAMES = /* @__PURE__ */ new Set([
+	"con",
+	"prn",
+	"aux",
+	"nul",
+	"com1",
+	"com2",
+	"com3",
+	"com4",
+	"com5",
+	"com6",
+	"com7",
+	"com8",
+	"com9",
+	"lpt1",
+	"lpt2",
+	"lpt3",
+	"lpt4",
+	"lpt5",
+	"lpt6",
+	"lpt7",
+	"lpt8",
+	"lpt9"
+]);
+function sanitizeEvidenceFilename(rawName) {
+	let cleaned = ((rawName || "").replace(/\\/g, "/").trim().split("/").pop() || "").replace(/\.\.+/g, ".").replace(/[<>:"/\\|?*\u0000-\u001f\u007f]+/g, "_").replace(/\s+/g, " ").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, 140);
+	if (!cleaned) return "";
+	const dotIdx = cleaned.lastIndexOf(".");
+	const stem = (dotIdx > 0 ? cleaned.slice(0, dotIdx) : cleaned).trim();
+	const ext = dotIdx > 0 ? cleaned.slice(dotIdx) : "";
+	if (WINDOWS_RESERVED_BASENAMES.has(stem.toLowerCase())) cleaned = `berkas_${stem}${ext}`;
+	return cleaned;
+}
+function startsWithBytes(buf, bytes, offset = 0) {
+	if (buf.length < offset + bytes.length) return false;
+	for (let i = 0; i < bytes.length; i += 1) if (buf[offset + i] !== bytes[i]) return false;
+	return true;
+}
+function isValidZipOoxml(buf, requiredDirMarker) {
+	if (!startsWithBytes(buf, [
+		80,
+		75,
+		3,
+		4
+	])) return false;
+	const hasContentTypes = buf.includes(Buffer.from("[Content_Types].xml", "ascii"));
+	const hasPayloadDir = buf.includes(Buffer.from(requiredDirMarker, "ascii"));
+	return hasContentTypes && hasPayloadDir;
+}
+function verifyEvidenceMagicBytes(buf, mimeType) {
+	switch (mimeType) {
+		case "application/pdf": {
+			const head = buf.subarray(0, Math.min(buf.length, 32));
+			const pdfMarker = Buffer.from("%PDF-", "ascii");
+			const idx = head.indexOf(pdfMarker);
+			if (idx < 0 || idx > 16) return {
+				ok: false,
+				error: "Isi berkas bukan PDF yang valid (signature %PDF- tidak ditemukan). Unggah berkas PDF asli."
+			};
+			return { ok: true };
+		}
+		case "image/png":
+			if (!startsWithBytes(buf, [
+				137,
+				80,
+				78,
+				71,
+				13,
+				10,
+				26,
+				10
+			])) return {
+				ok: false,
+				error: "Isi berkas bukan gambar PNG yang valid. Unggah gambar PNG asli."
+			};
+			return { ok: true };
+		case "image/jpeg":
+			if (!startsWithBytes(buf, [
+				255,
+				216,
+				255
+			])) return {
+				ok: false,
+				error: "Isi berkas bukan gambar JPG/JPEG yang valid. Unggah gambar JPG asli."
+			};
+			return { ok: true };
+		case "image/webp": {
+			const hasRiff = startsWithBytes(buf, [
+				82,
+				73,
+				70,
+				70
+			], 0);
+			const hasWebp = startsWithBytes(buf, [
+				87,
+				69,
+				66,
+				80
+			], 8);
+			if (!hasRiff || !hasWebp) return {
+				ok: false,
+				error: "Isi berkas bukan gambar WEBP yang valid. Unggah gambar WEBP asli."
+			};
+			return { ok: true };
+		}
+		case "application/msword":
+		case "application/vnd.ms-excel":
+			if (!startsWithBytes(buf, [
+				208,
+				207,
+				17,
+				224,
+				161,
+				177,
+				26,
+				225
+			])) return {
+				ok: false,
+				error: "Isi berkas tidak sesuai format dokumen Office (.doc/.xls) yang valid."
+			};
+			return { ok: true };
+		case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+			if (!isValidZipOoxml(buf, "word/")) return {
+				ok: false,
+				error: "Isi berkas bukan dokumen DOCX yang valid. Unggah berkas Word (.docx) asli."
+			};
+			return { ok: true };
+		case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+			if (!isValidZipOoxml(buf, "xl/")) return {
+				ok: false,
+				error: "Isi berkas bukan dokumen XLSX yang valid. Unggah berkas Excel (.xlsx) asli."
+			};
+			return { ok: true };
+		default: return {
+			ok: false,
+			error: "Tipe berkas tidak didukung untuk verifikasi isi."
+		};
+	}
+}
 function validateEvidenceUploadPayload(input) {
-	const cleanName = (input.filename || "").trim().replace(/[/\\<>:"|?*\u0000-\u001f]+/g, "_").slice(0, 140);
+	const cleanName = sanitizeEvidenceFilename(input.filename || "");
 	if (!cleanName) return {
 		ok: false,
 		error: "Nama berkas bukti tidak boleh kosong."
@@ -3802,9 +4005,9 @@ function validateEvidenceUploadPayload(input) {
 		error: "Tipe berkas tidak diizinkan. Gunakan PDF, PNG, JPG, WEBP, DOC/DOCX, atau XLS/XLSX."
 	};
 	const stripped = (input.dataBase64 || "").replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
-	if (!stripped) return {
+	if (!stripped || !/^[A-Za-z0-9+/]+={0,2}$/.test(stripped)) return {
 		ok: false,
-		error: "Isi berkas bukti kosong."
+		error: "Data berkas bukti (base64) tidak valid."
 	};
 	let buf;
 	try {
@@ -3821,8 +4024,10 @@ function validateEvidenceUploadPayload(input) {
 	};
 	if (buf.length > 2097152) return {
 		ok: false,
-		error: "Ukuran berkas melebihi batas maksimum 2 MB. Kompres berkas atau gunakan tautan Cloud Storage."
+		error: "Ukuran berkas melebihi batas maksimum 2 MB. Kompres berkas atau gunakan tautan Cloud Storage (https://)."
 	};
+	const magicCheck = verifyEvidenceMagicBytes(buf, mimeType);
+	if (!magicCheck.ok) return magicCheck;
 	return {
 		ok: true,
 		cleanName,
@@ -3831,18 +4036,23 @@ function validateEvidenceUploadPayload(input) {
 		cleanBase64: buf.toString("base64")
 	};
 }
-async function handleEvidenceRoutes(req, res, method, pathname, _url, ctx) {
+function canSessionReadEvidence(session, ownerUnitCode) {
+	if (session.role === "admin") return true;
+	const target = (ownerUnitCode || "").trim().toLowerCase();
+	if (!target) return true;
+	if (new Set([session.subUnit, session.username].map((s) => (s || "").trim().toLowerCase()).filter(Boolean)).has(target)) return true;
+	if (session.role === "pimpinan") {
+		const allowedUnits = new Set([...session.monitoredSubUnits ?? [], ...session.subUnit ? getDescendantUnitIds(session.subUnit) : []].map((s) => (s || "").trim().toLowerCase()).filter(Boolean));
+		if (session.subUnit.trim().toLowerCase() === "rektor") return true;
+		if (allowedUnits.has(target)) return true;
+	}
+	return false;
+}
+async function handleEvidenceRoutes(req, res, method, pathname, url, ctx) {
 	if (pathname !== "/api/evidence" && !pathname.startsWith("/api/evidence/")) return false;
-	await ctx.ensureReady();
 	if (method === "POST" && pathname === "/api/evidence") {
-		const session = getAuthenticatedSession(req, ctx.config);
-		if (!session) {
-			sendJson(res, 401, {
-				ok: false,
-				error: "Sesi login diperlukan untuk mengunggah berkas bukti."
-			});
-			return true;
-		}
+		const session = await requireVerifiedSession(req, res, ctx, { unauthenticatedMessage: "Sesi login diperlukan untuk mengunggah berkas bukti." });
+		if (!session) return true;
 		const body = await readJsonBody(req);
 		const validation = validateEvidenceUploadPayload({
 			filename: typeof body?.filename === "string" ? body.filename : "",
@@ -3871,7 +4081,7 @@ async function handleEvidenceRoutes(req, res, method, pathname, _url, ctx) {
 			actorUsername: session.username,
 			actorName: session.displayName,
 			actorRole: session.role,
-			summary: `${session.displayName} mengunggah berkas eviden "${saved.name}" (${Math.round(saved.size / 1024)} KB).`
+			summary: `${session.displayName} mengunggah berkas eviden "${saved.name}" (${Math.max(1, Math.round(saved.size / 1024))} KB).`
 		}).catch(() => {});
 		sendJson(res, 201, {
 			ok: true,
@@ -3881,17 +4091,14 @@ async function handleEvidenceRoutes(req, res, method, pathname, _url, ctx) {
 	}
 	const verifyMatch = pathname.match(/^\/api\/evidence\/([^/]+)\/verify$/);
 	if (verifyMatch && (method === "PATCH" || method === "POST")) {
-		const session = getAuthenticatedSession(req, ctx.config);
-		if (!session || session.role !== "admin") {
-			sendJson(res, 403, {
-				ok: false,
-				error: "Hanya Admin yang dapat memverifikasi berkas bukti."
-			});
-			return true;
-		}
+		const session = await requireVerifiedSession(req, res, ctx, {
+			requireAdmin: true,
+			forbiddenMessage: "Hanya Admin yang dapat memverifikasi berkas bukti."
+		});
+		if (!session) return true;
 		const fileId = decodeURIComponent(verifyMatch[1]);
 		const verified = (await readJsonBody(req))?.verified !== false;
-		const updated = await verifyEvidenceFile(ctx.pool, fileId, verified, session.displayName || session.username);
+		const updated = await verifyEvidenceFile(ctx.pool, fileId, verified, session.displayName || "Admin");
 		if (!updated) {
 			sendJson(res, 404, {
 				ok: false,
@@ -3918,6 +4125,8 @@ async function handleEvidenceRoutes(req, res, method, pathname, _url, ctx) {
 	if (!singleMatch) return false;
 	const fileId = decodeURIComponent(singleMatch[1]);
 	if (method === "GET") {
+		const session = await requireVerifiedSession(req, res, ctx, { unauthenticatedMessage: "Sesi login diperlukan untuk melihat atau mengunduh berkas bukti." });
+		if (!session) return true;
 		const file = await getEvidenceFile(ctx.pool, fileId);
 		if (!file) {
 			sendJson(res, 404, {
@@ -3926,26 +4135,31 @@ async function handleEvidenceRoutes(req, res, method, pathname, _url, ctx) {
 			});
 			return true;
 		}
+		if (!canSessionReadEvidence(session, file.unitCode)) {
+			sendJson(res, 403, {
+				ok: false,
+				error: "Anda tidak memiliki izin mengakses berkas bukti milik unit ini."
+			});
+			return true;
+		}
 		const buf = Buffer.from(file.dataBase64, "base64");
-		const disposition = PREVIEWABLE_MIME.has(file.mimeType) ? "inline" : "attachment";
-		const encodedName = encodeURIComponent(file.filename);
+		const disposition = !(url.searchParams.get("download") === "1" || url.searchParams.get("download") === "true") && PREVIEWABLE_MIME.has(file.mimeType) ? "inline" : "attachment";
+		const safeFilename = sanitizeEvidenceFilename(file.filename) || `${fileId}.bin`;
+		const asciiFallback = safeFilename.replace(/["\\\r\n]/g, "_");
+		const encodedName = encodeURIComponent(safeFilename);
 		res.statusCode = 200;
 		res.setHeader("Content-Type", file.mimeType);
 		res.setHeader("Content-Length", String(buf.length));
-		res.setHeader("Content-Disposition", `${disposition}; filename="${file.filename.replace(/"/g, "")}"; filename*=UTF-8''${encodedName}`);
+		res.setHeader("X-Frame-Options", "SAMEORIGIN");
+		res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
+		res.setHeader("Content-Disposition", `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`);
 		res.setHeader("Cache-Control", "private, max-age=300");
 		res.end(buf);
 		return true;
 	}
 	if (method === "DELETE") {
-		const session = getAuthenticatedSession(req, ctx.config);
-		if (!session) {
-			sendJson(res, 401, {
-				ok: false,
-				error: "Sesi login diperlukan untuk menghapus berkas bukti."
-			});
-			return true;
-		}
+		const session = await requireVerifiedSession(req, res, ctx, { unauthenticatedMessage: "Sesi login diperlukan untuk menghapus berkas bukti." });
+		if (!session) return true;
 		const existing = await getEvidenceFile(ctx.pool, fileId);
 		if (!existing) {
 			sendJson(res, 404, {
@@ -3981,25 +4195,70 @@ async function handleEvidenceRoutes(req, res, method, pathname, _url, ctx) {
 	return false;
 }
 // server/routes/healthRoutes.ts
+function classifyDbError(error) {
+	const detail = error instanceof Error ? error.message : String(error);
+	if (/exceeded the quota|compute time quota|data transfer quota|storage quota|project has exceeded|operations limit|plan limit/i.test(detail)) return {
+		code: "DB_QUOTA_EXCEEDED",
+		userMessage: "Kuota paket database PostgreSQL telah terlampaui. Periksa penggunaan di dashboard database Anda atau perbarui DATABASE_URL di server.",
+		detail
+	};
+	if (/timeout|timed out|ETIMEDOUT|connection timeout/i.test(detail)) return {
+		code: "DB_TIMEOUT",
+		userMessage: "Koneksi ke database PostgreSQL melebihi batas waktu. Coba muat ulang beberapa saat lagi.",
+		detail
+	};
+	return {
+		code: "DB_UNAVAILABLE",
+		userMessage: "Layanan database PostgreSQL sedang tidak dapat dijangkau. Perubahan belum disimpan ke server; coba kembali beberapa saat lagi.",
+		detail
+	};
+}
 async function handleHealthRoutes(_req, res, method, pathname, ctx) {
 	if (method === "GET" && (pathname === "/api/health" || pathname === "/api")) {
-		await ctx.ensureReady();
-		const row = (await ctx.pool.query("SELECT current_database() AS database, NOW() AS server_time")).rows[0];
-		sendJson(res, 200, {
-			ok: true,
-			connected: true,
-			service: "SIPETRI ITPLN API",
-			runtime: ctx.config.runtime.isServerless ? "vercel-serverless" : "standalone-node",
-			environment: ctx.config.runtime.environment,
-			database: row.database,
-			cloudDatabase: ctx.config.db.isCloudDatabase,
-			serverTime: row.server_time.toISOString(),
-			realtimeMode: ctx.config.runtime.isServerless ? "hybrid-poll" : "sse-stream",
-			realtimeClients: {
-				integration: ctx.eventHub.count("integration"),
-				app: ctx.eventHub.count("app")
-			}
-		});
+		const startedAt = Date.now();
+		try {
+			await ctx.ensureReady();
+			const row = (await ctx.pool.query("SELECT current_database() AS database, NOW() AS server_time")).rows[0];
+			const latencyMs = Math.max(0, Date.now() - startedAt);
+			sendJson(res, 200, {
+				ok: true,
+				connected: true,
+				status: "healthy",
+				service: "SIPETRI ITPLN API",
+				runtime: ctx.config.runtime.isServerless ? "vercel-serverless" : "standalone-node",
+				environment: ctx.config.runtime.environment,
+				database: row.database,
+				cloudDatabase: ctx.config.db.isCloudDatabase,
+				latencyMs,
+				serverTime: row.server_time.toISOString(),
+				db: {
+					connected: true,
+					latencyMs,
+					database: row.database
+				},
+				realtimeMode: ctx.config.runtime.isServerless ? "hybrid-poll" : "sse-stream",
+				realtimeClients: {
+					integration: ctx.eventHub.count("integration"),
+					app: ctx.eventHub.count("app")
+				}
+			});
+		} catch (error) {
+			const classified = classifyDbError(error);
+			sendJson(res, 503, {
+				ok: false,
+				connected: false,
+				status: "degraded",
+				service: "SIPETRI ITPLN API",
+				code: classified.code,
+				error: classified.userMessage,
+				detail: classified.detail,
+				latencyMs: Math.max(0, Date.now() - startedAt),
+				db: {
+					connected: false,
+					code: classified.code
+				}
+			});
+		}
 		return true;
 	}
 	return false;
@@ -4141,7 +4400,7 @@ async function handleRiskIntegrationRoutes(req, res, method, pathname, url, ctx)
 				year: year ?? "all",
 				unit: unit ?? "all",
 				role: role ?? "all",
-				status: settings.sasaranKinerjaScope === "approved_only" ? "Sudah Sesuai" : requestedStatus ?? (effectiveIncludeDraft ? "all" : "non-draft")
+				status: settings.sasaranKinerjaScope === "approved_only" ? "Sudah Dilaporkan" : requestedStatus ?? (effectiveIncludeDraft ? "all" : "non-draft")
 			},
 			total: items.length,
 			data: items
@@ -4229,14 +4488,37 @@ function waitWithTimeout(promise, timeoutMs) {
 }
 function validateIncomingReportingPayload(payload, existingState) {
 	const records = Array.isArray(payload.records) ? payload.records : [];
+	const existingRecordMap = /* @__PURE__ */ new Map();
+	for (const prev of existingState?.records ?? []) existingRecordMap.set(prev.id, prev);
 	for (const record of records) {
 		if (record.type !== "Laporan Triwulan" || !Array.isArray(record.triwulanPrograms)) continue;
+		const prevRecord = existingRecordMap.get(record.id);
+		const prevEvidenceSet = /* @__PURE__ */ new Set();
+		for (const pProg of prevRecord?.triwulanPrograms ?? []) for (const pSas of pProg.sasaranList ?? []) {
+			const prevEv = (pSas.evidence ?? "").trim();
+			if (prevEv) prevEvidenceSet.add(prevEv);
+		}
 		for (const prog of record.triwulanPrograms) for (const sas of prog.sasaranList ?? []) {
 			const rawPct = (sas.percentage ?? "").trim();
-			if (!rawPct) continue;
-			if (rawPct.startsWith("-")) return `Capaian persentase (${rawPct}%) pada "${prog.program || record.title}" tidak boleh negatif. Masukkan rentang 0 sampai 100.`;
-			const parsed = parsePercentValue(rawPct);
-			if (parsed === null || parsed < 0 || parsed > 100) return `Capaian persentase (${rawPct}%) pada "${prog.program || record.title}" di luar rentang valid 0 sampai 100.`;
+			if (rawPct) {
+				if (rawPct.startsWith("-")) return `Capaian persentase (${rawPct}%) pada "${prog.program || record.title}" tidak boleh negatif. Masukkan rentang 0 sampai 100.`;
+				const parsed = parsePercentValue(rawPct);
+				if (parsed === null || parsed < 0 || parsed > 100) return `Capaian persentase (${rawPct}%) pada "${prog.program || record.title}" di luar rentang valid 0 sampai 100.`;
+			}
+			const rawEv = (sas.evidence ?? "").trim();
+			if (rawEv && !prevEvidenceSet.has(rawEv)) {
+				if (rawEv.startsWith("/api/evidence/")) {
+					if (!/^\/api\/evidence\/[a-zA-Z0-9_-]{4,80}$/.test(rawEv)) return `Tautan berkas bukti "${rawEv}" tidak valid.`;
+				} else {
+					let parsedUrl = null;
+					try {
+						parsedUrl = new URL(rawEv);
+					} catch {
+						parsedUrl = null;
+					}
+					if (!parsedUrl || parsedUrl.protocol !== "https:" || !parsedUrl.hostname) return `Tautan evidence pada "${prog.program || record.title}" wajib menggunakan protokol https:// yang valid (bukan http:// atau tautan tidak aman).`;
+				}
+			}
 		}
 	}
 	const activeGoalsSource = Array.isArray(existingState?.strategicGoals) && existingState.strategicGoals.length > 0 ? existingState.strategicGoals : Array.isArray(payload.strategicGoals) ? payload.strategicGoals : [];
@@ -4310,16 +4592,112 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 		});
 		return true;
 	}
-	if (method === "PUT" && pathname === "/api/state") {
-		const session = getAuthenticatedSession(req, ctx.config);
-		if (ctx.config.auth.requireAuthForStateWrite && !session) {
-			sendJson(res, 401, {
+	if (method === "POST" && pathname === "/api/admin/qa-cleanup") {
+		const session = await requireVerifiedSession(req, res, ctx, {
+			requireAdmin: true,
+			forbiddenMessage: "Akses ditolak. Pembersihan data QA hanya dapat dilakukan oleh Admin."
+		});
+		if (!session) return true;
+		const body = await readJsonBody(req);
+		const confirmPhrase = typeof body?.confirmPhrase === "string" ? body.confirmPhrase.trim() : "";
+		const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+		const targetYear = typeof body?.year === "string" ? body.year.trim() : "";
+		const targetRecordIds = Array.isArray(body?.recordIds) ? body.recordIds.filter((id) => typeof id === "string" && id.trim().length > 0).map((id) => id.trim()) : [];
+		if (confirmPhrase !== "HAPUS QA") {
+			sendJson(res, 400, {
 				ok: false,
-				error: "Sesi login server diperlukan untuk menyimpan perubahan. Silakan masuk ulang."
+				error: "Ketik frasa konfirmasi persis \"HAPUS QA\" untuk melanjutkan pembersihan terkendali."
 			});
 			return true;
 		}
-		await ctx.ensureReady();
+		if (reason.length < 5) {
+			sendJson(res, 400, {
+				ok: false,
+				error: "Alasan pembersihan QA wajib diisi minimal 5 karakter untuk catatan audit."
+			});
+			return true;
+		}
+		if (!targetYear && targetRecordIds.length === 0) {
+			sendJson(res, 400, {
+				ok: false,
+				error: "Pilih minimal satu tahun QA atau dokumen QA yang akan dibersihkan."
+			});
+			return true;
+		}
+		const loaded = await loadReportingState(ctx.pool);
+		if (!loaded.state) {
+			sendJson(res, 404, {
+				ok: false,
+				error: "Data state SIPETRI belum tersedia di server."
+			});
+			return true;
+		}
+		const currentState = loaded.state;
+		const existingRecords = Array.isArray(currentState.records) ? currentState.records : [];
+		const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+		const targetIdSet = new Set(targetRecordIds);
+		const deletedIds = [];
+		const remainingRecords = existingRecords.filter((rec) => {
+			const matched = (targetYear ? (rec.period || "").includes(targetYear) : false) || targetIdSet.has(rec.id);
+			if (matched) deletedIds.push(rec.id);
+			return !matched;
+		});
+		const nextDeletedRecordIds = { ...currentState.deletedRecordIds ?? {} };
+		for (const id of deletedIds) nextDeletedRecordIds[id] = nowIso;
+		const nextAvailableYears = Array.isArray(currentState.availableYears) ? currentState.availableYears.filter((y) => y !== targetYear) : [];
+		const nextDeletedYears = Array.from(/* @__PURE__ */ new Set([...Array.isArray(currentState.deletedYears) ? currentState.deletedYears : [], ...targetYear ? [targetYear] : []]));
+		const currentPeriods = currentState.periods && typeof currentState.periods === "object" ? { ...currentState.periods } : {};
+		if (targetYear) {
+			for (const key of Object.keys(currentPeriods)) if (key === targetYear || key.endsWith(`_${targetYear}`) || key.includes(targetYear)) delete currentPeriods[key];
+		}
+		const safeNextYear = targetYear && currentState.year === targetYear ? nextAvailableYears[0] || String((/* @__PURE__ */ new Date()).getFullYear()) : currentState.year;
+		const nextState = {
+			...currentState,
+			year: safeNextYear,
+			availableYears: nextAvailableYears.length > 0 ? nextAvailableYears : [safeNextYear],
+			records: remainingRecords,
+			periods: currentPeriods,
+			deletedRecordIds: nextDeletedRecordIds,
+			deletedYears: nextDeletedYears
+		};
+		const saved = await saveReportingState(ctx.pool, nextState, loaded.version);
+		await appendAuditLog(ctx.pool, {
+			action: "qa_cleanup",
+			entityType: targetYear ? "year" : "record",
+			entityId: targetYear || deletedIds.slice(0, 5).join(", "),
+			actorUsername: session.username,
+			actorName: session.displayName || "Admin",
+			actorRole: session.role,
+			summary: targetYear ? `Admin melakukan pembersihan terkendali tahun QA ${targetYear} (${deletedIds.length} dokumen dihapus). Alasan: ${reason}` : `Admin membersihkan ${deletedIds.length} dokumen QA terkendali. Alasan: ${reason}`,
+			details: {
+				targetYear: targetYear || null,
+				deletedCount: deletedIds.length,
+				deletedRecordIds: deletedIds.slice(0, 100),
+				reason
+			}
+		}).catch(() => {});
+		ctx.eventHub.broadcastAppStateUpdate({
+			version: saved.version,
+			updatedAt: saved.updatedAt
+		});
+		sendJson(res, 200, {
+			ok: true,
+			deletedRecordsCount: deletedIds.length,
+			removedCount: deletedIds.length,
+			deletedYear: targetYear || null,
+			message: targetYear ? `Pembersihan QA Tahun ${targetYear} berhasil (${deletedIds.length} dokumen dihapus dan tercatat di log audit).` : `Pembersihan ${deletedIds.length} dokumen QA berhasil dan tercatat di log audit.`,
+			version: saved.version,
+			updatedAt: saved.updatedAt,
+			data: saved.state
+		});
+		return true;
+	}
+	if (method === "PUT" && pathname === "/api/state") {
+		let session = getAuthenticatedSession(req, ctx.config);
+		if (ctx.config.auth.requireAuthForStateWrite) {
+			session = await requireVerifiedSession(req, res, ctx, { unauthenticatedMessage: "Sesi login server diperlukan untuk menyimpan perubahan. Silakan masuk ulang." });
+			if (!session) return true;
+		} else await ctx.ensureReady();
 		const body = await readJsonBody(req);
 		const wrapped = body && typeof body === "object" ? body : null;
 		const payload = wrapped && "data" in wrapped ? wrapped.data : body;
@@ -4411,15 +4789,8 @@ async function handleUserRoutes(req, res, method, pathname, url, ctx) {
 		return true;
 	}
 	if (method === "POST" && pathname === "/api/auth/change-password") {
-		const session = getAuthenticatedSession(req, ctx.config);
-		if (!session) {
-			sendJson(res, 401, {
-				ok: false,
-				error: "Sesi login diperlukan untuk mengganti kata sandi."
-			});
-			return true;
-		}
-		await ctx.ensureReady();
+		const session = await requireVerifiedSession(req, res, ctx, { unauthenticatedMessage: "Sesi login diperlukan untuk mengganti kata sandi." });
+		if (!session) return true;
 		const body = await readJsonBody(req);
 		const currentPassword = typeof body?.currentPassword === "string" ? body.currentPassword : "";
 		const newPassword = typeof body?.newPassword === "string" ? body.newPassword : "";
@@ -4431,6 +4802,12 @@ async function handleUserRoutes(req, res, method, pathname, url, ctx) {
 			});
 			return true;
 		}
+		const rotatedSession = {
+			...session,
+			tokenVersion: result.tokenVersion
+		};
+		const rotatedToken = signSessionToken(rotatedSession, ctx.config.auth.sessionSecret, void 0, result.tokenVersion);
+		res.setHeader("Set-Cookie", formatSessionCookie(rotatedToken, ctx.config.auth.cookieSecure));
 		await appendAuditLog(ctx.pool, {
 			action: "password_changed",
 			entityType: "user",
@@ -4438,24 +4815,28 @@ async function handleUserRoutes(req, res, method, pathname, url, ctx) {
 			actorUsername: session.username,
 			actorName: session.displayName,
 			actorRole: session.role,
-			summary: `Akun @${session.username} (${session.displayName}) memperbarui kata sandinya sendiri.`
+			summary: `Akun @${session.username} (${session.displayName}) memperbarui kata sandi dan mencabut sesi perangkat lain.`,
+			details: {
+				revokedOtherSessions: true,
+				tokenVersion: result.tokenVersion
+			}
 		}).catch(() => {});
 		sendJson(res, 200, {
 			ok: true,
-			message: "Kata sandi berhasil diperbarui."
+			session: rotatedSession,
+			token: rotatedToken,
+			tokenVersion: result.tokenVersion,
+			revokedOtherSessions: true,
+			message: "Kata sandi berhasil diperbarui. Sesi login di perangkat atau browser lain telah dicabut."
 		});
 		return true;
 	}
 	if (pathname === "/api/admin/audit-logs") {
-		const session = getAuthenticatedSession(req, ctx.config);
-		if (!session || session.role !== "admin") {
-			sendJson(res, 403, {
-				ok: false,
-				error: "Akses ditolak. Log audit hanya dapat diakses oleh Admin."
-			});
-			return true;
-		}
-		await ctx.ensureReady();
+		const session = await requireVerifiedSession(req, res, ctx, {
+			requireAdmin: true,
+			forbiddenMessage: "Akses ditolak. Log audit hanya dapat diakses oleh Admin."
+		});
+		if (!session) return true;
 		if (method === "GET") {
 			const rawLimit = Number.parseInt(url.searchParams.get("limit") || "100", 10);
 			const logs = await listAuditLogs(ctx.pool, Number.isFinite(rawLimit) ? rawLimit : 100);
@@ -4496,15 +4877,11 @@ async function handleUserRoutes(req, res, method, pathname, url, ctx) {
 		}
 	}
 	if (pathname === "/api/admin/users" || pathname.startsWith("/api/admin/users/")) {
-		const session = getAuthenticatedSession(req, ctx.config);
-		if (!session || session.role !== "admin") {
-			sendJson(res, 403, {
-				ok: false,
-				error: "Akses ditolak. Manajemen akun hanya dapat diakses oleh Admin."
-			});
-			return true;
-		}
-		await ctx.ensureReady();
+		const session = await requireVerifiedSession(req, res, ctx, {
+			requireAdmin: true,
+			forbiddenMessage: "Akses ditolak. Manajemen akun hanya dapat diakses oleh Admin."
+		});
+		if (!session) return true;
 		if (method === "GET" && pathname === "/api/admin/users") {
 			const users = await listManagedUsers(ctx.pool);
 			sendJson(res, 200, {
@@ -4671,10 +5048,12 @@ function createApiApp(options) {
 				warnedSessionSecret = true;
 				console.warn("[SIPETRI API] AUTH_SESSION_SECRET belum diatur; menggunakan secret deterministik sementara. Disarankan mengisi AUTH_SESSION_SECRET di Vercel.");
 			}
-			await ensureDatabaseExists(config);
-			await initSchema(pool);
-			await seedDefaultUsers(pool, config);
-			await seedDefaultStrategicGoalsIfEmpty(pool);
+			await withTransientDbRetry(async () => {
+				await ensureDatabaseExists(config);
+				await initSchema(pool);
+				await seedDefaultUsers(pool, config);
+				await seedDefaultStrategicGoalsIfEmpty(pool);
+			});
 			const loaded = await loadRiskIntegrationSettings(pool, config.api.riskIntegrationApiKey).catch(() => null);
 			if (loaded) cachedExtraOrigins = loaded.settings.allowedOrigins;
 			schemaReady = true;
@@ -4700,10 +5079,12 @@ function createApiApp(options) {
 		const pathname = url.pathname;
 		const method = (req.method || "GET").toUpperCase();
 		const isIntegrationRoute = pathname.startsWith("/api/v1/integration/");
+		const isEvidenceRoute = pathname.startsWith("/api/evidence/");
 		applySecurityHeaders(req, res, {
 			config,
 			extraOrigins: cachedExtraOrigins,
-			isIntegrationRoute
+			isIntegrationRoute,
+			isEvidenceRoute
 		});
 		if (method === "OPTIONS") {
 			res.statusCode = 204;
@@ -4730,14 +5111,13 @@ function createApiApp(options) {
 				});
 				return;
 			}
-			const message = error instanceof Error ? error.message : String(error);
-			const isQuotaExceeded = /exceeded the quota|compute time quota|data transfer quota|storage quota|project has exceeded|operations limit|plan limit/i.test(message);
-			console.error(`[SIPETRI API] Error pada ${method} ${pathname}:`, message);
+			const classified = classifyDbError(error);
+			console.error(`[SIPETRI API] Error pada ${method} ${pathname} (${classified.code}):`, classified.detail);
 			sendJson(res, 503, {
 				ok: false,
-				error: isQuotaExceeded ? "Kuota paket gratis database PostgreSQL telah terlampaui. Periksa menu Usage di dashboard database Anda atau perbarui DATABASE_URL di Vercel." : "Koneksi atau operasi database PostgreSQL gagal.",
-				detail: message,
-				...isQuotaExceeded ? { code: "DB_QUOTA_EXCEEDED" } : {}
+				code: classified.code,
+				error: classified.userMessage,
+				detail: classified.detail
 			});
 		}
 	}

@@ -2,10 +2,33 @@ import type { HistoryRecord, MasterStrategicGoal } from "../types/index.ts"
 
 const DEFAULT_TIMESTAMP = "2026-01-01T00:00:00.000Z"
 
+/**
+ * Standardizes any strategic goal code into compact SS01, SS02, SS03, SS04 format
+ * (converting legacy hyphenated forms like "SS-01" or "ss 1" cleanly to "SS01").
+ */
+export function formatStrategicGoalCode(
+  rawCode?: string | null,
+  fallbackIndex = 1,
+): string {
+  const cleaned = (rawCode ?? "").trim().toUpperCase()
+  const match = cleaned.match(/^SS[\s-]*0*(\d+)$/i)
+  if (match) {
+    return `SS${String(Number(match[1])).padStart(2, "0")}`
+  }
+  const numOnly = cleaned.match(/^0*(\d+)$/)
+  if (numOnly) {
+    return `SS${String(Number(numOnly[1])).padStart(2, "0")}`
+  }
+  if (cleaned) {
+    return cleaned.replace(/^SS[-\s]+/i, "SS")
+  }
+  return `SS${String(Math.max(1, fallbackIndex)).padStart(2, "0")}`
+}
+
 export const DEFAULT_STRATEGIC_GOALS: MasterStrategicGoal[] = [
   {
     id: "ss-itpln-01",
-    code: "SS-01",
+    code: "SS01",
     name: "Peningkatan Mutu Pendidikan, Kurikulum, dan Akreditasi Unggul",
     description:
       "Pengembangan kualitas pembelajaran, akreditasi program studi, dan kompetensi lulusan.",
@@ -14,7 +37,7 @@ export const DEFAULT_STRATEGIC_GOALS: MasterStrategicGoal[] = [
   },
   {
     id: "ss-itpln-02",
-    code: "SS-02",
+    code: "SS02",
     name: "Penguatan Riset Terapan Transisi Energi dan Inovasi Pengabdian",
     description:
       "Peningkatan publikasi ilmiah, hilirisasi inovasi ketenagalistrikan, dan kemitraan pengabdian masyarakat.",
@@ -23,7 +46,7 @@ export const DEFAULT_STRATEGIC_GOALS: MasterStrategicGoal[] = [
   },
   {
     id: "ss-itpln-03",
-    code: "SS-03",
+    code: "SS03",
     name: "Pengembangan Kapasitas SDM dan Budaya Kerja Berkinerja Tinggi",
     description:
       "Peningkatan kualifikasi dosen, tenaga kependidikan, sertifikasi keahlian, dan kesejahteraan kerja.",
@@ -32,28 +55,10 @@ export const DEFAULT_STRATEGIC_GOALS: MasterStrategicGoal[] = [
   },
   {
     id: "ss-itpln-04",
-    code: "SS-04",
+    code: "SS04",
     name: "Transformasi Digital, Tata Kelola Institusi, dan Penjaminan Mutu",
     description:
       "Integrasi sistem informasi kampus, pengawasan mutu internal, kearsipan, dan kepatuhan regulasi.",
-    createdAt: DEFAULT_TIMESTAMP,
-    updatedAt: DEFAULT_TIMESTAMP,
-  },
-  {
-    id: "ss-itpln-05",
-    code: "SS-05",
-    name: "Peningkatan Prestasi Kemahasiswaan, Karier Alumni, dan Kerjasama Industri",
-    description:
-      "Pembinaan prestasi mahasiswa, keterserapan lulusan di dunia kerja, dan jejaring mitra strategis.",
-    createdAt: DEFAULT_TIMESTAMP,
-    updatedAt: DEFAULT_TIMESTAMP,
-  },
-  {
-    id: "ss-itpln-06",
-    code: "SS-06",
-    name: "Optimalisasi Pengelolaan Keuangan, Sarana Prasarana, dan Usaha Strategis",
-    description:
-      "Efisiensi anggaran, keandalan fasilitas laboratorium serta kampus, dan pertumbuhan pendapatan usaha.",
     createdAt: DEFAULT_TIMESTAMP,
     updatedAt: DEFAULT_TIMESTAMP,
   },
@@ -71,7 +76,7 @@ export function nextStrategicGoalCode(goals: MasterStrategicGoal[]): string {
     const m = g.code.match(/(\d+)/)
     if (m) maxNum = Math.max(maxNum, Number(m[1]))
   }
-  return `SS-${String(maxNum + 1).padStart(2, "0")}`
+  return `SS${String(maxNum + 1).padStart(2, "0")}`
 }
 
 export function normalizeStrategicGoals(
@@ -92,10 +97,10 @@ export function normalizeStrategicGoals(
         ? obj.id.trim()
         : `${makeGoalId()}-${idx + 1}`
     seenIds.add(id)
-    const code =
-      typeof obj.code === "string" && obj.code.trim()
-        ? obj.code.trim()
-        : `SS-${String(result.length + 1).padStart(2, "0")}`
+    const code = formatStrategicGoalCode(
+      typeof obj.code === "string" ? obj.code : "",
+      result.length + 1,
+    )
     result.push({
       id,
       code,

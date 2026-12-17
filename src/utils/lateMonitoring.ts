@@ -1,4 +1,8 @@
-import type { HistoryRecord, LateStatus } from "../types/index.ts"
+import type {
+  HistoryRecord,
+  LateStatus,
+  ReportRealStatus,
+} from "../types/index.ts"
 import {
   extractAnnualSourcesFromRecord,
   getUnitAnnualPrerequisiteState,
@@ -13,6 +17,7 @@ import {
   reportingUnits,
   resolveOrganization,
 } from "./organizations.ts"
+import { deriveTargetRealStatus } from "./statusRules.ts"
 import {
   compareQuarters,
   getPeriodState,
@@ -52,6 +57,8 @@ export type LateMonitoringEntry = {
   percentage: number
   remainingPercentage: number
   lateStatus: "Terlambat" | "Pencapaian Terlambat" | "Tidak Terselesaikan"
+  realStatus: ReportRealStatus
+  unmappedOrg?: boolean
   lateTrigger: LateTriggerType
   triggerLabel: string
   adminLateNote?: string
@@ -71,25 +78,26 @@ export function isQuarterClosedForUnsubmittedTrigger({
   quarter,
   activeQuarter,
   nowMs,
-  hasApprovedAnnual,
 }: {
   period?: Period
   quarter: string
   activeQuarter: string
   nowMs: number
-  hasApprovedAnnual: boolean
+  hasApprovedAnnual?: boolean
 }): boolean {
   if (!period) return false
   const pState = getPeriodState(period, nowMs)
+  // Periode yang belum pernah dibuka (unscheduled) tidak boleh menghasilkan status Tidak Terlaporkan / Tutup
+  if (pState.status === "unscheduled" || pState.status === "upcoming") {
+    return false
+  }
   if (pState.status === "expired") return true
   if (pState.status !== "closed") return false
   if (compareQuarters(quarter, activeQuarter) > 0) return false
   return Boolean(
     period.closedByAdmin ||
       period.deadline?.trim() ||
-      period.startDate?.trim() ||
-      quarter === activeQuarter ||
-      hasApprovedAnnual,
+      period.startDate?.trim(),
   )
 }
 
@@ -97,21 +105,58 @@ export function collectLateTriwulanItems({
   records,
   periods,
   year,
+  years,
   activeQuarter,
   sessionSubUnit,
   sessionSubUnits,
   excludeDraftForSubUnits,
+  extraUnits,
   nowMs = Date.now(),
 }: {
   records: HistoryRecord[]
   periods: Record<string, Period>
   year: string
+  years?: string[]
   activeQuarter: string
   sessionSubUnit?: string
   sessionSubUnits?: string[]
   excludeDraftForSubUnits?: string[]
+  extraUnits?: Array<{
+    subUnit: string
+    parentUnit: string
+    name?: string
+    unmapped?: boolean
+  }>
   nowMs?: number
 }): LateMonitoringEntry[] {
+  // Multi-year "Semua Periode" support (Item 9)
+  const normalizedYear = (year || "").trim().toLowerCase()
+  if (normalizedYear === "all" || normalizedYear === "semua") {
+    const yearSet = new Set<string>(years ?? [])
+    for (const r of records) {
+      const m = (r.period || "").match(/\b(\d{4})\b/)
+      if (m) yearSet.add(m[1])
+    }
+    for (const key of Object.keys(periods)) {
+      const m = key.match(/^(\d{4})-/)
+      if (m) yearSet.add(m[1])
+    }
+    const sortedYears = Array.from(yearSet).sort((a, b) => b.localeCompare(a))
+    return sortedYears.flatMap((yr) =>
+      collectLateTriwulanItems({
+        records,
+        periods,
+        year: yr,
+        activeQuarter,
+        sessionSubUnit,
+        sessionSubUnits,
+        excludeDraftForSubUnits,
+        extraUnits,
+        nowMs,
+      }),
+    )
+  }
+
   const allowedSubUnitSet =
     sessionSubUnits && sessionSubUnits.length > 0
       ? new Set(
@@ -133,11 +178,46 @@ export function collectLateTriwulanItems({
     ),
   )
 
+  const knownSubUnits = new Set(
+    reportingUnits.map((u) => u.subUnit.trim().toLowerCase()),
+  )
+  const combinedUnits: Array<{
+    subUnit: string
+    parentUnit: string
+    unmapped?: boolean
+  }> = reportingUnits.map((u) => ({
+    subUnit: u.subUnit,
+    parentUnit: u.parentUnit,
+    unmapped: false,
+  }))
+  for (const extra of extraUnits ?? []) {
+    const sub = extra.subUnit.trim()
+    if (!sub || knownSubUnits.has(sub.toLowerCase())) continue
+    knownSubUnits.add(sub.toLowerCase())
+    combinedUnits.push({
+      subUnit: sub,
+      parentUnit: extra.parentUnit.trim() || sub,
+      unmapped: extra.unmapped !== false,
+    })
+  }
+  for (const rec of records) {
+    const sub = (rec.subUnit || rec.unit || "").trim()
+    if (!sub || knownSubUnits.has(sub.toLowerCase())) continue
+    if (!getOrganizationNode(sub)) {
+      knownSubUnits.add(sub.toLowerCase())
+      combinedUnits.push({
+        subUnit: sub,
+        parentUnit: (rec.parentUnit || sub).trim(),
+        unmapped: true,
+      })
+    }
+  }
+
   const unitsToInspect = allowedSubUnitSet
-    ? reportingUnits.filter((u) =>
+    ? combinedUnits.filter((u) =>
         allowedSubUnitSet.has(u.subUnit.toLowerCase()),
       )
-    : reportingUnits
+    : combinedUnits
 
   const entries: LateMonitoringEntry[] = []
 
@@ -458,6 +538,8 @@ export function collectLateTriwulanItems({
         percentage: 0,
         remainingPercentage: 100,
         lateStatus: q === "IV" ? "Tidak Terselesaikan" : "Terlambat",
+        realStatus: "Tidak Terlaporkan",
+        unmappedOrg: Boolean(orgUnit.unmapped),
         lateTrigger: "unsubmitted_period",
         triggerLabel: "Tidak Terlaporkan",
         obstacle: "",
@@ -545,6 +627,17 @@ export function collectLateTriwulanItems({
         autoClosedRecordByQuarter.get(item.targetQuarter)?.status ??
         item.latestRecordStatus
 
+      const resolvedRealStatus = deriveTargetRealStatus({
+        percentage: item.percentage,
+        targetQuarter: item.targetQuarter,
+        currentQuarter:
+          item.latestQuarter !== "-" ? item.latestQuarter : activeQuarter,
+        completedInQuarter: item.firstCompletedQuarter,
+        isTargetPeriodClosed: isPastTargetQuarter,
+        isTw4Ended: isYearEndReached,
+        adminLateStatus: resolvedStatus,
+      })
+
       entries.push({
         id: `${unitCode}-${year}-${item.key}`,
         unit: unitCode,
@@ -563,13 +656,10 @@ export function collectLateTriwulanItems({
         percentage: item.percentage,
         remainingPercentage: Math.max(0, 100 - item.percentage),
         lateStatus: resolvedStatus,
+        realStatus: resolvedRealStatus,
+        unmappedOrg: Boolean(orgUnit.unmapped),
         lateTrigger: "incomplete_target",
-        triggerLabel:
-          resolvedStatus === "Tidak Terselesaikan"
-            ? "Tidak Terselesaikan (Akhir Tahun)"
-            : resolvedStatus === "Terlambat"
-              ? "Capaian Target < 100%"
-              : "Pencapaian Terlambat",
+        triggerLabel: resolvedRealStatus,
         adminLateNote: item.adminLateNote,
         obstacle: item.obstacle,
         solution: item.solution,
@@ -670,15 +760,37 @@ export function filterLateMonitoringEntries(
           if (entry.lateTrigger !== "unsubmitted_period") {
             return false
           }
+        } else if (filters.lateStatus === "Belum Selesai dan Terlewat") {
+          if (
+            entry.lateTrigger === "unsubmitted_period" ||
+            entry.realStatus !== "Belum Selesai dan Terlewat"
+          ) {
+            return false
+          }
         } else if (filters.lateStatus === "Tidak Terselesaikan") {
           if (
             entry.lateTrigger === "unsubmitted_period" ||
-            (entry.lateStatus !== "Tidak Terselesaikan" &&
+            (entry.realStatus !== "Tidak Terselesaikan" &&
+              entry.realStatus !== "Belum Selesai dan Terlewat" &&
+              entry.lateStatus !== "Tidak Terselesaikan" &&
               entry.lateStatus !== "Terlambat")
           ) {
             return false
           }
-        } else if (entry.lateStatus !== filters.lateStatus) {
+        } else if (
+          filters.lateStatus === "Selesai Terlambat" ||
+          filters.lateStatus === "Pencapaian Terlambat"
+        ) {
+          if (
+            entry.realStatus !== "Selesai Terlambat" &&
+            entry.lateStatus !== "Pencapaian Terlambat"
+          ) {
+            return false
+          }
+        } else if (
+          entry.realStatus !== filters.lateStatus &&
+          entry.lateStatus !== filters.lateStatus
+        ) {
           return false
         }
       }
@@ -729,6 +841,7 @@ export function computeOverallCompletionSummary({
   overdueQuarter,
   allowedSubUnits,
   unitFilter,
+  extraUnits,
 }: {
   records: HistoryRecord[]
   year: string
@@ -736,6 +849,12 @@ export function computeOverallCompletionSummary({
   overdueQuarter?: string
   allowedSubUnits?: string[]
   unitFilter?: string
+  extraUnits?: Array<{
+    unit: string
+    parentUnit: string
+    subUnit: string
+    name?: string
+  }>
 }): {
   capaianPercent: number
   totalSasaran: number
@@ -752,41 +871,78 @@ export function computeOverallCompletionSummary({
       ? overdueQuarter
       : activeQuarter
 
+  const targetYears: string[] =
+    year === "all" || year === "Semua"
+      ? Array.from(
+          new Set(
+            records
+              .map((r) => r.period.match(/\b(20\d{2})\b/)?.[1])
+              .filter((y): y is string => Boolean(y)),
+          ),
+        )
+      : [year]
+
+  const unitPool: Array<{
+    parentUnit: string
+    subUnit: string
+  }> = [...reportingUnits]
+  const seenUnits = new Set(unitPool.map((u) => u.subUnit.toLowerCase()))
+  for (const extra of extraUnits ?? []) {
+    const code = (extra.subUnit || extra.unit || "").trim()
+    if (!code || seenUnits.has(code.toLowerCase())) continue
+    seenUnits.add(code.toLowerCase())
+    unitPool.push({
+      parentUnit: extra.parentUnit || code,
+      subUnit: code,
+    })
+  }
+  for (const rec of records) {
+    const code = (rec.subUnit || rec.unit || "").trim()
+    if (!code || seenUnits.has(code.toLowerCase())) continue
+    seenUnits.add(code.toLowerCase())
+    unitPool.push({
+      parentUnit: rec.parentUnit || code,
+      subUnit: code,
+    })
+  }
+
   let totalSasaran = 0
   let completedSasaran = 0
   let weightedPctSum = 0
   let evaluatedUnits = 0
 
-  for (const orgUnit of reportingUnits) {
-    if (allowedSet && !allowedSet.has(orgUnit.subUnit.toLowerCase())) continue
-    if (
-      unitFilter &&
-      unitFilter !== "Semua" &&
-      !matchesScopedUnitFilter(
-        orgUnit.subUnit,
-        unitFilter,
-        orgUnit.parentUnit,
-      )
-    ) {
-      continue
+  for (const yr of targetYears) {
+    for (const orgUnit of unitPool) {
+      if (allowedSet && !allowedSet.has(orgUnit.subUnit.toLowerCase())) continue
+      if (
+        unitFilter &&
+        unitFilter !== "Semua" &&
+        !matchesScopedUnitFilter(
+          orgUnit.subUnit,
+          unitFilter,
+          orgUnit.parentUnit,
+        )
+      ) {
+        continue
+      }
+
+      const prereq = getUnitAnnualPrerequisiteState(records, yr, orgUnit.subUnit)
+      if (prereq.status !== "approved") continue
+
+      const summary = computeUnitQuarterAchievement({
+        records,
+        year: yr,
+        quarter: evalQuarter,
+        unitCode: orgUnit.subUnit,
+        strategicGoals: [],
+      })
+      if (summary.totalSasaran === 0) continue
+
+      evaluatedUnits += 1
+      totalSasaran += summary.totalSasaran
+      completedSasaran += summary.completedSasaran
+      weightedPctSum += summary.capaianPercent * summary.totalSasaran
     }
-
-    const prereq = getUnitAnnualPrerequisiteState(records, year, orgUnit.subUnit)
-    if (prereq.status !== "approved") continue
-
-    const summary = computeUnitQuarterAchievement({
-      records,
-      year,
-      quarter: evalQuarter,
-      unitCode: orgUnit.subUnit,
-      strategicGoals: [],
-    })
-    if (summary.totalSasaran === 0) continue
-
-    evaluatedUnits += 1
-    totalSasaran += summary.totalSasaran
-    completedSasaran += summary.completedSasaran
-    weightedPctSum += summary.capaianPercent * summary.totalSasaran
   }
 
   if (totalSasaran === 0) {

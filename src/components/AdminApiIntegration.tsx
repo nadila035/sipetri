@@ -230,7 +230,7 @@ export function AdminApiIntegration({ notify }: { notify: NotifyFn }) {
         updatedAt,
         filters: {
           year: previewYear || "all",
-          status: scope === "approved_only" ? "Sudah Sesuai" : "non-draft",
+          status: scope === "approved_only" ? "Sudah Dilaporkan" : "non-draft",
         },
         total: exposeTargets ? targetsList.length : 0,
         data: exposeTargets ? targetsList : [],
@@ -542,7 +542,7 @@ export function AdminApiIntegration({ notify }: { notify: NotifyFn }) {
       "# Panduan Integrasi API SIPETRI -> Manajemen Risiko (BPTI ITPLN)",
       "",
       `- Base URL Publik: \`${cleanBase}\``,
-      `- Dataset Terbuka: ${exposeGoals ? "Sasaran Strategis (Aktif)" : "Sasaran Strategis (Nonaktif)"}, ${exposeTargets ? `Sasaran Kinerja (${scope === "approved_only" ? "Hanya Sudah Sesuai" : "Semua Non-Draf"})` : "Sasaran Kinerja (Nonaktif)"}`,
+      `- Dataset Terbuka: ${exposeGoals ? "Sasaran Strategis (Aktif)" : "Sasaran Strategis (Nonaktif)"}, ${exposeTargets ? `Sasaran Kinerja (${scope === "approved_only" ? "Hanya Sudah Dilaporkan" : "Semua Non-Draf"})` : "Sasaran Kinerja (Nonaktif)"}`,
       `- Autentikasi Wajib: Header \`X-API-Key: <API_KEY_DARI_ADMIN_SIPETRI>\``,
       "",
       "## Daftar Endpoint Resmi",
@@ -596,7 +596,7 @@ export function AdminApiIntegration({ notify }: { notify: NotifyFn }) {
       url: `${endpoints.sasaranKinerja}?year=${previewYear || data.year}`,
       desc:
         scope === "approved_only"
-          ? "Menarik Sasaran Kinerja unit & pimpinan yang sudah berstatus Sudah Sesuai."
+          ? "Menarik Sasaran Kinerja unit & pimpinan yang sudah berstatus Sudah Dilaporkan."
           : "Menarik seluruh Sasaran Kinerja unit & pimpinan non-draf (mendukung filter year, unit, role, status).",
       active: enabled && exposeTargets,
     },
@@ -709,8 +709,8 @@ export function AdminApiIntegration({ notify }: { notify: NotifyFn }) {
           </strong>
           <small>
             {scope === "approved_only"
-              ? `Hanya Sudah Sesuai (${effectiveMetrics.sasaranKinerjaTotal} total non-draf)`
-              : `Semua non-draf (${effectiveMetrics.sasaranKinerjaApproved} Sudah Sesuai)`}
+              ? `Hanya Sudah Dilaporkan (${effectiveMetrics.sasaranKinerjaTotal} total non-draf)`
+              : `Semua non-draf (${effectiveMetrics.sasaranKinerjaApproved} Sudah Dilaporkan)`}
           </small>
         </article>
 
@@ -840,10 +840,10 @@ export function AdminApiIntegration({ notify }: { notify: NotifyFn }) {
                 }
               >
                 <option value="approved_only">
-                  Hanya Status &quot;Sudah Sesuai&quot; (Rekomendasi BPTI)
+                  Hanya Status &quot;Sudah Dilaporkan&quot; (Rekomendasi BPTI)
                 </option>
                 <option value="non_draft">
-                  Semua Dokumen Terkirim (Non-Draf: Menunggu, Revisi, Sudah Sesuai)
+                  Semua Dokumen Terkirim (Non-Draf: Menunggu, Revisi, Sudah Dilaporkan)
                 </option>
               </select>
             </div>

@@ -62,12 +62,16 @@ export function findOtherOpenQuarterSlot(
 export function closeOtherQuarterFlags(
   periods: Record<string, Period>,
   activeQuarterSlotKey: string,
+  now = Date.now(),
 ): Record<string, Period> {
   const next: Record<string, Period> = { ...periods }
   for (const [key, period] of Object.entries(next)) {
     if (key === activeQuarterSlotKey) continue
     if (!QUARTER_SLOT_RE.test(key)) continue
     if (period?.open) {
+      const state = getPeriodState(period, now)
+      // Jaga jadwal terisolasi yang berstatus upcoming (terjadwal di masa depan) agar tidak ditimpa
+      if (state.status === "upcoming") continue
       next[key] = {
         ...period,
         open: false,

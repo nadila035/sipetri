@@ -90,31 +90,84 @@ export async function ensureDatabaseExists(config: ServerConfig): Promise<void> 
   }
 }
 
+export function isTransientDbError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error)
+  const code =
+    error && typeof error === "object" && "code" in error
+      ? String((error as { code?: unknown }).code || "")
+      : ""
+  if (
+    /exceeded the quota|compute time quota|data transfer quota|storage quota|operations limit|plan limit/i.test(
+      msg,
+    )
+  ) {
+    return false
+  }
+  return (
+    code === "57P01" ||
+    code === "57P02" ||
+    code === "57P03" ||
+    code === "08006" ||
+    code === "08003" ||
+    code === "08001" ||
+    code === "ECONNRESET" ||
+    code === "ETIMEDOUT" ||
+    code === "EPIPE" ||
+    /connection terminated unexpectedly|ECONNRESET|Connection terminated due to connection timeout|socket hang up/i.test(
+      msg,
+    )
+  )
+}
+
+export async function withTransientDbRetry<T>(
+  operation: () => Promise<T>,
+  maxRetries = 2,
+  baseDelayMs = 220,
+): Promise<T> {
+  let attempt = 0
+  while (true) {
+    try {
+      return await operation()
+    } catch (error) {
+      if (attempt >= maxRetries || !isTransientDbError(error)) {
+        throw error
+      }
+      attempt += 1
+      await new Promise((resolve) =>
+        setTimeout(resolve, baseDelayMs * attempt),
+      )
+    }
+  }
+}
+
 export function createDbPool(config: ServerConfig): pg.Pool {
   const sslOption = config.db.ssl ? { rejectUnauthorized: false } : false
-  if (config.db.connectionString) {
-    return new Pool({
-      connectionString: config.db.connectionString,
-      ssl: sslOption,
-      max: config.db.maxPoolSize,
-      idleTimeoutMillis: config.db.idleTimeoutMs,
-      connectionTimeoutMillis: config.db.connectionTimeoutMs,
-      allowExitOnIdle: config.runtime.isServerless,
-    })
-  }
+  const pool = config.db.connectionString
+    ? new Pool({
+        connectionString: config.db.connectionString,
+        ssl: sslOption,
+        max: config.db.maxPoolSize,
+        idleTimeoutMillis: config.db.idleTimeoutMs,
+        connectionTimeoutMillis: config.db.connectionTimeoutMs,
+        allowExitOnIdle: config.runtime.isServerless,
+      })
+    : new Pool({
+        host: config.db.host,
+        port: config.db.port,
+        user: config.db.user,
+        password: config.db.password,
+        database: config.db.database,
+        ssl: sslOption,
+        max: config.db.maxPoolSize,
+        idleTimeoutMillis: config.db.idleTimeoutMs,
+        connectionTimeoutMillis: config.db.connectionTimeoutMs,
+        allowExitOnIdle: config.runtime.isServerless,
+      })
 
-  return new Pool({
-    host: config.db.host,
-    port: config.db.port,
-    user: config.db.user,
-    password: config.db.password,
-    database: config.db.database,
-    ssl: sslOption,
-    max: config.db.maxPoolSize,
-    idleTimeoutMillis: config.db.idleTimeoutMs,
-    connectionTimeoutMillis: config.db.connectionTimeoutMs,
-    allowExitOnIdle: config.runtime.isServerless,
+  pool.on("error", (err) => {
+    console.error("[SIPETRI DB] Idle pool client error:", err.message)
   })
+  return pool
 }
 
 export async function initSchema(pool: pg.Pool): Promise<void> {
@@ -150,6 +203,7 @@ export async function initSchema(pool: pg.Pool): Promise<void> {
       monitored_sub_units JSONB NOT NULL DEFAULT '[]'::jsonb,
       is_custom BOOLEAN NOT NULL DEFAULT FALSE,
       active BOOLEAN NOT NULL DEFAULT TRUE,
+      token_version INTEGER NOT NULL DEFAULT 1,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
@@ -163,6 +217,7 @@ export async function initSchema(pool: pg.Pool): Promise<void> {
       ADD COLUMN IF NOT EXISTS hierarchy_path JSONB NOT NULL DEFAULT '[]'::jsonb,
       ADD COLUMN IF NOT EXISTS monitored_sub_units JSONB NOT NULL DEFAULT '[]'::jsonb,
       ADD COLUMN IF NOT EXISTS is_custom BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1,
       ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
     CREATE TABLE IF NOT EXISTS sipetri_evidence_files (
@@ -324,7 +379,21 @@ type StoredUserRow = {
   monitored_sub_units: unknown
   is_custom: boolean
   active: boolean
+  token_version?: number | null
   updated_at: Date
+}
+
+function sanitizeAdminDisplayName(raw: string, fallback = "Admin"): string {
+  const cleaned = (raw || "").trim()
+  if (!cleaned) return fallback
+  if (
+    /^(admin\s*(prp|renbang|pr|sistem.*)?|administrator(\s*(prp|renbang))?|admin\s*\(admin\))$/i.test(
+      cleaned,
+    )
+  ) {
+    return "Admin"
+  }
+  return cleaned
 }
 
 function mapUserRowToManagedAccount(row: StoredUserRow): ManagedUserAccount {
@@ -342,21 +411,30 @@ function mapUserRowToManagedAccount(row: StoredUserRow): ManagedUserAccount {
     tierNum === 1 || tierNum === 2 || tierNum === 3
       ? tierNum
       : staticPreview?.tier
+  const isAdmin = role === "admin"
 
   return {
     userId: row.username,
     username: row.username,
-    displayName: row.display_name || staticPreview?.displayName || row.username,
+    displayName: isAdmin
+      ? sanitizeAdminDisplayName(row.display_name || "Admin", "Admin")
+      : row.display_name || staticPreview?.displayName || row.username,
     role,
-    parentUnit:
-      row.parent_unit || staticPreview?.parentUnit || row.sub_unit || "ITPLN",
-    subUnit: row.sub_unit || staticPreview?.subUnit || "",
+    parentUnit: isAdmin
+      ? ""
+      : row.parent_unit || staticPreview?.parentUnit || row.sub_unit || "ITPLN",
+    subUnit: isAdmin ? "" : row.sub_unit || staticPreview?.subUnit || "",
     unitCode: row.unit_code || staticPreview?.unitCode || "-",
     tier,
-    tierLabel: row.tier_label || staticPreview?.tierLabel || "Unit Kerja",
-    positionTitle: row.position_title || staticPreview?.positionTitle || "",
-    hierarchyPath:
-      rawHierarchy.length > 0
+    tierLabel: isAdmin
+      ? "Admin"
+      : row.tier_label || staticPreview?.tierLabel || "Unit Kerja",
+    positionTitle: isAdmin
+      ? "Admin"
+      : row.position_title || staticPreview?.positionTitle || "",
+    hierarchyPath: isAdmin
+      ? ["Admin"]
+      : rawHierarchy.length > 0
         ? rawHierarchy
         : staticPreview?.hierarchyPath ?? (row.sub_unit ? [row.sub_unit] : []),
     monitoredSubUnits:
@@ -365,6 +443,7 @@ function mapUserRowToManagedAccount(row: StoredUserRow): ManagedUserAccount {
         : staticPreview?.monitoredSubUnits ?? [],
     active: Boolean(row.active),
     isCustom: Boolean(row.is_custom),
+    tokenVersion: Number(row.token_version ?? 1),
     updatedAt: row.updated_at ? row.updated_at.toISOString() : undefined,
   }
 }
@@ -394,26 +473,26 @@ export async function seedDefaultUsers(
       username: "admin",
       role: "admin" as UserRole,
       displayName: "Admin",
-      parentUnit: "PRP",
+      parentUnit: "",
       subUnit: "",
-      unitCode: "A05",
+      unitCode: "ADM",
       tier: 2 as OrgTier,
-      tierLabel: "Manajemen Atas",
-      positionTitle: "Administrator",
-      hierarchyPath: ["Rektor", "PRP"],
+      tierLabel: "Admin",
+      positionTitle: "Admin",
+      hierarchyPath: ["Admin"],
       monitoredSubUnits: reportingUnits.map((u) => u.subUnit),
     },
     {
       username: "renbang",
       role: "admin" as UserRole,
-      displayName: "Admin Renbang",
-      parentUnit: "PRP",
+      displayName: "Admin",
+      parentUnit: "",
       subUnit: "",
-      unitCode: "A05",
+      unitCode: "ADM",
       tier: 2 as OrgTier,
-      tierLabel: "Manajemen Atas",
-      positionTitle: "Administrator",
-      hierarchyPath: ["Rektor", "PRP"],
+      tierLabel: "Admin",
+      positionTitle: "Admin",
+      hierarchyPath: ["Admin"],
       monitoredSubUnits: reportingUnits.map((u) => u.subUnit),
     },
     ...UNIT_ACCOUNTS.map((acc) => ({
@@ -606,7 +685,7 @@ export async function verifyStoredUserCredentials(
   if (!row) {
     return {
       ok: false,
-      error: "Username tidak ditemukan atau akun telah dihapus.",
+      error: "Username atau kata sandi tidak sesuai.",
     }
   }
   if (!row.active) {
@@ -617,7 +696,7 @@ export async function verifyStoredUserCredentials(
     }
   }
   if (!verifyPassword(password, row.password_hash)) {
-    return { ok: false, error: "Username atau kata sandi tidak valid." }
+    return { ok: false, error: "Username atau kata sandi tidak sesuai." }
   }
 
   const account = mapUserRowToManagedAccount(row)
@@ -628,6 +707,7 @@ export async function verifyStoredUserCredentials(
     username: row.username,
     session: {
       ...summary,
+      tokenVersion: account.tokenVersion ?? 1,
       loggedInAt: new Date().toISOString(),
     },
   }
@@ -703,30 +783,41 @@ export async function createManagedUser(
     staticPreview?.subUnit ??
     (role === "admin" ? "" : username.toUpperCase())
   ).trim()
-  const parentUnit = (
-    input.parentUnit ??
-    staticPreview?.parentUnit ??
-    (role === "admin" ? "PRP" : subUnit || "ITPLN")
+  const parentUnit =
+    role === "admin"
+      ? ""
+      : (
+          input.parentUnit ??
+          staticPreview?.parentUnit ??
+          (subUnit || "ITPLN")
+        ).trim()
+  const unitCode = (
+    input.unitCode ??
+    staticPreview?.unitCode ??
+    (role === "admin" ? "ADM" : "-")
   ).trim()
-  const unitCode = (input.unitCode ?? staticPreview?.unitCode ?? "-").trim()
   const tier: OrgTier =
     input.tier ?? staticPreview?.tier ?? (role === "pimpinan" ? 2 : 3)
   const tierLabel =
-    input.tierLabel?.trim() ||
-    staticPreview?.tierLabel ||
-    (tier === 1 ? "Pimpinan" : tier === 2 ? "Manajemen Atas" : "Unit Kerja")
+    role === "admin"
+      ? "Admin"
+      : input.tierLabel?.trim() ||
+        staticPreview?.tierLabel ||
+        (tier === 1 ? "Pimpinan" : tier === 2 ? "Manajemen Atas" : "Unit Kerja")
   const positionTitle = (
-    input.positionTitle ??
-    staticPreview?.positionTitle ??
-    (role === "admin" ? "Administrator" : "Kepala Unit")
+    role === "admin"
+      ? "Admin"
+      : input.positionTitle ?? staticPreview?.positionTitle ?? "Kepala Unit"
   ).trim()
   const hierarchyPath =
-    input.hierarchyPath && input.hierarchyPath.length > 0
-      ? input.hierarchyPath
-      : staticPreview?.hierarchyPath ??
-        (parentUnit && parentUnit !== subUnit
-          ? [parentUnit, subUnit]
-          : [subUnit || displayName])
+    role === "admin"
+      ? ["Admin"]
+      : input.hierarchyPath && input.hierarchyPath.length > 0
+        ? input.hierarchyPath
+        : staticPreview?.hierarchyPath ??
+          (parentUnit && parentUnit !== subUnit
+            ? [parentUnit, subUnit]
+            : [subUnit || displayName])
   const monitoredSubUnits =
     input.monitoredSubUnits && input.monitoredSubUnits.length > 0
       ? input.monitoredSubUnits
@@ -806,6 +897,13 @@ export async function updateManagedUser(
     patch.newPassword && patch.newPassword.length >= 6
       ? hashPassword(patch.newPassword)
       : existing.password_hash
+  const nextActive =
+    patch.active !== undefined ? patch.active : existing.active
+  const nextRole = patch.role ?? existing.role
+  const shouldRevokeSessions =
+    Boolean(patch.newPassword && patch.newPassword.length >= 6) ||
+    !nextActive ||
+    nextRole !== existing.role
 
   const res = await pool.query<StoredUserRow>(
     `
@@ -821,6 +919,7 @@ export async function updateManagedUser(
       tier_label = $9,
       position_title = $10,
       active = $11,
+      token_version = CASE WHEN $12::boolean THEN COALESCE(token_version, 1) + 1 ELSE COALESCE(token_version, 1) END,
       updated_at = NOW()
     WHERE LOWER(username) = $1
     RETURNING *
@@ -828,17 +927,30 @@ export async function updateManagedUser(
     [
       username,
       nextPasswordHash,
-      patch.role ?? existing.role,
+      nextRole,
       patch.displayName?.trim() || existing.display_name,
-      patch.parentUnit !== undefined ? patch.parentUnit.trim() : existing.parent_unit,
-      patch.subUnit !== undefined ? patch.subUnit.trim() : existing.sub_unit,
+      nextRole === "admin"
+        ? ""
+        : patch.parentUnit !== undefined
+          ? patch.parentUnit.trim()
+          : existing.parent_unit,
+      nextRole === "admin"
+        ? ""
+        : patch.subUnit !== undefined
+          ? patch.subUnit.trim()
+          : existing.sub_unit,
       patch.unitCode !== undefined ? patch.unitCode.trim() : existing.unit_code,
       patch.tier ?? existing.tier ?? 3,
-      patch.tierLabel?.trim() || existing.tier_label,
-      patch.positionTitle !== undefined
-        ? patch.positionTitle.trim()
-        : existing.position_title,
-      patch.active !== undefined ? patch.active : existing.active,
+      nextRole === "admin"
+        ? "Admin"
+        : patch.tierLabel?.trim() || existing.tier_label,
+      nextRole === "admin"
+        ? "Admin"
+        : patch.positionTitle !== undefined
+          ? patch.positionTitle.trim()
+          : existing.position_title,
+      nextActive,
+      shouldRevokeSessions,
     ],
   )
   return mapUserRowToManagedAccount(res.rows[0])
@@ -849,7 +961,10 @@ export async function changeOwnPassword(
   rawUsername: string,
   currentPassword: string,
   newPassword: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; tokenVersion: number; account: ManagedUserAccount }
+  | { ok: false; error: string }
+> {
   const username = rawUsername.trim().toLowerCase()
   if (!currentPassword || !newPassword) {
     return {
@@ -880,11 +995,26 @@ export async function changeOwnPassword(
   }
 
   const nextHash = hashPassword(newPassword)
-  await pool.query(
-    "UPDATE sipetri_users SET password_hash = $2, updated_at = NOW() WHERE LOWER(username) = $1",
+  const updatedRes = await pool.query<StoredUserRow>(
+    `UPDATE sipetri_users
+     SET password_hash = $2,
+         token_version = COALESCE(token_version, 1) + 1,
+         updated_at = NOW()
+     WHERE LOWER(username) = $1
+     RETURNING *`,
     [username, nextHash],
   )
-  return { ok: true }
+  const updatedRow = updatedRes.rows[0] ?? {
+    ...row,
+    password_hash: nextHash,
+    token_version: Number(row.token_version ?? 1) + 1,
+  }
+  const account = mapUserRowToManagedAccount(updatedRow)
+  return {
+    ok: true,
+    tokenVersion: account.tokenVersion ?? Number(row.token_version ?? 1) + 1,
+    account,
+  }
 }
 
 export async function deleteManagedUser(
@@ -1805,6 +1935,7 @@ export type RiskIntegrationFilter = {
 function normalizeStatusFilter(raw: string): string {
   const cleaned = raw.trim().toLowerCase()
   if (
+    cleaned === "sudah dilaporkan" ||
     cleaned === "sudah sesuai" ||
     cleaned === "approved" ||
     cleaned === "acc"
@@ -1824,7 +1955,7 @@ function normalizeStatusFilter(raw: string): string {
 }
 
 function formatStatusLabel(status: string): string {
-  if (status === "Disetujui") return "Sudah Sesuai"
+  if (status === "Disetujui") return "Sudah Dilaporkan"
   if (status === "Menunggu") return "Menunggu Verifikasi"
   if (status === "Revisi") return "Perlu Revisi"
   return status

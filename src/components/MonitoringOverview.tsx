@@ -32,7 +32,7 @@ export function IndukUnitReportingChart({
   unit = "",
   leaderUnitId,
   periods,
-  approvedLabel = "Sudah Sesuai",
+  approvedLabel = "Sudah Dilaporkan",
 }: {
   records: HistoryRecord[]
   year: string
@@ -309,7 +309,7 @@ export function MonitoringOverview({
           quarter={quarter}
           unit={unit}
           periods={periods}
-          approvedLabel="Sudah Sesuai"
+          approvedLabel="Sudah Dilaporkan"
         />
 
         <section className="panel admin-panel monitoring-followup-panel">
@@ -478,7 +478,11 @@ export function MonitoringOverview({
             <p className="admin-card-subtitle">
               Pantauan ringkas status SK dan Triwulan I-IV untuk{" "}
               {coverage.expected} unit pelapor ({coverage.submitted} telah
-              melapor pada TW {quarter}).
+              melapor pada TW {quarter}
+              {coverage.unmapped > 0
+                ? ` · ${coverage.unmapped} kiriman akun belum dipetakan`
+                : ""}
+              ).
             </p>
           </div>
           <div className="monitoring-matrix-filters">

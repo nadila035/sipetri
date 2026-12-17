@@ -235,7 +235,7 @@ test("Local mirror payloads strictly enforce approved_only scope, activeGoalsOnl
   })
   assert.equal(approvedOnly.length, 1)
   assert.equal(approvedOnly[0].unit.kodeUnit, "PRODI S1-TI")
-  assert.equal(approvedOnly[0].statusLabel, "Sudah Sesuai")
+  assert.equal(approvedOnly[0].statusLabel, "Sudah Dilaporkan")
   assert.equal(approvedOnly[0].sudahDisetujuiAdmin, true)
   assert.equal(approvedOnly[0].sasaranStrategis.kode, "SS01")
 
@@ -607,6 +607,7 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
               : monitoredSubUnitsList[i] ?? [],
           active: true,
           is_custom: false,
+          token_version: 1,
           updated_at: new Date(),
         }
         usersTable.set(key, row)
@@ -652,6 +653,7 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
         monitored_sub_units: typeof monitoredSubUnits === "string" ? JSON.parse(monitoredSubUnits) : monitoredSubUnits ?? [],
         active: active ?? true,
         is_custom: q.includes("TRUE)") || q.includes(", TRUE"),
+        token_version: 1,
         updated_at: new Date(),
       }
       usersTable.set(key, row)
@@ -676,10 +678,11 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
       const rows = Array.from(usersTable.values()).filter((r) => !activeOnly || r.active)
       return { rows, rowCount: rows.length }
     }
-    if (q.startsWith("UPDATE sipetri_users SET password_hash = $2, updated_at")) {
+    if (q.startsWith("UPDATE sipetri_users") && q.includes("SET password_hash = $2") && q.includes("token_version = COALESCE(token_version, 1) + 1")) {
       const row = usersTable.get(String(params[0]).toLowerCase())
       if (!row) return { rows: [], rowCount: 0 }
       row.password_hash = params[1]
+      row.token_version = Number(row.token_version ?? 1) + 1
       row.updated_at = new Date()
       return { rows: [row], rowCount: 1 }
     }
@@ -696,6 +699,9 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
       row.tier_label = params[8]
       row.position_title = params[9]
       row.active = params[10]
+      if (params[11]) {
+        row.token_version = Number(row.token_version ?? 1) + 1
+      }
       row.updated_at = new Date()
       return { rows: [row], rowCount: 1 }
     }
@@ -915,6 +921,37 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
     })
     assert.equal(badMime.status, 400)
 
+    // Item 1: Fake PDF (renamed plain text without %PDF- magic bytes) MUST be rejected!
+    const fakePdf = await fetch(`${baseUrl}/api/evidence`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        filename: "palsu.pdf",
+        mimeType: "application/pdf",
+        dataBase64: Buffer.from("INI BUKAN FILE PDF ASLI").toString("base64"),
+      }),
+    })
+    assert.equal(fakePdf.status, 400)
+
+    // Item 1: Fake PNG without PNG magic bytes MUST be rejected!
+    const fakePng = await fetch(`${baseUrl}/api/evidence`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        filename: "palsu.png",
+        mimeType: "image/png",
+        dataBase64: Buffer.from("NOT_PNG_BYTES").toString("base64"),
+      }),
+    })
+    assert.equal(fakePng.status, 400)
+
+    // Item 24: Path traversal filename is sanitized cleanly while real %PDF-1.4 passes
     const pdfUpload = await fetch(`${baseUrl}/api/evidence`, {
       method: "POST",
       headers: {
@@ -922,7 +959,7 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
         Cookie: adminLogin.cookie,
       },
       body: JSON.stringify({
-        filename: "bukti-capaian.pdf",
+        filename: "../../etc/bukti-capaian.pdf",
         mimeType: "application/pdf",
         dataBase64: Buffer.from("%PDF-1.4\n%test").toString("base64"),
       }),
@@ -931,12 +968,25 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
     const uploaded = (await pdfUpload.json()).attachment
     assert.ok(uploaded.id)
     assert.equal(uploaded.verified, false)
+    assert.equal(uploaded.name.includes(".."), false)
+    assert.equal(uploaded.name.includes("/"), false)
+
+    // Item 5: Unauthenticated GET /api/evidence/:id must return 401; authenticated returns 200 + SAMEORIGIN + ?download=1 attachment
+    const unauthPdf = await fetch(`${baseUrl}${uploaded.url}`)
+    assert.equal(unauthPdf.status, 401)
 
     const getPdf = await fetch(`${baseUrl}${uploaded.url}`, {
       headers: { Cookie: adminLogin.cookie },
     })
     assert.equal(getPdf.status, 200)
     assert.ok(getPdf.headers.get("content-type")?.includes("application/pdf"))
+    assert.equal(getPdf.headers.get("x-frame-options"), "SAMEORIGIN")
+
+    const downloadPdf = await fetch(`${baseUrl}${uploaded.url}?download=1`, {
+      headers: { Cookie: adminLogin.cookie },
+    })
+    assert.equal(downloadPdf.status, 200)
+    assert.ok(downloadPdf.headers.get("content-disposition")?.startsWith("attachment;"))
 
     const verifyRes = await fetch(`${baseUrl}/api/evidence/${uploaded.id}/verify`, {
       method: "PATCH",
@@ -1017,9 +1067,29 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
         }),
       })
       assert.equal(chRes.status, 200)
+      const chBody = await chRes.json()
+      assert.equal(chBody.revokedOtherSessions, true)
+      const rotatedCookie = chRes.headers.get("set-cookie")?.split(";")[0] ?? ""
+      // Item 28: Old cookie from other tab/device MUST immediately be revoked (401), rotated cookie remains valid (200)!
+      const staleMe = await fetch(`${baseUrl}/api/auth/me`, {
+        headers: { Cookie: newPwOk.cookie },
+      })
+      assert.equal(staleMe.status, 401)
+      const freshMe = await fetch(`${baseUrl}/api/auth/me`, {
+        headers: { Cookie: rotatedCookie },
+      })
+      assert.equal(freshMe.status, 200)
       assert.equal((await loginAs(t.username, t.newPass)).status, 401)
       assert.equal((await loginAs(t.username, selfNewPass)).status, 200)
     }
+
+    // Item 25: Identical Indonesian login error for unknown username and wrong password
+    const unknownLogin = await loginAs("tidak-ada-akun-qa", "salah123")
+    const wrongPwLogin = await loginAs("admin", "password-salah-banget")
+    assert.equal(unknownLogin.status, 401)
+    assert.equal(wrongPwLogin.status, 401)
+    assert.equal(unknownLogin.body.error, "Username atau kata sandi tidak sesuai.")
+    assert.equal(wrongPwLogin.body.error, "Username atau kata sandi tidak sesuai.")
 
     // 6. Verify Audit Logs captured deletes, recreates, and password changes
     const auditRes = await fetch(`${baseUrl}/api/admin/audit-logs?limit=50`, {
@@ -1190,7 +1260,7 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
     assert.equal(noopRes.status, 200)
     const noopBody = await noopRes.json()
     assert.equal(noopBody.version, versionBeforeNoop)
-    assert.ok(queryCount - queriesBeforeNoop <= 3)
+    assert.ok(queryCount - queriesBeforeNoop <= 4)
 
     // 10. Cold-start seedDefaultUsers must skip all loops once users_seeded_v2 exists (1 query only)
     const { seedDefaultUsers } = await import("./server/db.ts")
@@ -1202,6 +1272,112 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
       1,
       `Cold-start seedDefaultUsers should only run 1 meta SELECT once seeded, got ${queriesForReseed}`,
     )
+
+    // 11. Item 24: Server rejects newly added http:// evidence link on PUT /api/state
+    const httpEvRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        data: {
+          ...appStateRow.state_json,
+          records: [
+            ...(appStateRow.state_json.records || []),
+            {
+              id: "LTW-I-2099-HTTP-TEST",
+              type: "Laporan Triwulan",
+              title: "Test HTTP Evidence",
+              period: "Triwulan I · 2099",
+              unit: "BPTI",
+              parentUnit: "PMA",
+              subUnit: "BPTI",
+              sentAt: "10/03/2099",
+              status: "Menunggu",
+              progress: 100,
+              items: [],
+              triwulanPrograms: [
+                {
+                  id: "p-http",
+                  strategicGoal: "SS01",
+                  program: "Prog HTTP",
+                  sasaranList: [
+                    {
+                      id: "s-http",
+                      target: "Target HTTP",
+                      month: "Jan",
+                      stage: "Selesai",
+                      realization: "100%",
+                      percentage: "100",
+                      obstacle: "",
+                      solution: "",
+                      solutionTime: "",
+                      notes: "",
+                      evidence: "http://insecure.example.com/file.pdf",
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        baseVersion: appStateRow.version,
+      }),
+    })
+    assert.equal(httpEvRes.status, 400)
+
+    // 12. Item 21: Controlled QA cleanup endpoint deletes non-active QA year 2099 cleanly & logs audit
+    // First switch active year back to 2026 so 2099 is non-active
+    const switchYearRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        data: { ...appStateRow.state_json, year: "2026" },
+        baseVersion: appStateRow.version,
+      }),
+    })
+    assert.equal(switchYearRes.status, 200)
+
+    // Wrong confirmPhrase rejected
+    const badCleanup = await fetch(`${baseUrl}/api/admin/qa-cleanup`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        year: "2099",
+        reason: "Cleanup QA testing data",
+        confirmPhrase: "SALAH",
+      }),
+    })
+    assert.equal(badCleanup.status, 400)
+
+    const okCleanup = await fetch(`${baseUrl}/api/admin/qa-cleanup`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        year: "2099",
+        reason: "Pembersihan data QA tahun 2099 pasca pengujian",
+        confirmPhrase: "HAPUS QA",
+      }),
+    })
+    assert.equal(okCleanup.status, 200)
+    const cleanupBody = await okCleanup.json()
+    assert.equal(cleanupBody.ok, true)
+    assert.ok(cleanupBody.removedCount >= 150)
+    assert.equal(
+      appStateRow.state_json.records.some((r) => r.period.includes("2099")),
+      false,
+    )
+    assert.ok(auditLogs.some((l) => l.action === "qa_cleanup"))
   } finally {
     await new Promise((resolve) => server.close(resolve))
     await app.close()

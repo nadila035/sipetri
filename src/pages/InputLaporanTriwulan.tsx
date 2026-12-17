@@ -289,6 +289,11 @@ export function InputLaporanTriwulan({
   const [modalState, setModalState] = useState<RowModalState | null>(null)
   const [modalError, setModalError] = useState("")
   const [uploadingEvidence, setUploadingEvidence] = useState(false)
+  const [pendingRemovedEvidenceIds, setPendingRemovedEvidenceIds] = useState<
+    string[]
+  >([])
+  const [confirmClearObstaclesAt100, setConfirmClearObstaclesAt100] =
+    useState(false)
   const [evidencePreview, setEvidencePreview] =
     useState<EvidencePreviewTarget | null>(null)
   const [detailRow, setDetailRow] = useState<FlatTriwulanRow | null>(null)
@@ -300,10 +305,14 @@ export function InputLaporanTriwulan({
   const [confirmInfo, setConfirmInfo] = useState<SubmitConfirmInfo | null>(null)
   const [successInfo, setSuccessInfo] = useState<SubmitSuccessInfo | null>(null)
 
-  useDialog(Boolean(modalState), () => {
+  const closeRowModal = () => {
     setModalState(null)
     setModalError("")
-  }, ".triwulan-row-modal-overlay")
+    setPendingRemovedEvidenceIds([])
+    setConfirmClearObstaclesAt100(false)
+  }
+
+  useDialog(Boolean(modalState) && !evidencePreview, closeRowModal, ".triwulan-row-modal-overlay")
 
   const quarterDescriptions: Record<string, string> = {
     I: "Jan - Mar",
@@ -616,12 +625,14 @@ export function InputLaporanTriwulan({
     if (modalState || (activeDraftId === null && dirtyWithoutDraft)) return
     lastActivePeriodKeyRef.current = activePeriodKey
     if (data.year === year && data.quarter === quarter) return
+    // Item 17: Hanya otomatis berpindah jika periode tujuan benar-benar terbuka untuk pelaporan TW
+    if (!getPeriodState(data.periods[activePeriodKey], nowMs).canSubmit) return
     switchPeriod(data.year, data.quarter)
     notify(
       `Admin mengaktifkan Triwulan ${data.quarter} Tahun ${data.year}. Lembar kerja disesuaikan otomatis.`,
       "info",
     )
-  }, [activePeriodKey, modalState, dirtyWithoutDraft, activeDraftId])
+  }, [activePeriodKey, modalState, dirtyWithoutDraft, activeDraftId, data.periods, nowMs])
 
   const latestSubmittedPeriodRecord = useMemo(() => {
     const matches = data.records.filter(
@@ -664,7 +675,13 @@ export function InputLaporanTriwulan({
     !hasManualSubmission &&
     (hasValidatedUnsubmittedClosed ||
       (isPeriodLocked &&
-        (periodState.status === "closed" || periodState.status === "expired"))),
+        (periodState.status === "expired" ||
+          (periodState.status === "closed" &&
+            Boolean(
+              currentPeriod?.closedByAdmin ||
+                currentPeriod?.deadline?.trim() ||
+                currentPeriod?.startDate?.trim(),
+            ))))),
   )
 
   const isValidationCancelledRevision = Boolean(
@@ -925,11 +942,12 @@ export function InputLaporanTriwulan({
 
   const counts = useMemo(() => {
     const locked = flatRows.filter((r) => isRowFullyDone(r.sasaran)).length
+    // Item 4: Samakan hitungan Pekerjaan Tidak Terselesaikan (hanya pekerjaan belum selesai yg terlewat/tidak terselesaikan)
     const late = flatRows.filter(
       (r) =>
-        r.sasaran.lateStatus === "Terlambat" ||
-        r.sasaran.lateStatus === "Pencapaian Terlambat" ||
-        r.sasaran.lateStatus === "Tidak Terselesaikan",
+        !isRowFullyDone(r.sasaran) &&
+        (r.sasaran.lateStatus === "Terlambat" ||
+          r.sasaran.lateStatus === "Tidak Terselesaikan"),
     ).length
     const carryOver = flatRows.filter(
       (r) => Boolean(r.sasaran.carryOverFromQuarter) && !r.sasaran.isLockedCompleted,
@@ -947,6 +965,8 @@ export function InputLaporanTriwulan({
     }
     const s = row.sasaran
     setModalError("")
+    setPendingRemovedEvidenceIds([])
+    setConfirmClearObstaclesAt100(false)
     setModalState({
       rowNumber: row.rowNumber,
       pIdx: row.pIdx,
@@ -1045,6 +1065,10 @@ export function InputLaporanTriwulan({
   const handleRemoveEvidenceFile = async () => {
     if (!modalState?.evidenceFile) return
     const fileId = modalState.evidenceFile.id
+    // Item 27: Jangan langsung hapus di server sebelum klik Simpan Baris agar pembatalan modal tidak merusak berkas
+    setPendingRemovedEvidenceIds((prev) =>
+      prev.includes(fileId) ? prev : [...prev, fileId],
+    )
     setModalState((prev) =>
       prev
         ? {
@@ -1054,10 +1078,6 @@ export function InputLaporanTriwulan({
           }
         : prev,
     )
-    fetch(`/api/evidence/${encodeURIComponent(fileId)}`, {
-      method: "DELETE",
-      credentials: "include",
-    }).catch(() => {})
   }
 
   const applyRowModal = (action: "saveDraft" | "apply") => {
@@ -1131,10 +1151,24 @@ export function InputLaporanTriwulan({
 
     const numericPct = parsedPct ?? modalState.priorPercentage
     const isFull = parsedPct !== null && parsedPct >= 100
+    const hasExistingObstacleNotes = Boolean(
+      modalState.obstacle.trim() ||
+        modalState.solution.trim() ||
+        modalState.solutionTime.trim(),
+    )
+    // Item 15: Jangan diam-diam menghapus Kendala/Rencana/Waktu saat capaian diubah ke 100% tanpa peringatan
+    if (isFull && hasExistingObstacleNotes && !confirmClearObstaclesAt100) {
+      setModalError(
+        "Baris ini masih memiliki catatan Kendala, Rencana Penyelesaian, atau Waktu Penyelesaian. Centang konfirmasi penghapusan catatan kendala di bawah (atau turunkan capaian di bawah 100%) sebelum menyimpan.",
+      )
+      return
+    }
+
     const computedLate = computeLateStatus({
       currentQuarter: quarter,
       targetQuarter: modalState.targetQuarter,
       percentage: numericPct,
+      hasRealInput: action !== "saveDraft",
     })
 
     const nowIso = new Date().toISOString()
@@ -1163,6 +1197,17 @@ export function InputLaporanTriwulan({
       }
     })
 
+    if (pendingRemovedEvidenceIds.length > 0) {
+      for (const removedId of pendingRemovedEvidenceIds) {
+        if (removedId !== modalState.evidenceFile?.id) {
+          fetch(`/api/evidence/${encodeURIComponent(removedId)}`, {
+            method: "DELETE",
+            credentials: "include",
+          }).catch(() => {})
+        }
+      }
+    }
+
     setPrograms(nextPrograms)
     const isEditingRevision = latestSubmittedPeriodRecord?.status === "Revisi"
     persistDraftImmediate(
@@ -1175,8 +1220,7 @@ export function InputLaporanTriwulan({
           ? "Perubahan baris tersimpan. Klik Kirim Ulang Laporan untuk masuk ke antrean Admin."
           : "Progres baris berhasil disimpan ke draf.",
     )
-    setModalState(null)
-    setModalError("")
+    closeRowModal()
   }
 
   const completeness = computeCompleteness(programs, quarter)
@@ -1204,7 +1248,7 @@ export function InputLaporanTriwulan({
     setAttempted(true)
     if (!prereq.canAccessTriwulan) {
       notify(
-        `Laporan Triwulan terkunci karena Sasaran Kinerja Tahun ${year} belum berstatus Sudah Sesuai dari Admin.`,
+        `Laporan Triwulan terkunci karena Sasaran Kinerja Tahun ${year} belum berstatus Sudah Dilaporkan dari Admin.`,
         "error",
       )
       return false
@@ -1449,12 +1493,12 @@ export function InputLaporanTriwulan({
         ? "Menunggu Verifikasi Sasaran"
         : prereq.status === "incomplete"
           ? "Sasaran Belum Lengkap"
-          : "Menunggu Sasaran Sudah Sesuai"
+          : "Menunggu Sasaran Sudah Dilaporkan"
     : isClosedWithoutSubmission
       ? "Tidak Terlaporkan"
       : isPeriodSubmittedReadonly
         ? latestSubmittedPeriodRecord?.status === "Disetujui"
-          ? "Sudah Sesuai"
+          ? "Sudah Dilaporkan"
           : "Laporan Terkirim"
         : latestSubmittedPeriodRecord?.status === "Revisi"
           ? activeDraftId !== null
@@ -1473,7 +1517,7 @@ export function InputLaporanTriwulan({
   const workflowSteps: WorkflowStepItem[] = [
     {
       stepNumber: 1,
-      label: "Sasaran Sudah Sesuai",
+      label: "Sasaran Sudah Dilaporkan",
       state: prereq.canAccessTriwulan
         ? "done"
         : prereq.status === "revision"
@@ -1504,7 +1548,7 @@ export function InputLaporanTriwulan({
     },
     {
       stepNumber: 4,
-      label: "Laporan Sudah Sesuai",
+      label: "Laporan Sudah Dilaporkan",
       state:
         hasSubmittedPeriodOnly &&
           latestSubmittedPeriodRecord?.status === "Disetujui"
@@ -1654,12 +1698,12 @@ export function InputLaporanTriwulan({
                 ? `${lockedOrg.subUnit || lockedOrg.unitLabel} belum menginput Sasaran Kinerja Tahun ${year}. Sesuai aturan sistem, Sasaran Kinerja wajib diselesaikan terlebih dahulu.`
                 : `Unit ${lockedOrg.unitLabel} belum menginput Sasaran Kinerja Tahun ${year}. Sesuai aturan sistem, unit wajib menyelesaikan pemilihan sasaran strategis dan program kerja terlebih dahulu.`
               : prereq.status === "incomplete"
-                ? `Sasaran Kinerja Tahun ${year} ${session?.role === "pimpinan" ? lockedOrg.subUnit || lockedOrg.unitLabel : `unit ${lockedOrg.unitLabel}`} belum melengkapi Sasaran Strategis dan Program Kerja. Lengkapi dokumen tersebut hingga berstatus Sudah Sesuai dari Admin.`
+                ? `Sasaran Kinerja Tahun ${year} ${session?.role === "pimpinan" ? lockedOrg.subUnit || lockedOrg.unitLabel : `unit ${lockedOrg.unitLabel}`} belum melengkapi Sasaran Strategis dan Program Kerja. Lengkapi dokumen tersebut hingga berstatus Sudah Dilaporkan dari Admin.`
                 : prereq.status === "draft"
                   ? `Sasaran Kinerja Tahun ${year} ${session?.role === "pimpinan" ? lockedOrg.subUnit || lockedOrg.unitLabel : `unit ${lockedOrg.unitLabel}`} masih berstatus Draf dan belum dikirim untuk verifikasi Admin.`
                   : prereq.status === "waiting"
-                    ? `Sasaran Kinerja Tahun ${year} (${prereq.latestRecord?.id}) sedang menunggu verifikasi dari Admin. Begitu berstatus Sudah Sesuai, seluruh sasaran strategis, program kerja, dan sasaran otomatis tertarik ke halaman ini.`
-                    : `Sasaran Kinerja Tahun ${year} (${prereq.latestRecord?.id}) dikembalikan dengan status Revisi oleh Admin. Tuntaskan perbaikan revisi hingga berstatus Sudah Sesuai agar lembar kerja Triwulan terbuka otomatis.`}
+                    ? `Sasaran Kinerja Tahun ${year} (${prereq.latestRecord?.id}) sedang menunggu verifikasi dari Admin. Begitu berstatus Sudah Dilaporkan, seluruh sasaran strategis, program kerja, dan sasaran otomatis tertarik ke halaman ini.`
+                    : `Sasaran Kinerja Tahun ${year} (${prereq.latestRecord?.id}) dikembalikan dengan status Revisi oleh Admin. Tuntaskan perbaikan revisi hingga berstatus Sudah Dilaporkan agar lembar kerja Triwulan terbuka otomatis.`}
           </p>
           <div className="prerequisite-locked-actions">
             {(prereq.status === "missing" || prereq.status === "draft") &&
@@ -2231,7 +2275,7 @@ export function InputLaporanTriwulan({
                                                 ? "Selesai 100%"
                                                 : latestSubmittedPeriodRecord?.status ===
                                                   "Disetujui"
-                                                  ? "Sudah Sesuai"
+                                                  ? "Sudah Dilaporkan"
                                                   : hasManualSubmission
                                                     ? "Terkirim"
                                                     : "Terkunci"}
@@ -2252,7 +2296,7 @@ export function InputLaporanTriwulan({
                                             title={
                                               latestSubmittedPeriodRecord?.status ===
                                                 "Disetujui"
-                                                ? "Laporan Sudah Sesuai · Terkunci"
+                                                ? "Laporan Sudah Dilaporkan · Terkunci"
                                                 : isPeriodSubmittedReadonly
                                                   ? "Laporan Terkirim · Terkunci"
                                                   : "Periode Terkunci"
@@ -2602,7 +2646,30 @@ export function InputLaporanTriwulan({
                                   <div>
                                     <dt>Bukti</dt>
                                     <dd>
-                                      {isValidEvidenceLink(ev) ? (
+                                      {entry.sasaran.evidenceFile ||
+                                      isUploadedEvidenceUrl(ev) ? (
+                                        <button
+                                          type="button"
+                                          className="grid-evidence-link is-btn"
+                                          onClick={() =>
+                                            setEvidencePreview({
+                                              title: `Eviden Triwulan ${entry.quarter} · ${modalState.programName}`,
+                                              subtitle: modalState.target,
+                                              url:
+                                                entry.sasaran.evidenceFile?.url ||
+                                                ev,
+                                              attachment:
+                                                entry.sasaran.evidenceFile,
+                                            })
+                                          }
+                                        >
+                                          <Icon name="eye" size={13} />
+                                          <span>
+                                            {entry.sasaran.evidenceFile?.name ||
+                                              "Lihat / Unduh Berkas"}
+                                          </span>
+                                        </button>
+                                      ) : isValidEvidenceLink(ev) ? (
                                         <a
                                           href={ev}
                                           target="_blank"
@@ -2805,13 +2872,50 @@ export function InputLaporanTriwulan({
                   (() => {
                     const parsedPct = parsePercentValue(modalState.percentage)
                     if (parsedPct !== null && parsedPct >= 100) {
+                      const hasExistingObstacles = Boolean(
+                        modalState.obstacle.trim() ||
+                          modalState.solution.trim() ||
+                          modalState.solutionTime.trim(),
+                      )
                       return (
-                        <div className="obstacle-cleared-note" role="status">
-                          <Icon name="checkCircle" size={16} />
-                          <span>
-                            Capaian 100%. Kolom kendala tidak perlu diisi dan
-                            dikosongkan otomatis saat disimpan.
-                          </span>
+                        <div
+                          className={`obstacle-cleared-note${hasExistingObstacles && !confirmClearObstaclesAt100 ? " is-warn" : ""}`}
+                          role="status"
+                        >
+                          <Icon
+                            name={hasExistingObstacles ? "alert" : "checkCircle"}
+                            size={16}
+                          />
+                          <div style={{ display: "grid", gap: "6px" }}>
+                            <span>
+                              {hasExistingObstacles
+                                ? "Perhatian: baris ini masih memiliki catatan Kendala, Rencana Penyelesaian, atau Waktu Penyelesaian. Menyimpan capaian 100% akan menghapus ketiga catatan tersebut."
+                                : "Capaian 100%. Kolom kendala tidak perlu diisi."}
+                            </span>
+                            {hasExistingObstacles && (
+                              <label
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: "8px",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={confirmClearObstaclesAt100}
+                                  onChange={(e) =>
+                                    setConfirmClearObstaclesAt100(e.target.checked)
+                                  }
+                                />
+                                <span>
+                                  Saya setuju menghapus catatan kendala karena
+                                  capaian sudah 100% selesai
+                                </span>
+                              </label>
+                            )}
+                          </div>
                         </div>
                       )
                     }

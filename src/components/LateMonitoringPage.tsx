@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useAuth } from "../AuthContext"
 import { collectReportingYears, useReporting } from "../ReportingContext"
 import type {
@@ -36,6 +36,13 @@ import { buildGoalCodeLookup, resolveGoalCode } from "./WorkflowHeroCard"
 type LateMonitoringPageProps = {
   role: UserRole
   notify: NotifyFn
+  extraUnits?: Array<{
+    unit: string
+    parentUnit: string
+    subUnit: string
+    name?: string
+  }>
+  totalActiveUnits?: number
   onOpenTriwulan?: (year: string, quarter: string) => void
   onOpenDocument?: (recordId: string) => void
   onOpenBroadcast?: (
@@ -43,9 +50,32 @@ type LateMonitoringPageProps = {
   ) => void
 }
 
+type PersistedLateFilters = {
+  selectedYear?: string
+  scope?: "all" | "own" | "children"
+  overdueQuarter?: string
+  lateStatusFilter?: string
+  unitFilter?: string
+  query?: string
+}
+
+function readPersistedLateFilters(storageKey: string): PersistedLateFilters {
+  if (typeof window === "undefined") return {}
+  try {
+    const raw = window.sessionStorage.getItem(storageKey)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as PersistedLateFilters
+    return parsed && typeof parsed === "object" ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
 export function LateMonitoringPage({
   role,
   notify,
+  extraUnits,
+  totalActiveUnits,
   onOpenTriwulan,
   onOpenDocument,
   onOpenBroadcast,
@@ -53,15 +83,64 @@ export function LateMonitoringPage({
   const { data, saveStateNow, nowMs } = useReporting()
   const { session } = useAuth()
   const lockedOrg = getSessionLockedOrganization(session)
-
-  const [selectedYear, setSelectedYear] = useState<string>(data.year)
-  const [scope, setScope] = useState<"all" | "own" | "children">("all")
-  const [overdueQuarter, setOverdueQuarter] = useState<string>("Semua")
-  const [lateStatusFilter, setLateStatusFilter] = useState<string>("Semua")
-  const [unitFilter, setUnitFilter] = useState<string>("Semua")
-  const [query, setQuery] = useState<string>("")
+  const filterStorageKey = `sipetri_late_filters_${role}_${lockedOrg.subUnit || "all"}`
+  const persisted = useMemo(
+    () => readPersistedLateFilters(filterStorageKey),
+    [filterStorageKey],
+  )
 
   const yearOptions = collectReportingYears(data)
+  const initialYear =
+    persisted.selectedYear &&
+    (persisted.selectedYear === "Semua" ||
+      yearOptions.includes(persisted.selectedYear))
+      ? persisted.selectedYear
+      : data.year
+
+  const [selectedYear, setSelectedYear] = useState<string>(initialYear)
+  const [scope, setScope] = useState<"all" | "own" | "children">(
+    persisted.scope === "own" || persisted.scope === "children"
+      ? persisted.scope
+      : "all",
+  )
+  const [overdueQuarter, setOverdueQuarter] = useState<string>(
+    persisted.overdueQuarter || "Semua",
+  )
+  const [lateStatusFilter, setLateStatusFilter] = useState<string>(
+    persisted.lateStatusFilter || "Semua",
+  )
+  const [unitFilter, setUnitFilter] = useState<string>(
+    persisted.unitFilter || "Semua",
+  )
+  const [query, setQuery] = useState<string>(persisted.query || "")
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    try {
+      window.sessionStorage.setItem(
+        filterStorageKey,
+        JSON.stringify({
+          selectedYear,
+          scope,
+          overdueQuarter,
+          lateStatusFilter,
+          unitFilter,
+          query,
+        }),
+      )
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    filterStorageKey,
+    selectedYear,
+    scope,
+    overdueQuarter,
+    lateStatusFilter,
+    unitFilter,
+    query,
+  ])
+
   const isPimpinan = role === "pimpinan"
   const monitoredSubUnits = session?.monitoredSubUnits ?? []
   const hasMonitoredUnits = isPimpinan && monitoredSubUnits.length > 0
@@ -95,6 +174,7 @@ export function LateMonitoringPage({
         excludeDraftForSubUnits: hasMonitoredUnits
           ? monitoredSubUnits
           : undefined,
+        extraUnits,
         nowMs,
       }),
     [
@@ -107,6 +187,7 @@ export function LateMonitoringPage({
       lockedOrg.subUnit,
       canonicalOwnSubUnit,
       monitoredSubUnits,
+      extraUnits,
       nowMs,
     ],
   )
@@ -179,11 +260,15 @@ export function LateMonitoringPage({
   const incompleteCount = filteredEntries.filter(
     (e) =>
       e.lateTrigger !== "unsubmitted_period" &&
-      (e.lateStatus === "Tidak Terselesaikan" || e.lateStatus === "Terlambat"),
+      (e.realStatus === "Tidak Terselesaikan" ||
+        e.realStatus === "Belum Selesai dan Terlewat"),
   ).length
   const completedLateCount = filteredEntries.filter(
-    (e) => e.lateStatus === "Pencapaian Terlambat",
+    (e) =>
+      e.realStatus === "Selesai Terlambat" ||
+      e.lateStatus === "Pencapaian Terlambat",
   ).length
+  const unmappedCount = filteredEntries.filter((e) => e.unmappedOrg).length
   const isAdminView = role === "admin"
   const showUnitCol = isAdminView || hasMonitoredUnits
   const hasActiveFilters = Boolean(
@@ -214,6 +299,7 @@ export function LateMonitoringPage({
           isAdminView || (hasMonitoredUnits && scope !== "own")
             ? unitFilter
             : "Semua",
+        extraUnits,
       }),
     [
       data.records,
@@ -226,6 +312,7 @@ export function LateMonitoringPage({
       canonicalOwnSubUnit,
       monitoredSubUnits,
       unitFilter,
+      extraUnits,
     ],
   )
 
@@ -314,7 +401,8 @@ export function LateMonitoringPage({
     if (onOpenBroadcast) {
       onOpenBroadcast({
         scope: "overdue_units",
-        year: selectedYear,
+        year: selectedYear === "Semua" ? data.year : selectedYear,
+        quarter: overdueQuarter !== "Semua" ? overdueQuarter : data.quarter,
         priority: "urgent",
         targetMenu: "Isi Laporan Triwulan",
       })
@@ -331,6 +419,7 @@ export function LateMonitoringPage({
         scope: "specific_units",
         targetUnit: entry.subUnit,
         year: entry.year,
+        quarter: targetQ,
         priority: "urgent",
         targetMenu: "Isi Laporan Triwulan",
         title: `Tindak Lanjut Triwulan ${targetQ} (${entry.year})`,
@@ -344,15 +433,32 @@ export function LateMonitoringPage({
     handleSendQuickReminder(entry)
   }
 
+  const exportScopeTag = [
+    selectedYear === "Semua" ? "Semua Tahun" : `Tahun ${selectedYear}`,
+    overdueQuarter === "Semua" ? "Semua TW" : `TW ${overdueQuarter}`,
+    lateStatusFilter === "Semua" ? "Semua Status" : lateStatusFilter,
+    unitFilter !== "Semua" ? `Unit ${unitFilter}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ")
+
   const handleExportLateCsv = () => {
     const csvEscape = (val: string | number) => {
       const str = String(val ?? "")
       return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str
     }
+    const metaRows: (string | number)[][] = [
+      ["LAPORAN MONITORING KETERLAMBATAN SIPETRI ITPLN"],
+      ["Cakupan Ekspor", exportScopeTag],
+      ["Jumlah Baris", filteredEntries.length],
+      [],
+    ]
     const header = [
       "No",
+      "Tahun",
       "Unit Kerja",
       "Induk Unit",
+      "Pemetaan Organisasi",
       "Periode",
       "Sasaran Strategis",
       "Program Kerja",
@@ -361,13 +467,14 @@ export function LateMonitoringPage({
       "Sisa Target (%)",
       "Kendala",
       "Rencana Tindak Lanjut",
-      "Pemicu Keterlambatan",
-      "Status",
+      "Status Nyata",
     ]
     const rows = filteredEntries.map((entry, idx) => [
       idx + 1,
+      entry.year,
       entry.subUnit,
       entry.parentUnit,
+      entry.unmappedOrg ? "Belum dipetakan" : "Terpetakan",
       `TW ${overdueQuarter !== "Semua" ? overdueQuarter : entry.targetQuarter}`,
       entry.strategicGoal,
       entry.program,
@@ -376,25 +483,25 @@ export function LateMonitoringPage({
       entry.remainingPercentage,
       entry.obstacle || "-",
       entry.solution || "-",
-      entry.triggerLabel,
-      entry.lateTrigger === "unsubmitted_period"
-        ? "Tidak Terlaporkan"
-        : entry.lateStatus === "Pencapaian Terlambat"
-          ? "Terlambat"
-          : "Tidak Terselesaikan",
+      entry.realStatus,
     ])
     const csvContent =
       "\uFEFF" +
-      [header, ...rows].map((row) => row.map(csvEscape).join(",")).join("\r\n")
+      [...metaRows, header, ...rows]
+        .map((row) => row.map(csvEscape).join(","))
+        .join("\r\n")
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" })
     const url = URL.createObjectURL(blob)
     const link = document.createElement("a")
     link.href = url
-    link.download = `Monitoring_Keterlambatan_SIPETRI_${selectedYear}.csv`
+    const fileYearTag = selectedYear === "Semua" ? "Semua_Tahun" : selectedYear
+    const fileQuarterTag =
+      overdueQuarter !== "Semua" ? `_TW_${overdueQuarter}` : ""
+    link.download = `Monitoring_Keterlambatan_SIPETRI_${fileYearTag}${fileQuarterTag}.csv`
     link.click()
     URL.revokeObjectURL(url)
     notify(
-      `Data monitoring keterlambatan Tahun ${selectedYear} (${filteredEntries.length} baris, .csv) berhasil diunduh.`,
+      `Data monitoring keterlambatan (${exportScopeTag}, ${filteredEntries.length} baris, .csv) berhasil diunduh.`,
     )
   }
 
@@ -408,7 +515,9 @@ export function LateMonitoringPage({
             <div className="unit-page-hero-title">
               <h1 className="report-title">
                 Monitoring Keterlambatan{" "}
-                <span className="report-title-year">{selectedYear}</span>
+                <span className="report-title-year">
+                  {selectedYear === "Semua" ? "Semua Periode" : selectedYear}
+                </span>
               </h1>
             </div>
             <div className="unit-page-hero-controls">
@@ -423,6 +532,7 @@ export function LateMonitoringPage({
                   value={selectedYear}
                   onChange={(e) => setSelectedYear(e.target.value)}
                 >
+                  <option value="Semua">Semua Periode</option>
                   {yearOptions.map((y) => (
                     <option key={y} value={y}>
                       {y}
@@ -538,7 +648,9 @@ export function LateMonitoringPage({
             <div className="unit-page-hero-title">
               <h1 className="report-title">
                 Monitoring Keterlambatan{" "}
-                <span className="report-title-year">{selectedYear}</span>
+                <span className="report-title-year">
+                  {selectedYear === "Semua" ? "Semua Periode" : selectedYear}
+                </span>
               </h1>
             </div>
             <div className="unit-page-hero-controls">
@@ -550,6 +662,7 @@ export function LateMonitoringPage({
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(e.target.value)}
               >
+                <option value="Semua">Semua Periode</option>
                 {yearOptions.map((y) => (
                   <option key={y} value={y}>
                     {y}
@@ -559,9 +672,10 @@ export function LateMonitoringPage({
               <button
                 type="button"
                 className="admin-late-csv-btn"
+                title={`Ekspor CSV sesuai filter aktif (${exportScopeTag}, ${filteredEntries.length} baris)`}
                 onClick={handleExportLateCsv}
               >
-                Unduh CSV
+                Unduh CSV ({filteredEntries.length})
               </button>
               <button
                 type="button"
@@ -577,7 +691,7 @@ export function LateMonitoringPage({
               <span className="workflow-meta-item">
                 <span>Cakupan:</span>
                 <span className="workflow-hierarchy-text is-strong-chip">
-                  {reportingUnits.length} Unit Pelapor ITPLN
+                  {totalActiveUnits ?? reportingUnits.length} Unit Pelapor ITPLN
                 </span>
               </span>
               <span className="workflow-meta-item">
@@ -586,9 +700,16 @@ export function LateMonitoringPage({
                   Triwulan {data.quarter} - {data.year}
                 </span>
               </span>
+              {unmappedCount > 0 && (
+                <span className="workflow-meta-item">
+                  <span className="workflow-hierarchy-text is-unmapped-chip">
+                    {unmappedCount} item dari akun belum dipetakan
+                  </span>
+                </span>
+              )}
             </div>
             <span className="unit-page-meta-right">
-              Rekap pekerjaan melewati target triwulan (carry-over)
+              Ekspor CSV mengikuti filter aktif ({exportScopeTag})
             </span>
           </div>
         </header>
@@ -715,8 +836,11 @@ export function LateMonitoringPage({
               >
                 <option value="Semua">Semua Status</option>
                 <option value="Tidak Terlaporkan">Tidak Terlaporkan</option>
+                <option value="Belum Selesai dan Terlewat">
+                  Belum Selesai dan Terlewat
+                </option>
                 <option value="Tidak Terselesaikan">Tidak Terselesaikan</option>
-                <option value="Pencapaian Terlambat">Terlambat</option>
+                <option value="Selesai Terlambat">Selesai Terlambat</option>
               </select>
               {isAdminView && (
                 <select
@@ -796,10 +920,10 @@ export function LateMonitoringPage({
                           : hasActiveFilters
                             ? "Tidak ada item keterlambatan yang sesuai dengan filter"
                             : hasMonitoredUnits && scope === "children"
-                              ? `Tidak ada pekerjaan triwulan terlambat pada unit naungan untuk Tahun ${selectedYear}`
+                              ? `Tidak ada pekerjaan triwulan terlambat pada unit naungan untuk ${selectedYear === "Semua" ? "semua periode" : `Tahun ${selectedYear}`}`
                               : hasMonitoredUnits && scope === "own"
-                                ? `Tidak ada pekerjaan triwulan terlambat pada ${lockedOrg.subUnit} untuk Tahun ${selectedYear}`
-                                : `Tidak ada pekerjaan triwulan terlambat pada Tahun ${selectedYear}`}
+                                ? `Tidak ada pekerjaan triwulan terlambat pada ${lockedOrg.subUnit} untuk ${selectedYear === "Semua" ? "semua periode" : `Tahun ${selectedYear}`}`
+                                : `Tidak ada pekerjaan triwulan terlambat pada ${selectedYear === "Semua" ? "semua periode" : `Tahun ${selectedYear}`}`}
                       </strong>
                       <span>
                         {hasActiveFilters
@@ -859,7 +983,14 @@ export function LateMonitoringPage({
                           }
                         >
                           {isAdminView ? (
-                            <strong>{entry.subUnit}</strong>
+                            <div className="history-unit-cell">
+                              <strong>{entry.subUnit}</strong>
+                              {entry.unmappedOrg && (
+                                <span className="late-unmapped-badge">
+                                  Belum dipetakan
+                                </span>
+                              )}
+                            </div>
                           ) : (
                             <div className="history-unit-cell">
                               {isChildEntry ? (
@@ -894,8 +1025,8 @@ export function LateMonitoringPage({
                       <td>
                         <span className="overdue-quarter-chip">
                           {isAdminView
-                            ? `TW ${rowQuarter}`
-                            : `Triwulan ${rowQuarter}`}
+                            ? `TW ${rowQuarter}${selectedYear === "Semua" ? ` · ${entry.year}` : ""}`
+                            : `Triwulan ${rowQuarter}${selectedYear === "Semua" ? ` · ${entry.year}` : ""}`}
                         </span>
                       </td>
                       <td className="late-program-cell">
@@ -972,25 +1103,22 @@ export function LateMonitoringPage({
                         <div className="late-status-cell-stack">
                           <span
                             className={
+                              entry.realStatus === "Selesai Terlambat" ||
                               entry.lateStatus === "Pencapaian Terlambat"
                                 ? "late-badge is-late-done"
                                 : "late-badge is-overdue"
                             }
                           >
-                            {isUnsubmitted
-                              ? "Tidak Terlaporkan"
-                              : entry.lateStatus === "Pencapaian Terlambat"
-                                ? "Terlambat"
-                                : "Tidak Terselesaikan"}
+                            {entry.realStatus}
                           </span>
                           <small className="late-trigger-caption">
                             {isUnsubmitted
                               ? "Periode sudah tutup"
-                              : entry.lateStatus === "Pencapaian Terlambat"
-                                ? `Selesai pada TW ${entry.completedInQuarter ?? rowQuarter}`
-                                : entry.lateStatus === "Tidak Terselesaikan"
-                                  ? "Belum tuntas hingga akhir tahun"
-                                  : `Capaian belum 100% pada TW ${entry.targetQuarter}`}
+                              : entry.realStatus === "Selesai Terlambat"
+                                ? `Selesai 100% pada TW ${entry.completedInQuarter ?? rowQuarter}`
+                                : entry.realStatus === "Tidak Terselesaikan"
+                                  ? "Belum tuntas hingga akhir TW IV"
+                                  : `Capaian belum 100% melewati TW ${entry.targetQuarter}`}
                           </small>
                         </div>
                       </td>
