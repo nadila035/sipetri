@@ -11090,13 +11090,20 @@ footer {
 }
 
 #root .app-shell .aum-field label {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 4px;
   font-size: 13px;
   font-weight: 600;
   color: #1e293b;
+  line-height: 1.35;
 }
 
 #root .app-shell .aum-field label b {
+  display: inline !important;
   color: #b91c1c;
+  font-weight: 700;
 }
 
 #root .app-shell .aum-char-count,
@@ -11393,6 +11400,29 @@ footer {
   font-weight: 700;
 }
 
+#root .app-shell .aum-foot-actions .aum-submit-btn {
+  border: 1px solid #1d4ed8;
+  background: #1d4ed8;
+  color: #ffffff;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+#root .app-shell .aum-foot-actions .aum-submit-btn:hover:not(:disabled) {
+  background: #1e40af;
+  border-color: #1e40af;
+}
+
+#root .app-shell .aum-foot-actions .aum-submit-btn:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+#root .app-shell .aum-foot-actions .aum-submit-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
 /* ============================================================================
    Item 29: Mobile Drawer Navigation & Responsive Touch Hygiene (<= 760px)
    ============================================================================ */
@@ -11523,21 +11553,40 @@ footer {
   }
 
   #root .app-shell .sidebar .side-nav {
-    display: flex;
-    flex-direction: column;
+    display: flex !important;
+    flex-direction: column !important;
     gap: 10px;
     overflow: visible;
   }
 
-  #root .app-shell .sidebar .nav-item {
-    flex-direction: row;
-    justify-content: flex-start;
-    align-items: center;
-    gap: 10px;
+  #root .app-shell .sidebar .nav-section-label {
+    display: block !important;
+    text-align: left !important;
+    padding: 4px 10px;
+  }
+
+  #root .app-shell .sidebar .nav-item,
+  #root .app-shell.is-sidebar-collapsed .sidebar .nav-item {
+    display: flex !important;
+    flex-direction: row !important;
+    justify-content: flex-start !important;
+    align-items: center !important;
+    gap: 11px !important;
+    width: 100% !important;
     min-height: 44px;
-    padding: 9px 12px;
-    font-size: 13.5px;
-    text-align: left;
+    padding: 9px 12px !important;
+    font-size: 13.5px !important;
+    text-align: left !important;
+  }
+
+  #root .app-shell .sidebar .nav-item span.nav-item-label,
+  #root .app-shell.is-sidebar-collapsed .sidebar .nav-item span.nav-item-label {
+    flex: 1 1 auto !important;
+    text-align: left !important;
+    margin: 0 !important;
+    white-space: nowrap !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   #root .app-shell .main,

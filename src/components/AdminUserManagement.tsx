@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAuth } from "../AuthContext"
 import type {
   AuditLogEntry,
@@ -169,6 +169,8 @@ export function AdminUserManagement({
   onUsersChanged?: (users: ManagedUserAccount[]) => void
 }) {
   const { session } = useAuth()
+  const onUsersChangedRef = useRef(onUsersChanged)
+  onUsersChangedRef.current = onUsersChanged
   const [activeTab, setActiveTab] = useState<ManagementTab>("users")
 
   const [users, setUsers] = useState<ManagedUserAccount[]>([])
@@ -250,7 +252,7 @@ export function AdminUserManagement({
       }
       const nextUsers = Array.isArray(payload.users) ? payload.users : []
       setUsers(nextUsers)
-      onUsersChanged?.(nextUsers)
+      onUsersChangedRef.current?.(nextUsers)
     } catch (err) {
       setUsersError(
         err instanceof Error
@@ -260,7 +262,7 @@ export function AdminUserManagement({
     } finally {
       setUsersLoading(false)
     }
-  }, [onUsersChanged])
+  }, [])
 
   const loadAuditLogs = useCallback(async () => {
     setAuditLoading(true)
@@ -1685,7 +1687,7 @@ export function AdminUserManagement({
                 </button>
                 <button
                   type="submit"
-                  className="admin-primary"
+                  className="aum-submit-btn"
                   disabled={saving}
                 >
                   {saving

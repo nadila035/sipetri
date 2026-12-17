@@ -2596,7 +2596,7 @@ export function Admin({
         ) : active === "Manajemen Akun" ? (
           <AdminUserManagement
             notify={notify}
-            onUsersChanged={(users) => setLiveUsers(users)}
+            onUsersChanged={setLiveUsers}
           />
         ) : active === "Integrasi API" ? (
           <AdminApiIntegration notify={notify} />

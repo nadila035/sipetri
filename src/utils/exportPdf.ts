@@ -11,6 +11,24 @@ import { getOrganizationNode, resolveOrganization } from "./organizations.ts"
 import { checkEvidenceLink, isUploadedEvidenceUrl, isValidEvidenceLink } from "./triwulanInput.ts"
 import { deadlineTimezone, formatStatusLabel } from "./workflow.ts"
 
+function joinPositionAndName(titleRaw: string, nameRaw: string): string {
+  const title = titleRaw.trim()
+  const name = nameRaw.trim()
+  if (!title) return name
+  if (!name) return title
+  const titleLower = title.toLowerCase()
+  const nameLower = name.toLowerCase()
+  if (nameLower.startsWith(titleLower)) return name
+  const titleWords = title.split(/\s+/)
+  const nameWords = name.split(/\s+/)
+  const lastTitleWord = titleWords[titleWords.length - 1]?.toLowerCase()
+  const firstNameWord = nameWords[0]?.toLowerCase()
+  if (lastTitleWord && firstNameWord && lastTitleWord === firstNameWord) {
+    return `${title} ${nameWords.slice(1).join(" ")}`.trim()
+  }
+  return `${title} ${name}`
+}
+
 export function resolveUnitSuperiorLabel(
   record: Pick<HistoryRecord, "unit" | "parentUnit" | "subUnit">,
 ): string {
@@ -26,15 +44,14 @@ export function resolveUnitSuperiorLabel(
     "Rektor"
   const parentNode = getOrganizationNode(parentId)
   if (!parentNode) return parentId
-  const title = parentNode.positionTitle.trim()
-  const name = parentNode.name.trim()
-  if (name.toLowerCase().startsWith(title.toLowerCase())) {
-    return parentNode.id === "Rektor" ? name : `${name} (${parentNode.id})`
+  const combined = joinPositionAndName(parentNode.positionTitle, parentNode.name)
+  if (
+    parentNode.id === "Rektor" ||
+    parentNode.id.toLowerCase() === parentNode.name.trim().toLowerCase()
+  ) {
+    return combined
   }
-  if (parentNode.id.toLowerCase() === name.toLowerCase()) {
-    return `${title} ${name}`
-  }
-  return `${title} ${name} (${parentNode.id})`
+  return `${combined} (${parentNode.id})`
 }
 
 export function resolveReportCreatorMeta(
@@ -44,9 +61,7 @@ export function resolveReportCreatorMeta(
   const subId = org?.subUnit || record.subUnit || record.unit
   const node = getOrganizationNode(subId)
   const roleUnitLabel = node
-    ? node.name.toLowerCase().startsWith(node.positionTitle.toLowerCase())
-      ? node.name
-      : `${node.positionTitle} ${node.name}`
+    ? joinPositionAndName(node.positionTitle, node.name)
     : record.unit || ""
   const rawAuthor = record.author?.trim() ?? ""
   const signatureName =
