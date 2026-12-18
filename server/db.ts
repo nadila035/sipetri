@@ -156,7 +156,6 @@ export function createDbPool(config: ServerConfig): pg.Pool {
         max: config.db.maxPoolSize,
         idleTimeoutMillis: config.db.idleTimeoutMs,
         connectionTimeoutMillis: config.db.connectionTimeoutMs,
-        statement_timeout: 12_000,
         query_timeout: 15_000,
         allowExitOnIdle: config.runtime.isServerless,
       })
@@ -170,7 +169,6 @@ export function createDbPool(config: ServerConfig): pg.Pool {
         max: config.db.maxPoolSize,
         idleTimeoutMillis: config.db.idleTimeoutMs,
         connectionTimeoutMillis: config.db.connectionTimeoutMs,
-        statement_timeout: 12_000,
         query_timeout: 15_000,
         allowExitOnIdle: config.runtime.isServerless,
       })

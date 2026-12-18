@@ -2609,7 +2609,6 @@ function createDbPool(config) {
 		max: config.db.maxPoolSize,
 		idleTimeoutMillis: config.db.idleTimeoutMs,
 		connectionTimeoutMillis: config.db.connectionTimeoutMs,
-		statement_timeout: 12e3,
 		query_timeout: 15e3,
 		allowExitOnIdle: config.runtime.isServerless
 	}) : new Pool({
@@ -2622,7 +2621,6 @@ function createDbPool(config) {
 		max: config.db.maxPoolSize,
 		idleTimeoutMillis: config.db.idleTimeoutMs,
 		connectionTimeoutMillis: config.db.connectionTimeoutMs,
-		statement_timeout: 12e3,
 		query_timeout: 15e3,
 		allowExitOnIdle: config.runtime.isServerless
 	});
