@@ -584,3 +584,85 @@ test("markNotificationsActedForRecord and superseded notifications stay accurate
   })
   assert.equal(emptyReminder.ok, false)
 })
+
+test("QA 9 remaining items: brand-new accountCreatedAt hides old notifications/reminders, orphaned recordId marked read, opt-in SK prerequisite for deadline reminder", () => {
+  const oldNotif = createAppNotification({
+    id: "old-n-1",
+    recipient: "staff",
+    category: "period_opened",
+    title: "TW I Dibuka",
+    message: "Silakan isi",
+    actor: "Admin",
+    targetMenu: "Isi Laporan Triwulan",
+    createdAt: "2026-01-10T00:00:00.000Z",
+    targetUnit: "BPTI",
+  })
+  const oldReminder = createAdminReminderNotification({
+    id: "old-rem-1",
+    title: "Reminder Lama",
+    message: "Sebelum akun dibuat",
+    createdAt: "2026-01-10T00:00:00.000Z",
+    targetScope: "all",
+  })
+  assert.equal(oldReminder.ok, true)
+  if (!oldReminder.ok) return
+
+  const orphanNotif = createAppNotification({
+    id: "orphan-1",
+    recipient: "admin",
+    category: "document_submitted",
+    title: "Dokumen Dihapus",
+    message: "Sudah dibersihkan",
+    actor: "Staf",
+    targetMenu: "Verifikasi Laporan Triwulan",
+    recordId: "LTW-I-2099-DELETED-PMA",
+    createdAt: "2026-03-01T00:00:00.000Z",
+  })
+
+  const accountCreatedAt = "2026-02-01T00:00:00.000Z"
+  const newStaffFeed = collectRecipientNotifications({
+    recipient: "staff",
+    sessionSubUnit: "BPTI",
+    accountCreatedAt,
+    storedNotifications: [oldNotif, oldReminder.notification],
+    records: [],
+    periods: {},
+    year: "2026",
+    quarter: "I",
+  })
+  assert.equal(
+    newStaffFeed.filter((e) => !e.isRead).length,
+    0,
+    "Brand-new account should start with 0 unread notifications",
+  )
+
+  const newStaffBanners = collectActiveStaffReminders({
+    storedNotifications: [oldReminder.notification],
+    sessionSubUnit: "BPTI",
+    accountCreatedAt,
+    now: Date.parse("2026-02-02T00:00:00.000Z"),
+  })
+  assert.equal(newStaffBanners.length, 0)
+
+  const adminFeed = collectRecipientNotifications({
+    recipient: "admin",
+    storedNotifications: [orphanNotif],
+    records: [],
+    periods: {},
+    year: "2026",
+    quarter: "I",
+  })
+  assert.equal(adminFeed[0]?.isRead, true)
+
+  const noSkReminders = buildDeadlineReminderNotifications({
+    periods: {
+      "2026-I": { startDate: "2026-01-01", deadline: "2026-03-10", open: true },
+    },
+    records: [],
+    year: "2026",
+    quarter: "I",
+    now: Date.parse("2026-03-09T02:00:00.000Z"),
+    requireApprovedAnnualForQuarter: true,
+  })
+  assert.equal(noSkReminders.length, 0)
+})

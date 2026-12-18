@@ -13,7 +13,18 @@ import {
   reportingUnits,
   resolveOrganization,
 } from "./organizations.ts"
-import { formatStatusLabel } from "./workflow.ts"
+import { formatStatusLabel, type Period } from "./workflow.ts"
+
+export type ExcelPeriodOptions = {
+  periods?: Record<string, Period>
+  nowMs?: number
+}
+
+function formatExcelRecordStatus(record: HistoryRecord): string {
+  return record.unsubmittedClosed
+    ? "Tidak Terlaporkan"
+    : formatStatusLabel(record.status)
+}
 
 function triggerBlobDownload(filename: string, blob: Blob) {
   if (typeof document === "undefined") return
@@ -41,7 +52,10 @@ function formatExcelGoalWithCode(
   return `${compact} - ${clean}`
 }
 
-export function buildRecordRows(record: HistoryRecord): (string | number)[][] {
+export function buildRecordRows(
+  record: HistoryRecord,
+  options?: ExcelPeriodOptions,
+): (string | number)[][] {
   if (record.type === "Sasaran Kinerja") {
     const displayRows = getSasaranKinerjaDisplayRows(record)
     const spans = computeTableMergeSpans(displayRows)
@@ -51,7 +65,7 @@ export function buildRecordRows(record: HistoryRecord): (string | number)[][] {
       ["Unit / Bagian", record.unit, "", "", "", ""],
       ["Periode", record.period, "", "", "", ""],
       ["Tanggal Kirim", record.sentAt, "", "", "", ""],
-      ["Status", formatStatusLabel(record.status), "", "", "", ""],
+      ["Status", formatExcelRecordStatus(record), "", "", "", ""],
       [],
       [
         "No",
@@ -78,7 +92,10 @@ export function buildRecordRows(record: HistoryRecord): (string | number)[][] {
     return rows
   }
 
-  const displayRows = getTriwulanDisplayRows(record)
+  const displayRows = getTriwulanDisplayRows(record, {
+    periods: options?.periods,
+    nowMs: options?.nowMs,
+  })
   const spans = computeTableMergeSpans(displayRows)
   const docYear = record.period.match(/\b(\d{4})\b/)?.[1] ?? "2026"
   const emptyTail = Array.from({ length: 11 }, () => "")
@@ -95,7 +112,7 @@ export function buildRecordRows(record: HistoryRecord): (string | number)[][] {
     ["Pembuat Laporan", record.author || "-", ...emptyTail],
     ["Periode", record.period, ...emptyTail],
     ["Tanggal Kirim", record.sentAt, ...emptyTail],
-    ["Status", formatStatusLabel(record.status), ...emptyTail],
+    ["Status", formatExcelRecordStatus(record), ...emptyTail],
     [],
     [
       "No",
@@ -224,7 +241,7 @@ function buildSummaryIndexRows(
         org?.subUnit ?? r.subUnit ?? r.unit,
         r.author || "-",
         r.sentAt,
-        formatStatusLabel(r.status),
+        formatExcelRecordStatus(r),
         `${r.progress}%`,
       ]
     }),
@@ -583,8 +600,11 @@ function packSheetsToXlsxBytes(sheets: XlsxSheetSpec[]): Uint8Array {
   return createStoredZipBytes(zipEntries)
 }
 
-export function buildRecordSheetSpec(record: HistoryRecord): XlsxSheetSpec {
-  const rows = buildRecordRows(record)
+export function buildRecordSheetSpec(
+  record: HistoryRecord,
+  options?: ExcelPeriodOptions,
+): XlsxSheetSpec {
+  const rows = buildRecordRows(record, options)
   const cellStyles: Record<string, number> = {}
   const merges: string[] = []
 
@@ -638,7 +658,10 @@ export function buildRecordSheetSpec(record: HistoryRecord): XlsxSheetSpec {
     }
   }
 
-  const displayRows = getTriwulanDisplayRows(record)
+  const displayRows = getTriwulanDisplayRows(record, {
+    periods: options?.periods,
+    nowMs: options?.nowMs,
+  })
   const spans = computeTableMergeSpans(displayRows)
 
   merges.push("A1:M1")
@@ -696,12 +719,16 @@ export function buildRecordSheetSpec(record: HistoryRecord): XlsxSheetSpec {
 
 export function buildSingleRecordWorkbookBytes(
   record: HistoryRecord,
+  options?: ExcelPeriodOptions,
 ): Uint8Array {
-  return packSheetsToXlsxBytes([buildRecordSheetSpec(record)])
+  return packSheetsToXlsxBytes([buildRecordSheetSpec(record, options)])
 }
 
-export function exportRecordExcel(record: HistoryRecord): string {
-  const bytes = buildSingleRecordWorkbookBytes(record)
+export function exportRecordExcel(
+  record: HistoryRecord,
+  options?: ExcelPeriodOptions,
+): string {
+  const bytes = buildSingleRecordWorkbookBytes(record, options)
   const safeId = sanitizePathSegment(formatDisplayDocumentCode(record))
   const suffix =
     record.type === "Sasaran Kinerja" ? "Sasaran_Kinerja" : "Laporan_Triwulan"
@@ -747,6 +774,7 @@ export function buildMasterWorkbookBytes(
   records: HistoryRecord[],
   yearFilter: string,
   quarterFilter: string,
+  options?: ExcelPeriodOptions,
 ): Uint8Array {
   const submitted = records.filter((r) => r.status !== "Draf")
   const targetYear =
@@ -857,11 +885,11 @@ export function buildMasterWorkbookBytes(
         idx + 1,
         u.parentUnit,
         u.subUnit,
-        rka ? formatStatusLabel(rka.status) : "Belum Melapor",
-        tw1 ? formatStatusLabel(tw1.status) : "Belum Melapor",
-        tw2 ? formatStatusLabel(tw2.status) : "Belum Melapor",
-        tw3 ? formatStatusLabel(tw3.status) : "Belum Melapor",
-        tw4 ? formatStatusLabel(tw4.status) : "Belum Melapor",
+        rka ? formatExcelRecordStatus(rka) : "Belum Melapor",
+        tw1 ? formatExcelRecordStatus(tw1) : "Belum Melapor",
+        tw2 ? formatExcelRecordStatus(tw2) : "Belum Melapor",
+        tw3 ? formatExcelRecordStatus(tw3) : "Belum Melapor",
+        tw4 ? formatExcelRecordStatus(tw4) : "Belum Melapor",
         latestAny?.sentAt ?? "-",
       ]
     }),
@@ -919,7 +947,10 @@ export function buildMasterWorkbookBytes(
 
   for (const rec of submitted.filter((r) => r.type === "Laporan Triwulan")) {
     const org = resolveOrganization(rec)
-    const displayRows = getTriwulanDisplayRows(rec)
+    const displayRows = getTriwulanDisplayRows(rec, {
+      periods: options?.periods,
+      nowMs: options?.nowMs,
+    })
     const spans = computeTableMergeSpans(displayRows)
     const startExcelRow = triwulanDetailRows.length + 1
 
@@ -954,7 +985,7 @@ export function buildMasterWorkbookBytes(
         idx === 0 ? rec.period : "",
         idx === 0 ? (org?.parentUnit ?? rec.parentUnit ?? rec.unit) : "",
         idx === 0 ? (org?.subUnit ?? rec.subUnit ?? rec.unit) : "",
-        idx === 0 ? formatStatusLabel(rec.status) : "",
+        idx === 0 ? formatExcelRecordStatus(rec) : "",
         span.noSpan > 0 ? span.groupNumber : "",
         span.goalSpan > 0 ? formatExcelGoalWithCode(row.strategicGoal) : "",
         span.programSpan > 0 ? row.programName : "",
@@ -966,7 +997,9 @@ export function buildMasterWorkbookBytes(
         sas.obstacle,
         sas.solution,
         sas.solutionTime,
-        sas.realStatus ?? sas.lateStatus ?? "Belum Selesai dan Belum Terlewat",
+        rec.unsubmittedClosed
+          ? "Tidak Terlaporkan"
+          : (sas.realStatus ?? sas.lateStatus ?? "Belum Selesai dan Belum Terlewat"),
         buildTriwulanNotesText({ ...sas, lateStatus: undefined }),
         sas.evidenceFile?.name
           ? `${sas.evidenceFile.name} (${sas.evidence})`
@@ -1037,7 +1070,7 @@ export function buildMasterWorkbookBytes(
         idx === 0 ? rec.period : "",
         idx === 0 ? (org?.parentUnit ?? rec.parentUnit ?? rec.unit) : "",
         idx === 0 ? (org?.subUnit ?? rec.subUnit ?? rec.unit) : "",
-        idx === 0 ? formatStatusLabel(rec.status) : "",
+        idx === 0 ? formatExcelRecordStatus(rec) : "",
         span.noSpan > 0 ? span.groupNumber : "",
         span.goalSpan > 0 ? formatExcelGoalWithCode(row.strategicGoal) : "",
         span.programSpan > 0 ? row.programName : "",
@@ -1096,10 +1129,16 @@ export function exportArchiveMasterXlsx(
   records: HistoryRecord[],
   yearFilter: string,
   quarterFilter: string,
+  options?: ExcelPeriodOptions,
 ): string {
   const yearLabel = yearFilter || "Semua_Tahun"
   const quarterLabel = quarterFilter ? `_TW_${quarterFilter}` : ""
-  const bytes = buildMasterWorkbookBytes(records, yearFilter, quarterFilter)
+  const bytes = buildMasterWorkbookBytes(
+    records,
+    yearFilter,
+    quarterFilter,
+    options,
+  )
   triggerBlobDownload(
     `Rekap_Master_SIPETRI_${yearLabel}${quarterLabel}.xlsx`,
     new Blob([bytes as BlobPart], {
@@ -1121,6 +1160,7 @@ export function buildUnitPackageZipBytes(
   records: HistoryRecord[],
   yearFilter: string,
   quarterFilter: string,
+  options?: ExcelPeriodOptions,
 ): Uint8Array {
   const submitted = records.filter((r) => r.status !== "Draf")
   const indexSheet: XlsxSheetSpec = {
@@ -1164,7 +1204,7 @@ export function buildUnitPackageZipBytes(
     seenPaths.add(candidatePath)
     entries.push({
       path: candidatePath,
-      data: buildSingleRecordWorkbookBytes(rec),
+      data: buildSingleRecordWorkbookBytes(rec, options),
     })
   }
 
@@ -1175,10 +1215,16 @@ export function exportArchiveUnitZip(
   records: HistoryRecord[],
   yearFilter: string,
   quarterFilter: string,
+  options?: ExcelPeriodOptions,
 ): string {
   const yearLabel = yearFilter || "Semua_Tahun"
   const quarterLabel = quarterFilter ? `_TW_${quarterFilter}` : ""
-  const bytes = buildUnitPackageZipBytes(records, yearFilter, quarterFilter)
+  const bytes = buildUnitPackageZipBytes(
+    records,
+    yearFilter,
+    quarterFilter,
+    options,
+  )
   triggerBlobDownload(
     `Arsip_Paket_Unit_SIPETRI_${yearLabel}${quarterLabel}.zip`,
     new Blob([bytes as BlobPart], { type: "application/zip" }),

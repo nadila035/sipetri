@@ -361,6 +361,7 @@ export type AuthAccountSummary = {
   positionTitle?: string
   hierarchyPath?: string[]
   monitoredSubUnits?: string[]
+  createdAt?: string
 }
 
 export type AuthSession = AuthAccountSummary & {

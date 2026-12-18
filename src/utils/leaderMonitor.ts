@@ -366,6 +366,7 @@ export function computeLeaderMonitoringSummary({
       records,
       periods,
       year,
+      activeYear: year,
       activeQuarter: quarter,
       sessionSubUnits: isInstitutionWide ? undefined : monitoredSubUnits,
       excludeDraftForSubUnits: monitoredSubUnits,

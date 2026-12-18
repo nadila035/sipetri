@@ -8,7 +8,7 @@ import {
 } from "react"
 import type { Dispatch, ReactNode, SetStateAction } from "react"
 import { useAuth } from "./AuthContext"
-import { useUnsavedChanges } from "./utils/useUnsavedChanges"
+import { useConfirmableUnsavedChanges } from "./utils/useUnsavedChanges"
 import {
   createEmptyTriwulanProgram,
   createEmptyTriwulanSasaran,
@@ -48,6 +48,7 @@ export type ReportingData = {
   periods: Record<string, Period>
   deletedRecordIds?: Record<string, string>
   deletedGoalIds?: Record<string, string>
+  deletedNotificationIds?: Record<string, string>
   deletedYears?: string[]
   draftUnits?: Record<
     string,
@@ -101,6 +102,7 @@ const ReportingContext = createContext<{
   syncStatus: SyncStatus
   syncError: string
   serverConnected: boolean
+  initialStateLoaded: boolean
   dbHealth: DbHealthStatus
   savedDraftUpdatedAt: Record<string, string>
   storageError: string
@@ -316,7 +318,11 @@ export function ReportingProvider({
   records: HistoryRecord[]
   children: ReactNode
 }) {
-  const { session } = useAuth()
+  const { session, sessionMismatch } = useAuth()
+  const sessionRef = useRef(session)
+  sessionRef.current = session
+  const sessionMismatchRef = useRef(sessionMismatch)
+  sessionMismatchRef.current = sessionMismatch
   const [initialStored] = useState(() =>
     parseStoredReportingData(readStoredReportingRaw()),
   )
@@ -326,6 +332,7 @@ export function ReportingProvider({
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle")
   const [syncError, setSyncError] = useState("")
   const [serverConnected, setServerConnected] = useState(false)
+  const [initialStateLoaded, setInitialStateLoaded] = useState(false)
   const [dbHealth, setDbHealth] = useState<DbHealthStatus>({ status: "checking" })
   const skipNextPersistRef = useRef(false)
   const remoteReadyRef = useRef(false)
@@ -336,6 +343,8 @@ export function ReportingProvider({
   const pendingSaveChainRef = useRef<Promise<SaveStateResult>>(
     Promise.resolve({ ok: true }),
   )
+  const inFlightSavesRef = useRef(0)
+  const deferredPullRef = useRef(false)
   const pendingDebouncedTimerRef = useRef<number | null>(null)
   const hasUnsyncedChangesRef = useRef(false)
   const senderTabId = getRealtimeTabId()
@@ -370,42 +379,61 @@ export function ReportingProvider({
   const latestDataRef = useRef(data)
   latestDataRef.current = data
   const remoteVersionRef = useRef<number | null>(null)
-  useUnsavedChanges(Boolean(storageError || syncError))
+  useConfirmableUnsavedChanges(
+    Boolean(storageError),
+    "Penyimpanan browser bermasalah. Tetap tinggalkan halaman?",
+  )
 
-  const pushStateToServer = useCallback(
+  const sendStateRequest = useCallback(
     async (
       stateToPersist: ReportingData,
       audit?: StateAuditHint,
+      capturedBaseVersion?: number | null,
     ): Promise<SaveStateResult> => {
       if (typeof fetch !== "function") {
         return { ok: true }
       }
-      if (!remoteReadyRef.current && !serverOutageRef.current) {
-        const isLocalDevHost =
-          typeof window !== "undefined" &&
-          (window.location.hostname === "localhost" ||
-            window.location.hostname === "127.0.0.1")
-        if (isLocalDevHost) {
-          return { ok: true }
+      if (sessionMismatchRef.current) {
+        return {
+          ok: false,
+          statusCode: 409,
+          error: `Sesi browser telah berganti ke @${sessionMismatchRef.current.username}. Beralih akun atau muat ulang halaman sebelum menyimpan perubahan.`,
         }
       }
-      const runRequest = async (): Promise<SaveStateResult> => {
-        setSyncStatus("saving")
-        let lastErrorMsg =
-          "Koneksi ke server terputus saat menyimpan perubahan. Klik Coba Simpan Ulang."
-        let lastStatusCode: number | undefined
+      const writeId =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? `w_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`
+          : `w_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+      const expectedUser = sessionRef.current?.username?.trim().toLowerCase() ?? ""
+
+      setSyncStatus("saving")
+      let lastErrorMsg =
+        "Koneksi ke server terputus saat menyimpan perubahan. Klik Coba Simpan Ulang."
+      let lastStatusCode: number | undefined
+      inFlightSavesRef.current += 1
+      try {
         for (let attempt = 0; attempt < 2; attempt += 1) {
-          const sentBaseVersion = remoteVersionRef.current
+          const sentBaseVersion =
+            capturedBaseVersion !== undefined
+              ? capturedBaseVersion
+              : remoteVersionRef.current
           const controller = new AbortController()
           const timeoutId = window.setTimeout(() => controller.abort(), 32_000)
           try {
+            const headers: Record<string, string> = {
+              "Content-Type": "application/json",
+            }
+            if (expectedUser) {
+              headers["X-Expected-User"] = expectedUser
+            }
             const res = await fetch("/api/state", {
               method: "PUT",
               credentials: "include",
-              headers: { "Content-Type": "application/json" },
+              headers,
               body: JSON.stringify({
                 data: stateToPersist,
                 baseVersion: sentBaseVersion,
+                writeId,
                 ...(audit ? { audit } : {}),
               }),
               signal: controller.signal,
@@ -419,21 +447,38 @@ export function ReportingProvider({
               merged?: boolean
               data?: unknown
               code?: string
+              activeUsername?: string
+              activeDisplayName?: string
               error?: string
               detail?: string
             } | null
 
             if (!res.ok || !body?.ok) {
               const isQuota = body?.code === "DB_QUOTA_EXCEEDED"
+              const isMismatch = res.status === 409 && body?.code === "SESSION_MISMATCH"
               const isClientReject = res.status >= 400 && res.status < 500
               const isRetryable = res.status === 503 && !isQuota && attempt === 0
-              lastErrorMsg =
-                res.status === 401
+              lastErrorMsg = isMismatch
+                ? body?.error ||
+                  "Sesi browser telah berganti akun di tab lain. Muat ulang halaman sebelum menyimpan."
+                : res.status === 401
                   ? body?.error ||
                     "Sesi login server berakhir. Masuk kembali agar perubahan tersimpan ke database."
                   : body?.error ||
                     body?.detail ||
                     `Gagal menyimpan ke server (HTTP ${res.status}).`
+              if (isMismatch && typeof window !== "undefined") {
+                window.dispatchEvent(
+                  new CustomEvent("sipetri:session-mismatch", {
+                    detail: {
+                      activeUsername: body?.activeUsername,
+                      activeDisplayName: body?.activeDisplayName,
+                    },
+                  }),
+                )
+              } else if (res.status === 401 && typeof window !== "undefined") {
+                window.dispatchEvent(new CustomEvent("sipetri:auth-unauthorized"))
+              }
               if (res.status >= 500) {
                 serverOutageRef.current = true
                 setServerConnected(false)
@@ -455,7 +500,10 @@ export function ReportingProvider({
             }
 
             if (typeof body.version === "number") {
-              remoteVersionRef.current = body.version
+              remoteVersionRef.current =
+                remoteVersionRef.current === null
+                  ? body.version
+                  : Math.max(remoteVersionRef.current, body.version)
             }
             if (body.merged && body.data) {
               const parsed = parseStoredReportingData(JSON.stringify(body.data))
@@ -482,8 +530,8 @@ export function ReportingProvider({
           } catch (err: unknown) {
             window.clearTimeout(timeoutId)
             const isAbort = err instanceof Error && err.name === "AbortError"
-            // Item 11: Avoid false timeout when the server already committed the transaction
-            if (isAbort && sentBaseVersion !== null) {
+            // Only reconcile after timeout when server confirms THIS exact writeId committed
+            if (isAbort) {
               try {
                 const probeCtrl = new AbortController()
                 const probeTimer = window.setTimeout(() => probeCtrl.abort(), 5_000)
@@ -499,8 +547,15 @@ export function ReportingProvider({
                   const meta = (await probeRes.json().catch(() => null)) as {
                     ok?: boolean
                     version?: number
+                    lastWriteIds?: string[]
                   } | null
-                  if (meta?.ok && typeof meta.version === "number" && meta.version > sentBaseVersion) {
+                  if (
+                    meta?.ok &&
+                    Array.isArray(meta.lastWriteIds) &&
+                    meta.lastWriteIds.includes(writeId)
+                  ) {
+                    let finalVersion =
+                      typeof meta.version === "number" ? meta.version : remoteVersionRef.current
                     const syncRes = await fetch("/api/state", {
                       method: "GET",
                       credentials: "include",
@@ -520,13 +575,21 @@ export function ReportingProvider({
                           latestDataRef.current = parsed.data
                           lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
                           if (typeof syncBody.version === "number") {
-                            remoteVersionRef.current = syncBody.version
+                            finalVersion =
+                              finalVersion === null
+                                ? syncBody.version
+                                : Math.max(finalVersion, syncBody.version)
                           }
                           setData(parsed.data)
                         }
                       }
                     }
-                    remoteVersionRef.current = meta.version
+                    if (typeof finalVersion === "number") {
+                      remoteVersionRef.current =
+                        remoteVersionRef.current === null
+                          ? finalVersion
+                          : Math.max(remoteVersionRef.current, finalVersion)
+                    }
                     remoteReadyRef.current = true
                     serverOutageRef.current = false
                     hasUnsyncedChangesRef.current = false
@@ -534,7 +597,11 @@ export function ReportingProvider({
                     setDbHealth({ status: "healthy", checkedAt: new Date().toISOString() })
                     setSyncStatus("saved")
                     setSyncError("")
-                    return { ok: true, version: meta.version, reconciledAfterTimeout: true }
+                    return {
+                      ok: true,
+                      version: finalVersion ?? undefined,
+                      reconciledAfterTimeout: true,
+                    }
                   }
                 }
               } catch {
@@ -563,13 +630,35 @@ export function ReportingProvider({
           }
         }
         return { ok: false, error: lastErrorMsg, statusCode: lastStatusCode }
+      } finally {
+        inFlightSavesRef.current = Math.max(0, inFlightSavesRef.current - 1)
+        if (
+          inFlightSavesRef.current === 0 &&
+          deferredPullRef.current &&
+          !hasUnsyncedChangesRef.current &&
+          pendingDebouncedTimerRef.current === null &&
+          typeof window !== "undefined"
+        ) {
+          deferredPullRef.current = false
+          window.dispatchEvent(new CustomEvent("sipetri:deferred-pull"))
+        }
       }
+    },
+    [],
+  )
 
-      const chained = pendingSaveChainRef.current.then(runRequest, runRequest)
+  const pushStateToServer = useCallback(
+    async (
+      stateToPersist: ReportingData,
+      audit?: StateAuditHint,
+    ): Promise<SaveStateResult> => {
+      const capturedBase = remoteVersionRef.current
+      const run = () => sendStateRequest(stateToPersist, audit, capturedBase)
+      const chained = pendingSaveChainRef.current.then(run, run)
       pendingSaveChainRef.current = chained
       return chained
     },
-    [],
+    [sendStateRequest],
   )
 
   const saveStateNow = useCallback(
@@ -581,46 +670,80 @@ export function ReportingProvider({
         window.clearTimeout(pendingDebouncedTimerRef.current)
         pendingDebouncedTimerRef.current = null
       }
-      const previous = latestDataRef.current
-      const nextState =
-        typeof nextOrUpdater === "function"
-          ? (nextOrUpdater as (prev: ReportingData) => ReportingData)(previous)
-          : nextOrUpdater
-
-      // Apply to local state & cache immediately, skip duplicate debounced effect
-      latestDataRef.current = nextState
-      skipNextRemotePersistRef.current = true
-      setData(nextState)
-      try {
-        const serialized = JSON.stringify(nextState)
-        localStorage.setItem(storageKey, serialized)
-        lastPersistedRawRef.current = serialized
-      } catch {
-        // Ignore restricted browser storage when server is active.
-      }
-
-      const result = await pushStateToServer(nextState, audit)
-      if (
-        !result.ok &&
-        typeof result.statusCode === "number" &&
-        result.statusCode >= 400 &&
-        result.statusCode < 500
-      ) {
-        // Roll back local optimistic state on server 4xx validation/auth rejection
-        latestDataRef.current = previous
-        skipNextRemotePersistRef.current = true
-        setData(previous)
-        try {
-          const prevSerialized = JSON.stringify(previous)
-          localStorage.setItem(storageKey, prevSerialized)
-          lastPersistedRawRef.current = prevSerialized
-        } catch {
-          // Ignore storage errors
+      if (sessionMismatchRef.current) {
+        return {
+          ok: false,
+          statusCode: 409,
+          error: `Sesi browser telah berganti ke @${sessionMismatchRef.current.username}. Beralih akun atau muat ulang halaman sebelum menyimpan perubahan.`,
         }
       }
-      return result
+
+      // Compute updater inside the serialized save chain so queued writes see merged server state
+      // instead of overwriting a concurrent write under a newer baseVersion.
+      const runSerialized = async (): Promise<SaveStateResult> => {
+        if (sessionMismatchRef.current) {
+          return {
+            ok: false,
+            statusCode: 409,
+            error: `Sesi browser telah berganti ke @${sessionMismatchRef.current.username}. Beralih akun atau muat ulang halaman sebelum menyimpan perubahan.`,
+          }
+        }
+        const previous = latestDataRef.current
+        const capturedBase = remoteVersionRef.current
+        const nextState =
+          typeof nextOrUpdater === "function"
+            ? (nextOrUpdater as (prev: ReportingData) => ReportingData)(previous)
+            : nextOrUpdater
+
+        latestDataRef.current = nextState
+        skipNextPersistRef.current = true
+        skipNextRemotePersistRef.current = true
+        setData(nextState)
+        try {
+          const serialized = JSON.stringify(nextState)
+          localStorage.setItem(storageKey, serialized)
+          lastPersistedRawRef.current = serialized
+          if (typeof BroadcastChannel !== "undefined") {
+            try {
+              const ch = new BroadcastChannel(REALTIME_STATE_CHANNEL)
+              ch.postMessage({ senderTabId, raw: serialized })
+              ch.close()
+            } catch {
+              // Ignore BroadcastChannel restrictions.
+            }
+          }
+        } catch {
+          // Ignore restricted browser storage when server is active.
+        }
+
+        const result = await sendStateRequest(nextState, audit, capturedBase)
+        if (
+          !result.ok &&
+          typeof result.statusCode === "number" &&
+          result.statusCode >= 400 &&
+          result.statusCode < 500 &&
+          latestDataRef.current === nextState
+        ) {
+          latestDataRef.current = previous
+          skipNextPersistRef.current = true
+          skipNextRemotePersistRef.current = true
+          setData(previous)
+          try {
+            const prevSerialized = JSON.stringify(previous)
+            localStorage.setItem(storageKey, prevSerialized)
+            lastPersistedRawRef.current = prevSerialized
+          } catch {
+            // Ignore storage errors
+          }
+        }
+        return result
+      }
+
+      const chained = pendingSaveChainRef.current.then(runSerialized, runSerialized)
+      pendingSaveChainRef.current = chained
+      return chained
     },
-    [pushStateToServer],
+    [sendStateRequest, senderTabId],
   )
 
   const flushPendingSave = useCallback(async (): Promise<SaveStateResult> => {
@@ -685,6 +808,14 @@ export function ReportingProvider({
         remoteVersionRef.current = body.version
       }
       if (body.hasState && body.data) {
+        if (
+          inFlightSavesRef.current > 0 ||
+          pendingDebouncedTimerRef.current !== null ||
+          hasUnsyncedChangesRef.current
+        ) {
+          deferredPullRef.current = true
+          return
+        }
         const raw = JSON.stringify(body.data)
         const parsed = parseStoredReportingData(raw)
         if (parsed.status === "ok") {
@@ -755,23 +886,57 @@ export function ReportingProvider({
     await refreshFromServer()
   }, [pushStateToServer, refreshFromServer])
 
-  const sessionUserId = session?.userId ?? null
+  const sessionUserId = session?.username ?? session?.userId ?? null
 
   useEffect(() => {
     if (!sessionUserId) {
+      if (pendingDebouncedTimerRef.current !== null) {
+        window.clearTimeout(pendingDebouncedTimerRef.current)
+        pendingDebouncedTimerRef.current = null
+      }
       remoteReadyRef.current = false
+      remoteVersionRef.current = null
+      lastRemoteSerializedRef.current = null
+      lastPersistedRawRef.current = null
+      hasUnsyncedChangesRef.current = false
+      deferredPullRef.current = false
+      setInitialStateLoaded(false)
+      setServerConnected(false)
+      setSyncError("")
+      setSyncStatus("idle")
+      try {
+        localStorage.removeItem(storageKey)
+        localStorage.removeItem("sipetri-risk-api-settings-preview-v1")
+      } catch {
+        // Ignore storage cleanup restrictions
+      }
+      try {
+        sessionStorage.removeItem("sipetri-pending-deep-link-v1")
+      } catch {
+        // Ignore sessionStorage cleanup restrictions
+      }
       return
     }
 
     let cancelled = false
     const controller = new AbortController()
     setSyncError("")
+    setInitialStateLoaded(false)
 
     let eventSource: EventSource | null = null
     let pollIntervalId: number | null = null
     let visibilityListenerAttached = false
 
     const pullLatestRemoteState = async () => {
+      if (
+        inFlightSavesRef.current > 0 ||
+        pendingDebouncedTimerRef.current !== null ||
+        hasUnsyncedChangesRef.current ||
+        sessionMismatchRef.current
+      ) {
+        deferredPullRef.current = true
+        return
+      }
       try {
         const res = await fetch("/api/state", {
           method: "GET",
@@ -780,6 +945,15 @@ export function ReportingProvider({
           cache: "no-store",
         })
         if (!res.ok || cancelled) return
+        if (
+          inFlightSavesRef.current > 0 ||
+          pendingDebouncedTimerRef.current !== null ||
+          hasUnsyncedChangesRef.current ||
+          sessionMismatchRef.current
+        ) {
+          deferredPullRef.current = true
+          return
+        }
         const body = (await res.json()) as {
           ok?: boolean
           hasState?: boolean
@@ -810,6 +984,10 @@ export function ReportingProvider({
         // Abaikan jika koneksi server terputus sementara.
       }
     }
+    const handleDeferredPull = () => {
+      if (!cancelled) void pullLatestRemoteState()
+    }
+    window.addEventListener("sipetri:deferred-pull", handleDeferredPull)
 
     const checkRemoteVersionMeta = async () => {
       if (cancelled || document.visibilityState === "hidden") return
@@ -932,6 +1110,9 @@ export function ReportingProvider({
     })
       .then(async (res) => {
         if (!res.ok) {
+          if (!cancelled) {
+            setInitialStateLoaded(true)
+          }
           if (!cancelled && res.status >= 500) {
             const errBody = (await res.json().catch(() => null)) as {
               error?: string
@@ -973,6 +1154,7 @@ export function ReportingProvider({
           if (parsed.status === "ok") {
             remoteReadyRef.current = true
             setServerConnected(true)
+            setInitialStateLoaded(true)
             skipNextRemotePersistRef.current = true
             latestDataRef.current = parsed.data
             lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
@@ -982,6 +1164,7 @@ export function ReportingProvider({
         } else {
           remoteReadyRef.current = true
           setServerConnected(true)
+          setInitialStateLoaded(true)
           const putRes = await fetch("/api/state", {
             method: "PUT",
             credentials: "include",
@@ -1008,6 +1191,7 @@ export function ReportingProvider({
       })
       .catch(() => {
         if (!cancelled) {
+          setInitialStateLoaded(true)
           const isLocalDevHost =
             typeof window !== "undefined" &&
             (window.location.hostname === "localhost" ||
@@ -1036,6 +1220,7 @@ export function ReportingProvider({
       if (pollIntervalId !== null) {
         window.clearInterval(pollIntervalId)
       }
+      window.removeEventListener("sipetri:deferred-pull", handleDeferredPull)
       if (visibilityListenerAttached) {
         document.removeEventListener("visibilitychange", handleVisibilityChange)
       }
@@ -1051,10 +1236,21 @@ export function ReportingProvider({
 
   useEffect(() => {
     const applyExternalRaw = (raw: string | null) => {
-      if (!raw || raw === lastPersistedRawRef.current) return
+      if (
+        !raw ||
+        raw === lastPersistedRawRef.current ||
+        !sessionRef.current ||
+        sessionMismatchRef.current ||
+        inFlightSavesRef.current > 0 ||
+        pendingDebouncedTimerRef.current !== null ||
+        hasUnsyncedChangesRef.current
+      ) {
+        return
+      }
       const parsed = parseStoredReportingData(raw)
       if (parsed.status === "ok") {
         lastPersistedRawRef.current = raw
+        latestDataRef.current = parsed.data
         skipNextPersistRef.current = true
         skipNextRemotePersistRef.current = true
         setLoadError(false)
@@ -1106,6 +1302,7 @@ export function ReportingProvider({
   }, [senderTabId])
 
   useEffect(() => {
+    if (!session) return
     if (loadError) {
       setStorageError(
         "Data tersimpan tidak dapat dibaca. Data lama tidak ditimpa; pulihkan cadangan browser sebelum menyimpan perubahan.",
@@ -1182,6 +1379,7 @@ export function ReportingProvider({
         syncStatus,
         syncError,
         serverConnected,
+        initialStateLoaded,
         dbHealth,
         savedDraftUpdatedAt,
         storageError,

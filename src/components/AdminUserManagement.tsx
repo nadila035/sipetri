@@ -719,6 +719,8 @@ export function AdminUserManagement({
                 : {}),
             }
 
+      const controller = new AbortController()
+      const timer = window.setTimeout(() => controller.abort(), 25_000)
       const res = await fetch(endpoint, {
         method,
         credentials: "same-origin",
@@ -727,7 +729,8 @@ export function AdminUserManagement({
           Accept: "application/json",
         },
         body: JSON.stringify(bodyPayload),
-      })
+        signal: controller.signal,
+      }).finally(() => window.clearTimeout(timer))
       const payload = (await res.json().catch(() => null)) as
         | { ok?: boolean; user?: ManagedUserAccount; error?: string }
         | null
@@ -747,7 +750,11 @@ export function AdminUserManagement({
       if (activeTab === "audit") void loadAuditLogs()
     } catch (err) {
       setFormError(
-        err instanceof Error ? err.message : "Gagal menyimpan data akun.",
+        err instanceof Error && err.name === "AbortError"
+          ? "Permintaan ke server melebihi batas waktu (25 detik). Periksa koneksi lalu coba lagi."
+          : err instanceof Error
+            ? err.message
+            : "Gagal menyimpan data akun.",
       )
     } finally {
       setSaving(false)
@@ -755,7 +762,10 @@ export function AdminUserManagement({
   }
 
   const commitToggleActive = async (target: ManagedUserAccount) => {
-    if (target.username === session?.username) return
+    if (target.username === session?.username || saving) return false
+    setSaving(true)
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), 25_000)
     try {
       const res = await fetch(
         `/api/admin/users/${encodeURIComponent(target.username)}`,
@@ -767,6 +777,7 @@ export function AdminUserManagement({
             Accept: "application/json",
           },
           body: JSON.stringify({ active: !target.active }),
+          signal: controller.signal,
         },
       )
       const payload = (await res.json().catch(() => null)) as
@@ -781,17 +792,28 @@ export function AdminUserManagement({
         `Akun @${target.username} ${!target.active ? "diaktifkan kembali" : "dinonaktifkan dan seluruh sesinya dicabut"}.`,
       )
       await loadUsers()
+      return true
     } catch (err) {
       notify(
-        err instanceof Error ? err.message : "Gagal mengubah status akun.",
+        err instanceof Error && err.name === "AbortError"
+          ? "Permintaan ke server melebihi batas waktu (25 detik). Periksa koneksi lalu coba lagi."
+          : err instanceof Error
+            ? err.message
+            : "Gagal mengubah status akun.",
         "error",
       )
+      return false
+    } finally {
+      window.clearTimeout(timer)
+      setSaving(false)
     }
   }
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget || deleting) return
     setDeleting(true)
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), 25_000)
     try {
       const res = await fetch(
         `/api/admin/users/${encodeURIComponent(deleteTarget.username)}`,
@@ -799,6 +821,7 @@ export function AdminUserManagement({
           method: "DELETE",
           credentials: "same-origin",
           headers: { Accept: "application/json" },
+          signal: controller.signal,
         },
       )
       const payload = (await res.json().catch(() => null)) as
@@ -817,10 +840,15 @@ export function AdminUserManagement({
       await loadUsers()
     } catch (err) {
       notify(
-        err instanceof Error ? err.message : "Gagal menghapus akun.",
+        err instanceof Error && err.name === "AbortError"
+          ? "Permintaan ke server melebihi batas waktu (25 detik). Periksa koneksi lalu coba lagi."
+          : err instanceof Error
+            ? err.message
+            : "Gagal menghapus akun.",
         "error",
       )
     } finally {
+      window.clearTimeout(timer)
       setDeleting(false)
     }
   }
@@ -2058,6 +2086,7 @@ export function AdminUserManagement({
               <button
                 type="button"
                 className="secondary-button"
+                disabled={saving}
                 onClick={() => setDeactivateTarget(null)}
               >
                 Batal
@@ -2065,14 +2094,15 @@ export function AdminUserManagement({
               <button
                 type="button"
                 className="admin-undo-confirm-btn"
-                onClick={() => {
+                disabled={saving}
+                onClick={async () => {
                   const target = deactivateTarget
-                  setDeactivateTarget(null)
-                  void commitToggleActive(target)
+                  const ok = await commitToggleActive(target)
+                  if (ok) setDeactivateTarget(null)
                 }}
               >
                 <Icon name="lock" size={15} />
-                <span>Ya, Nonaktifkan Akun</span>
+                <span>{saving ? "Memproses..." : "Ya, Nonaktifkan Akun"}</span>
               </button>
             </footer>
           </div>
@@ -2080,7 +2110,8 @@ export function AdminUserManagement({
             type="button"
             className="overlay-close"
             aria-label="Tutup konfirmasi nonaktifkan akun"
-            onClick={() => setDeactivateTarget(null)}
+            disabled={saving}
+            onClick={() => !saving && setDeactivateTarget(null)}
           />
         </div>
       )}

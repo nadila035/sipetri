@@ -25,6 +25,7 @@ import {
   compareQuarters,
   deadlineCutoff,
   getPeriodState,
+  isPeriodClosedForOverdue,
   quarterFromMonth,
   QUARTER_ORDER,
   resolveEffectiveOriginalDeadline,
@@ -238,6 +239,10 @@ export function collectLateTriwulanItems({
     return combined
   }
 
+  if (deletedYearSet.has(year)) {
+    return []
+  }
+
   // Adjust activeQuarter when viewing a single non-active year directly
   const effectiveYearActiveQuarter = (() => {
     if (!activeYear || activeYear === year) return activeQuarter
@@ -277,6 +282,8 @@ export function collectLateTriwulanItems({
     subUnit: string
     parentUnit: string
     unmapped?: boolean
+    /** When populated (for deleted/unmapped residual records only), restrict Pemicu 1 to quarters where this unit actually had activity. */
+    residualRecordQuarters?: Set<string>
   }> = reportingUnits.map((u) => ({
     subUnit: u.subUnit,
     parentUnit: u.parentUnit,
@@ -295,20 +302,43 @@ export function collectLateTriwulanItems({
       unmapped: !canonicalNode && extra.unmapped !== false,
     })
   }
+  const yearWordRe = /^\d{4}$/.test(year) ? new RegExp(`\\b${year}\\b`) : null
+  const residualEntryByKey = new Map<string, (typeof combinedUnits)[number]>()
   for (const rec of records) {
+    if (rec.status === "Draf") continue
+    const recPeriod = rec.period || ""
+    const recYearMatch = recPeriod.match(/\b(\d{4})\b/)
+    const recYear = recYearMatch?.[1] ?? ""
+    if (recYear && deletedYearSet.has(recYear)) continue
+    if (yearWordRe ? !yearWordRe.test(recPeriod) : recPeriod !== year) continue
     const rawSub = (rec.subUnit || rec.unit || "").trim()
     if (!rawSub) continue
     const canonicalNode = getOrganizationNode(rawSub)
-    const sub = canonicalNode?.id ?? rawSub
-    if (knownSubUnits.has(sub.toLowerCase())) continue
-    if (!canonicalNode) {
-      knownSubUnits.add(sub.toLowerCase())
-      combinedUnits.push({
-        subUnit: sub,
-        parentUnit: (rec.parentUnit || sub).trim(),
-        unmapped: true,
-      })
+    if (canonicalNode) continue
+    const sub = rawSub
+    const key = sub.toLowerCase()
+    const qMatch = recPeriod.match(/Triwulan\s+(IV|III|II|I)\b/i)
+    const recQ = qMatch?.[1]?.toUpperCase() ?? ""
+    const existingResidual = residualEntryByKey.get(key)
+    if (existingResidual) {
+      if (rec.type === "Sasaran Kinerja" && rec.status === "Disetujui") {
+        existingResidual.residualRecordQuarters = undefined
+      } else if (recQ && existingResidual.residualRecordQuarters) {
+        existingResidual.residualRecordQuarters.add(recQ)
+      }
+      continue
     }
+    if (knownSubUnits.has(key)) continue
+    knownSubUnits.add(key)
+    const hasApprovedAnnual = rec.type === "Sasaran Kinerja" && rec.status === "Disetujui"
+    const entry: (typeof combinedUnits)[number] = {
+      subUnit: sub,
+      parentUnit: (rec.parentUnit || sub).trim(),
+      unmapped: true,
+      ...(hasApprovedAnnual ? {} : { residualRecordQuarters: new Set(recQ ? [recQ] : []) }),
+    }
+    combinedUnits.push(entry)
+    residualEntryByKey.set(key, entry)
   }
 
   const unitsToInspect = allowedSubUnitSet
@@ -320,15 +350,7 @@ export function collectLateTriwulanItems({
   const entries: LateMonitoringEntry[] = []
 
   const tw4Period = periods[`${year}-IV`]
-  const tw4State = getPeriodState(tw4Period, nowMs)
-  const isTw4Closed =
-    tw4State.status === "expired" ||
-    (tw4State.status === "closed" &&
-      Boolean(
-        tw4Period?.closedByAdmin ||
-          tw4Period?.deadline?.trim() ||
-          tw4Period?.startDate?.trim(),
-      ))
+  const isTw4Closed = isPeriodClosedForOverdue(tw4Period, nowMs)
 
   for (const orgUnit of unitsToInspect) {
     const unitCode = orgUnit.subUnit
@@ -451,17 +473,19 @@ export function collectLateTriwulanItems({
             recordMatchesUnitCode(r, unitCode),
         )
         .sort((a, b) => {
-          const rank = (s: HistoryRecord["status"]) =>
-            s === "Disetujui" ? 4 : s === "Menunggu" ? 3 : s === "Revisi" ? 2 : 1
-          const diff = rank(b.status) - rank(a.status)
-          if (diff !== 0) return diff
+          const aIsDraft = a.status === "Draf" ? 1 : 0
+          const bIsDraft = b.status === "Draf" ? 1 : 0
+          if (aIsDraft !== bIsDraft) return aIsDraft - bIsDraft
           const aTs =
             (a.updatedAt ? Date.parse(a.updatedAt) : 0) ||
             parseSentAtTimestamp(a.sentAt)
           const bTs =
             (b.updatedAt ? Date.parse(b.updatedAt) : 0) ||
             parseSentAtTimestamp(b.sentAt)
-          return bTs - aTs
+          if (bTs !== aTs) return bTs - aTs
+          const rank = (s: HistoryRecord["status"]) =>
+            s === "Disetujui" ? 4 : s === "Menunggu" ? 3 : s === "Revisi" ? 2 : 1
+          return rank(b.status) - rank(a.status)
         })
 
       const rec = qRecords[0]
@@ -616,6 +640,14 @@ export function collectLateTriwulanItems({
     for (const q of QUARTER_ORDER) {
       if (submittedQuarters.has(q)) continue
       const autoClosedDoc = autoClosedRecordByQuarter.get(q)
+      if (
+        orgUnit.residualRecordQuarters &&
+        !approvedAnnual &&
+        !autoClosedDoc &&
+        !orgUnit.residualRecordQuarters.has(q)
+      ) {
+        continue
+      }
       const qPeriod = periods[`${year}-${q}`]
       if (
         !autoClosedDoc &&
@@ -677,20 +709,11 @@ export function collectLateTriwulanItems({
     for (const item of targetMap.values()) {
       const targetPeriodKey = `${year}-${item.targetQuarter}`
       const targetPeriod = periods[targetPeriodKey]
-      const targetPeriodState = getPeriodState(targetPeriod, nowMs)
       const origDeadlineStr = resolveEffectiveOriginalDeadline(targetPeriod)
       const origDeadlineMs = origDeadlineStr ? deadlineCutoff(origDeadlineStr) : NaN
       const hasValidOrigDeadline = Number.isFinite(origDeadlineMs)
       const isNowPastOrigDeadline = hasValidOrigDeadline && nowMs > origDeadlineMs
-      const isTargetPeriodActuallyClosed =
-        targetPeriodState.status === "expired" ||
-        (targetPeriodState.status === "closed" &&
-          Boolean(
-            targetPeriod?.closedByAdmin ||
-              targetPeriod?.deadline?.trim() ||
-              targetPeriod?.originalDeadline?.trim() ||
-              targetPeriod?.startDate?.trim(),
-          ))
+      const isTargetPeriodActuallyClosed = isPeriodClosedForOverdue(targetPeriod, nowMs)
 
       const isPastTargetQuarter =
         (Boolean(effectiveYearActiveQuarter) &&
@@ -715,7 +738,12 @@ export function collectLateTriwulanItems({
         | null = null
 
       const completedSubmittedMs =
-        item.firstCompletedAtMs ?? item.latestSubmittedAtMs ?? null
+        item.firstCompletedAtMs ??
+        (!item.firstCompletedQuarter ||
+        item.latestQuarter === item.firstCompletedQuarter
+          ? item.latestSubmittedAtMs
+          : null) ??
+        null
       const completedAfterOrigDeadline =
         hasValidOrigDeadline &&
         completedSubmittedMs !== null &&
@@ -977,6 +1005,8 @@ export function filterLateMonitoringEntries(
 export function computeOverallCompletionSummary({
   records,
   year,
+  deletedYears,
+  activeYear,
   activeQuarter,
   overdueQuarter,
   allowedSubUnits,
@@ -985,6 +1015,8 @@ export function computeOverallCompletionSummary({
 }: {
   records: HistoryRecord[]
   year: string
+  deletedYears?: string[]
+  activeYear?: string
   activeQuarter: string
   overdueQuarter?: string
   allowedSubUnits?: string[]
@@ -1002,30 +1034,30 @@ export function computeOverallCompletionSummary({
   completedSasaran: number
   evaluatedUnits: number
 } {
+  const deletedYearSet = new Set(deletedYears ?? [])
   const allowedSet =
     allowedSubUnits && allowedSubUnits.length > 0
       ? new Set(allowedSubUnits.map((u) => u.trim().toLowerCase()))
       : null
-
-  const evalQuarter =
-    overdueQuarter && overdueQuarter !== "Semua"
-      ? overdueQuarter
-      : activeQuarter
 
   const targetYears: string[] =
     year === "all" || year === "Semua"
       ? Array.from(
           new Set(
             records
-              .map((r) => r.period.match(/\b(20\d{2})\b/)?.[1])
-              .filter((y): y is string => Boolean(y)),
+              .map((r) => r.period.match(/\b(\d{4})\b/)?.[1])
+              .filter((y): y is string => Boolean(y && !deletedYearSet.has(y))),
           ),
         )
-      : [year]
+      : deletedYearSet.has(year)
+        ? []
+        : [year]
+  const targetYearSet = new Set(targetYears)
 
   const unitPool: Array<{
     parentUnit: string
     subUnit: string
+    residualYears?: Set<string>
   }> = [...reportingUnits]
   const seenUnits = new Set(unitPool.map((u) => u.subUnit.toLowerCase()))
   for (const extra of extraUnits ?? []) {
@@ -1039,16 +1071,31 @@ export function computeOverallCompletionSummary({
       subUnit: code,
     })
   }
+  const residualByKey = new Map<string, (typeof unitPool)[number]>()
   for (const rec of records) {
+    if (rec.status === "Draf") continue
+    const recYear = rec.period?.match(/\b(\d{4})\b/)?.[1] ?? ""
+    if (!recYear || deletedYearSet.has(recYear) || !targetYearSet.has(recYear)) {
+      continue
+    }
     const rawCode = (rec.subUnit || rec.unit || "").trim()
     if (!rawCode) continue
-    const code = getOrganizationNode(rawCode)?.id ?? rawCode
-    if (seenUnits.has(code.toLowerCase())) continue
-    seenUnits.add(code.toLowerCase())
-    unitPool.push({
-      parentUnit: rec.parentUnit || code,
-      subUnit: code,
-    })
+    if (getOrganizationNode(rawCode)) continue
+    const key = rawCode.toLowerCase()
+    const existing = residualByKey.get(key)
+    if (existing) {
+      existing.residualYears?.add(recYear)
+      continue
+    }
+    if (seenUnits.has(key)) continue
+    seenUnits.add(key)
+    const entry = {
+      parentUnit: rec.parentUnit || rawCode,
+      subUnit: rawCode,
+      residualYears: new Set([recYear]),
+    }
+    unitPool.push(entry)
+    residualByKey.set(key, entry)
   }
 
   let totalSasaran = 0
@@ -1057,7 +1104,19 @@ export function computeOverallCompletionSummary({
   let evaluatedUnits = 0
 
   for (const yr of targetYears) {
+    const yearEvalQuarter = (() => {
+      if (overdueQuarter && overdueQuarter !== "Semua") return overdueQuarter
+      if (activeYear && activeYear !== yr) {
+        const yNum = Number(yr)
+        const aNum = Number(activeYear)
+        if (Number.isFinite(yNum) && Number.isFinite(aNum)) {
+          return yNum < aNum ? "IV" : activeQuarter
+        }
+      }
+      return activeQuarter
+    })()
     for (const orgUnit of unitPool) {
+      if (orgUnit.residualYears && !orgUnit.residualYears.has(yr)) continue
       if (allowedSet && !allowedSet.has(orgUnit.subUnit.toLowerCase())) continue
       if (
         unitFilter &&
@@ -1077,7 +1136,7 @@ export function computeOverallCompletionSummary({
       const summary = computeUnitQuarterAchievement({
         records,
         year: yr,
-        quarter: evalQuarter,
+        quarter: yearEvalQuarter,
         unitCode: orgUnit.subUnit,
         strategicGoals: [],
       })

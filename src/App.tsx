@@ -98,8 +98,15 @@ function AppWorkspace({
     syncStatus,
     dbHealth,
     retrySync,
+    initialStateLoaded,
   } = useReporting()
-  const { updateSession, multiTabWarning, dismissMultiTabWarning } = useAuth()
+  const {
+    updateSession,
+    multiTabWarning,
+    dismissMultiTabWarning,
+    sessionMismatch,
+    acceptSessionSwitch,
+  } = useAuth()
   const role = session.role
   const initialRoute = (() => {
     if (typeof window === "undefined") {
@@ -329,19 +336,38 @@ function AppWorkspace({
   }, [notice])
 
   useEffect(() => {
+    if (!initialStateLoaded) return
     const list = data.notifications ?? []
     if (seenNotificationIdsRef.current === null) {
       seenNotificationIdsRef.current = new Set(list.map((item) => item.id))
       return
     }
     const unitKey = session.subUnit || session.username
-    const incoming = list.filter(
-      (item) =>
-        canNotificationReachSession(item, session) &&
-        !isNotificationReadForUnit(item, role === "admin" ? null : unitKey) &&
-        (item.category !== "admin_reminder" || isAdminReminderActive(item)) &&
-        !seenNotificationIdsRef.current!.has(item.id),
-    )
+    const createdAtMs = session.createdAt ? Date.parse(session.createdAt) : NaN
+    const incoming = list.filter((item) => {
+      if (!canNotificationReachSession(item, session)) return false
+      if (isNotificationReadForUnit(item, role === "admin" ? null : unitKey)) {
+        return false
+      }
+      if (item.category === "admin_reminder" && !isAdminReminderActive(item)) {
+        return false
+      }
+      if (
+        item.category === "password_changed" &&
+        item.actor &&
+        (item.actor.trim().toLowerCase() ===
+          (session.displayName || "").trim().toLowerCase() ||
+          item.actor.trim().toLowerCase() ===
+            session.username.trim().toLowerCase())
+      ) {
+        return false
+      }
+      if (!Number.isNaN(createdAtMs) && item.createdAt) {
+        const itemMs = Date.parse(item.createdAt)
+        if (!Number.isNaN(itemMs) && itemMs < createdAtMs) return false
+      }
+      return !seenNotificationIdsRef.current!.has(item.id)
+    })
     if (incoming.length === 0) return
     for (const item of incoming) {
       seenNotificationIdsRef.current.add(item.id)
@@ -366,11 +392,31 @@ function AppWorkspace({
       priority:
         latest.category === "admin_reminder" ? latest.priority : undefined,
     })
-  }, [data.notifications, role, session])
+  }, [data.notifications, role, session, initialStateLoaded])
 
-  const handleAcknowledgeReminder = (id: string) => {
+  const handleAcknowledgeReminder = async (id: string) => {
     const acknowledgedAt = new Date().toISOString()
     const acknowledgedBy = session.displayName || "Staf Unit"
+    const unitKey = session.subUnit || session.username
+    const saved = await saveStateNow((current) => ({
+      ...current,
+      notifications: acknowledgeStoredNotifications(
+        current.notifications,
+        "staff",
+        [id],
+        acknowledgedBy,
+        acknowledgedAt,
+        unitKey,
+      ),
+    }))
+    if (!saved.ok) {
+      notify(
+        saved.error ||
+          "Gagal menyimpan konfirmasi pengingat ke server. Silakan coba lagi.",
+        "error",
+      )
+      return
+    }
     const userReadKey = getUserReadStorageKey(session)
     try {
       const existing: unknown = JSON.parse(
@@ -386,19 +432,6 @@ function AppWorkspace({
     } catch {
       // Abaikan jika penyimpanan baca lokal tidak tersedia.
     }
-
-    const unitKey = session.subUnit || session.username
-    void saveStateNow((current) => ({
-      ...current,
-      notifications: acknowledgeStoredNotifications(
-        current.notifications,
-        "staff",
-        [id],
-        acknowledgedBy,
-        acknowledgedAt,
-        unitKey,
-      ),
-    }))
     localNotificationTransport.publishEvent({
       type: "reminder_acknowledged",
       notificationIds: [id],
@@ -700,7 +733,31 @@ function AppWorkspace({
         />
 
         <div className="content" ref={content}>
-          {multiTabWarning && (
+          {sessionMismatch && (
+            <div className="notice is-session-mismatch" role="alert">
+              <span aria-hidden="true">!</span>
+              <p className="notice-text">
+                Sesi browser telah berganti ke{" "}
+                <strong>
+                  {sessionMismatch.displayName || sessionMismatch.username}
+                </strong>{" "}
+                (@{sessionMismatch.username}) di tab lain. Penyimpanan di tab
+                ini dijeda agar data tidak tertukar. Salin perubahan yang belum
+                disimpan lalu beralih sesi.
+              </p>
+              <div className="notice-actions">
+                <button
+                  type="button"
+                  className="notice-link-btn is-session-switch-btn"
+                  onClick={acceptSessionSwitch}
+                >
+                  Beralih ke @{sessionMismatch.username} &amp; Muat Ulang
+                </button>
+              </div>
+            </div>
+          )}
+
+          {multiTabWarning && !sessionMismatch && (
             <div className="notice is-important" role="alert">
               <span aria-hidden="true">!</span>
               <p className="notice-text">{multiTabWarning}</p>
@@ -909,17 +966,28 @@ function AppWorkspace({
           notify(
             "Kata sandi berhasil diperbarui. Semua sesi lain di tab atau perangkat berbeda telah dicabut otomatis.",
           )
-          const pwdNotif = createAppNotification({
-            recipient: role === "admin" ? "admin" : "staff",
-            category: "password_changed",
-            title: "Kata Sandi Akun Diperbarui",
-            message:
-              "Kata sandi akun berhasil diganti dan seluruh sesi lain di perangkat berbeda telah dicabut.",
-            actor: session.displayName || "Pengguna",
-            targetMenu: role === "admin" ? "Dashboard Monitoring" : "Dashboard",
-            targetUnit:
-              role === "admin" ? undefined : session.subUnit || session.username,
-          })
+          const selfReadKey =
+            role === "admin"
+              ? session.username
+              : session.subUnit || session.username
+          const pwdNotif = {
+            ...createAppNotification({
+              recipient: role === "admin" ? "admin" : "staff",
+              category: "password_changed",
+              title: "Kata Sandi Akun Diperbarui",
+              message:
+                "Kata sandi akun berhasil diganti dan seluruh sesi lain di perangkat berbeda telah dicabut.",
+              actor: session.displayName || "Pengguna",
+              targetMenu:
+                role === "admin" ? "Dashboard Monitoring" : "Dashboard",
+              targetUnit:
+                role === "admin"
+                  ? undefined
+                  : session.subUnit || session.username,
+            }),
+            read: true,
+            readByUnits: [selfReadKey],
+          }
           void saveStateNow((current) => ({
             ...current,
             notifications: appendNotifications(current.notifications, pwdNotif),
@@ -978,7 +1046,20 @@ function AuthGate() {
   const [authView, setAuthView] = useState<"portal" | "login">(
     readInitialAuthView,
   )
+  const prevSessionRef = useRef<AuthSession | null>(session)
+  const loggingOutRef = useRef(false)
   useSmoothScroll(!session ? `public:${authView}` : undefined, !session)
+
+  useEffect(() => {
+    if (prevSessionRef.current && !session) {
+      setAuthView("login")
+      syncAuthUrl("login")
+    }
+    prevSessionRef.current = session
+    if (session) {
+      loggingOutRef.current = false
+    }
+  }, [session])
 
   useEffect(() => {
     const onPopState = () => {
@@ -1009,15 +1090,24 @@ function AuthGate() {
   }
 
   const handleLogout = async () => {
+    if (loggingOutRef.current) return
     if (!confirmNavigation()) return
-    await flushPendingSave().catch(() => {})
-    setAuthView("login")
-    syncAuthUrl("login")
-    logout()
+    loggingOutRef.current = true
+    try {
+      await Promise.race([
+        flushPendingSave().catch(() => {}),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 4_000)),
+      ])
+      setAuthView("login")
+      syncAuthUrl("login")
+      await logout()
+    } finally {
+      loggingOutRef.current = false
+    }
   }
   return (
     <AppWorkspace
-      key={session.userId}
+      key={session.username}
       session={session}
       onLogout={handleLogout}
     />

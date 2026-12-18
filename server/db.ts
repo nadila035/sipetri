@@ -46,7 +46,9 @@ export type PersistedReportingState = {
   records?: HistoryRecord[]
   deletedRecordIds?: Record<string, string>
   deletedGoalIds?: Record<string, string>
+  deletedNotificationIds?: Record<string, string>
   deletedYears?: string[]
+  _lastWriteIds?: string[]
   [key: string]: unknown
 }
 
@@ -380,6 +382,7 @@ type StoredUserRow = {
   is_custom: boolean
   active: boolean
   token_version?: number | null
+  created_at?: Date | string | null
   updated_at: Date
 }
 
@@ -444,6 +447,11 @@ function mapUserRowToManagedAccount(row: StoredUserRow): ManagedUserAccount {
     active: Boolean(row.active),
     isCustom: Boolean(row.is_custom),
     tokenVersion: Number(row.token_version ?? 1),
+    createdAt: row.created_at
+      ? row.created_at instanceof Date
+        ? row.created_at.toISOString()
+        : String(row.created_at)
+      : undefined,
     updatedAt: row.updated_at ? row.updated_at.toISOString() : undefined,
   }
 }
@@ -1321,18 +1329,20 @@ export async function deleteEvidenceFile(
   return (res.rowCount ?? 0) > 0
 }
 
+export type AuditLogInput = {
+  action: string
+  entityType: string
+  entityId?: string
+  actorUsername?: string
+  actorName?: string
+  actorRole?: string
+  summary: string
+  details?: Record<string, unknown>
+}
+
 export async function appendAuditLog(
-  pool: pg.Pool,
-  input: {
-    action: string
-    entityType: string
-    entityId?: string
-    actorUsername?: string
-    actorName?: string
-    actorRole?: string
-    summary: string
-    details?: Record<string, unknown>
-  },
+  pool: pg.Pool | pg.PoolClient,
+  input: AuditLogInput,
 ): Promise<AuditLogEntry> {
   const id = `aud_${randomUUID().replace(/-/g, "").slice(0, 16)}`
   const res = await pool.query<{
@@ -1646,10 +1656,16 @@ export async function saveReportingState(
     incoming: PersistedReportingState,
     existing: PersistedReportingState | null,
   ) => string | null,
+  options?: {
+    actorRole?: string
+    writeId?: string
+    audit?: AuditLogInput | null
+  },
 ): Promise<{
   updatedAt: string
   version: number
   merged: boolean
+  auditRecorded: boolean
   state: PersistedReportingState
   syncedTargets: number
   syncedDocuments: number
@@ -1657,6 +1673,7 @@ export async function saveReportingState(
   sasaranKinerjaChanged: boolean
 }> {
   const client = await pool.connect()
+  let releaseErr: Error | undefined
   try {
     await client.query("BEGIN")
 
@@ -1680,15 +1697,106 @@ export async function saveReportingState(
     }
 
     const currentVersion = existingRow ? Number(existingRow.version ?? 1) : 0
+    const isNonAdminCaller = Boolean(
+      options?.actorRole && options.actorRole !== "admin",
+    )
+    const hasNumericBase =
+      typeof baseVersion === "number" && Number.isFinite(baseVersion)
     const isStaleWrite =
       Boolean(existingRow) &&
-      typeof baseVersion === "number" &&
-      Number.isFinite(baseVersion) &&
-      baseVersion < currentVersion
+      (!hasNumericBase || (baseVersion as number) < currentVersion)
 
-    const state = isStaleWrite
-      ? mergeReportingStates(existingRow.state_json, incomingState)
-      : incomingState
+    let state: PersistedReportingState = isStaleWrite
+      ? mergeReportingStates(existingRow.state_json, incomingState, {
+          isNonAdminCaller,
+        })
+      : { ...incomingState }
+
+    // Non-stale safety: non-admin writers may never overwrite admin-managed schedule/master fields,
+    // and existing originalStartDate/originalDeadline are preserved whenever a period stays configured
+    // or still has non-draft records for that slot.
+    if (existingRow) {
+      const existingState = existingRow.state_json
+      if (isNonAdminCaller && !isStaleWrite) {
+        state = {
+          ...state,
+          year: existingState.year,
+          quarter: existingState.quarter,
+          availableYears: existingState.availableYears ?? state.availableYears,
+          deletedYears: existingState.deletedYears ?? state.deletedYears,
+          periods: existingState.periods ?? state.periods,
+          strategicGoals: existingState.strategicGoals ?? state.strategicGoals,
+        }
+      } else if (!isStaleWrite && existingState.periods && state.periods) {
+        const curPeriods = existingState.periods as Record<string, unknown>
+        const nextPeriods: Record<string, unknown> = {
+          ...(state.periods as Record<string, unknown>),
+        }
+        const recs = Array.isArray(state.records) ? state.records : []
+        for (const [key, incVal] of Object.entries(nextPeriods)) {
+          const curVal = curPeriods[key]
+          if (
+            !curVal ||
+            typeof curVal !== "object" ||
+            !incVal ||
+            typeof incVal !== "object"
+          ) {
+            continue
+          }
+          const curObj = curVal as Record<string, unknown>
+          const incObj = incVal as Record<string, unknown>
+          const isFullyBlanked =
+            !incObj.open &&
+            !incObj.closedByAdmin &&
+            !String(incObj.startDate ?? "").trim() &&
+            !String(incObj.deadline ?? "").trim()
+          const match = key.match(/^(\d{4})-(annual|I|II|III|IV)$/)
+          const hasSlotRecords =
+            Boolean(match) &&
+            recs.some((r) => {
+              if (!r || r.status === "Draf") return false
+              if (match![2] === "annual") {
+                return r.type === "Sasaran Kinerja" && r.period === `Tahun ${match![1]}`
+              }
+              return (
+                r.type === "Laporan Triwulan" &&
+                r.period === `Triwulan ${match![2]} · ${match![1]}`
+              )
+            })
+          if (isFullyBlanked && !hasSlotRecords) continue
+          const origStart =
+            String(curObj.originalStartDate ?? "").trim() ||
+            String(curObj.startDate ?? "").trim() ||
+            String(incObj.originalStartDate ?? "").trim()
+          const origDeadline =
+            String(curObj.originalDeadline ?? "").trim() ||
+            String(curObj.deadline ?? "").trim() ||
+            String(incObj.originalDeadline ?? "").trim()
+          if (origStart || origDeadline) {
+            nextPeriods[key] = {
+              ...incObj,
+              ...(origStart ? { originalStartDate: origStart } : {}),
+              ...(origDeadline ? { originalDeadline: origDeadline } : {}),
+            }
+          }
+        }
+        state = { ...state, periods: nextPeriods }
+      }
+    }
+
+    const prevWriteIds = Array.isArray(existingRow?.state_json?._lastWriteIds)
+      ? existingRow.state_json._lastWriteIds.filter(
+          (v): v is string => typeof v === "string" && v.length > 0,
+        )
+      : []
+    const incomingWriteId =
+      typeof options?.writeId === "string" ? options.writeId.trim().slice(0, 80) : ""
+    const nextWriteIds = incomingWriteId
+      ? Array.from(new Set([...prevWriteIds, incomingWriteId])).slice(-20)
+      : prevWriteIds.slice(-20)
+    if (nextWriteIds.length > 0) {
+      state = { ...state, _lastWriteIds: nextWriteIds }
+    }
 
     const nextSerialized = JSON.stringify(state)
     const prevSerialized = existingRow
@@ -1702,6 +1810,11 @@ export async function saveReportingState(
 
     // Skip all DB writes when incoming state is byte-for-byte identical (saves Neon storage, WAL & egress)
     if (existingRow && !isStaleWrite && prevSerialized === nextSerialized) {
+      let auditRecorded = false
+      if (options?.audit?.action && options.audit.summary) {
+        await appendAuditLog(client, options.audit)
+        auditRecorded = true
+      }
       await client.query("COMMIT")
       const existingUpdatedAt =
         existingRow.updated_at instanceof Date
@@ -1711,6 +1824,7 @@ export async function saveReportingState(
         updatedAt: existingUpdatedAt,
         version: currentVersion,
         merged: false,
+        auditRecorded,
         state: existingRow.state_json,
         syncedTargets: next.targetRows.length,
         syncedDocuments: next.records.length,
@@ -2044,11 +2158,18 @@ export async function saveReportingState(
       await Promise.all(syncOps)
     }
 
+    let auditRecorded = false
+    if (options?.audit?.action && options.audit.summary) {
+      await appendAuditLog(client, options.audit)
+      auditRecorded = true
+    }
+
     await client.query("COMMIT")
     return {
       updatedAt: stateRes.rows[0].updated_at.toISOString(),
       version: Number(stateRes.rows[0].version ?? nextVersion),
       merged: isStaleWrite,
+      auditRecorded,
       state,
       syncedTargets: next.targetRows.length,
       syncedDocuments: next.records.length,
@@ -2056,10 +2177,11 @@ export async function saveReportingState(
       sasaranKinerjaChanged: prev ? prev.targetsFp !== next.targetsFp : next.targetRows.length > 0,
     }
   } catch (error) {
-    await client.query("ROLLBACK")
+    releaseErr = error instanceof Error ? error : new Error(String(error))
+    await client.query("ROLLBACK").catch(() => {})
     throw error
   } finally {
-    client.release()
+    client.release(releaseErr instanceof StateValidationError ? undefined : releaseErr)
   }
 }
 
@@ -2648,15 +2770,26 @@ export async function listWebhookDeliveries(
 export async function queryStateVersionMeta(pool: pg.Pool): Promise<{
   version: number
   updatedAt: string | null
+  lastWriteIds: string[]
 }> {
   const res = await pool.query<{
     version: string | number
     updated_at: Date
-  }>("SELECT version, updated_at FROM sipetri_app_state WHERE id = 'primary'")
+    last_write_ids?: unknown
+    state_json?: PersistedReportingState
+  }>(
+    "SELECT version, updated_at, state_json->'_lastWriteIds' AS last_write_ids FROM sipetri_app_state WHERE id = 'primary'",
+  )
   const row = res.rows[0]
-  if (!row) return { version: 0, updatedAt: null }
+  if (!row) return { version: 0, updatedAt: null, lastWriteIds: [] }
+  const rawIds = Array.isArray(row.last_write_ids)
+    ? row.last_write_ids
+    : Array.isArray(row.state_json?._lastWriteIds)
+      ? row.state_json._lastWriteIds
+      : []
   return {
     version: Number(row.version ?? 0),
     updatedAt: row.updated_at.toISOString(),
+    lastWriteIds: rawIds.filter((v): v is string => typeof v === "string"),
   }
 }

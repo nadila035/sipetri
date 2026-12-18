@@ -14,6 +14,7 @@ import { createSlidingRateLimiter, RealtimeEventHub } from "./integration.ts"
 import {
   applySecurityHeaders,
   HttpRequestError,
+  hasRawPathTraversal,
   resolveRequestUrl,
   sendJson,
 } from "./middleware/http.ts"
@@ -119,6 +120,17 @@ export function createApiApp(options?: {
     res: ServerResponse,
   ): Promise<void> {
     const fallbackHost = `${config.api.host}:${config.api.port}`
+    if (hasRawPathTraversal(req)) {
+      res.statusCode = 400
+      res.setHeader("Content-Type", "application/json; charset=utf-8")
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: "Path permintaan tidak valid.",
+        }),
+      )
+      return
+    }
     const url = resolveRequestUrl(req, fallbackHost)
     const pathname = url.pathname
     const method = (req.method || "GET").toUpperCase()

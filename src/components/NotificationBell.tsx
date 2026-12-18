@@ -44,48 +44,23 @@ export function NotificationBell({
   const [allOpen, setAllOpen] = useState(false)
   const [filterTab, setFilterTab] = useState<"Semua" | "Belum dibaca">("Semua")
   const userReadKey = getUserReadStorageKey(session)
-  const isStaffRecipient = recipient === "staff"
   const [readIds, setReadIds] = useState<string[]>(() =>
-    isStaffRecipient
-      ? loadStoredStringArray(userReadKey)
-      : [
-          ...loadStoredStringArray(userReadKey),
-          ...loadStoredStringArray(legacyStorageKey),
-        ],
+    loadStoredStringArray(userReadKey),
   )
   const [saveError, setSaveError] = useState(false)
 
   useEffect(() => {
-    setReadIds(
-      isStaffRecipient
-        ? loadStoredStringArray(userReadKey)
-        : [
-            ...loadStoredStringArray(userReadKey),
-            ...loadStoredStringArray(legacyStorageKey),
-          ],
-    )
-  }, [userReadKey, legacyStorageKey, isStaffRecipient])
+    setReadIds(loadStoredStringArray(userReadKey))
+  }, [userReadKey, legacyStorageKey])
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
-      if (
-        event.key !== userReadKey &&
-        (isStaffRecipient || event.key !== legacyStorageKey)
-      ) {
-        return
-      }
-      setReadIds(
-        isStaffRecipient
-          ? loadStoredStringArray(userReadKey)
-          : [
-              ...loadStoredStringArray(userReadKey),
-              ...loadStoredStringArray(legacyStorageKey),
-            ],
-      )
+      if (event.key !== userReadKey) return
+      setReadIds(loadStoredStringArray(userReadKey))
     }
     window.addEventListener("storage", handleStorage)
     return () => window.removeEventListener("storage", handleStorage)
-  }, [userReadKey, legacyStorageKey, isStaffRecipient])
+  }, [userReadKey])
 
   useDialog(allOpen, () => setAllOpen(false), ".notification-all-overlay")
 
@@ -126,6 +101,7 @@ export function NotificationBell({
     quarter: data.quarter,
     sessionSubUnit: effectiveSubUnit,
     legacyReadKeys: readIds,
+    accountCreatedAt: session?.createdAt,
     nowMs,
   })
 
@@ -140,7 +116,11 @@ export function NotificationBell({
     )
     if (newKeys.length === 0) return
 
-    const prevReadIds = readIds
+    const storedNewKeySet = new Set(
+      targets
+        .filter((t) => !t.isSyntheticReminder && !t.legacyReadKey)
+        .map((t) => t.notification.id),
+    )
     const nextUserRead = [
       ...new Set([...loadStoredStringArray(userReadKey), ...newKeys]),
     ]
@@ -153,9 +133,7 @@ export function NotificationBell({
       setSaveError(true)
     }
 
-    const storedIds = targets
-      .filter((t) => !t.isSyntheticReminder && !t.legacyReadKey)
-      .map((t) => t.notification.id)
+    const storedIds = Array.from(storedNewKeySet)
     if (storedIds.length > 0) {
       const acknowledgedAt = new Date().toISOString()
       const acknowledgedBy =
@@ -174,9 +152,13 @@ export function NotificationBell({
         ),
       }))
       if (!saved.ok) {
-        setReadIds(prevReadIds)
+        // Only remove the keys from this failed call so concurrent optimistic reads stay intact
+        setReadIds((prev) => prev.filter((k) => !storedNewKeySet.has(k)))
         try {
-          localStorage.setItem(userReadKey, JSON.stringify(prevReadIds))
+          const currentStored = loadStoredStringArray(userReadKey).filter(
+            (k) => !storedNewKeySet.has(k),
+          )
+          localStorage.setItem(userReadKey, JSON.stringify(currentStored))
         } catch {
           // Ignore storage rollback error
         }

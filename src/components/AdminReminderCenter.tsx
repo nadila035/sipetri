@@ -112,13 +112,22 @@ export function AdminReminderModal({
     "Semua" | "Aktif" | "Diarsipkan"
   >("Semua")
   const [lastPresetSeq, setLastPresetSeq] = useState(0)
+  const [actionBusy, setActionBusy] = useState(false)
 
   useDialog(
     open,
     () => {
-      if (!sendingReminder) onClose()
+      if (!sendingReminder && !actionBusy && !deleteConfirmTarget) onClose()
     },
     ".admin-reminder-overlay",
+  )
+
+  useDialog(
+    Boolean(deleteConfirmTarget),
+    () => {
+      if (!actionBusy) setDeleteConfirmTarget(null)
+    },
+    ".admin-reminder-delete-overlay",
   )
 
   useEffect(() => {
@@ -389,26 +398,30 @@ export function AdminReminderModal({
     }
 
     setSendingReminder(true)
-    const saved = await saveStateNow(
-      (current) => ({
-        ...current,
-        notifications: appendNotifications(
-          current.notifications,
-          result.notification,
-        ),
-      }),
-      {
-        action: "reminder_broadcast",
-        entityType: "notification",
-        entityId: result.notification.id,
-        summary: `Admin mengirim pengingat "${result.notification.title}" ke ${result.notification.unitLabel || "unit"}.`,
-        details: {
-          targetScope,
-          targetCount: resolvedUnits.length,
+    let saved: { ok: boolean; error?: string } = { ok: false }
+    try {
+      saved = await saveStateNow(
+        (current) => ({
+          ...current,
+          notifications: appendNotifications(
+            current.notifications,
+            result.notification,
+          ),
+        }),
+        {
+          action: "reminder_broadcast",
+          entityType: "notification",
+          entityId: result.notification.id,
+          summary: `Admin mengirim pengingat "${result.notification.title}" ke ${result.notification.unitLabel || "unit"}.`,
+          details: {
+            targetScope,
+            targetCount: resolvedUnits.length,
+          },
         },
-      },
-    )
-    setSendingReminder(false)
+      )
+    } finally {
+      setSendingReminder(false)
+    }
 
     if (!saved.ok) {
       setFormError(
@@ -435,14 +448,21 @@ export function AdminReminderModal({
   }
 
   const handleToggleActive = async (id: string, nextActive: boolean) => {
-    const saved = await saveStateNow((current) => ({
-      ...current,
-      notifications: setAdminReminderActive(
-        current.notifications,
-        id,
-        nextActive,
-      ),
-    }))
+    if (actionBusy || sendingReminder) return
+    setActionBusy(true)
+    let saved: { ok: boolean; error?: string } = { ok: false }
+    try {
+      saved = await saveStateNow((current) => ({
+        ...current,
+        notifications: setAdminReminderActive(
+          current.notifications,
+          id,
+          nextActive,
+        ),
+      }))
+    } finally {
+      setActionBusy(false)
+    }
     if (!saved.ok) {
       notify(saved.error || "Gagal memperbarui status pengingat.", "error")
       return
@@ -457,14 +477,26 @@ export function AdminReminderModal({
     )
   }
 
-  const commitDeleteReminder = async (id: string) => {
-    const saved = await saveStateNow((current) => ({
-      ...current,
-      notifications: deleteAdminReminder(current.notifications, id),
-    }))
+  const commitDeleteReminder = async (id: string): Promise<boolean> => {
+    if (actionBusy || sendingReminder) return false
+    setActionBusy(true)
+    let saved: { ok: boolean; error?: string } = { ok: false }
+    try {
+      const deletedAt = new Date().toISOString()
+      saved = await saveStateNow((current) => ({
+        ...current,
+        notifications: deleteAdminReminder(current.notifications, id),
+        deletedNotificationIds: {
+          ...(current.deletedNotificationIds ?? {}),
+          [id]: deletedAt,
+        },
+      }))
+    } finally {
+      setActionBusy(false)
+    }
     if (!saved.ok) {
       notify(saved.error || "Gagal menghapus pengingat di server.", "error")
-      return
+      return false
     }
     localNotificationTransport.publishEvent({
       type: "reminder_status_changed",
@@ -472,6 +504,7 @@ export function AdminReminderModal({
       active: false,
     })
     notify("Pengingat dihapus.")
+    return true
   }
 
   const handleDelete = (id: string, titleText: string, stillActive: boolean) => {
@@ -1017,7 +1050,10 @@ export function AdminReminderModal({
         type="button"
         className="overlay-close"
         aria-label="Tutup siaran pengingat"
-        onClick={onClose}
+        disabled={sendingReminder || actionBusy}
+        onClick={() => {
+          if (!sendingReminder && !actionBusy) onClose()
+        }}
       />
       {deleteConfirmTarget && (
         <div
@@ -1036,6 +1072,7 @@ export function AdminReminderModal({
               <button
                 type="button"
                 className="secondary-button"
+                disabled={actionBusy}
                 onClick={() => setDeleteConfirmTarget(null)}
               >
                 Batal
@@ -1043,13 +1080,14 @@ export function AdminReminderModal({
               <button
                 type="button"
                 className="primary-button is-danger-btn"
-                onClick={() => {
+                disabled={actionBusy}
+                onClick={async () => {
                   const id = deleteConfirmTarget.id
+                  await commitDeleteReminder(id)
                   setDeleteConfirmTarget(null)
-                  void commitDeleteReminder(id)
                 }}
               >
-                Ya, Hapus Pengingat
+                {actionBusy ? "Menghapus..." : "Ya, Hapus Pengingat"}
               </button>
             </div>
           </div>
@@ -1057,7 +1095,10 @@ export function AdminReminderModal({
             type="button"
             className="overlay-close"
             aria-label="Tutup konfirmasi hapus pengingat"
-            onClick={() => setDeleteConfirmTarget(null)}
+            disabled={actionBusy}
+            onClick={() => {
+              if (!actionBusy) setDeleteConfirmTarget(null)
+            }}
           />
         </div>
       )}

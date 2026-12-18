@@ -20,7 +20,7 @@ export function useDialog(
     const controls = () =>
       Array.from(
         dialog?.querySelectorAll<HTMLElement>(
-          "button, input, select, textarea, a[href]",
+          "button:not(.overlay-close), input, select, textarea, a[href]",
         ) ?? [],
       ).filter(
         (el) => !el.hasAttribute("disabled") && el.getClientRects().length > 0,

@@ -392,10 +392,19 @@ test("Modular ApiApp routes handle Vercel rewrite health, meta_only state, serve
           rows: [{ database: "neondb", server_time: new Date("2026-12-16T00:00:00.000Z") }],
         }
       }
-      if (normalized.includes("SELECT version, updated_at FROM sipetri_app_state")) {
+      if (
+        normalized.includes("SELECT version, updated_at") &&
+        normalized.includes("FROM sipetri_app_state")
+      ) {
         return {
           rowCount: 1,
-          rows: [{ version: 42, updated_at: new Date("2026-12-16T00:00:00.000Z") }],
+          rows: [
+            {
+              version: 42,
+              updated_at: new Date("2026-12-16T00:00:00.000Z"),
+              last_write_ids: [],
+            },
+          ],
         }
       }
       if (normalized.includes("SELECT COUNT(*)")) {
@@ -1643,6 +1652,181 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
       headers: { Cookie: adminLogin.cookie },
     })
     assert.equal(delMappedRes.status, 200)
+
+    // 13. QA 9 remaining items: raw path traversal, strict magic bytes, evidenceFile validation, X-Expected-User 409, writeId meta, createdAt
+    const rawTraversalRes = await fetch(`${baseUrl}/api/evidence/..%2fstate`, {
+      headers: { Cookie: adminLogin.cookie },
+    })
+    assert.equal(rawTraversalRes.status, 400)
+
+    const vercelRewriteTraversal = await fetch(
+      `${baseUrl}/api?__path=evidence/..%2fstate`,
+      { headers: { Cookie: adminLogin.cookie } },
+    )
+    assert.equal(vercelRewriteTraversal.status, 400)
+
+    const nestedEvidencePath = await fetch(`${baseUrl}/api/evidence/a/b`, {
+      headers: { Cookie: adminLogin.cookie },
+    })
+    assert.equal(nestedEvidencePath.status, 400)
+
+    const badUploads = [
+      { filename: "evil.exe.pdf", mimeType: "application/pdf", dataBase64: validPdfBytes },
+      { filename: "badver.pdf", mimeType: "application/pdf", dataBase64: Buffer.from("%PDF-1.X\n%test").toString("base64") },
+      { filename: "short.png", mimeType: "image/png", dataBase64: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).toString("base64") },
+      { filename: "short.jpg", mimeType: "image/jpeg", dataBase64: Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString("base64") },
+      { filename: "fake.webp", mimeType: "image/webp", dataBase64: Buffer.from("RIFF\x00\x00\x00\x00WEBPFAKE12345678", "latin1").toString("base64") },
+      {
+        filename: "nocd.docx",
+        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        dataBase64: Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(80)]).toString("base64"),
+      },
+    ]
+    for (const payload of badUploads) {
+      const r = await fetch(`${baseUrl}/api/evidence`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminLogin.cookie },
+        body: JSON.stringify(payload),
+      })
+      assert.equal(r.status, 400, `Expected 400 for invalid evidence upload ${payload.filename}`)
+    }
+
+    // PUT /api/state rejects generic https:// evidenceFile.url and traversal link
+    const putExternalEvFile = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: adminLogin.cookie },
+      body: JSON.stringify({
+        data: {
+          ...appStateRow.state_json,
+          records: [
+            {
+              id: "LTW-I-2026-BPTI-PMA",
+              type: "Laporan Triwulan",
+              title: "Laporan Realisasi Triwulan I",
+              period: "Triwulan I · 2026",
+              unit: "BPTI",
+              parentUnit: "PMA",
+              subUnit: "BPTI",
+              sentAt: "10/03/2026",
+              status: "Menunggu",
+              progress: 100,
+              items: [],
+              triwulanPrograms: [
+                {
+                  id: "p1",
+                  strategicGoal: "Sasaran Aktif 2026",
+                  program: "Prog 1",
+                  sasaranList: [
+                    {
+                      id: "s1",
+                      target: "T1",
+                      percentage: "100",
+                      stage: "S",
+                      realization: "R",
+                      evidence: "https://example.com/ok",
+                      evidenceFile: {
+                        id: "ev1",
+                        name: "x.pdf",
+                        mimeType: "application/pdf",
+                        size: 10,
+                        url: "https://evil.com/x.pdf",
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        baseVersion: appStateRow.version,
+      }),
+    })
+    assert.equal(putExternalEvFile.status, 400)
+
+    const putTraversalLink = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: adminLogin.cookie },
+      body: JSON.stringify({
+        data: {
+          ...appStateRow.state_json,
+          records: [
+            {
+              id: "LTW-I-2026-BPTI-PMA",
+              type: "Laporan Triwulan",
+              title: "Laporan Realisasi Triwulan I",
+              period: "Triwulan I · 2026",
+              unit: "BPTI",
+              parentUnit: "PMA",
+              subUnit: "BPTI",
+              sentAt: "10/03/2026",
+              status: "Menunggu",
+              progress: 100,
+              items: [],
+              triwulanPrograms: [
+                {
+                  id: "p1",
+                  strategicGoal: "Sasaran Aktif 2026",
+                  program: "Prog 1",
+                  sasaranList: [
+                    {
+                      id: "s1",
+                      target: "T1",
+                      percentage: "100",
+                      stage: "S",
+                      realization: "R",
+                      evidence: "https://example.com/../../etc/passwd",
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        baseVersion: appStateRow.version,
+      }),
+    })
+    assert.equal(putTraversalLink.status, 400)
+
+    // X-Expected-User mismatch returns 409 SESSION_MISMATCH
+    const mismatchRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+        "X-Expected-User": "bpti",
+      },
+      body: JSON.stringify({
+        data: appStateRow.state_json,
+        baseVersion: appStateRow.version,
+      }),
+    })
+    assert.equal(mismatchRes.status, 409)
+    const mismatchBody = await mismatchRes.json()
+    assert.equal(mismatchBody.code, "SESSION_MISMATCH")
+
+    // writeId appears in GET /api/state?meta_only=1 lastWriteIds
+    const testWriteId = "qa-write-id-check-1"
+    const writeRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+        "X-Expected-User": "admin",
+      },
+      body: JSON.stringify({
+        data: appStateRow.state_json,
+        baseVersion: appStateRow.version,
+        writeId: testWriteId,
+      }),
+    })
+    assert.equal(writeRes.status, 200)
+    const metaRes = await fetch(`${baseUrl}/api/state?meta_only=1`, {
+      headers: { Cookie: adminLogin.cookie },
+    })
+    assert.equal(metaRes.status, 200)
+    const metaBody = await metaRes.json()
+    assert.ok(Array.isArray(metaBody.lastWriteIds))
+    assert.ok(metaBody.lastWriteIds.includes(testWriteId))
   } finally {
     await new Promise((resolve) => server.close(resolve))
     await app.close()

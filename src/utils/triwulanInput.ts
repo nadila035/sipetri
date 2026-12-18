@@ -26,7 +26,7 @@ const STORAGE_PROVIDERS: { pattern: RegExp; label: string }[] = [
 
 export function isUploadedEvidenceUrl(raw?: string | null): boolean {
   const value = (raw ?? "").trim()
-  return /^\/api\/evidence\/[a-zA-Z0-9_-]+$/.test(value)
+  return /^\/api\/evidence\/[a-zA-Z0-9_-]{4,80}$/.test(value)
 }
 
 export function checkEvidenceLink(
@@ -63,6 +63,13 @@ export function checkEvidenceLink(
       ok: false,
       provider: "",
       message: "Tautan bukti tidak boleh mengandung spasi.",
+    }
+  }
+  if (/(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%252e|[\\]|%5c|%00|\u0000/i.test(value)) {
+    return {
+      ok: false,
+      provider: "",
+      message: "Tautan bukti mengandung pola path traversal yang tidak diizinkan.",
     }
   }
   let parsed: URL

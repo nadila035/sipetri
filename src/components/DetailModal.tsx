@@ -8,6 +8,7 @@ import {
   formatDisplayDocumentCode,
   getSasaranKinerjaDisplayRows,
   getTriwulanDisplayRows,
+  stripLegacyTriwulanNote,
 } from "../utils/format"
 import { realStatusCssTone } from "../utils/statusRules"
 import { isUploadedEvidenceUrl } from "../utils/triwulanInput"
@@ -64,10 +65,16 @@ export function DetailModal({
   onOpenReview,
   onUndoValidation,
 }: DetailModalProps) {
-  const { data } = useReporting()
+  const { data, nowMs } = useReporting()
   const [evidencePreview, setEvidencePreview] =
     useState<EvidencePreviewTarget | null>(null)
-  useDialog(!!record && !evidencePreview, onClose, ".detail-overlay")
+  useDialog(
+    !!record,
+    () => {
+      if (!evidencePreview) onClose()
+    },
+    ".detail-overlay",
+  )
   if (!record) return null
   const canEdit = editing && !revisionLocked
   const isUnsavedTemp = isDraftPreview && record.id === "PRATINJAU-SEMENTARA"
@@ -278,6 +285,7 @@ export function DetailModal({
   }
 
   return (
+    <>
     <div
       className="detail-overlay"
       role="dialog"
@@ -521,7 +529,10 @@ export function DetailModal({
             })()
           ) : (
             (() => {
-              const displayRows = getTriwulanDisplayRows(record)
+              const displayRows = getTriwulanDisplayRows(record, {
+                periods: data.periods,
+                nowMs,
+              })
               const spans = computeTableMergeSpans(displayRows)
               const cols = getTriwulanColumnHeaders(docYear)
               return (
@@ -696,8 +707,12 @@ export function DetailModal({
                                   {sas.completionLabel}
                                 </span>
                               )}
-                              {sas.lateStatus &&
-                                sas.lateStatus !== "Tepat Waktu" && (
+                              {((sas.realStatus &&
+                                sas.realStatus !== "Selesai" &&
+                                sas.realStatus !==
+                                  "Belum Selesai dan Belum Terlewat") ||
+                                (sas.lateStatus &&
+                                  sas.lateStatus !== "Tepat Waktu")) && (
                                   <span
                                     className={`late-badge is-real-${realStatusCssTone(
                                       sas.realStatus ??
@@ -718,7 +733,9 @@ export function DetailModal({
                                 )}
                               {renderEditableCell(
                                 row.notesItemIdx,
-                                sas.notes,
+                                canEdit
+                                  ? sas.notes
+                                  : stripLegacyTriwulanNote(sas.notes) || "-",
                                 `Revisi Keterangan #${row.rowNumber}`,
                               )}
                             </td>
@@ -955,11 +972,12 @@ export function DetailModal({
           )}
         </div>
       </aside>
-      <EvidencePreviewModal
-        target={evidencePreview}
-        onClose={() => setEvidencePreview(null)}
-      />
     </div>
+    <EvidencePreviewModal
+      target={evidencePreview}
+      onClose={() => setEvidencePreview(null)}
+    />
+    </>
   )
 }
 

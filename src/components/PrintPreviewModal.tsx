@@ -52,7 +52,7 @@ export function PrintPreviewModal({
   confirmSubmitTitle,
   onConfirmSubmit,
 }: PrintPreviewModalProps) {
-  const { data } = useReporting()
+  const { data, nowMs } = useReporting()
   useDialog(!!record, onClose, ".print-preview")
   if (!record) return null
   const goalCodeMap = buildGoalCodeLookup(data.strategicGoals ?? [])
@@ -294,7 +294,10 @@ export function PrintPreviewModal({
           )
         })()
         : (() => {
-          const displayRows = getTriwulanDisplayRows(record)
+          const displayRows = getTriwulanDisplayRows(record, {
+            periods: data.periods,
+            nowMs,
+          })
           const spans = computeTableMergeSpans(displayRows)
           return (
             <table className="official-report-table triwulan-official-table triwulan-color-print-table">
@@ -566,7 +569,7 @@ export function PrintPreviewModal({
               <button
                 type="button"
                 className="print-modal-print-btn"
-                onClick={() => printRecordPdf(record)}
+                onClick={() => printRecordPdf(record, { periods: data.periods, nowMs, strategicGoals: data.strategicGoals })}
               >
                 <Icon name="printer" size={15} />
                 <span>Cetak / PDF</span>
@@ -614,7 +617,7 @@ export function PrintPreviewModal({
           <button
             type="button"
             className={onConfirmSubmit ? undefined : "print-now"}
-            onClick={() => printRecordPdf(record)}
+            onClick={() => printRecordPdf(record, { periods: data.periods, nowMs, strategicGoals: data.strategicGoals })}
           >
             <Icon name="report" size={16} /> Cetak / Simpan PDF
           </button>

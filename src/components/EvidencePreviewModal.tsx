@@ -68,7 +68,7 @@ export function EvidencePreviewModal({
       ? localAttachment
       : target?.attachment
   const url = (attachment?.url || target?.url || "").trim()
-  const isUploaded = Boolean(attachment || isUploadedEvidenceUrl(url))
+  const isUploaded = isUploadedEvidenceUrl(url)
 
   // Sniff Content-Type for uploaded files when attachment metadata was omitted
   useEffect(() => {

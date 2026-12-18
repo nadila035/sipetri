@@ -48,7 +48,13 @@ export function AccountInfoModal({
     }
   }, [open])
 
-  useDialog(open, onClose, ".account-info-overlay")
+  useDialog(
+    open,
+    () => {
+      if (!pwSaving) onClose()
+    },
+    ".account-info-overlay",
+  )
   if (!open) return null
 
   const monitoredList = session.monitoredSubUnits ?? []
@@ -310,7 +316,12 @@ export function AccountInfoModal({
         </section>
 
         <div className="submit-success-actions">
-          <button type="button" className="primary-button" onClick={onClose}>
+          <button
+            type="button"
+            className="primary-button"
+            disabled={pwSaving}
+            onClick={onClose}
+          >
             Tutup
           </button>
         </div>
@@ -319,7 +330,10 @@ export function AccountInfoModal({
         type="button"
         className="overlay-close"
         aria-label="Tutup informasi akun"
-        onClick={onClose}
+        disabled={pwSaving}
+        onClick={() => {
+          if (!pwSaving) onClose()
+        }}
       />
     </div>
   )

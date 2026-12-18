@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useDialog } from "../utils/useDialog"
 import { pushWorkspaceUrl } from "../utils/routes"
 import {
   confirmNavigation,
-  useUnsavedChanges,
+  useConfirmableUnsavedChanges,
 } from "../utils/useUnsavedChanges"
 import { collectReportingYears, useReporting } from "../ReportingContext"
 import { Icon } from "../components/Icon"
@@ -55,6 +55,7 @@ import {
   appendNotifications,
   createAppNotification,
   formatRecordUnitLabel,
+  markNotificationsActedForRecord,
 } from "../utils/notifications"
 import {
   describePeriodLockReason,
@@ -125,7 +126,7 @@ export function RiwayatLaporan({
   const [status, setStatus] = useState<"Semua" | HistoryStatus>(initialStatus)
   const [yearFilter, setYearFilter] = useState(data.year)
   const [evidenceStatusFilter, setEvidenceStatusFilter] =
-    useState<EvidenceStatusFilter>("Disetujui")
+    useState<EvidenceStatusFilter>("all")
   const [query, setQuery] = useState("")
   const yearOptions = collectReportingYears(data)
   const [selected, setSelected] = useState<HistoryRecord | null>(null)
@@ -137,6 +138,8 @@ export function RiwayatLaporan({
   const [editing, setEditing] = useState(false)
   const [edits, setEdits] = useState<Record<number, string>>({})
   const [revisionError, setRevisionError] = useState("")
+  const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
 
   const scopedRecords = !isPimpinan
     ? ownRecords
@@ -178,7 +181,10 @@ export function RiwayatLaporan({
       (item, index) => (edits[index] ?? item.value) !== item.value,
     ),
   )
-  useUnsavedChanges(hasRevisionEdits)
+  useConfirmableUnsavedChanges(
+    hasRevisionEdits,
+    "Ada perubahan revisi yang belum dikirim. Tetap keluar dari halaman ini?",
+  )
 
   const filtered = scopedRecords.filter(
     (record) =>
@@ -205,36 +211,38 @@ export function RiwayatLaporan({
     [scopedRecords, yearFilter],
   )
 
-  const evidenceStatusCounts = useMemo(() => {
-    const baseRecords = scopedRecords.filter(
-      (r) =>
-        !childUnitFilter ||
-        scope === "own" ||
-        matchesScopedUnitFilter(
-          r.subUnit || r.unit,
-          childUnitFilter,
-          r.parentUnit,
-        ),
-    )
-    return summarizeEvidenceCountsByStatus(baseRecords, {
-      year: yearFilter,
-      query,
-    })
-  }, [scopedRecords, yearFilter, query, childUnitFilter, scope])
+  const unitScopedEvidenceRecords = useMemo(
+    () =>
+      scopedRecords.filter(
+        (r) =>
+          !childUnitFilter ||
+          scope === "own" ||
+          matchesScopedUnitFilter(
+            r.subUnit || r.unit,
+            childUnitFilter,
+            r.parentUnit,
+          ),
+      ),
+    [scopedRecords, childUnitFilter, scope],
+  )
+
+  const evidenceStatusCounts = useMemo(
+    () =>
+      summarizeEvidenceCountsByStatus(unitScopedEvidenceRecords, {
+        year: yearFilter,
+        query,
+      }),
+    [unitScopedEvidenceRecords, yearFilter, query],
+  )
 
   const verifiedEvidenceList = useMemo(
     () =>
-      collectEvidenceArchiveByStatus(scopedRecords, {
+      collectEvidenceArchiveByStatus(unitScopedEvidenceRecords, {
         year: yearFilter,
         query,
         status: evidenceStatusFilter,
-      }).filter(
-        (ev) =>
-          !childUnitFilter ||
-          scope === "own" ||
-          matchesScopedUnitFilter(ev.subUnit, childUnitFilter, ev.parentUnit),
-      ),
-    [scopedRecords, yearFilter, query, childUnitFilter, scope, evidenceStatusFilter],
+      }),
+    [unitScopedEvidenceRecords, yearFilter, query, evidenceStatusFilter],
   )
   const evidenceCounts = useMemo(
     () => summarizeEvidenceArchiveCounts(verifiedEvidenceList),
@@ -264,7 +272,9 @@ export function RiwayatLaporan({
 
   useDialog(
     Boolean(pendingConfirmAction),
-    () => setPendingConfirmAction(null),
+    () => {
+      if (!submitting) setPendingConfirmAction(null)
+    },
     ".riwayat-confirm-overlay",
   )
 
@@ -307,7 +317,7 @@ export function RiwayatLaporan({
   }, [openRecordRequest, lastRecordSeq, visibleRecords, data.records, session, notify])
 
   const exportExcel = (record: HistoryRecord) => {
-    notify(exportRecordExcel(record))
+    notify(exportRecordExcel(record, { periods: data.periods, nowMs }))
   }
 
   const requestSaveRevision = () => {
@@ -340,127 +350,178 @@ export function RiwayatLaporan({
   }
 
   const commitSaveRevision = async () => {
-    setConfirmInfo(null)
+    if (submittingRef.current) return
     if (
       !selected ||
       !canEditRecordForSession(selected, session) ||
       selected.status !== "Revisi" ||
       revisionLocked
-    )
-      return
-    const nowIso = new Date().toISOString()
-    const revised = reviseRecord(selected, edits, session?.displayName)
-    const updated: HistoryRecord = {
-      ...revised,
-      updatedAt: nowIso,
-      author: session?.displayName || revised.author,
-    }
-    const unitLabel = formatRecordUnitLabel(updated)
-    const targetSubUnit = updated.subUnit || updated.unit
-    const revisionRound = (updated.reviews ?? []).filter(
-      (rev) => rev.action === "Revisi",
-    ).length
-    const adminNotif = createAppNotification({
-      recipient: "admin",
-      category: "revision_resubmitted",
-      title: updated.title,
-      message: `${unitLabel} · ${updated.period}${revisionRound > 0 ? ` · Putaran ke-${revisionRound}` : ""} siap diperiksa kembali.`,
-      actor: `${updated.author || "Staf Unit"} (${unitLabel})`,
-      targetMenu:
-        updated.type === "Sasaran Kinerja"
-          ? "Verifikasi Sasaran Kinerja"
-          : "Verifikasi Laporan Triwulan",
-      recordId: updated.id,
-      unitLabel,
-      periodLabel: updated.period,
-    })
-
-    const saved = await saveStateNow(
-      (current) => {
-        const droppedDrafts: Record<string, string> = {}
-        const nextRecords = current.records
-          .filter((item) => {
-            const isCompanionDraft =
-              item.status === "Draf" &&
-              item.type === updated.type &&
-              item.period === updated.period &&
-              recordMatchesUnitCode(item, targetSubUnit)
-            if (isCompanionDraft) {
-              droppedDrafts[item.id] = nowIso
-              return false
-            }
-            return true
-          })
-          .map((item) => (item.id === selected.id ? updated : item))
-        const nextDeleted = {
-          ...(current.deletedRecordIds ?? {}),
-          ...droppedDrafts,
-        }
-        delete nextDeleted[updated.id]
-        return {
-          ...current,
-          records: nextRecords,
-          deletedRecordIds: nextDeleted,
-          notifications: appendNotifications(current.notifications, adminNotif),
-        }
-      },
-      {
-        action: "revision_resubmitted",
-        entityType: "document",
-        entityId: updated.id,
-        summary: `${unitLabel} mengirim ulang perbaikan ${updated.title} (${updated.period}) ke antrean Admin.`,
-      },
-    )
-
-    if (!saved.ok) {
-      const msg =
-        saved.error ||
-        "Gagal mengirim ulang perbaikan ke server. Periksa koneksi lalu coba lagi."
-      setRevisionError(msg)
-      notify(msg, "error")
+    ) {
+      setConfirmInfo(null)
       return
     }
+    submittingRef.current = true
+    setSubmitting(true)
+    try {
+      const targetRecord = selected
+      const nowIso = new Date().toISOString()
+      const revised = reviseRecord(targetRecord, edits, session?.displayName, {
+        periods: data.periods,
+        nowMs,
+      })
+      const updated: HistoryRecord = {
+        ...revised,
+        updatedAt: nowIso,
+        author: session?.displayName || revised.author,
+      }
+      const unitLabel = formatRecordUnitLabel(updated)
+      const targetSubUnit = updated.subUnit || updated.unit
+      const revisionRound = (updated.reviews ?? []).filter(
+        (rev) => rev.action === "Revisi",
+      ).length
+      const adminNotif = createAppNotification({
+        recipient: "admin",
+        category: "revision_resubmitted",
+        title: updated.title,
+        message: `${unitLabel} · ${updated.period}${revisionRound > 0 ? ` · Putaran ke-${revisionRound}` : ""} siap diperiksa kembali.`,
+        actor: `${updated.author || "Staf Unit"} (${unitLabel})`,
+        targetMenu:
+          updated.type === "Sasaran Kinerja"
+            ? "Verifikasi Sasaran Kinerja"
+            : "Verifikasi Laporan Triwulan",
+        recordId: updated.id,
+        unitLabel,
+        periodLabel: updated.period,
+      })
 
-    setSelected(null)
-    setEditing(false)
-    setSuccessInfo({
-      title: "Perbaikan Revisi Berhasil Dikirim",
-      subtitle:
-        "Hasil perbaikan telah tersimpan di server dan masuk kembali ke antrean verifikasi Admin.",
-      documentTitle: updated.title,
-      period: updated.period,
-      unit: updated.unit,
-      sentAt: new Date().toLocaleString("id-ID"),
-      statusLabel: "Menunggu Verifikasi",
-    })
+      let applied = false
+      const saved = await saveStateNow(
+        (current) => {
+          const liveTarget = current.records.find(
+            (item) => item.id === targetRecord.id,
+          )
+          if (!liveTarget || liveTarget.status !== "Revisi") {
+            return current
+          }
+          applied = true
+          const droppedDrafts: Record<string, string> = {}
+          const nextRecords = current.records
+            .filter((item) => {
+              const isCompanionDraft =
+                item.status === "Draf" &&
+                item.type === updated.type &&
+                item.period === updated.period &&
+                recordMatchesUnitCode(item, targetSubUnit)
+              if (isCompanionDraft) {
+                droppedDrafts[item.id] = nowIso
+                return false
+              }
+              return true
+            })
+            .map((item) => (item.id === targetRecord.id ? updated : item))
+          const nextDeleted = {
+            ...(current.deletedRecordIds ?? {}),
+            ...droppedDrafts,
+          }
+          delete nextDeleted[updated.id]
+          let nextNotifs = markNotificationsActedForRecord(
+            current.notifications,
+            targetRecord.id,
+            ["revision_requested", "validation_cancelled"],
+            "staff",
+            targetSubUnit,
+          )
+          if (updated.id !== targetRecord.id) {
+            nextNotifs = markNotificationsActedForRecord(
+              nextNotifs,
+              updated.id,
+              ["revision_requested", "validation_cancelled"],
+              "staff",
+              targetSubUnit,
+            )
+          }
+          return {
+            ...current,
+            records: nextRecords,
+            deletedRecordIds: nextDeleted,
+            notifications: appendNotifications(nextNotifs, adminNotif),
+          }
+        },
+        {
+          action: "revision_resubmitted",
+          entityType: "document",
+          entityId: updated.id,
+          summary: `${unitLabel} mengirim ulang perbaikan ${updated.title} (${updated.period}) ke antrean Admin.`,
+        },
+      )
+
+      if (!saved.ok || !applied) {
+        const msg = !saved.ok
+          ? saved.error ||
+            "Gagal mengirim ulang perbaikan ke server. Periksa koneksi lalu coba lagi."
+          : "Status dokumen sudah berubah di server (bukan lagi Revisi). Muat ulang halaman untuk melihat status terbaru."
+        setConfirmInfo(null)
+        setRevisionError(msg)
+        notify(msg, "error")
+        return
+      }
+
+      setConfirmInfo(null)
+      setSelected(null)
+      setEditing(false)
+      setSuccessInfo({
+        title: "Perbaikan Revisi Berhasil Dikirim",
+        subtitle:
+          "Hasil perbaikan telah tersimpan di server dan masuk kembali ke antrean verifikasi Admin.",
+        documentTitle: updated.title,
+        period: updated.period,
+        unit: updated.unit,
+        sentAt: new Date().toLocaleString("id-ID", {
+          timeZone: "Asia/Jakarta",
+        }),
+        statusLabel: "Menunggu Verifikasi",
+      })
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
+    }
   }
 
   const executeDeleteDraft = async (record: HistoryRecord) => {
-    const nowIso = new Date().toISOString()
-    const saved = await saveStateNow(
-      (current) => ({
-        ...current,
-        records: current.records.filter((r) => r.id !== record.id),
-        deletedRecordIds: {
-          ...(current.deletedRecordIds ?? {}),
-          [record.id]: nowIso,
+    if (submittingRef.current) return false
+    submittingRef.current = true
+    setSubmitting(true)
+    try {
+      const nowIso = new Date().toISOString()
+      const saved = await saveStateNow(
+        (current) => ({
+          ...current,
+          records: current.records.filter((r) => r.id !== record.id),
+          deletedRecordIds: {
+            ...(current.deletedRecordIds ?? {}),
+            [record.id]: nowIso,
+          },
+        }),
+        {
+          action: "draft_deleted",
+          entityType: "document",
+          entityId: record.id,
+          summary: `${session?.displayName || "Unit"} menghapus draf ${record.title} (${record.period}).`,
         },
-      }),
-      {
-        action: "draft_deleted",
-        entityType: "document",
-        entityId: record.id,
-        summary: `${session?.displayName || "Unit"} menghapus draf ${record.title} (${record.period}).`,
-      },
-    )
-    if (!saved.ok) {
-      notify(saved.error || "Gagal menghapus draf di server.", "error")
-      return
+      )
+      if (!saved.ok) {
+        notify(saved.error || "Gagal menghapus draf di server.", "error")
+        return false
+      }
+      if (selected?.id === record.id) {
+        setSelected(null)
+      }
+      notify(`Draf ${record.title} (${record.period}) berhasil dihapus.`)
+      return true
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
     }
-    if (selected?.id === record.id) {
-      setSelected(null)
-    }
-    notify(`Draf ${record.title} (${record.period}) berhasil dihapus.`)
   }
 
   const handleDeleteDraft = (record: HistoryRecord) => {
@@ -658,7 +719,9 @@ export function RiwayatLaporan({
               {tab === "Arsip Eviden" ? (
                 <>
                   Menampilkan <strong>{evidenceCounts.summaryLabel}</strong>{" "}
-                  terverifikasi
+                  {evidenceStatusFilter === "all"
+                    ? "dari seluruh status"
+                    : `berstatus ${formatStatusLabel(evidenceStatusFilter)}`}
                 </>
               ) : (
                 <>
@@ -684,7 +747,7 @@ export function RiwayatLaporan({
                   onClick={() => setTab(item)}
                 >
                   {item === "Arsip Eviden"
-                    ? `Arsip Eviden (${evidenceCounts.summaryLabel})`
+                    ? `Arsip Eviden (${evidenceStatusCounts.total.summaryLabel})`
                     : item}
                 </button>
               ))}
@@ -714,7 +777,7 @@ export function RiwayatLaporan({
                 <option value="Laporan Triwulan">Laporan Triwulan</option>
                 <option value="Sasaran Kinerja">Sasaran Kinerja</option>
                 <option value="Arsip Eviden">
-                  Arsip Eviden ({evidenceCounts.summaryLabel})
+                  Arsip Eviden ({evidenceStatusCounts.total.summaryLabel})
                 </option>
               </select>
             )}
@@ -732,19 +795,21 @@ export function RiwayatLaporan({
                 </option>
               ))}
             </select>
-            <select
-              id="riwayat-status"
-              name="statusFilter"
-              aria-label="Filter status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value as typeof status)}
-            >
-              <option value="Semua">Semua Status</option>
-              <option value="Draf">Draf</option>
-              <option value="Menunggu">Menunggu</option>
-              <option value="Disetujui">Sudah Dilaporkan</option>
-              <option value="Revisi">Revisi</option>
-            </select>
+            {tab !== "Arsip Eviden" && (
+              <select
+                id="riwayat-status"
+                name="statusFilter"
+                aria-label="Filter status"
+                value={status}
+                onChange={(e) => setStatus(e.target.value as typeof status)}
+              >
+                <option value="Semua">Semua Status</option>
+                <option value="Draf">Draf</option>
+                <option value="Menunggu">Menunggu</option>
+                <option value="Disetujui">Sudah Dilaporkan</option>
+                <option value="Revisi">Revisi</option>
+              </select>
+            )}
           </div>
         </div>
 
@@ -882,11 +947,15 @@ export function RiwayatLaporan({
               </div>
             ) : (
               <div className="empty-history" role="status">
-                <strong>Belum ada berkas eviden berstatus Sudah Dilaporkan</strong>
+                <strong>
+                  {evidenceStatusFilter === "all"
+                    ? "Belum ada berkas atau tautan eviden pada filter ini"
+                    : `Belum ada eviden berstatus ${formatStatusLabel(evidenceStatusFilter)}`}
+                </strong>
                 <span>
-                  Tautan dan berkas eviden dari program kerja akan otomatis muncul
-                  di sini setelah Laporan Triwulan disahkan berstatus Sudah
-                  Dilaporkan oleh Admin.
+                  {evidenceStatusFilter === "all"
+                    ? "Tautan dan berkas eviden dari Laporan Triwulan yang dikirim (Menunggu, Revisi, maupun Sudah Dilaporkan) akan muncul di sini."
+                    : `Tidak ditemukan eviden dengan status ${formatStatusLabel(evidenceStatusFilter)} untuk tahun dan kata kunci yang dipilih.`}
                 </span>
               </div>
             )}
@@ -1186,7 +1255,10 @@ export function RiwayatLaporan({
       />
       <SubmitConfirmModal
         info={confirmInfo}
-        onCancel={() => setConfirmInfo(null)}
+        busy={submitting}
+        onCancel={() => {
+          if (!submitting) setConfirmInfo(null)
+        }}
         onConfirm={commitSaveRevision}
       />
       <SubmitSuccessModal
@@ -1239,6 +1311,7 @@ export function RiwayatLaporan({
               <button
                 type="button"
                 className="secondary-button"
+                disabled={submitting}
                 onClick={() => setPendingConfirmAction(null)}
               >
                 Kembali
@@ -1246,12 +1319,16 @@ export function RiwayatLaporan({
               <button
                 type="button"
                 className="admin-undo-confirm-btn"
-                onClick={() => {
+                disabled={submitting}
+                onClick={async () => {
                   const act = pendingConfirmAction
-                  setPendingConfirmAction(null)
                   if (act.kind === "deleteDraft") {
-                    void executeDeleteDraft(act.record)
-                  } else if (act.kind === "closeRevision") {
+                    await executeDeleteDraft(act.record)
+                    setPendingConfirmAction(null)
+                    return
+                  }
+                  setPendingConfirmAction(null)
+                  if (act.kind === "closeRevision") {
                     setSelected(null)
                     setEditing(false)
                     setRevisionError("")
@@ -1273,9 +1350,11 @@ export function RiwayatLaporan({
                 }}
               >
                 <span>
-                  {pendingConfirmAction.kind === "deleteDraft"
-                    ? "Ya, Hapus Draf"
-                    : "Ya, Batalkan Perubahan"}
+                  {submitting
+                    ? "Memproses..."
+                    : pendingConfirmAction.kind === "deleteDraft"
+                      ? "Ya, Hapus Draf"
+                      : "Ya, Batalkan Perubahan"}
                 </span>
               </button>
             </footer>
@@ -1284,7 +1363,10 @@ export function RiwayatLaporan({
             type="button"
             className="overlay-close"
             aria-label="Tutup dialog konfirmasi"
-            onClick={() => setPendingConfirmAction(null)}
+            disabled={submitting}
+            onClick={() => {
+              if (!submitting) setPendingConfirmAction(null)
+            }}
           />
         </div>
       )}

@@ -10,12 +10,23 @@ import {
   parsePercentValue,
 } from "./triwulanInput.ts"
 import { computeLateStatus } from "./annualSources.ts"
-import { compareQuarters, quarterFromMonth } from "./workflow.ts"
+import { resolveRecordSubmittedTimestamp } from "./statusRules.ts"
+import {
+  compareQuarters,
+  isPeriodClosedForOverdue,
+  quarterFromMonth,
+  resolveEffectiveOriginalDeadline,
+  type Period,
+} from "./workflow.ts"
 
 export function reviseRecord(
   record: HistoryRecord,
   edits: Record<number, string>,
   actorName?: string,
+  options?: {
+    periods?: Record<string, Period>
+    nowMs?: number
+  },
 ): HistoryRecord {
   if (record.status !== "Revisi") return record
 
@@ -49,6 +60,9 @@ export function reviseRecord(
 
   const recordQuarter =
     record.period?.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ?? ""
+  const recordYear = record.period?.match(/\b(\d{4})\b/)?.[1] ?? ""
+  const evalNowMs = options?.nowMs ?? Date.now()
+  const priorSubmittedMs = resolveRecordSubmittedTimestamp(record)
 
   const triwulanPrograms = record.triwulanPrograms?.map((p) => {
     let program = p.program
@@ -110,6 +124,13 @@ export function reviseRecord(
         s.targetQuarter ||
         quarterFromMonth(monthEnd || monthStart) ||
         startQ
+      const targetPeriod =
+        recordYear && options?.periods
+          ? options.periods[`${recordYear}-${targetQ}`]
+          : undefined
+      const originalDeadline = resolveEffectiveOriginalDeadline(targetPeriod)
+      const isTargetPeriodClosed =
+        Boolean(targetPeriod) && isPeriodClosedForOverdue(targetPeriod, evalNowMs)
       const computedLate = recordQuarter
         ? computeLateStatus({
             currentQuarter: recordQuarter,
@@ -119,6 +140,14 @@ export function reviseRecord(
               ? s.completedInQuarter
               : undefined,
             explicitOverride: s.adminLateNote ? s.lateStatus : undefined,
+            hasRealInput: true,
+            originalDeadline,
+            submittedAtMs:
+              recordQuarter === targetQ && !s.isLockedCompleted
+                ? (priorSubmittedMs ?? evalNowMs)
+                : null,
+            nowMs: evalNowMs,
+            isTargetPeriodClosed,
           })
         : s.lateStatus
 
@@ -221,7 +250,12 @@ export function reviseRecord(
       ? buildTriwulanItems(triwulanPrograms)
       : items
 
-  const nowIso = new Date().toISOString()
+  const nowDate = new Date(evalNowMs)
+  const nowIso = nowDate.toISOString()
+  const preservedFirstSubmittedAt =
+    record.firstSubmittedAt ||
+    record.submittedAt ||
+    (priorSubmittedMs ? new Date(priorSubmittedMs).toISOString() : nowIso)
 
   return {
     ...record,
@@ -229,7 +263,9 @@ export function reviseRecord(
     criteriaData,
     triwulanPrograms,
     status: "Menunggu",
-    sentAt: new Date().toLocaleString("id-ID"),
+    sentAt: nowDate.toLocaleString("id-ID", { timeZone: "Asia/Jakarta" }),
+    submittedAt: nowIso,
+    firstSubmittedAt: preservedFirstSubmittedAt,
     updatedAt: nowIso,
     reviews: [
       ...(record.reviews ?? []),

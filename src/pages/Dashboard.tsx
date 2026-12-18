@@ -7,6 +7,7 @@ import {
   getPeriodState,
 } from "../utils/workflow"
 import {
+  aggregateQuarterRealCondition,
   realStatusCssTone,
   summarizeQuarterRealCondition,
 } from "../utils/statusRules"
@@ -119,6 +120,32 @@ export function Dashboard({
       monitoringQuarter,
       canonicalOwnSubUnit,
       monitoredSubUnits,
+      nowMs,
+    ],
+  )
+  const leaderConditionSummary = useMemo(
+    () =>
+      hasLeaderMonitoring && leaderMonitoringSummary
+        ? aggregateQuarterRealCondition({
+            records: data.records,
+            quarter: monitoringQuarter,
+            year: monitoringYear,
+            periods: data.periods,
+            strategicGoals: data.strategicGoals ?? [],
+            allowedSubUnits: leaderMonitoringSummary.scopedUnits.map(
+              (u) => u.subUnit,
+            ),
+            nowMs,
+          })
+        : null,
+    [
+      hasLeaderMonitoring,
+      leaderMonitoringSummary,
+      data.records,
+      monitoringQuarter,
+      monitoringYear,
+      data.periods,
+      data.strategicGoals,
       nowMs,
     ],
   )
@@ -541,6 +568,7 @@ export function Dashboard({
               quarter: q,
               year,
               periods: data.periods,
+              strategicGoals: data.strategicGoals ?? [],
               nowMs,
             }).summaryText
           : ""
@@ -1465,8 +1493,8 @@ export function Dashboard({
               </strong>
               <small className="admin-dash-kpi-note">
                 {leaderMonitoringSummary.revisionCount} revisi ·{" "}
-                {leaderMonitoringSummary.activeCarryOverCount} tidak
-                terselesaikan
+                {leaderMonitoringSummary.activeCarryOverCount} perlu tindak
+                lanjut
               </small>
             </article>
           </div>
@@ -1479,6 +1507,84 @@ export function Dashboard({
             periods={data.periods}
             approvedLabel="Sudah Dilaporkan"
           />
+
+          {leaderConditionSummary && (
+            <section
+              className="panel admin-panel admin-ss-condition-panel"
+              aria-label={`Kondisi nyata per Sasaran Strategis unit naungan Triwulan ${monitoringQuarter} ${monitoringYear}`}
+            >
+              <div className="panel-heading">
+                <div>
+                  <div className="section-title">
+                    Kondisi Nyata per Sasaran Strategis · TW {monitoringQuarter}{" "}
+                    {monitoringYear}
+                  </div>
+                  <p>
+                    {leaderConditionSummary.total > 0
+                      ? `Agregasi ${leaderConditionSummary.total} sasaran dari ${leaderConditionSummary.unitCount} unit naungan · Ketuntasan 100%: ${formatCapaianPercent(leaderConditionSummary.completionPercent)} · Rata-rata capaian: ${formatCapaianPercent(leaderConditionSummary.averagePercent)}`
+                      : `Belum ada laporan realisasi Triwulan ${monitoringQuarter} ${monitoringYear} pada unit naungan.`}
+                  </p>
+                </div>
+              </div>
+              {leaderConditionSummary.total > 0 ? (
+                <>
+                  <div className="admin-ss-status-strip">
+                    <span className="dash-real-status-pill is-done">
+                      Selesai: {leaderConditionSummary.selesai}
+                    </span>
+                    <span className="dash-real-status-pill is-late-done">
+                      Selesai Terlambat:{" "}
+                      {leaderConditionSummary.selesaiTerlambat}
+                    </span>
+                    <span className="dash-real-status-pill is-progress">
+                      Belum Selesai: {leaderConditionSummary.belumSelesai}
+                    </span>
+                    <span className="dash-real-status-pill is-overdue">
+                      Terlewat: {leaderConditionSummary.belumSelesaiTerlewat}
+                    </span>
+                    <span className="dash-real-status-pill is-unresolved">
+                      Tidak Terselesaikan:{" "}
+                      {leaderConditionSummary.tidakTerselesaikan}
+                    </span>
+                    <span className="dash-real-status-pill is-unreported">
+                      Tidak Terlaporkan:{" "}
+                      {leaderConditionSummary.tidakTerlaporkan}
+                    </span>
+                  </div>
+                  <div className="dash-ss-condition-grid">
+                    {leaderConditionSummary.perSs.map((ss) => (
+                      <div
+                        className="dash-ss-condition-card"
+                        key={`${ss.ssCode}-${ss.strategicGoal}`}
+                      >
+                        <div className="dash-ss-condition-top">
+                          <code>{ss.ssCode}</code>
+                          <b>
+                            {ss.selesai + ss.selesaiTerlambat}/{ss.total}{" "}
+                            selesai
+                          </b>
+                        </div>
+                        <p title={ss.strategicGoal}>{ss.strategicGoal}</p>
+                        <div className="admin-ss-card-meta">
+                          <span>{ss.unitCount} unit</span>
+                          <span>
+                            Rata-rata {formatCapaianPercent(ss.averagePercent)}
+                          </span>
+                        </div>
+                        <small>{ss.summaryText || `${ss.total} sasaran`}</small>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <p className="chart-note is-boxed">
+                  Ringkasan per Sasaran Strategis akan tampil otomatis setelah
+                  unit naungan mengirimkan Laporan Triwulan {monitoringQuarter}{" "}
+                  {monitoringYear}.
+                </p>
+              )}
+            </section>
+          )}
 
           <section
             className="panel leader-monitor-panel"

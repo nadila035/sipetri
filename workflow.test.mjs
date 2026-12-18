@@ -52,6 +52,7 @@ import {
   isAnnualClosingQuarter,
   resolveCompletionLabel,
   resolveEffectiveTriwulanLateStatus,
+  stripLegacyTriwulanNote,
 } from "./src/utils/format.ts"
 
 import {
@@ -64,6 +65,7 @@ import {
 } from "./src/utils/review.ts"
 
 import {
+  collectEvidenceArchiveByStatus,
   collectVerifiedEvidenceArchive,
   summarizeEvidenceArchiveCounts,
   summarizeEvidenceCountsByStatus,
@@ -91,6 +93,7 @@ import {
 import {
   annualSources,
   collectPriorQuarterTimeline,
+  computeLateStatus,
   getUnitAnnualPrerequisiteState,
   importAnnualSources,
   sourceKey,
@@ -107,6 +110,7 @@ import {
   sanitizePercentInput,
 } from "./src/utils/triwulanInput.ts"
 import {
+  aggregateQuarterRealCondition,
   deriveTargetRealStatus,
   summarizeQuarterRealCondition,
 } from "./src/utils/statusRules.ts"
@@ -3812,7 +3816,7 @@ test("QA 17-point revision: original deadline, per-SS condition, monitoring pari
     percentage: 100,
     targetQuarter: "I",
     currentQuarter: "I",
-    periodClosed: true,
+    isTargetPeriodClosed: true,
     submittedAtMs: origCutoff - 60_000,
     originalDeadline: "2026-03-31",
   })
@@ -3823,7 +3827,7 @@ test("QA 17-point revision: original deadline, per-SS condition, monitoring pari
     percentage: 100,
     targetQuarter: "I",
     currentQuarter: "I",
-    periodClosed: false,
+    isTargetPeriodClosed: false,
     submittedAtMs: origCutoff + 60_000,
     originalDeadline: "2026-03-31",
   })
@@ -3967,7 +3971,7 @@ test("QA 17-point revision: original deadline, per-SS condition, monitoring pari
         ],
       },
     ],
-    "2026",
+    { year: "2026" },
   )
   assert.equal(evCounts.approved.total, 1)
   assert.equal(evCounts.waiting.total, 1)
@@ -4044,5 +4048,270 @@ test("QA 17-point revision: original deadline, per-SS condition, monitoring pari
   // 17. PRODI superior/position label has no duplicate phrase
   const superior = resolveUnitSuperiorLabel("Prodi S1-TI", "FTEN")
   assert.equal(/Program Studi\s+Program Studi/i.test(superior), false)
+})
+
+test("QA 9 remaining items: same-quarter originalDeadline, no false-positive on-time, aggregate per-SS, expired state, cross-year residual isolation, archive dedup before filter, note stripping, notification tombstones", () => {
+  const origCutoff = deadlineCutoff("2026-03-31")
+  const afterOrig = origCutoff + 120_000
+
+  // 1a. computeLateStatus marks same-quarter submission past originalDeadline as late
+  assert.equal(
+    computeLateStatus({
+      currentQuarter: "I",
+      targetQuarter: "I",
+      percentage: 100,
+      originalDeadline: "2026-03-31",
+      submittedAtMs: afterOrig,
+      nowMs: afterOrig,
+    }),
+    "Pencapaian Terlambat",
+  )
+  assert.equal(
+    computeLateStatus({
+      currentQuarter: "I",
+      targetQuarter: "I",
+      percentage: 50,
+      originalDeadline: "2026-03-31",
+      submittedAtMs: afterOrig,
+      nowMs: afterOrig,
+    }),
+    "Terlambat",
+  )
+
+  // 1b. getPeriodState returns expired when !open && !closedByAdmin && past deadline
+  const expiredState = getPeriodState(
+    { startDate: "2026-01-01", deadline: "2026-03-31", open: false, closedByAdmin: false },
+    afterOrig,
+  )
+  assert.equal(expiredState.status, "expired")
+
+  // 1c. "Buka Susulan" (open, empty deadline, preserved originalDeadline) surfaces originalDeadline
+  const susulanPeriod = {
+    startDate: "2026-01-01",
+    deadline: "",
+    originalDeadline: "2026-03-31",
+    open: true,
+  }
+  assert.ok(formatDeadlineSummary(susulanPeriod, afterOrig).includes("31"))
+  const susulanCard = getDeadlineCardModel(susulanPeriod, afterOrig)
+  assert.ok(
+    `${susulanCard.title} ${susulanCard.headline} ${susulanCard.countdownHighlight} ${susulanCard.countdownSuffix}`.includes("31") ||
+      `${susulanCard.title} ${susulanCard.headline} ${susulanCard.countdownHighlight} ${susulanCard.countdownSuffix}`.toLowerCase().includes("asli"),
+  )
+
+  // 1d. On-time approved 100% row stays Selesai even after originalDeadline passes
+  const onTimeCond = summarizeQuarterRealCondition({
+    quarter: "I",
+    year: "2026",
+    nowMs: afterOrig,
+    periods: {
+      "2026-I": {
+        startDate: "2026-01-01",
+        deadline: "2026-04-15",
+        originalDeadline: "2026-03-31",
+        open: true,
+      },
+    },
+    record: {
+      id: "LTW-I-2026-BPTI-PMA",
+      type: "Laporan Triwulan",
+      title: "Laporan Realisasi Triwulan I",
+      period: "Triwulan I · 2026",
+      unit: "BPTI",
+      status: "Disetujui",
+      firstSubmittedAt: new Date(origCutoff - 60_000).toISOString(),
+      items: [],
+      triwulanPrograms: [
+        {
+          id: "p1",
+          strategicGoal: "Meningkatkan Mutu",
+          program: "Program A",
+          sasaranList: [
+            {
+              ...createEmptyTriwulanSasaran("s1"),
+              target: "T1",
+              monthStart: "2026-01",
+              monthEnd: "2026-03",
+              percentage: "100",
+              completedInQuarter: "I",
+            },
+          ],
+        },
+      ],
+    },
+  })
+  assert.equal(onTimeCond.selesai, 1)
+  assert.equal(onTimeCond.selesaiTerlambat, 0)
+
+  // 3. aggregateQuarterRealCondition merges multiple units and sorts SS01, SS02 numerically
+  const goals = [
+    { id: "g2", code: "SS02", name: "Riset Unggul", active: true },
+    { id: "g1", code: "SS01", name: "Mutu Akademik", active: true },
+  ]
+  const agg = aggregateQuarterRealCondition({
+    quarter: "I",
+    year: "2026",
+    strategicGoals: goals,
+    nowMs: origCutoff - 60_000,
+    records: [
+      {
+        id: "LTW-I-2026-BPTI-PMA",
+        type: "Laporan Triwulan",
+        period: "Triwulan I · 2026",
+        unit: "BPTI",
+        subUnit: "BPTI",
+        status: "Disetujui",
+        items: [],
+        triwulanPrograms: [
+          {
+            id: "p2",
+            strategicGoal: "Riset Unggul",
+            program: "R1",
+            sasaranList: [
+              { ...createEmptyTriwulanSasaran("s1"), target: "RT1", percentage: "50", monthStart: "2026-01", monthEnd: "2026-03" },
+            ],
+          },
+        ],
+      },
+      {
+        id: "LTW-I-2026-BPAA-PMA",
+        type: "Laporan Triwulan",
+        period: "Triwulan I · 2026",
+        unit: "BPAA",
+        subUnit: "BPAA",
+        status: "Disetujui",
+        items: [],
+        triwulanPrograms: [
+          {
+            id: "p1",
+            strategicGoal: "Mutu Akademik",
+            program: "M1",
+            sasaranList: [
+              { ...createEmptyTriwulanSasaran("s2"), target: "MT1", percentage: "100", monthStart: "2026-01", monthEnd: "2026-03" },
+            ],
+          },
+        ],
+      },
+    ],
+  })
+  assert.equal(agg.unitCount, 2)
+  assert.equal(agg.total, 2)
+  assert.equal(agg.completionPercent, 50)
+  assert.equal(agg.averagePercent, 75)
+  assert.deepEqual(
+    agg.perSs.map((s) => s.ssCode),
+    ["SS01", "SS02"],
+  )
+
+  // 2. Cross-year residual unmapped unit does NOT leak from 2096 into 2095
+  const residualRecords = [
+    {
+      id: "LTW-I-2096-QA2096A-PMA",
+      type: "Laporan Triwulan",
+      period: "Triwulan I · 2096",
+      unit: "QA2096A",
+      subUnit: "QA2096A",
+      status: "Disetujui",
+      unsubmittedClosed: true,
+      items: [],
+      triwulanPrograms: [],
+    },
+  ]
+  const late2095 = collectLateTriwulanItems({
+    records: residualRecords,
+    periods: {
+      "2095-I": { startDate: "2095-01-01", deadline: "2095-03-31", open: false, closedByAdmin: true },
+    },
+    year: "2095",
+    activeYear: "2095",
+    activeQuarter: "I",
+    nowMs: deadlineCutoff("2095-04-05"),
+  })
+  assert.equal(
+    late2095.some((item) => item.subUnit === "QA2096A"),
+    false,
+    "Unmapped residual unit from 2096 must not leak into 2095 monitoring",
+  )
+
+  // 6 (orig #10). Archive deduplicates latest non-draft per unit+period BEFORE status filter
+  const dupEvRecords = [
+    {
+      id: "LTW-I-2026-BPTI-OLD",
+      type: "Laporan Triwulan",
+      period: "Triwulan I · 2026",
+      unit: "BPTI",
+      subUnit: "BPTI",
+      status: "Revisi",
+      updatedAt: "2026-03-10T01:00:00.000Z",
+      items: [],
+      triwulanPrograms: [
+        { id: "p1", strategicGoal: "SS", program: "P1", sasaranList: [{ ...createEmptyTriwulanSasaran("s1"), evidence: "https://drive.google.com/old" }] },
+      ],
+    },
+    {
+      id: "LTW-I-2026-BPTI-NEW",
+      type: "Laporan Triwulan",
+      period: "Triwulan I · 2026",
+      unit: "BPTI",
+      subUnit: "BPTI",
+      status: "Disetujui",
+      updatedAt: "2026-03-11T01:00:00.000Z",
+      items: [],
+      triwulanPrograms: [
+        { id: "p1", strategicGoal: "SS", program: "P1", sasaranList: [{ ...createEmptyTriwulanSasaran("s1"), evidence: "https://drive.google.com/new" }] },
+      ],
+    },
+  ]
+  const evSummary = summarizeEvidenceCountsByStatus(dupEvRecords, { year: "2026" })
+  const evAll = collectEvidenceArchiveByStatus(dupEvRecords, { year: "2026", status: "all" })
+  const evRev = collectEvidenceArchiveByStatus(dupEvRecords, { year: "2026", status: "Revisi" })
+  assert.equal(evSummary.total.total, 1)
+  assert.equal(evSummary.approved.total, 1)
+  assert.equal(evSummary.revision.total, 0)
+  assert.equal(evAll.length, 1)
+  assert.equal(evRev.length, 0)
+
+  // 9 (orig #17). stripLegacyTriwulanNote strips stacked brackets, plain prefixes, and Selesai di TW X
+  assert.equal(
+    stripLegacyTriwulanNote("[Tidak Terselesaikan] [Tidak Terselesaikan] Selesai di Triwulan II - Catatan inti"),
+    "Catatan inti",
+  )
+  assert.equal(
+    stripLegacyTriwulanNote("Tidak Terselesaikan: Perlu lanjutan"),
+    "Perlu lanjutan",
+  )
+
+  // 5 (orig #8) & 7 (orig #11). mergeReportingStates respects deletedNotificationIds & non-admin isolation
+  const mergedSafe = mergeReportingStates(
+    {
+      year: "2026",
+      quarter: "II",
+      periods: {
+        "2026-I": { startDate: "2026-01-01", deadline: "2026-03-31", open: false },
+      },
+      records: [],
+      notifications: [],
+      deletedNotificationIds: { "notif-del-1": "2026-04-01T00:00:00.000Z" },
+    },
+    {
+      year: "2025",
+      quarter: "I",
+      periods: {
+        "2026-I": { startDate: "2026-01-01", deadline: "2026-04-15", open: true },
+      },
+      records: [],
+      notifications: [
+        { id: "notif-del-1", recipient: "staff", category: "admin_reminder", title: "Lama", message: "Lama", createdAt: "2026-03-01T00:00:00.000Z" },
+      ],
+    },
+    { isNonAdminCaller: true },
+  )
+  assert.equal(mergedSafe.year, "2026")
+  assert.equal(mergedSafe.quarter, "II")
+  assert.equal(mergedSafe.periods["2026-I"].deadline, "2026-03-31")
+  assert.equal(
+    (mergedSafe.notifications ?? []).some((n) => n.id === "notif-del-1"),
+    false,
+  )
 })
 

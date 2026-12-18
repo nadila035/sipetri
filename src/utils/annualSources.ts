@@ -5,7 +5,12 @@ import type {
   TriwulanSasaranItem,
 } from "../types/index.ts"
 import { parseSentAtTimestamp, resolveOrganization } from "./organizations.ts"
-import { compareQuarters, quarterFromMonth, QUARTER_ORDER } from "./workflow.ts"
+import {
+  compareQuarters,
+  deadlineCutoff,
+  quarterFromMonth,
+  QUARTER_ORDER,
+} from "./workflow.ts"
 
 export type AnnualSource = NonNullable<TriwulanSasaranItem["annualSource"]>
 
@@ -236,10 +241,22 @@ function sameText(a: string | undefined, b: string | undefined): boolean {
   return left !== "" && left === (b ?? "").trim()
 }
 
-const LEGACY_COMPLETION_NOTE = /Selesai 100% pada Triwulan (IV|III|II|I)\.?/gi
+const LEGACY_COMPLETION_NOTE =
+  /Selesai (?:100% pada|di) Triwulan (IV|III|II|I)\.?/gi
+const LEGACY_STATUS_NOTE_PREFIX =
+  /^(?:\s*(?:\[(?:Tidak Terselesaikan|Terlambat|Pencapaian Terlambat|Selesai Terlambat|Belum Selesai dan Terlewat|Tidak Terlaporkan)\]|(?:Tidak Terselesaikan|Pencapaian Terlambat|Selesai Terlambat|Belum Selesai dan Terlewat|Tidak Terlaporkan)(?:\s*[:·\-\u2013\u2014]\s*|\s*$)))+/i
 
 export function stripLegacyCompletionNote(notes: string): string {
-  return notes.replace(LEGACY_COMPLETION_NOTE, "").trim()
+  let current = (notes ?? "").trim()
+  for (let i = 0; i < 6; i += 1) {
+    const next = current
+      .replace(LEGACY_COMPLETION_NOTE, "")
+      .replace(LEGACY_STATUS_NOTE_PREFIX, "")
+      .trim()
+    if (next === current) break
+    current = next
+  }
+  return current
 }
 
 export function computeLateStatus({
@@ -250,6 +267,10 @@ export function computeLateStatus({
   explicitOverride,
   hasRealInput = false,
   isTw4Ended = false,
+  originalDeadline,
+  submittedAtMs,
+  nowMs,
+  isTargetPeriodClosed = false,
 }: {
   currentQuarter: string
   targetQuarter: string
@@ -258,15 +279,37 @@ export function computeLateStatus({
   explicitOverride?: LateStatus
   hasRealInput?: boolean
   isTw4Ended?: boolean
+  originalDeadline?: string | null
+  submittedAtMs?: number | null
+  nowMs?: number
+  isTargetPeriodClosed?: boolean
 }): LateStatus {
   if (explicitOverride) return explicitOverride
+  const origStr = originalDeadline?.trim() ?? ""
+  const origCutoff = origStr ? deadlineCutoff(origStr) : NaN
+  const hasOrig = Number.isFinite(origCutoff)
+  const evalTs =
+    typeof submittedAtMs === "number" && Number.isFinite(submittedAtMs) && submittedAtMs > 0
+      ? submittedAtMs
+      : typeof nowMs === "number" && Number.isFinite(nowMs)
+        ? nowMs
+        : null
+  const isPastOrigDeadline = hasOrig && evalTs !== null && evalTs > origCutoff
+
   if (completedInQuarter) {
-    return compareQuarters(completedInQuarter, targetQuarter) > 0
-      ? "Pencapaian Terlambat"
-      : "Tepat Waktu"
+    const cmp = compareQuarters(completedInQuarter, targetQuarter)
+    if (cmp > 0) return "Pencapaian Terlambat"
+    if (cmp === 0 && isPastOrigDeadline && typeof submittedAtMs === "number" && submittedAtMs > 0) {
+      return "Pencapaian Terlambat"
+    }
+    return "Tepat Waktu"
   }
   const qNorm = currentQuarter.trim().toUpperCase()
-  if (compareQuarters(qNorm, targetQuarter) > 0) {
+  const isPastTarget =
+    compareQuarters(qNorm, targetQuarter) > 0 ||
+    isPastOrigDeadline ||
+    isTargetPeriodClosed
+  if (isPastTarget) {
     if (percentage >= 100) return "Pencapaian Terlambat"
     return qNorm === "IV" && (isTw4Ended || hasRealInput)
       ? "Tidak Terselesaikan"
@@ -536,7 +579,8 @@ export function syncTriwulanFromApprovedAnnual({
           percentage: 100,
           completedInQuarter: doneQuarter,
           explicitOverride:
-            completion.lateStatus === "Pencapaian Terlambat"
+            completion.lateStatus === "Pencapaian Terlambat" ||
+            completion.lateStatus === "Terlambat"
               ? "Pencapaian Terlambat"
               : undefined,
         })

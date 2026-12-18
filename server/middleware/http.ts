@@ -44,6 +44,45 @@ export function getRequestHost(
   return fallbackHost
 }
 
+const RAW_TRAVERSAL_PATTERN =
+  /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%252e|[\\]|%5c|%00|\u0000/i
+
+export function hasRawPathTraversal(req: IncomingMessage): boolean {
+  const candidates: string[] = []
+  const rawUrl = String(req.url || "")
+  const qIdx = rawUrl.indexOf("?")
+  const rawPath = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl
+  if (rawPath) candidates.push(rawPath)
+  if (qIdx >= 0) {
+    const rawQuery = rawUrl.slice(qIdx + 1)
+    for (const pair of rawQuery.split("&")) {
+      const eqIdx = pair.indexOf("=")
+      const key = eqIdx >= 0 ? pair.slice(0, eqIdx) : pair
+      if (key === "__path") {
+        candidates.push(eqIdx >= 0 ? pair.slice(eqIdx + 1) : "")
+      }
+    }
+  }
+  const origHeader = req.headers["x-vercel-original-path"]
+  const origPath = Array.isArray(origHeader) ? origHeader[0] : origHeader
+  if (origPath) candidates.push(String(origPath).split("?")[0])
+
+  for (const initial of candidates) {
+    let cur = initial
+    for (let i = 0; i < 5; i += 1) {
+      if (RAW_TRAVERSAL_PATTERN.test(cur)) return true
+      try {
+        const next = decodeURIComponent(cur)
+        if (next === cur) break
+        cur = next
+      } catch {
+        break
+      }
+    }
+  }
+  return false
+}
+
 export function resolveRequestUrl(
   req: IncomingMessage,
   fallbackHost: string,

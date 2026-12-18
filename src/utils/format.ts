@@ -7,8 +7,20 @@ import type {
 import { formatStageWithTargetTime } from "./drafts.ts"
 import { resolveOrganization } from "./organizations.ts"
 import { getSasaranKinerjaReviewCriteria } from "./review.ts"
-import { deriveTargetRealStatus } from "./statusRules.ts"
-import { quarterFromMonth } from "./workflow.ts"
+import {
+  deriveTargetRealStatus,
+  isTw4PeriodFinalized,
+  mapRealStatusToLegacyLateStatus,
+  resolveRecordSubmittedTimestamp,
+} from "./statusRules.ts"
+import {
+  compareQuarters,
+  deadlineCutoff,
+  isPeriodClosedForOverdue,
+  quarterFromMonth,
+  resolveEffectiveOriginalDeadline,
+  type Period,
+} from "./workflow.ts"
 
 /**
  * Standar baku kode dokumen Laporan Triwulan:
@@ -429,13 +441,34 @@ export function resolveCompletionLabel(
   return quarter ? `Selesai di Triwulan ${quarter}` : undefined
 }
 
-const LEGACY_COMPLETION_NOTE = /Selesai (100% pada|di) Triwulan (IV|III|II|I)\.?/gi
+const LEGACY_COMPLETION_NOTE =
+  /Selesai (100% pada|di) Triwulan (IV|III|II|I)\.?(?:\s*[:·\-\u2013\u2014]\s*)?/gi
+const LEGACY_STATUS_PREFIX =
+  /^(?:\s*(?:\[(?:Tidak Terselesaikan|Terlambat|Pencapaian Terlambat|Selesai Terlambat|Belum Selesai dan Terlewat|Tidak Terlaporkan)\]|(?:Tidak Terselesaikan|Pencapaian Terlambat|Selesai Terlambat|Belum Selesai dan Terlewat|Tidak Terlaporkan)(?:\s*[:·\-\u2013\u2014]\s*|\s*$)))+/i
 
-/** Effective late status for Triwulan display/export, deriving TW IV < 100% as "Tidak Terselesaikan". */
+/** Strips repeated legacy completion & bracketed/plain status prefixes cleanly. */
+export function stripLegacyTriwulanNote(notes?: string): string {
+  let current = (notes ?? "").trim()
+  for (let i = 0; i < 6; i += 1) {
+    const next = current
+      .replace(LEGACY_COMPLETION_NOTE, "")
+      .replace(LEGACY_STATUS_PREFIX, "")
+      .trim()
+    if (next === current) break
+    current = next
+  }
+  return current
+}
+
+/** Effective late status for Triwulan display/export, deriving TW IV < 100% & past-original-deadline states. */
 export function resolveEffectiveTriwulanLateStatus(
   sas: {
     percentage?: string
     isLockedCompleted?: boolean
+    completedInQuarter?: string
+    targetQuarter?: string
+    monthStart?: string
+    monthEnd?: string
     lateStatus?: LateStatus
     stage?: string
     realization?: string
@@ -448,6 +481,10 @@ export function resolveEffectiveTriwulanLateStatus(
   options?: {
     explicitOverride?: LateStatus
     isSubmitted?: boolean
+    originalDeadline?: string | null
+    submittedAtMs?: number | null
+    nowMs?: number
+    isTargetPeriodClosed?: boolean
   },
 ): LateStatus | undefined {
   if (options?.explicitOverride) return options.explicitOverride
@@ -457,25 +494,68 @@ export function resolveEffectiveTriwulanLateStatus(
   )
   const isDone =
     Boolean(sas.isLockedCompleted) || (Number.isFinite(pct) && pct >= 100)
-  if (qNorm === "IV" && !isDone) {
-    const hasRealInput = Boolean(
-      options?.isSubmitted ||
-        sas.stage?.trim() ||
-        sas.realization?.trim() ||
-        sas.obstacle?.trim() ||
-        sas.solution?.trim() ||
-        sas.notes?.trim() ||
-        sas.evidence?.trim() ||
-        (Number.isFinite(pct) && pct > 0),
-    )
-    if (hasRealInput) {
-      return "Tidak Terselesaikan"
+  const targetQ =
+    sas.targetQuarter ||
+    quarterFromMonth(sas.monthEnd || sas.monthStart) ||
+    qNorm
+  const origStr = options?.originalDeadline?.trim() ?? ""
+  const origCutoff = origStr ? deadlineCutoff(origStr) : NaN
+  const hasOrig = Number.isFinite(origCutoff)
+  const evalTs =
+    typeof options?.submittedAtMs === "number" &&
+    Number.isFinite(options.submittedAtMs) &&
+    options.submittedAtMs > 0
+      ? options.submittedAtMs
+      : typeof options?.nowMs === "number" && Number.isFinite(options.nowMs)
+        ? options.nowMs
+        : null
+  const isPastOrig = hasOrig && evalTs !== null && evalTs > origCutoff
+  const hasRealInput = Boolean(
+    options?.isSubmitted ||
+      sas.stage?.trim() ||
+      sas.realization?.trim() ||
+      sas.obstacle?.trim() ||
+      sas.solution?.trim() ||
+      sas.notes?.trim() ||
+      sas.evidence?.trim() ||
+      (Number.isFinite(pct) && pct > 0),
+  )
+
+  if (qNorm === "IV" && !isDone && hasRealInput) {
+    return "Tidak Terselesaikan"
+  }
+  if (isDone) {
+    const completedQ = sas.completedInQuarter?.trim().toUpperCase()
+    if (completedQ && compareQuarters(completedQ, targetQ) > 0) {
+      return "Pencapaian Terlambat"
     }
+    if (
+      qNorm &&
+      targetQ &&
+      compareQuarters(qNorm, targetQ) === 0 &&
+      (!completedQ || completedQ === targetQ) &&
+      isPastOrig
+    ) {
+      return "Pencapaian Terlambat"
+    }
+    if (
+      !completedQ &&
+      qNorm &&
+      targetQ &&
+      compareQuarters(qNorm, targetQ) > 0
+    ) {
+      return "Pencapaian Terlambat"
+    }
+  } else if (
+    hasRealInput &&
+    (isPastOrig ||
+      Boolean(options?.isTargetPeriodClosed) ||
+      (qNorm && targetQ && compareQuarters(qNorm, targetQ) > 0))
+  ) {
+    return "Terlambat"
   }
   return sas.lateStatus
 }
-
-const LEGACY_STATUS_PREFIX = /^\s*\[(?:Tidak Terselesaikan|Terlambat|Pencapaian Terlambat|Selesai Terlambat)\]\s*/gi
 
 /** Keterangan text for print/Excel: completion label, late tag, then unit notes. */
 export function buildTriwulanNotesText(sas: {
@@ -483,10 +563,7 @@ export function buildTriwulanNotesText(sas: {
   lateStatus?: LateStatus
   completionLabel?: string
 }): string {
-  const base = (sas.notes ?? "")
-    .replace(LEGACY_COMPLETION_NOTE, "")
-    .replace(LEGACY_STATUS_PREFIX, "")
-    .trim()
+  const base = stripLegacyTriwulanNote(sas.notes)
   const parts = [
     sas.completionLabel,
     sas.lateStatus && sas.lateStatus !== "Tepat Waktu" ? `[${sas.lateStatus}]` : "",
@@ -497,9 +574,24 @@ export function buildTriwulanNotesText(sas: {
 
 export function getTriwulanData(
   record: HistoryRecord,
+  options?: {
+    periods?: Record<string, Period>
+    nowMs?: number
+  },
 ): TriwulanDisplayProgram[] {
   const stride = detectTriwulanItemStride(record)
   const recordQuarter = resolveRecordQuarter(record)
+  const recordYear = record.period?.match(/\b(\d{4})\b/)?.[1] ?? ""
+  const submittedAtMs =
+    record.status !== "Draf" ? resolveRecordSubmittedTimestamp(record) : null
+  const isTw4Ended =
+    recordQuarter === "IV" && record.status !== "Draf"
+      ? true
+      : Boolean(
+          recordYear &&
+            options?.periods &&
+            isTw4PeriodFinalized(recordYear, options.periods, options.nowMs),
+        )
 
   if (record.triwulanPrograms && record.triwulanPrograms.length > 0) {
     let globalSasIdx = 0
@@ -521,30 +613,60 @@ export function getTriwulanData(
             ? `${sas.percentage.replace("%", "")}%`
             : "0%"
           const sasId = sas.id || `sas-${pIdx}-${sIdx}`
+          const targetQ =
+            sas.targetQuarter ||
+            quarterFromMonth(sas.monthEnd || sas.monthStart) ||
+            recordQuarter ||
+            "I"
+          const targetPeriod =
+            recordYear && options?.periods
+              ? options.periods[`${recordYear}-${targetQ}`]
+              : undefined
+          const originalDeadline = resolveEffectiveOriginalDeadline(targetPeriod)
+          const isTargetPeriodClosed =
+            Boolean(targetPeriod) &&
+            isPeriodClosedForOverdue(targetPeriod, options?.nowMs) &&
+            compareQuarters(recordQuarter || "I", targetQ) >= 0
+          const completedQ = sas.completedInQuarter?.trim().toUpperCase()
+          const rowSubmittedAtMs =
+            recordQuarter === targetQ && (!completedQ || completedQ === targetQ)
+              ? submittedAtMs
+              : null
           const resolvedLateStatus = resolveEffectiveTriwulanLateStatus(
             sas,
             recordQuarter,
             {
               explicitOverride: record.lateNotes?.[sasId],
               isSubmitted: record.status !== "Draf",
+              originalDeadline,
+              submittedAtMs: rowSubmittedAtMs,
+              nowMs: options?.nowMs,
+              isTargetPeriodClosed,
             },
           )
           const pctNumeric = sas.isLockedCompleted
             ? 100
             : Number.parseFloat((sas.percentage ?? "").replace("%", "").replace(",", ".")) || 0
-          const targetQ =
-            sas.targetQuarter ||
-            quarterFromMonth(sas.monthEnd || sas.monthStart) ||
-            recordQuarter ||
-            "I"
           const resolvedRealStatus = deriveTargetRealStatus({
             percentage: pctNumeric,
             targetQuarter: targetQ,
             currentQuarter: recordQuarter || "I",
             completedInQuarter: sas.completedInQuarter,
-            isTw4Ended: recordQuarter === "IV" && record.status !== "Draf",
+            isTargetPeriodClosed,
+            isTw4Ended,
+            isUnsubmittedClosed: Boolean(record.unsubmittedClosed),
             adminLateStatus: resolvedLateStatus,
+            submittedAtMs: rowSubmittedAtMs,
+            originalDeadline,
+            nowMs: options?.nowMs,
           })
+          const finalLateStatus =
+            resolvedLateStatus ??
+            (resolvedRealStatus === "Selesai Terlambat" ||
+            resolvedRealStatus === "Tidak Terselesaikan" ||
+            resolvedRealStatus === "Belum Selesai dan Terlewat"
+              ? mapRealStatusToLegacyLateStatus(resolvedRealStatus)
+              : undefined)
           return {
             id: sasId,
             strategicGoal:
@@ -564,7 +686,7 @@ export function getTriwulanData(
             notes: sas.notes || "-",
             evidence: sas.evidence || "-",
             evidenceFile: sas.evidenceFile,
-            lateStatus: resolvedLateStatus,
+            lateStatus: finalLateStatus,
             realStatus: resolvedRealStatus,
             adminLateNote: sas.adminLateNote,
             isLockedCompleted: sas.isLockedCompleted,
@@ -700,8 +822,12 @@ export function getTriwulanData(
 
 export function getTriwulanDisplayRows(
   record: HistoryRecord,
+  options?: {
+    periods?: Record<string, Period>
+    nowMs?: number
+  },
 ): TriwulanFlatDisplayRow[] {
-  const programs = getTriwulanData(record)
+  const programs = getTriwulanData(record, options)
   const out: TriwulanFlatDisplayRow[] = []
   let rowCounter = 0
 

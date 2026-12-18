@@ -1166,6 +1166,12 @@ function getPeriodState(period, now = Date.now()) {
 			startAt: null,
 			deadlineAt: null
 		};
+		if (!period.closedByAdmin && parsedDeadline !== null && now > parsedDeadline) return {
+			status: "expired",
+			canSubmit: false,
+			startAt: parsedStart,
+			deadlineAt: parsedDeadline
+		};
 		return {
 			status: "closed",
 			canSubmit: false,
@@ -1782,9 +1788,11 @@ function isMultiUnitBroadcast(notif) {
 	if (notif.targetUnit && notif.targetUnit.trim()) return false;
 	return true;
 }
-function mergeReportingStates(current, incoming) {
+function mergeReportingStates(current, incoming, options) {
+	const isNonAdmin = Boolean(options?.isNonAdminCaller);
 	const deletedRecordIds = mergeTombstoneMap(current.deletedRecordIds, incoming.deletedRecordIds);
-	const deletedGoalIds = mergeTombstoneMap(current.deletedGoalIds, incoming.deletedGoalIds);
+	const deletedGoalIds = isNonAdmin ? mergeTombstoneMap(current.deletedGoalIds, void 0) : mergeTombstoneMap(current.deletedGoalIds, incoming.deletedGoalIds);
+	const deletedNotificationIds = mergeTombstoneMap(current.deletedNotificationIds, incoming.deletedNotificationIds);
 	const currentDeletedYears = new Set(Array.isArray(current.deletedYears) ? current.deletedYears.filter((y) => typeof y === "string") : []);
 	const deletedYearsSet = /* @__PURE__ */ new Set([...currentDeletedYears, ...Array.isArray(incoming.deletedYears) ? incoming.deletedYears.filter((y) => typeof y === "string") : []]);
 	const incomingDeletedYears = new Set(Array.isArray(incoming.deletedYears) ? incoming.deletedYears.filter((y) => typeof y === "string") : []);
@@ -1807,21 +1815,36 @@ function mergeReportingStates(current, incoming) {
 	const currentNotifs = Array.isArray(current.notifications) ? current.notifications : [];
 	const incomingNotifs = Array.isArray(incoming.notifications) ? incoming.notifications : [];
 	const notifMap = /* @__PURE__ */ new Map();
-	for (const notif of currentNotifs) notifMap.set(notif.id, notif);
+	const safeNotifTs = (n) => {
+		const t = Date.parse(n.createdAt || "");
+		return Number.isFinite(t) ? t : 0;
+	};
+	for (const notif of currentNotifs) {
+		if (isDeletedAfter(deletedNotificationIds, notif.id, safeNotifTs(notif))) continue;
+		notifMap.set(notif.id, notif);
+	}
 	for (const notif of incomingNotifs) {
+		if (isDeletedAfter(deletedNotificationIds, notif.id, safeNotifTs(notif))) continue;
 		const existing = notifMap.get(notif.id);
 		if (!existing) notifMap.set(notif.id, notif);
 		else {
-			const mergedReadByUnits = Array.from(/* @__PURE__ */ new Set([...Array.isArray(existing.readByUnits) ? existing.readByUnits : [], ...Array.isArray(notif.readByUnits) ? notif.readByUnits : []]));
+			const readUnitMap = /* @__PURE__ */ new Map();
+			for (const u of [...Array.isArray(existing.readByUnits) ? existing.readByUnits : [], ...Array.isArray(notif.readByUnits) ? notif.readByUnits : []]) {
+				const clean = String(u || "").trim();
+				if (clean && !readUnitMap.has(clean.toLowerCase())) readUnitMap.set(clean.toLowerCase(), clean);
+			}
+			const mergedReadByUnits = Array.from(readUnitMap.values());
 			const mergedAckByUnits = {
 				...existing.acknowledgedByUnits ?? {},
 				...notif.acknowledgedByUnits ?? {}
 			};
 			const multiBroadcast = isMultiUnitBroadcast(notif);
+			const nextActive = existing.category === "admin_reminder" ? isNonAdmin ? existing.active : existing.active === false || notif.active === false ? false : notif.active ?? existing.active : notif.active ?? existing.active;
 			notifMap.set(notif.id, {
 				...existing,
-				...notif,
-				read: multiBroadcast ? Boolean(notif.read) : Boolean(existing.read || notif.read),
+				...isNonAdmin ? {} : notif,
+				active: nextActive,
+				read: multiBroadcast ? Boolean(isNonAdmin ? existing.read : notif.read) : Boolean(existing.read || notif.read),
 				...mergedReadByUnits.length > 0 ? { readByUnits: mergedReadByUnits } : {},
 				...Object.keys(mergedAckByUnits).length > 0 ? { acknowledgedByUnits: mergedAckByUnits } : {},
 				acknowledgedAt: notif.acknowledgedAt ?? existing.acknowledgedAt,
@@ -1829,7 +1852,7 @@ function mergeReportingStates(current, incoming) {
 			});
 		}
 	}
-	const mergedNotifications = Array.from(notifMap.values()).sort((a, b) => Date.parse(b.createdAt || "") - Date.parse(a.createdAt || "")).slice(0, 200);
+	const mergedNotifications = Array.from(notifMap.values()).sort((a, b) => safeNotifTs(b) - safeNotifTs(a)).slice(0, 200);
 	const currentGoals = Array.isArray(current.strategicGoals) ? current.strategicGoals : [];
 	const incomingGoals = Array.isArray(incoming.strategicGoals) ? incoming.strategicGoals : [];
 	const goalMap = /* @__PURE__ */ new Map();
@@ -1862,8 +1885,8 @@ function mergeReportingStates(current, incoming) {
 		if (curVal && typeof curVal === "object" && incVal && typeof incVal === "object") {
 			const curObj = curVal;
 			const incObj = incVal;
-			const preservedOriginalStart = typeof curObj.originalStartDate === "string" && curObj.originalStartDate.trim() || typeof incObj.originalStartDate === "string" && incObj.originalStartDate.trim() || (typeof curObj.startDate === "string" && curObj.startDate.trim() && !incObj.startDate ? curObj.startDate.trim() : "");
-			const preservedOriginalDeadline = typeof curObj.originalDeadline === "string" && curObj.originalDeadline.trim() || typeof incObj.originalDeadline === "string" && incObj.originalDeadline.trim() || (typeof curObj.deadline === "string" && curObj.deadline.trim() && !incObj.deadline ? curObj.deadline.trim() : "");
+			const preservedOriginalStart = typeof curObj.originalStartDate === "string" && curObj.originalStartDate.trim() || typeof curObj.startDate === "string" && curObj.startDate.trim() || typeof incObj.originalStartDate === "string" && incObj.originalStartDate.trim() || "";
+			const preservedOriginalDeadline = typeof curObj.originalDeadline === "string" && curObj.originalDeadline.trim() || typeof curObj.deadline === "string" && curObj.deadline.trim() || typeof incObj.originalDeadline === "string" && incObj.originalDeadline.trim() || "";
 			mergedPeriods[periodKey] = {
 				...curObj,
 				...incObj,
@@ -1879,14 +1902,24 @@ function mergeReportingStates(current, incoming) {
 	return {
 		...current,
 		...incoming,
-		availableYears: mergedYears,
-		periods: mergedPeriods,
-		strategicGoals: Array.from(goalMap.values()),
+		...isNonAdmin ? {
+			year: current.year,
+			quarter: current.quarter,
+			availableYears: Array.isArray(current.availableYears) ? current.availableYears : mergedYears,
+			periods: currentPeriods,
+			strategicGoals: currentGoals,
+			deletedYears: Array.from(currentDeletedYears)
+		} : {
+			availableYears: mergedYears,
+			periods: mergedPeriods,
+			strategicGoals: Array.from(goalMap.values()),
+			deletedYears: Array.from(deletedYearsSet)
+		},
 		records: mergedRecords,
 		notifications: mergedNotifications,
 		deletedRecordIds,
 		deletedGoalIds,
-		deletedYears: Array.from(deletedYearsSet)
+		deletedNotificationIds
 	};
 }
 // src/utils/riskIntegration.ts
@@ -2247,6 +2280,7 @@ function mapUserRowToManagedAccount(row) {
 		active: Boolean(row.active),
 		isCustom: Boolean(row.is_custom),
 		tokenVersion: Number(row.token_version ?? 1),
+		createdAt: row.created_at ? row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at) : void 0,
 		updatedAt: row.updated_at ? row.updated_at.toISOString() : void 0
 	};
 }
@@ -2905,8 +2939,9 @@ function extractNormalizedStateRows(state) {
 		})))
 	};
 }
-async function saveReportingState(pool, incomingState, baseVersion, validateBeforeWrite) {
+async function saveReportingState(pool, incomingState, baseVersion, validateBeforeWrite, options) {
 	const client = await pool.connect();
+	let releaseErr;
 	try {
 		await client.query("BEGIN");
 		const existingRow = (await client.query("SELECT state_json, version, updated_at FROM sipetri_app_state WHERE id = 'primary' FOR UPDATE")).rows[0];
@@ -2915,18 +2950,74 @@ async function saveReportingState(pool, incomingState, baseVersion, validateBefo
 			if (validationError) throw new StateValidationError(validationError);
 		}
 		const currentVersion = existingRow ? Number(existingRow.version ?? 1) : 0;
-		const isStaleWrite = Boolean(existingRow) && typeof baseVersion === "number" && Number.isFinite(baseVersion) && baseVersion < currentVersion;
-		const state = isStaleWrite ? mergeReportingStates(existingRow.state_json, incomingState) : incomingState;
+		const isNonAdminCaller = Boolean(options?.actorRole && options.actorRole !== "admin");
+		const isStaleWrite = Boolean(existingRow) && (!(typeof baseVersion === "number" && Number.isFinite(baseVersion)) || baseVersion < currentVersion);
+		let state = isStaleWrite ? mergeReportingStates(existingRow.state_json, incomingState, { isNonAdminCaller }) : { ...incomingState };
+		if (existingRow) {
+			const existingState = existingRow.state_json;
+			if (isNonAdminCaller && !isStaleWrite) state = {
+				...state,
+				year: existingState.year,
+				quarter: existingState.quarter,
+				availableYears: existingState.availableYears ?? state.availableYears,
+				deletedYears: existingState.deletedYears ?? state.deletedYears,
+				periods: existingState.periods ?? state.periods,
+				strategicGoals: existingState.strategicGoals ?? state.strategicGoals
+			};
+			else if (!isStaleWrite && existingState.periods && state.periods) {
+				const curPeriods = existingState.periods;
+				const nextPeriods = { ...state.periods };
+				const recs = Array.isArray(state.records) ? state.records : [];
+				for (const [key, incVal] of Object.entries(nextPeriods)) {
+					const curVal = curPeriods[key];
+					if (!curVal || typeof curVal !== "object" || !incVal || typeof incVal !== "object") continue;
+					const curObj = curVal;
+					const incObj = incVal;
+					const isFullyBlanked = !incObj.open && !incObj.closedByAdmin && !String(incObj.startDate ?? "").trim() && !String(incObj.deadline ?? "").trim();
+					const match = key.match(/^(\d{4})-(annual|I|II|III|IV)$/);
+					const hasSlotRecords = Boolean(match) && recs.some((r) => {
+						if (!r || r.status === "Draf") return false;
+						if (match[2] === "annual") return r.type === "Sasaran Kinerja" && r.period === `Tahun ${match[1]}`;
+						return r.type === "Laporan Triwulan" && r.period === `Triwulan ${match[2]} · ${match[1]}`;
+					});
+					if (isFullyBlanked && !hasSlotRecords) continue;
+					const origStart = String(curObj.originalStartDate ?? "").trim() || String(curObj.startDate ?? "").trim() || String(incObj.originalStartDate ?? "").trim();
+					const origDeadline = String(curObj.originalDeadline ?? "").trim() || String(curObj.deadline ?? "").trim() || String(incObj.originalDeadline ?? "").trim();
+					if (origStart || origDeadline) nextPeriods[key] = {
+						...incObj,
+						...origStart ? { originalStartDate: origStart } : {},
+						...origDeadline ? { originalDeadline: origDeadline } : {}
+					};
+				}
+				state = {
+					...state,
+					periods: nextPeriods
+				};
+			}
+		}
+		const prevWriteIds = Array.isArray(existingRow?.state_json?._lastWriteIds) ? existingRow.state_json._lastWriteIds.filter((v) => typeof v === "string" && v.length > 0) : [];
+		const incomingWriteId = typeof options?.writeId === "string" ? options.writeId.trim().slice(0, 80) : "";
+		const nextWriteIds = incomingWriteId ? Array.from(/* @__PURE__ */ new Set([...prevWriteIds, incomingWriteId])).slice(-20) : prevWriteIds.slice(-20);
+		if (nextWriteIds.length > 0) state = {
+			...state,
+			_lastWriteIds: nextWriteIds
+		};
 		const nextSerialized = JSON.stringify(state);
 		const prevSerialized = existingRow ? JSON.stringify(existingRow.state_json) : null;
 		const next = extractNormalizedStateRows(state);
 		const prev = existingRow ? extractNormalizedStateRows(existingRow.state_json) : null;
 		if (existingRow && !isStaleWrite && prevSerialized === nextSerialized) {
+			let auditRecorded = false;
+			if (options?.audit?.action && options.audit.summary) {
+				await appendAuditLog(client, options.audit);
+				auditRecorded = true;
+			}
 			await client.query("COMMIT");
 			return {
 				updatedAt: existingRow.updated_at instanceof Date ? existingRow.updated_at.toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
 				version: currentVersion,
 				merged: false,
+				auditRecorded,
 				state: existingRow.state_json,
 				syncedTargets: next.targetRows.length,
 				syncedDocuments: next.records.length,
@@ -3138,11 +3229,17 @@ async function saveReportingState(pool, incomingState, baseVersion, validateBefo
 			]));
 		}
 		if (syncOps.length > 0) await Promise.all(syncOps);
+		let auditRecorded = false;
+		if (options?.audit?.action && options.audit.summary) {
+			await appendAuditLog(client, options.audit);
+			auditRecorded = true;
+		}
 		await client.query("COMMIT");
 		return {
 			updatedAt: stateRes.rows[0].updated_at.toISOString(),
 			version: Number(stateRes.rows[0].version ?? nextVersion),
 			merged: isStaleWrite,
+			auditRecorded,
 			state,
 			syncedTargets: next.targetRows.length,
 			syncedDocuments: next.records.length,
@@ -3150,10 +3247,11 @@ async function saveReportingState(pool, incomingState, baseVersion, validateBefo
 			sasaranKinerjaChanged: prev ? prev.targetsFp !== next.targetsFp : next.targetRows.length > 0
 		};
 	} catch (error) {
-		await client.query("ROLLBACK");
+		releaseErr = error instanceof Error ? error : new Error(String(error));
+		await client.query("ROLLBACK").catch(() => {});
 		throw error;
 	} finally {
-		client.release();
+		client.release(releaseErr instanceof StateValidationError ? void 0 : releaseErr);
 	}
 }
 function normalizeStatusFilter(raw) {
@@ -3498,14 +3596,17 @@ async function listWebhookDeliveries(pool, limit = 15) {
 	}));
 }
 async function queryStateVersionMeta(pool) {
-	const row = (await pool.query("SELECT version, updated_at FROM sipetri_app_state WHERE id = 'primary'")).rows[0];
+	const row = (await pool.query("SELECT version, updated_at, state_json->'_lastWriteIds' AS last_write_ids FROM sipetri_app_state WHERE id = 'primary'")).rows[0];
 	if (!row) return {
 		version: 0,
-		updatedAt: null
+		updatedAt: null,
+		lastWriteIds: []
 	};
+	const rawIds = Array.isArray(row.last_write_ids) ? row.last_write_ids : Array.isArray(row.state_json?._lastWriteIds) ? row.state_json._lastWriteIds : [];
 	return {
 		version: Number(row.version ?? 0),
-		updatedAt: row.updated_at.toISOString()
+		updatedAt: row.updated_at.toISOString(),
+		lastWriteIds: rawIds.filter((v) => typeof v === "string")
 	};
 }
 // server/middleware/http.ts
@@ -3530,6 +3631,38 @@ function getRequestHost(req, fallbackHost) {
 	if (rawForwarded && rawForwarded.trim()) return rawForwarded.split(",")[0].trim();
 	if (req.headers.host && req.headers.host.trim()) return req.headers.host.trim();
 	return fallbackHost;
+}
+const RAW_TRAVERSAL_PATTERN = /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%252e|[\\]|%5c|%00|\u0000/i;
+function hasRawPathTraversal(req) {
+	const candidates = [];
+	const rawUrl = String(req.url || "");
+	const qIdx = rawUrl.indexOf("?");
+	const rawPath = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
+	if (rawPath) candidates.push(rawPath);
+	if (qIdx >= 0) {
+		const rawQuery = rawUrl.slice(qIdx + 1);
+		for (const pair of rawQuery.split("&")) {
+			const eqIdx = pair.indexOf("=");
+			if ((eqIdx >= 0 ? pair.slice(0, eqIdx) : pair) === "__path") candidates.push(eqIdx >= 0 ? pair.slice(eqIdx + 1) : "");
+		}
+	}
+	const origHeader = req.headers["x-vercel-original-path"];
+	const origPath = Array.isArray(origHeader) ? origHeader[0] : origHeader;
+	if (origPath) candidates.push(String(origPath).split("?")[0]);
+	for (const initial of candidates) {
+		let cur = initial;
+		for (let i = 0; i < 5; i += 1) {
+			if (RAW_TRAVERSAL_PATTERN.test(cur)) return true;
+			try {
+				const next = decodeURIComponent(cur);
+				if (next === cur) break;
+				cur = next;
+			} catch {
+				break;
+			}
+		}
+	}
+	return false;
 }
 function resolveRequestUrl(req, fallbackHost) {
 	const rawProto = req.headers["x-forwarded-proto"];
@@ -4410,9 +4543,47 @@ function safeDecodeUriSegment(raw) {
 function isValidEvidenceFileId(fileId) {
 	return /^[a-zA-Z0-9_-]{4,80}$/.test(fileId);
 }
+const DANGEROUS_INNER_EXTENSIONS = /* @__PURE__ */ new Set([
+	"exe",
+	"php",
+	"phtml",
+	"js",
+	"mjs",
+	"cjs",
+	"jsp",
+	"jspx",
+	"asp",
+	"aspx",
+	"sh",
+	"bash",
+	"bat",
+	"cmd",
+	"ps1",
+	"vbs",
+	"vbe",
+	"svg",
+	"html",
+	"htm",
+	"xhtml",
+	"dll",
+	"scr",
+	"jar",
+	"com",
+	"pif",
+	"hta",
+	"cgi",
+	"pl",
+	"py"
+]);
+function hasDangerousDoubleExtension(filename) {
+	const parts = filename.toLowerCase().split(".").filter(Boolean);
+	if (parts.length < 3) return false;
+	for (let i = 1; i < parts.length - 1; i += 1) if (DANGEROUS_INNER_EXTENSIONS.has(parts[i])) return true;
+	return false;
+}
 function sanitizeEvidenceFilename(rawName) {
 	let decoded = String(rawName || "");
-	for (let i = 0; i < 3; i += 1) try {
+	for (let i = 0; i < 5; i += 1) try {
 		const next = decodeURIComponent(decoded);
 		if (next === decoded) break;
 		decoded = next;
@@ -4420,7 +4591,7 @@ function sanitizeEvidenceFilename(rawName) {
 		decoded = decoded.replace(/%00/gi, "").replace(/%2f/gi, "/").replace(/%5c/gi, "\\").replace(/%2e/gi, ".");
 		break;
 	}
-	const segments = decoded.replace(/\u0000/g, "").replace(/[\u0001-\u001f\u007f]+/g, "").replace(/[\\\uFF0F\uFF3C\u2215\u29F5]/g, "/").replace(/^[a-zA-Z]:+/g, "").trim().split("/").map((seg) => seg.trim()).filter((seg) => seg.length > 0 && seg !== "." && seg !== "..");
+	const segments = decoded.replace(/\u0000/g, "").replace(/[\u0001-\u001f\u007f]+/g, "").replace(/[\u202A-\u202E\u2066-\u2069\u200E-\u200F]/g, "").replace(/\uFF0E/g, ".").replace(/[\\\uFF0F\uFF3C\u2215\u29F5\u2044]/g, "/").replace(/^[a-zA-Z]:+/g, "").trim().split("/").map((seg) => seg.trim()).filter((seg) => seg.length > 0 && seg !== "." && seg !== "..");
 	let cleaned = (segments[segments.length - 1] || "").replace(/^[a-zA-Z]:+/g, "").replace(/\.\.+/g, ".").replace(/[<>:"/\\|?*;\u0000-\u001f\u007f]+/g, "_").replace(/\s+/g, " ").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, 140);
 	if (!cleaned) return "";
 	const firstDotIdx = cleaned.indexOf(".");
@@ -4435,23 +4606,62 @@ function startsWithBytes(buf, bytes, offset = 0) {
 	return true;
 }
 function isValidZipOoxml(buf, requiredDirMarker) {
-	if (buf.length < 30) return false;
+	if (buf.length < 64) return false;
 	if (!startsWithBytes(buf, [
 		80,
 		75,
 		3,
 		4
 	])) return false;
+	const hasCd = buf.includes(Buffer.from([
+		80,
+		75,
+		1,
+		2
+	]));
 	const hasEocd = buf.includes(Buffer.from([
 		80,
 		75,
 		5,
 		6
 	]));
-	const hasContentTypes = buf.includes(Buffer.from("[Content_Types].xml", "ascii"));
-	const hasPayloadDir = buf.includes(Buffer.from(requiredDirMarker, "ascii"));
-	const hasMacroPayload = buf.includes(Buffer.from("vbaProject.bin", "ascii"));
-	return hasEocd && hasContentTypes && hasPayloadDir && !hasMacroPayload;
+	if (!hasCd || !hasEocd) return false;
+	let hasContentTypes = false;
+	let hasPayloadDir = false;
+	const lowerRequired = requiredDirMarker.toLowerCase();
+	const inspectEntryName = (nameBuf) => {
+		const entryName = nameBuf.toString("utf8").replace(/\\/g, "/");
+		const lower = entryName.toLowerCase();
+		if (entryName.startsWith("/") || /(?:^|\/)\.\.(?:\/|$)/.test(entryName) || /^[a-z]:/i.test(entryName) || entryName.includes("\0")) return false;
+		if (lower.includes("vbaproject.bin")) return false;
+		if (lower === "[content_types].xml") hasContentTypes = true;
+		if (lower.startsWith(lowerRequired)) hasPayloadDir = true;
+		return true;
+	};
+	let cdOffset = buf.indexOf(Buffer.from([
+		80,
+		75,
+		1,
+		2
+	]));
+	let guard = 0;
+	while (cdOffset >= 0 && cdOffset + 46 <= buf.length && guard < 2e3) {
+		guard += 1;
+		if (!startsWithBytes(buf, [
+			80,
+			75,
+			1,
+			2
+		], cdOffset)) break;
+		const nameLen = buf.readUInt16LE(cdOffset + 28);
+		const extraLen = buf.readUInt16LE(cdOffset + 30);
+		const commentLen = buf.readUInt16LE(cdOffset + 32);
+		if (cdOffset + 46 + nameLen > buf.length) return false;
+		if (!inspectEntryName(buf.subarray(cdOffset + 46, cdOffset + 46 + nameLen))) return false;
+		cdOffset += 46 + nameLen + extraLen + commentLen;
+	}
+	if (buf.toString("latin1").toLowerCase().includes("vbaproject.bin")) return false;
+	return hasContentTypes && hasPayloadDir;
 }
 function verifyEvidenceMagicBytes(buf, mimeType) {
 	switch (mimeType) {
@@ -4472,7 +4682,9 @@ function verifyEvidenceMagicBytes(buf, mimeType) {
 			], offset);
 			const majorByte = buf[offset + 5];
 			const dotByte = buf[offset + 6];
-			if (!hasPrefix || !((majorByte === 49 || majorByte === 50) && dotByte === 46) || buf.length < offset + 8) return {
+			const minorByte = buf[offset + 7];
+			const afterVer = buf[offset + 8];
+			if (!hasPrefix || !((majorByte === 49 || majorByte === 50) && dotByte === 46 && minorByte >= 48 && minorByte <= 57 && (afterVer === 10 || afterVer === 13 || afterVer === 32 || afterVer === 9 || afterVer === 37)) || buf.length < offset + 9) return {
 				ok: false,
 				error: "Isi berkas bukan PDF yang valid (header %PDF-1.x/%PDF-2.x tidak sesuai). Unggah berkas PDF asli."
 			};
@@ -4489,28 +4701,43 @@ function verifyEvidenceMagicBytes(buf, mimeType) {
 				26,
 				10
 			]);
+			const hasIhdrLen = startsWithBytes(buf, [
+				0,
+				0,
+				0,
+				13
+			], 8);
 			const hasIhdr = startsWithBytes(buf, [
 				73,
 				72,
 				68,
 				82
 			], 12);
-			if (!hasSig || !hasIhdr || buf.length < 24) return {
+			const hasValidDims = buf.length >= 24 && buf.readUInt32BE(16) > 0 && buf.readUInt32BE(20) > 0;
+			const hasIend = buf.includes(Buffer.from([
+				73,
+				69,
+				78,
+				68
+			]));
+			if (!hasSig || !hasIhdrLen || !hasIhdr || !hasValidDims || !hasIend || buf.length < 33) return {
 				ok: false,
 				error: "Isi berkas bukan gambar PNG yang valid. Unggah gambar PNG asli."
 			};
 			return { ok: true };
 		}
-		case "image/jpeg":
+		case "image/jpeg": {
+			const hasEoi = buf.includes(Buffer.from([255, 217]), 4);
 			if (!startsWithBytes(buf, [
 				255,
 				216,
 				255
-			]) || buf.length < 4 || buf[3] < 192) return {
+			]) || buf.length < 6 || buf[3] < 192 || buf[3] > 254 || !hasEoi) return {
 				ok: false,
 				error: "Isi berkas bukan gambar JPG/JPEG yang valid. Unggah gambar JPG asli."
 			};
 			return { ok: true };
+		}
 		case "image/webp": {
 			const hasRiff = startsWithBytes(buf, [
 				82,
@@ -4524,7 +4751,23 @@ function verifyEvidenceMagicBytes(buf, mimeType) {
 				66,
 				80
 			], 8);
-			if (!hasRiff || !hasWebp || buf.length < 16) return {
+			const hasVp8 = startsWithBytes(buf, [
+				86,
+				80,
+				56,
+				32
+			], 12) || startsWithBytes(buf, [
+				86,
+				80,
+				56,
+				76
+			], 12) || startsWithBytes(buf, [
+				86,
+				80,
+				56,
+				88
+			], 12);
+			if (!hasRiff || !hasWebp || !hasVp8 || buf.length < 20) return {
 				ok: false,
 				error: "Isi berkas bukan gambar WEBP yang valid. Unggah gambar WEBP asli."
 			};
@@ -4532,7 +4775,7 @@ function verifyEvidenceMagicBytes(buf, mimeType) {
 		}
 		case "application/msword":
 		case "application/vnd.ms-excel":
-			if (buf.length < 64 || !startsWithBytes(buf, [
+			if (buf.length < 512 || !startsWithBytes(buf, [
 				208,
 				207,
 				17,
@@ -4570,10 +4813,14 @@ function validateEvidenceUploadPayload(input) {
 		ok: false,
 		error: "Nama berkas bukti tidak boleh kosong."
 	};
+	if (hasDangerousDoubleExtension(cleanName)) return {
+		ok: false,
+		error: "Nama berkas mengandung ekstensi ganda yang tidak diizinkan."
+	};
 	const lowerName = cleanName.toLowerCase();
 	const dotIdx = lowerName.lastIndexOf(".");
 	const ext = dotIdx >= 0 ? lowerName.slice(dotIdx) : "";
-	const mimeType = (input.mimeType || "").trim().toLowerCase();
+	const mimeType = (input.mimeType || "").split(";")[0].trim().toLowerCase();
 	const allowedExts = ALLOWED_EVIDENCE_MIME[mimeType];
 	if (!allowedExts || !allowedExts.includes(ext)) return {
 		ok: false,
@@ -4623,6 +4870,32 @@ function validateEvidenceUploadPayload(input) {
 		sizeBytes: buf.length,
 		cleanBase64: buf.toString("base64")
 	};
+}
+function isSafeEvidenceAttachment(attachment) {
+	const url = typeof attachment.url === "string" ? attachment.url.trim() : "";
+	if (!/^\/api\/evidence\/[a-zA-Z0-9_-]{4,80}$/.test(url)) return {
+		ok: false,
+		error: "URL lampiran berkas harus berasal dari unggahan server (/api/evidence/<id>)."
+	};
+	if (attachment.name !== void 0) {
+		const rawName = typeof attachment.name === "string" ? attachment.name.trim() : "";
+		const clean = sanitizeEvidenceFilename(rawName);
+		if (!rawName || !clean || rawName !== clean || hasDangerousDoubleExtension(clean) || /[\\/\u0000\u202A-\u202E\u2066-\u2069]/.test(rawName)) return {
+			ok: false,
+			error: "Nama berkas lampiran tidak valid atau mengandung pola path traversal."
+		};
+		if (typeof attachment.mimeType === "string" && attachment.mimeType.trim()) {
+			const mime = attachment.mimeType.split(";")[0].trim().toLowerCase();
+			const allowedExts = ALLOWED_EVIDENCE_MIME[mime];
+			const dotIdx = clean.toLowerCase().lastIndexOf(".");
+			const ext = dotIdx >= 0 ? clean.toLowerCase().slice(dotIdx) : "";
+			if (!allowedExts || !allowedExts.includes(ext)) return {
+				ok: false,
+				error: "Ekstensi berkas lampiran tidak cocok dengan tipe MIME yang diizinkan."
+			};
+		}
+	}
+	return { ok: true };
 }
 function canSessionReadEvidence(session, ownerUnitCode) {
 	if (session.role === "admin") return true;
@@ -4717,7 +4990,13 @@ async function handleEvidenceRoutes(req, res, method, pathname, url, ctx) {
 		return true;
 	}
 	const singleMatch = pathname.match(/^\/api\/evidence\/([^/]+)$/);
-	if (!singleMatch) return false;
+	if (!singleMatch) {
+		sendJson(res, 400, {
+			ok: false,
+			error: "ID berkas bukti tidak valid."
+		});
+		return true;
+	}
 	const fileId = safeDecodeUriSegment(singleMatch[1]);
 	if (!fileId || !isValidEvidenceFileId(fileId)) {
 		sendJson(res, 400, {
@@ -5106,6 +5385,10 @@ function isSafeEvidenceUrlValue(raw) {
 		ok: false,
 		error: "Tautan evidence tidak boleh mengandung spasi."
 	};
+	if (/(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%252e|[\\]|%5c|%00|\u0000/i.test(trimmed)) return {
+		ok: false,
+		error: "Tautan evidence mengandung pola path traversal yang tidak diizinkan."
+	};
 	if (trimmed.startsWith("/api/evidence/")) {
 		if (!/^\/api\/evidence\/[a-zA-Z0-9_-]{4,80}$/.test(trimmed)) return {
 			ok: false,
@@ -5166,8 +5449,19 @@ function validateIncomingReportingPayload(payload, existingState) {
 	const existingRecordMap = /* @__PURE__ */ new Map();
 	for (const prev of existingState?.records ?? []) existingRecordMap.set(prev.id, prev);
 	for (const record of records) {
-		if (record.type !== "Laporan Triwulan" || !Array.isArray(record.triwulanPrograms)) continue;
+		if (record.type !== "Laporan Triwulan") continue;
 		const prevRecord = existingRecordMap.get(record.id);
+		if (!Array.isArray(record.triwulanPrograms) || record.triwulanPrograms.length === 0) {
+			const prevLegacyEv = new Set((prevRecord?.items ?? []).filter((it) => it.label === "Link Evidence" && typeof it.value === "string").map((it) => it.value.trim()));
+			for (const item of record.items ?? []) {
+				if (item.label !== "Link Evidence" || typeof item.value !== "string") continue;
+				const val = item.value.trim();
+				if (!val || val === "-" || prevLegacyEv.has(val)) continue;
+				const check = isSafeEvidenceUrlValue(val);
+				if (!check.ok) return `${check.error} (${record.title || record.id})`;
+			}
+			continue;
+		}
 		const prevEvidenceByRow = /* @__PURE__ */ new Map();
 		const prevFileUrlByRow = /* @__PURE__ */ new Map();
 		for (const pProg of prevRecord?.triwulanPrograms ?? []) for (const pSas of pProg.sasaranList ?? []) {
@@ -5191,9 +5485,10 @@ function validateIncomingReportingPayload(payload, existingState) {
 				if (!check.ok) return `${check.error} (${prog.program || record.title})`;
 			}
 			const rawFileUrl = (sas.evidenceFile?.url ?? "").trim();
-			if (rawFileUrl && prevFileUrlByRow.get(rowKey) !== rawFileUrl) {
-				const check = isSafeEvidenceUrlValue(rawFileUrl);
-				if (!check.ok) return `URL berkas lampiran tidak valid pada "${prog.program || record.title}": ${check.error}`;
+			const prevFileObj = prevRecord?.triwulanPrograms?.find((p) => (p.id || p.program) === (prog.id || prog.program))?.sasaranList?.find((s) => (s.id || s.target) === (sas.id || sas.target))?.evidenceFile;
+			if (sas.evidenceFile && (prevFileUrlByRow.get(rowKey) !== rawFileUrl || (prevFileObj?.name ?? "") !== (sas.evidenceFile.name ?? ""))) {
+				const attCheck = isSafeEvidenceAttachment(sas.evidenceFile);
+				if (!attCheck.ok) return `Berkas lampiran tidak valid pada "${prog.program || record.title}": ${attCheck.error}`;
 			}
 		}
 	}
@@ -5284,7 +5579,8 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 				ok: true,
 				hasState: meta.version > 0,
 				version: meta.version,
-				updatedAt: meta.updatedAt
+				updatedAt: meta.updatedAt,
+				lastWriteIds: meta.lastWriteIds
 			});
 			return true;
 		}
@@ -5381,10 +5677,12 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 		if (targetYear) {
 			for (const key of Object.keys(currentPeriods)) if (key === targetYear || key.startsWith(`${targetYear}-`) || key.endsWith(`_${targetYear}`)) delete currentPeriods[key];
 		}
-		const nextNotifications = (Array.isArray(currentState.notifications) ? currentState.notifications : []).filter((n) => {
-			if (n.recordId && deletedIdSet.has(n.recordId)) return false;
-			if (yearWordRe && n.periodLabel && yearWordRe.test(n.periodLabel)) return false;
-			return true;
+		const existingNotifs = Array.isArray(currentState.notifications) ? currentState.notifications : [];
+		const nextDeletedNotifIds = { ...currentState.deletedNotificationIds && typeof currentState.deletedNotificationIds === "object" ? currentState.deletedNotificationIds : {} };
+		const nextNotifications = existingNotifs.filter((n) => {
+			const drop = Boolean(n.recordId && deletedIdSet.has(n.recordId)) || Boolean(yearWordRe && n.periodLabel && yearWordRe.test(n.periodLabel));
+			if (drop && n.id) nextDeletedNotifIds[n.id] = nowIso;
+			return !drop;
 		});
 		const nextState = {
 			...currentState,
@@ -5394,29 +5692,30 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			notifications: nextNotifications,
 			periods: currentPeriods,
 			deletedRecordIds: nextDeletedRecordIds,
+			deletedNotificationIds: nextDeletedNotifIds,
 			deletedYears: nextDeletedYears
 		};
-		const saved = await saveReportingState(ctx.pool, nextState, loaded.version);
-		let auditRecorded = true;
-		await appendAuditLog(ctx.pool, {
-			action: "qa_cleanup",
-			entityType: targetYear ? "year" : "record",
-			entityId: targetYear || deletedIds.slice(0, 5).join(", "),
-			actorUsername: session.username,
-			actorName: session.displayName || "Admin",
+		const saved = await saveReportingState(ctx.pool, nextState, loaded.version, void 0, {
 			actorRole: session.role,
-			summary: targetYear ? `Admin melakukan pembersihan terkendali tahun QA ${targetYear} (${deletedIds.length} dokumen: ${deletedSubmittedCount} terkirim, ${deletedDraftCount} draf). Alasan: ${reason}` : `Admin membersihkan ${deletedIds.length} dokumen QA terkendali. Alasan: ${reason}`,
-			details: {
-				targetYear: targetYear || null,
-				deletedCount: deletedIds.length,
-				deletedSubmittedCount,
-				deletedDraftCount,
-				deletedRecordIds: deletedIds.slice(0, 100),
-				reason
+			audit: {
+				action: "qa_cleanup",
+				entityType: targetYear ? "year" : "record",
+				entityId: targetYear || deletedIds.slice(0, 5).join(", "),
+				actorUsername: session.username,
+				actorName: session.displayName || "Admin",
+				actorRole: session.role,
+				summary: targetYear ? `Admin melakukan pembersihan terkendali tahun QA ${targetYear} (${deletedIds.length} dokumen: ${deletedSubmittedCount} terkirim, ${deletedDraftCount} draf). Alasan: ${reason}` : `Admin membersihkan ${deletedIds.length} dokumen QA terkendali. Alasan: ${reason}`,
+				details: {
+					targetYear: targetYear || null,
+					deletedCount: deletedIds.length,
+					deletedSubmittedCount,
+					deletedDraftCount,
+					deletedRecordIds: deletedIds.slice(0, 100),
+					reason
+				}
 			}
-		}).catch(() => {
-			auditRecorded = false;
 		});
+		const auditRecorded = saved.auditRecorded;
 		ctx.eventHub.broadcastAppStateUpdate({
 			version: saved.version,
 			updatedAt: saved.updatedAt
@@ -5442,10 +5741,43 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			session = await requireVerifiedSession(req, res, ctx, { unauthenticatedMessage: "Sesi login server diperlukan untuk menyimpan perubahan. Silakan masuk ulang." });
 			if (!session) return true;
 		} else await ctx.ensureReady();
+		const expectedUserHeader = req.headers["x-expected-user"];
+		const expectedUser = (Array.isArray(expectedUserHeader) ? expectedUserHeader[0] : expectedUserHeader || "").trim().toLowerCase();
+		if (session && expectedUser && expectedUser !== session.username.trim().toLowerCase()) {
+			sendJson(res, 409, {
+				ok: false,
+				code: "SESSION_MISMATCH",
+				activeUsername: session.username,
+				activeDisplayName: session.displayName,
+				error: `Sesi browser telah berganti ke @${session.username}. Muat ulang halaman sebelum menyimpan perubahan agar data tidak tertukar akun.`
+			});
+			return true;
+		}
 		const body = await readJsonBody(req);
 		const wrapped = body && typeof body === "object" ? body : null;
 		const payload = wrapped && "data" in wrapped ? wrapped.data : body;
 		const baseVersion = wrapped && typeof wrapped.baseVersion === "number" ? wrapped.baseVersion : null;
+		const writeId = wrapped && typeof wrapped.writeId === "string" ? wrapped.writeId : void 0;
+		const adminOnlyActions = /* @__PURE__ */ new Set([
+			"period_updated",
+			"year_added",
+			"year_deleted",
+			"master_goal_created",
+			"master_goal_updated",
+			"master_goal_deleted",
+			"document_approved",
+			"revision_requested",
+			"validation_cancelled",
+			"reminder_broadcast"
+		]);
+		if (session && session.role !== "admin" && wrapped?.audit?.action && adminOnlyActions.has(wrapped.audit.action)) {
+			sendJson(res, 403, {
+				ok: false,
+				code: "FORBIDDEN",
+				error: "Tindakan ini hanya dapat dilakukan oleh akun Admin."
+			});
+			return true;
+		}
 		if (!isValidReportingState(payload)) {
 			sendJson(res, 400, {
 				ok: false,
@@ -5453,9 +5785,23 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			});
 			return true;
 		}
+		const auditEntry = wrapped?.audit?.action && wrapped.audit.summary ? {
+			action: wrapped.audit.action,
+			entityType: wrapped.audit.entityType || "state",
+			entityId: wrapped.audit.entityId || "",
+			actorUsername: session?.username || "",
+			actorName: session?.displayName || "Pengguna",
+			actorRole: session?.role || "",
+			summary: wrapped.audit.summary,
+			details: wrapped.audit.details ?? {}
+		} : null;
 		let saved;
 		try {
-			saved = await saveReportingState(ctx.pool, payload, baseVersion, (incoming, existing) => validateIncomingReportingPayload(incoming, existing));
+			saved = await saveReportingState(ctx.pool, payload, baseVersion, (incoming, existing) => validateIncomingReportingPayload(incoming, existing), {
+				actorRole: session?.role,
+				writeId,
+				audit: auditEntry
+			});
 		} catch (error) {
 			if (error instanceof StateValidationError) {
 				sendJson(res, 400, {
@@ -5466,16 +5812,6 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			}
 			throw error;
 		}
-		if (wrapped?.audit?.action && wrapped.audit.summary) await appendAuditLog(ctx.pool, {
-			action: wrapped.audit.action,
-			entityType: wrapped.audit.entityType || "state",
-			entityId: wrapped.audit.entityId || "",
-			actorUsername: session?.username || "",
-			actorName: session?.displayName || "Pengguna",
-			actorRole: session?.role || "",
-			summary: wrapped.audit.summary,
-			details: wrapped.audit.details ?? {}
-		}).catch(() => {});
 		ctx.eventHub.broadcastAppStateUpdate({
 			version: saved.version,
 			updatedAt: saved.updatedAt
@@ -5553,7 +5889,17 @@ function createApiApp(options) {
 		}
 	};
 	async function handleRequest(req, res) {
-		const url = resolveRequestUrl(req, `${config.api.host}:${config.api.port}`);
+		const fallbackHost = `${config.api.host}:${config.api.port}`;
+		if (hasRawPathTraversal(req)) {
+			res.statusCode = 400;
+			res.setHeader("Content-Type", "application/json; charset=utf-8");
+			res.end(JSON.stringify({
+				ok: false,
+				error: "Path permintaan tidak valid."
+			}));
+			return;
+		}
+		const url = resolveRequestUrl(req, fallbackHost);
 		const pathname = url.pathname;
 		const method = (req.method || "GET").toUpperCase();
 		const isIntegrationRoute = pathname.startsWith("/api/v1/integration/");

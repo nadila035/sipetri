@@ -100,11 +100,7 @@ export function collectEvidenceArchiveByStatus(
       if (rec.type !== "Laporan Triwulan" || rec.unsubmittedClosed) {
         return false
       }
-      if (statusFilter === "all") {
-        if (rec.status === "Draf") return false
-      } else if (rec.status !== statusFilter) {
-        return false
-      }
+      if (rec.status === "Draf") return false
       if (yearFilter) {
         if (yearRe ? !yearRe.test(rec.period) : !rec.period.includes(yearFilter)) {
           return false
@@ -126,20 +122,22 @@ export function collectEvidenceArchiveByStatus(
       return bTs - aTs
     })
 
-  // Simpan dokumen terbaru per (unit, periode, status) bila terdapat duplikat lama
-  const dedupedRecords: HistoryRecord[] = []
+  // Simpan dokumen non-draf terbaru per (unit, periode) SEBELUM memfilter status
+  // agar hitungan tab Semua/Sudah Dilaporkan/Menunggu/Revisi selalu sama persis dengan tabel.
+  const latestPerUnitPeriod: HistoryRecord[] = []
   const seenPeriodUnit = new Set<string>()
   for (const rec of matchingTriwulan) {
     const org = resolveOrganization(rec)
     const subUnit = org?.subUnit ?? rec.subUnit ?? rec.unit
-    const key =
-      statusFilter === "all"
-        ? `${subUnit.toLowerCase()}::${rec.period.toLowerCase()}`
-        : `${subUnit.toLowerCase()}::${rec.period.toLowerCase()}::${rec.status}`
+    const key = `${subUnit.toLowerCase()}::${rec.period.toLowerCase()}`
     if (seenPeriodUnit.has(key)) continue
     seenPeriodUnit.add(key)
-    dedupedRecords.push(rec)
+    latestPerUnitPeriod.push(rec)
   }
+  const dedupedRecords =
+    statusFilter === "all"
+      ? latestPerUnitPeriod
+      : latestPerUnitPeriod.filter((rec) => rec.status === statusFilter)
 
   const entries: VerifiedEvidenceEntry[] = []
 
@@ -154,7 +152,9 @@ export function collectEvidenceArchiveByStatus(
       .reverse()
       .find((rev) => rev.action === "Disetujui")
     const approvedAt = latestApproveReview?.at
-      ? new Date(latestApproveReview.at).toLocaleString("id-ID")
+      ? new Date(latestApproveReview.at).toLocaleString("id-ID", {
+          timeZone: "Asia/Jakarta",
+        })
       : rec.sentAt
 
     const rows = getTriwulanDisplayRows(rec)
@@ -173,12 +173,15 @@ export function collectEvidenceArchiveByStatus(
       ) {
         continue
       }
-      const attachment = rawAttachments.get(row.sasaranId)
-      const url = (attachment?.url || row.sasaran.evidence || "").trim()
-      const linkCheck = checkEvidenceLink(url, attachment)
+      const attachment = row.sasaran.evidenceFile ?? rawAttachments.get(row.sasaranId)
+      const attachmentUrl = (attachment?.url || "").trim()
+      const url = (attachmentUrl || row.sasaran.evidence || "").trim()
+      const linkCheck = checkEvidenceLink(url, attachmentUrl ? attachment : undefined)
       if (!linkCheck.ok) continue
       const isFile = Boolean(
-        attachment || linkCheck.isUploadedFile || isUploadedEvidenceUrl(url),
+        (attachmentUrl && isUploadedEvidenceUrl(attachmentUrl)) ||
+          linkCheck.isUploadedFile ||
+          isUploadedEvidenceUrl(url),
       )
 
       const entry: VerifiedEvidenceEntry = {
@@ -296,7 +299,7 @@ export function exportVerifiedEvidenceCsv(
     "Jenis Bukti",
     "Sumber / Nama Berkas",
     "Tautan / URL Eviden",
-    "Waktu Disahkan",
+    "Waktu Status / Disahkan",
   ]
   const rows = entries.map((e, idx) => [
     idx + 1,
@@ -332,5 +335,5 @@ export function exportVerifiedEvidenceCsv(
   }
 
   const summary = summarizeEvidenceArchiveCounts(entries)
-  return `Arsip eviden berstatus Sudah Dilaporkan (${summary.summaryLabel}, .csv) berhasil diunduh.`
+  return `Arsip eviden sesuai filter aktif (${summary.summaryLabel}, .csv) berhasil diunduh.`
 }

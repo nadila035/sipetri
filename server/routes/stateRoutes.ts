@@ -3,7 +3,6 @@ import type { HistoryRecord, MasterStrategicGoal } from "../../src/types/index.t
 import { parsePercentValue } from "../../src/utils/triwulanInput.ts"
 import { getPeriodState, type Period } from "../../src/utils/workflow.ts"
 import {
-  appendAuditLog,
   loadReportingState,
   queryStateVersionMeta,
   saveReportingState,
@@ -19,6 +18,7 @@ import {
 } from "../middleware/http.ts"
 import { emitRealtimeIntegrationUpdates } from "../services/integrationService.ts"
 import { requireVerifiedSession } from "./authRoutes.ts"
+import { isSafeEvidenceAttachment } from "./evidenceRoutes.ts"
 import type { ApiContext } from "./types.ts"
 
 function waitWithTimeout(promise: Promise<void>, timeoutMs: number): Promise<void> {
@@ -37,6 +37,12 @@ function isSafeEvidenceUrlValue(raw: string): { ok: true } | { ok: false; error:
   if (!trimmed) return { ok: true }
   if (/\s/.test(trimmed)) {
     return { ok: false, error: "Tautan evidence tidak boleh mengandung spasi." }
+  }
+  if (/(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%252e|[\\]|%5c|%00|\u0000/i.test(trimmed)) {
+    return {
+      ok: false,
+      error: "Tautan evidence mengandung pola path traversal yang tidak diizinkan.",
+    }
   }
   if (trimmed.startsWith("/api/evidence/")) {
     if (!/^\/api\/evidence\/[a-zA-Z0-9_-]{4,80}$/.test(trimmed)) {
@@ -135,10 +141,27 @@ export function validateIncomingReportingPayload(
   }
 
   for (const record of records) {
-    if (record.type !== "Laporan Triwulan" || !Array.isArray(record.triwulanPrograms)) {
+    if (record.type !== "Laporan Triwulan") {
       continue
     }
     const prevRecord = existingRecordMap.get(record.id)
+    if (!Array.isArray(record.triwulanPrograms) || record.triwulanPrograms.length === 0) {
+      const prevLegacyEv = new Set(
+        (prevRecord?.items ?? [])
+          .filter((it) => it.label === "Link Evidence" && typeof it.value === "string")
+          .map((it) => it.value.trim()),
+      )
+      for (const item of record.items ?? []) {
+        if (item.label !== "Link Evidence" || typeof item.value !== "string") continue
+        const val = item.value.trim()
+        if (!val || val === "-" || prevLegacyEv.has(val)) continue
+        const check = isSafeEvidenceUrlValue(val)
+        if (!check.ok) {
+          return `${check.error} (${record.title || record.id})`
+        }
+      }
+      continue
+    }
     const prevEvidenceByRow = new Map<string, string>()
     const prevFileUrlByRow = new Map<string, string>()
     for (const pProg of prevRecord?.triwulanPrograms ?? []) {
@@ -174,10 +197,18 @@ export function validateIncomingReportingPayload(
         }
 
         const rawFileUrl = (sas.evidenceFile?.url ?? "").trim()
-        if (rawFileUrl && prevFileUrlByRow.get(rowKey) !== rawFileUrl) {
-          const check = isSafeEvidenceUrlValue(rawFileUrl)
-          if (!check.ok) {
-            return `URL berkas lampiran tidak valid pada "${prog.program || record.title}": ${check.error}`
+        const prevFileObj = prevRecord?.triwulanPrograms
+          ?.find((p) => (p.id || p.program) === (prog.id || prog.program))
+          ?.sasaranList?.find((s) => (s.id || s.target) === (sas.id || sas.target))
+          ?.evidenceFile
+        if (
+          sas.evidenceFile &&
+          (prevFileUrlByRow.get(rowKey) !== rawFileUrl ||
+            (prevFileObj?.name ?? "") !== (sas.evidenceFile.name ?? ""))
+        ) {
+          const attCheck = isSafeEvidenceAttachment(sas.evidenceFile)
+          if (!attCheck.ok) {
+            return `Berkas lampiran tidak valid pada "${prog.program || record.title}": ${attCheck.error}`
           }
         }
       }
@@ -328,6 +359,7 @@ export async function handleStateRoutes(
         hasState: meta.version > 0,
         version: meta.version,
         updatedAt: meta.updatedAt,
+        lastWriteIds: meta.lastWriteIds,
       })
       return true
     }
@@ -478,10 +510,20 @@ export async function handleStateRoutes(
           periodLabel?: string
         }>)
       : []
+    const nextDeletedNotifIds: Record<string, string> = {
+      ...(currentState.deletedNotificationIds &&
+      typeof currentState.deletedNotificationIds === "object"
+        ? currentState.deletedNotificationIds
+        : {}),
+    }
     const nextNotifications = existingNotifs.filter((n) => {
-      if (n.recordId && deletedIdSet.has(n.recordId)) return false
-      if (yearWordRe && n.periodLabel && yearWordRe.test(n.periodLabel)) return false
-      return true
+      const drop =
+        Boolean(n.recordId && deletedIdSet.has(n.recordId)) ||
+        Boolean(yearWordRe && n.periodLabel && yearWordRe.test(n.periodLabel))
+      if (drop && n.id) {
+        nextDeletedNotifIds[n.id] = nowIso
+      }
+      return !drop
     })
 
     const nextState: PersistedReportingState = {
@@ -493,32 +535,39 @@ export async function handleStateRoutes(
       notifications: nextNotifications,
       periods: currentPeriods,
       deletedRecordIds: nextDeletedRecordIds,
+      deletedNotificationIds: nextDeletedNotifIds,
       deletedYears: nextDeletedYears,
     }
 
-    const saved = await saveReportingState(ctx.pool, nextState, loaded.version)
-    let auditRecorded = true
-    await appendAuditLog(ctx.pool, {
-      action: "qa_cleanup",
-      entityType: targetYear ? "year" : "record",
-      entityId: targetYear || deletedIds.slice(0, 5).join(", "),
-      actorUsername: session.username,
-      actorName: session.displayName || "Admin",
-      actorRole: session.role,
-      summary: targetYear
-        ? `Admin melakukan pembersihan terkendali tahun QA ${targetYear} (${deletedIds.length} dokumen: ${deletedSubmittedCount} terkirim, ${deletedDraftCount} draf). Alasan: ${reason}`
-        : `Admin membersihkan ${deletedIds.length} dokumen QA terkendali. Alasan: ${reason}`,
-      details: {
-        targetYear: targetYear || null,
-        deletedCount: deletedIds.length,
-        deletedSubmittedCount,
-        deletedDraftCount,
-        deletedRecordIds: deletedIds.slice(0, 100),
-        reason,
+    const saved = await saveReportingState(
+      ctx.pool,
+      nextState,
+      loaded.version,
+      undefined,
+      {
+        actorRole: session.role,
+        audit: {
+          action: "qa_cleanup",
+          entityType: targetYear ? "year" : "record",
+          entityId: targetYear || deletedIds.slice(0, 5).join(", "),
+          actorUsername: session.username,
+          actorName: session.displayName || "Admin",
+          actorRole: session.role,
+          summary: targetYear
+            ? `Admin melakukan pembersihan terkendali tahun QA ${targetYear} (${deletedIds.length} dokumen: ${deletedSubmittedCount} terkirim, ${deletedDraftCount} draf). Alasan: ${reason}`
+            : `Admin membersihkan ${deletedIds.length} dokumen QA terkendali. Alasan: ${reason}`,
+          details: {
+            targetYear: targetYear || null,
+            deletedCount: deletedIds.length,
+            deletedSubmittedCount,
+            deletedDraftCount,
+            deletedRecordIds: deletedIds.slice(0, 100),
+            reason,
+          },
+        },
       },
-    }).catch(() => {
-      auditRecorded = false
-    })
+    )
+    const auditRecorded = saved.auditRecorded
 
     ctx.eventHub.broadcastAppStateUpdate({
       version: saved.version,
@@ -554,12 +603,36 @@ export async function handleStateRoutes(
     } else {
       await ctx.ensureReady()
     }
+    const expectedUserHeader = req.headers["x-expected-user"]
+    const expectedUser = (
+      Array.isArray(expectedUserHeader)
+        ? expectedUserHeader[0]
+        : expectedUserHeader || ""
+    )
+      .trim()
+      .toLowerCase()
+    if (
+      session &&
+      expectedUser &&
+      expectedUser !== session.username.trim().toLowerCase()
+    ) {
+      sendJson(res, 409, {
+        ok: false,
+        code: "SESSION_MISMATCH",
+        activeUsername: session.username,
+        activeDisplayName: session.displayName,
+        error: `Sesi browser telah berganti ke @${session.username}. Muat ulang halaman sebelum menyimpan perubahan agar data tidak tertukar akun.`,
+      })
+      return true
+    }
+
     const body = await readJsonBody(req)
     const wrapped =
       body && typeof body === "object"
         ? (body as {
             data?: unknown
             baseVersion?: unknown
+            writeId?: unknown
             audit?: {
               action?: string
               entityType?: string
@@ -574,6 +647,34 @@ export async function handleStateRoutes(
       wrapped && typeof wrapped.baseVersion === "number"
         ? wrapped.baseVersion
         : null
+    const writeId =
+      wrapped && typeof wrapped.writeId === "string" ? wrapped.writeId : undefined
+
+    const adminOnlyActions = new Set([
+      "period_updated",
+      "year_added",
+      "year_deleted",
+      "master_goal_created",
+      "master_goal_updated",
+      "master_goal_deleted",
+      "document_approved",
+      "revision_requested",
+      "validation_cancelled",
+      "reminder_broadcast",
+    ])
+    if (
+      session &&
+      session.role !== "admin" &&
+      wrapped?.audit?.action &&
+      adminOnlyActions.has(wrapped.audit.action)
+    ) {
+      sendJson(res, 403, {
+        ok: false,
+        code: "FORBIDDEN",
+        error: "Tindakan ini hanya dapat dilakukan oleh akun Admin.",
+      })
+      return true
+    }
 
     if (!isValidReportingState(payload)) {
       sendJson(res, 400, {
@@ -583,6 +684,20 @@ export async function handleStateRoutes(
       return true
     }
 
+    const auditEntry =
+      wrapped?.audit?.action && wrapped.audit.summary
+        ? {
+            action: wrapped.audit.action,
+            entityType: wrapped.audit.entityType || "state",
+            entityId: wrapped.audit.entityId || "",
+            actorUsername: session?.username || "",
+            actorName: session?.displayName || "Pengguna",
+            actorRole: session?.role || "",
+            summary: wrapped.audit.summary,
+            details: wrapped.audit.details ?? {},
+          }
+        : null
+
     let saved: Awaited<ReturnType<typeof saveReportingState>>
     try {
       saved = await saveReportingState(
@@ -591,6 +706,11 @@ export async function handleStateRoutes(
         baseVersion,
         (incoming, existing) =>
           validateIncomingReportingPayload(incoming, existing),
+        {
+          actorRole: session?.role,
+          writeId,
+          audit: auditEntry,
+        },
       )
     } catch (error) {
       if (error instanceof StateValidationError) {
@@ -601,19 +721,6 @@ export async function handleStateRoutes(
         return true
       }
       throw error
-    }
-
-    if (wrapped?.audit?.action && wrapped.audit.summary) {
-      await appendAuditLog(ctx.pool, {
-        action: wrapped.audit.action,
-        entityType: wrapped.audit.entityType || "state",
-        entityId: wrapped.audit.entityId || "",
-        actorUsername: session?.username || "",
-        actorName: session?.displayName || "Pengguna",
-        actorRole: session?.role || "",
-        summary: wrapped.audit.summary,
-        details: wrapped.audit.details ?? {},
-      }).catch(() => {})
     }
 
     ctx.eventHub.broadcastAppStateUpdate({

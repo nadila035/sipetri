@@ -10,7 +10,7 @@ import {
 } from "./format.ts"
 import { getOrganizationNode, resolveOrganization } from "./organizations.ts"
 import { checkEvidenceLink, isUploadedEvidenceUrl, isValidEvidenceLink } from "./triwulanInput.ts"
-import { deadlineTimezone, formatStatusLabel } from "./workflow.ts"
+import { deadlineTimezone, formatStatusLabel, type Period } from "./workflow.ts"
 
 function joinPositionAndName(titleRaw: string, nameRaw: string): string {
   const title = titleRaw.trim()
@@ -164,6 +164,8 @@ export function buildPrintablePdfHtml(
     printedDateText?: string
     printedAtText?: string
     strategicGoals?: MasterStrategicGoal[]
+    periods?: Record<string, Period>
+    nowMs?: number
   },
 ): string {
   const now = new Date()
@@ -287,7 +289,10 @@ export function buildPrintablePdfHtml(
         <tbody>${bodyRows}</tbody>
       </table>`
   } else {
-    const displayRows = getTriwulanDisplayRows(record)
+    const displayRows = getTriwulanDisplayRows(record, {
+      periods: options?.periods,
+      nowMs: options?.nowMs,
+    })
     const spans = computeTableMergeSpans(displayRows)
     const bodyRows = displayRows
       .map((row, idx) => {
@@ -647,8 +652,15 @@ function launchPrintHtmlInIframe(html: string, pdfFileTitle: string): void {
   }
 }
 
-export function printRecordPdf(record: HistoryRecord): void {
-  const html = buildPrintablePdfHtml(record)
+export function printRecordPdf(
+  record: HistoryRecord,
+  options?: {
+    strategicGoals?: MasterStrategicGoal[]
+    periods?: Record<string, Period>
+    nowMs?: number
+  },
+): void {
+  const html = buildPrintablePdfHtml(record, options)
   const displayCode =
     record.id === "PRATINJAU-SEMENTARA"
       ? `${record.type}_${record.period}`

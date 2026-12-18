@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useAuth } from "../AuthContext"
 import { collectReportingYears, useReporting } from "../ReportingContext"
 import type {
@@ -52,6 +52,7 @@ type LateMonitoringPageProps = {
 }
 
 type PersistedLateFilters = {
+  baseActiveYear?: string
   selectedYear?: string
   scope?: "all" | "own" | "children"
   overdueQuarter?: string
@@ -81,17 +82,21 @@ export function LateMonitoringPage({
   onOpenDocument,
   onOpenBroadcast,
 }: LateMonitoringPageProps) {
-  const { data, saveStateNow, nowMs, directoryVersion } = useReporting()
+  const { data, saveStateNow, nowMs, directoryVersion, initialStateLoaded } =
+    useReporting()
   const { session } = useAuth()
   const lockedOrg = getSessionLockedOrganization(session)
-  const filterStorageKey = `sipetri_late_filters_${role}_${lockedOrg.subUnit || "all"}`
+  const filterStorageKey = `sipetri_late_filters_${role}_${(session?.username || lockedOrg.subUnit || "all").toLowerCase()}`
   const persisted = useMemo(
     () => readPersistedLateFilters(filterStorageKey),
     [filterStorageKey],
   )
 
   const yearOptions = collectReportingYears(data)
+  const matchesPersistedBaseYear =
+    !persisted.baseActiveYear || persisted.baseActiveYear === data.year
   const initialYear =
+    matchesPersistedBaseYear &&
     persisted.selectedYear &&
     (persisted.selectedYear === "Semua" ||
       yearOptions.includes(persisted.selectedYear))
@@ -115,18 +120,26 @@ export function LateMonitoringPage({
   )
   const [query, setQuery] = useState<string>(persisted.query || "")
 
+  const lastActiveYearRef = useRef<string>(data.year)
+
   useEffect(() => {
+    if (lastActiveYearRef.current !== data.year) {
+      lastActiveYearRef.current = data.year
+      setSelectedYear(data.year)
+      return
+    }
     if (selectedYear !== "Semua" && !yearOptions.includes(selectedYear)) {
       setSelectedYear(data.year)
     }
   }, [selectedYear, yearOptions, data.year])
 
   useEffect(() => {
-    if (typeof window === "undefined") return
+    if (typeof window === "undefined" || !initialStateLoaded) return
     try {
       window.sessionStorage.setItem(
         filterStorageKey,
         JSON.stringify({
+          baseActiveYear: data.year,
           selectedYear,
           scope,
           overdueQuarter,
@@ -140,6 +153,8 @@ export function LateMonitoringPage({
     }
   }, [
     filterStorageKey,
+    initialStateLoaded,
+    data.year,
     selectedYear,
     scope,
     overdueQuarter,
@@ -295,7 +310,9 @@ export function LateMonitoringPage({
   const isAdminView = role === "admin"
   const showUnitCol = isAdminView || hasMonitoredUnits
   const hasActiveFilters = Boolean(
-    overdueQuarter !== "Semua" ||
+    selectedYear !== data.year ||
+      (hasMonitoredUnits && scope !== "all") ||
+      overdueQuarter !== "Semua" ||
       lateStatusFilter !== "Semua" ||
       query.trim() ||
       ((isAdminView || (hasMonitoredUnits && scope !== "own")) &&
@@ -307,6 +324,8 @@ export function LateMonitoringPage({
       computeOverallCompletionSummary({
         records: data.records,
         year: selectedYear,
+        activeYear: data.year,
+        deletedYears: data.deletedYears,
         activeQuarter: data.quarter,
         overdueQuarter,
         allowedSubUnits: isAdminView
@@ -326,6 +345,8 @@ export function LateMonitoringPage({
       }),
     [
       data.records,
+      data.year,
+      data.deletedYears,
       selectedYear,
       data.quarter,
       overdueQuarter,
@@ -821,6 +842,8 @@ export function LateMonitoringPage({
                   type="button"
                   className="text-button late-reset-btn"
                   onClick={() => {
+                    setSelectedYear(data.year)
+                    if (hasMonitoredUnits) setScope("all")
                     setOverdueQuarter("Semua")
                     setLateStatusFilter("Semua")
                     setUnitFilter("Semua")

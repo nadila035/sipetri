@@ -3,6 +3,7 @@ import type { SetStateAction } from "react"
 import { AnimatePresence, motion } from "motion/react"
 import {
   describePeriodLockReason,
+  formatDeadlineSummary,
   formatPeriodStatusTag,
   getPeriodState,
 } from "../utils/workflow"
@@ -72,6 +73,7 @@ import {
   formatRecordUnitLabel,
   markNotificationsActedForRecord,
 } from "../utils/notifications"
+import { parseSentAtTimestamp } from "../utils/organizations"
 import type { CriteriaItem, HistoryRecord, NotifyFn } from "../types"
 
 type InputSasaranKinerjaProps = {
@@ -1049,8 +1051,9 @@ export function InputSasaranKinerja({
     setPreviewOpen(false)
     setPrintPreviewRecord(null)
 
-    const nowIso = new Date().toISOString()
-    const sentAt = new Date().toLocaleString("id-ID")
+    const nowDate = new Date()
+    const nowIso = nowDate.toISOString()
+    const sentAt = nowDate.toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })
     const standardizedId = buildSasaranDocumentCode({
       year: draftYear,
       subUnit: subUnit || unit,
@@ -1064,6 +1067,14 @@ export function InputSasaranKinerja({
         recordMatchesUnitCode(r, subUnit),
     )
 
+    const priorSentMs = priorRevisionRecord?.sentAt
+      ? parseSentAtTimestamp(priorRevisionRecord.sentAt)
+      : 0
+    const preservedFirstSubmittedAt =
+      priorRevisionRecord?.firstSubmittedAt ||
+      priorRevisionRecord?.submittedAt ||
+      (priorSentMs > 0 ? new Date(priorSentMs).toISOString() : nowIso)
+
     const submittedRecord: HistoryRecord = {
       id: standardizedId,
       author: session?.displayName || "Staf Unit",
@@ -1075,7 +1086,7 @@ export function InputSasaranKinerja({
       subUnit: subUnit || unit,
       sentAt,
       submittedAt: nowIso,
-      firstSubmittedAt: priorRevisionRecord?.firstSubmittedAt ?? nowIso,
+      firstSubmittedAt: preservedFirstSubmittedAt,
       updatedAt: nowIso,
       status: "Menunggu",
       progress: 100,
@@ -1136,13 +1147,22 @@ export function InputSasaranKinerja({
             ...removedDraftIds,
           }
           delete nextDeletedRecords[standardizedId]
-          const clearedNotifs = markNotificationsActedForRecord(
+          let clearedNotifs = markNotificationsActedForRecord(
             current.notifications,
             standardizedId,
             ["revision_requested", "validation_cancelled"],
             "staff",
             subUnit || unit,
           )
+          if (priorRevisionRecord && priorRevisionRecord.id !== standardizedId) {
+            clearedNotifs = markNotificationsActedForRecord(
+              clearedNotifs,
+              priorRevisionRecord.id,
+              ["revision_requested", "validation_cancelled"],
+              "staff",
+              subUnit || unit,
+            )
+          }
           return {
             ...current,
             targetDraft: false,
@@ -1403,29 +1423,38 @@ export function InputSasaranKinerja({
           </div>
         }
         metaRight={
-          <span className="workflow-meta-item">
-            <Icon name="clock" size={14} />
-            <span>
-              Terakhir diperbarui:{" "}
-              {isShowingApprovedView ? (
-                <strong>{approvedUpdatedLabel || "Disahkan Admin"}</strong>
-              ) : activeDraftId !== null ? (
-                storageError ? (
-                  <strong className="workflow-error-text">
-                    Gagal menyimpan ke penyimpanan browser
-                  </strong>
-                ) : updatedLabel ? (
-                  <strong>
-                    <time dateTime={lastSavedAt}>{updatedLabel}</time>
-                  </strong>
-                ) : (
-                  <strong>Simpan otomatis aktif</strong>
-                )
-              ) : (
-                <strong>Belum ada pembaruan</strong>
-              )}
+          <div className="workflow-meta-stack">
+            <span className="workflow-meta-item">
+              <Icon name="calendar" size={14} />
+              <span>
+                Tenggat:{" "}
+                <strong>{formatDeadlineSummary(annualPeriod, nowMs)}</strong>
+              </span>
             </span>
-          </span>
+            <span className="workflow-meta-item">
+              <Icon name="clock" size={14} />
+              <span>
+                Terakhir diperbarui:{" "}
+                {isShowingApprovedView ? (
+                  <strong>{approvedUpdatedLabel || "Disahkan Admin"}</strong>
+                ) : activeDraftId !== null ? (
+                  storageError ? (
+                    <strong className="workflow-error-text">
+                      Gagal menyimpan ke penyimpanan browser
+                    </strong>
+                  ) : updatedLabel ? (
+                    <strong>
+                      <time dateTime={lastSavedAt}>{updatedLabel}</time>
+                    </strong>
+                  ) : (
+                    <strong>Simpan otomatis aktif</strong>
+                  )
+                ) : (
+                  <strong>Belum ada pembaruan</strong>
+                )}
+              </span>
+            </span>
+          </div>
         }
       />
 

@@ -88,14 +88,19 @@ function isMultiUnitBroadcast(notif: AppNotification): boolean {
 export function mergeReportingStates(
   current: PersistedReportingState,
   incoming: PersistedReportingState,
+  options?: { isNonAdminCaller?: boolean },
 ): PersistedReportingState {
+  const isNonAdmin = Boolean(options?.isNonAdminCaller)
   const deletedRecordIds = mergeTombstoneMap(
     current.deletedRecordIds,
     incoming.deletedRecordIds,
   )
-  const deletedGoalIds = mergeTombstoneMap(
-    current.deletedGoalIds,
-    incoming.deletedGoalIds,
+  const deletedGoalIds = isNonAdmin
+    ? mergeTombstoneMap(current.deletedGoalIds, undefined)
+    : mergeTombstoneMap(current.deletedGoalIds, incoming.deletedGoalIds)
+  const deletedNotificationIds = mergeTombstoneMap(
+    current.deletedNotificationIds,
+    incoming.deletedNotificationIds,
   )
   const currentDeletedYears = new Set<string>(
     Array.isArray(current.deletedYears)
@@ -157,30 +162,54 @@ export function mergeReportingStates(
     ? (incoming.notifications as AppNotification[])
     : []
   const notifMap = new Map<string, AppNotification>()
+  const safeNotifTs = (n: AppNotification) => {
+    const t = Date.parse(n.createdAt || "")
+    return Number.isFinite(t) ? t : 0
+  }
   for (const notif of currentNotifs) {
+    if (isDeletedAfter(deletedNotificationIds, notif.id, safeNotifTs(notif))) {
+      continue
+    }
     notifMap.set(notif.id, notif)
   }
   for (const notif of incomingNotifs) {
+    if (isDeletedAfter(deletedNotificationIds, notif.id, safeNotifTs(notif))) {
+      continue
+    }
     const existing = notifMap.get(notif.id)
     if (!existing) {
       notifMap.set(notif.id, notif)
     } else {
-      const mergedReadByUnits = Array.from(
-        new Set([
-          ...(Array.isArray(existing.readByUnits) ? existing.readByUnits : []),
-          ...(Array.isArray(notif.readByUnits) ? notif.readByUnits : []),
-        ]),
-      )
+      const readUnitMap = new Map<string, string>()
+      for (const u of [
+        ...(Array.isArray(existing.readByUnits) ? existing.readByUnits : []),
+        ...(Array.isArray(notif.readByUnits) ? notif.readByUnits : []),
+      ]) {
+        const clean = String(u || "").trim()
+        if (clean && !readUnitMap.has(clean.toLowerCase())) {
+          readUnitMap.set(clean.toLowerCase(), clean)
+        }
+      }
+      const mergedReadByUnits = Array.from(readUnitMap.values())
       const mergedAckByUnits = {
         ...(existing.acknowledgedByUnits ?? {}),
         ...(notif.acknowledgedByUnits ?? {}),
       }
       const multiBroadcast = isMultiUnitBroadcast(notif)
+      const nextActive =
+        existing.category === "admin_reminder"
+          ? isNonAdmin
+            ? existing.active
+            : existing.active === false || notif.active === false
+              ? false
+              : (notif.active ?? existing.active)
+          : (notif.active ?? existing.active)
       notifMap.set(notif.id, {
         ...existing,
-        ...notif,
+        ...(isNonAdmin ? {} : notif),
+        active: nextActive,
         read: multiBroadcast
-          ? Boolean(notif.read)
+          ? Boolean(isNonAdmin ? existing.read : notif.read)
           : Boolean(existing.read || notif.read),
         ...(mergedReadByUnits.length > 0
           ? { readByUnits: mergedReadByUnits }
@@ -194,7 +223,7 @@ export function mergeReportingStates(
     }
   }
   const mergedNotifications = Array.from(notifMap.values())
-    .sort((a, b) => Date.parse(b.createdAt || "") - Date.parse(a.createdAt || ""))
+    .sort((a, b) => safeNotifTs(b) - safeNotifTs(a))
     .slice(0, 200)
 
   const currentGoals = Array.isArray(current.strategicGoals)
@@ -260,16 +289,14 @@ export function mergeReportingStates(
       const incObj = incVal as Record<string, unknown>
       const preservedOriginalStart =
         (typeof curObj.originalStartDate === "string" && curObj.originalStartDate.trim()) ||
+        (typeof curObj.startDate === "string" && curObj.startDate.trim()) ||
         (typeof incObj.originalStartDate === "string" && incObj.originalStartDate.trim()) ||
-        (typeof curObj.startDate === "string" && curObj.startDate.trim() && !incObj.startDate
-          ? curObj.startDate.trim()
-          : "")
+        ""
       const preservedOriginalDeadline =
         (typeof curObj.originalDeadline === "string" && curObj.originalDeadline.trim()) ||
+        (typeof curObj.deadline === "string" && curObj.deadline.trim()) ||
         (typeof incObj.originalDeadline === "string" && incObj.originalDeadline.trim()) ||
-        (typeof curObj.deadline === "string" && curObj.deadline.trim() && !incObj.deadline
-          ? curObj.deadline.trim()
-          : "")
+        ""
       mergedPeriods[periodKey] = {
         ...curObj,
         ...incObj,
@@ -294,13 +321,27 @@ export function mergeReportingStates(
   return {
     ...current,
     ...incoming,
-    availableYears: mergedYears,
-    periods: mergedPeriods,
-    strategicGoals: Array.from(goalMap.values()),
+    ...(isNonAdmin
+      ? {
+          year: current.year,
+          quarter: current.quarter,
+          availableYears: Array.isArray(current.availableYears)
+            ? current.availableYears
+            : mergedYears,
+          periods: currentPeriods,
+          strategicGoals: currentGoals,
+          deletedYears: Array.from(currentDeletedYears),
+        }
+      : {
+          availableYears: mergedYears,
+          periods: mergedPeriods,
+          strategicGoals: Array.from(goalMap.values()),
+          deletedYears: Array.from(deletedYearsSet),
+        }),
     records: mergedRecords,
     notifications: mergedNotifications,
     deletedRecordIds,
     deletedGoalIds,
-    deletedYears: Array.from(deletedYearsSet),
+    deletedNotificationIds,
   }
 }

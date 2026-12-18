@@ -6958,8 +6958,13 @@ footer {
   font-weight: 600;
 }
 
-#root .app-shell .admin-reminder-overlay button.admin-reminder-send:hover {
+#root .app-shell .admin-reminder-overlay button.admin-reminder-send:hover:not(:disabled) {
   background: #1b4b99;
+}
+
+#root .app-shell .admin-reminder-overlay button.admin-reminder-send:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 /* Riwayat & Status Baca Tab inside AdminReminderModal */
@@ -8781,9 +8786,14 @@ footer {
   cursor: pointer;
 }
 
-#root .app-shell .admin-undo-confirm-btn:hover {
+#root .app-shell .admin-undo-confirm-btn:hover:not(:disabled) {
   background: #991b1b;
   border-color: #991b1b;
+}
+
+#root .app-shell .admin-undo-confirm-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 #root .app-shell .admin-archive-subtabs-wrap {
@@ -12860,4 +12870,78 @@ footer {
 
 #root .app-shell tr.is-row-revision td {
   background: #fffbeb;
+}
+
+#root .detail-overlay {
+  z-index: 70;
+}
+
+#root .app-shell .late-monitoring-page .late-unmapped-badge {
+  margin-left: 6px;
+}
+
+#root .app-shell .workflow-meta-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+@media (max-width: 768px) {
+  #root .app-shell .workflow-meta-stack {
+    align-items: flex-start;
+  }
+}
+
+#root .app-shell .admin-ss-condition-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+#root .app-shell .admin-ss-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#root .app-shell .admin-ss-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+}
+
+#root .app-shell .notice.is-session-mismatch {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #7f1d1d;
+}
+
+#root .app-shell .notice.is-session-mismatch > span:first-child {
+  background: #b91c1c;
+  color: #ffffff;
+}
+
+#root .app-shell .notice.is-session-mismatch .notice-text {
+  color: #7f1d1d;
+}
+
+#root .app-shell .notice.is-session-mismatch .is-session-switch-btn {
+  background: #991b1b;
+  border-color: #991b1b;
+  color: #ffffff;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 7px;
+}
+
+#root .app-shell .notice.is-session-mismatch .is-session-switch-btn:hover {
+  background: #7f1d1d;
+  border-color: #7f1d1d;
 }

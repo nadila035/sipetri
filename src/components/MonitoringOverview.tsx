@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { useReporting } from "../ReportingContext"
 import type { HistoryRecord } from "../types"
 import { refreshScrollLayout } from "../utils/useMotion"
 import {
@@ -14,7 +15,8 @@ import {
 import {
   deadlineCutoff,
   formatStatusLabel,
-  getPeriodState,
+  isPeriodClosedForOverdue,
+  resolveEffectiveOriginalDeadline,
   type Period,
 } from "../utils/workflow"
 import { isQuarterClosedForUnsubmittedTrigger } from "../utils/lateMonitoring"
@@ -49,16 +51,9 @@ export function IndukUnitReportingChart({
     unit,
     leaderUnitId,
   })
+  const { nowMs } = useReporting()
   const periodObj = periods?.[`${year}-${quarter}`]
-  const pState = getPeriodState(periodObj)
-  const isClosedPeriod =
-    pState.status === "expired" ||
-    (pState.status === "closed" &&
-      Boolean(
-        periodObj?.closedByAdmin ||
-          periodObj?.deadline?.trim() ||
-          periodObj?.startDate?.trim(),
-      ))
+  const isClosedPeriod = isPeriodClosedForOverdue(periodObj, nowMs)
   const missingLabel = isClosedPeriod ? "Tidak Terlaporkan" : "Belum"
   const dynamicLegend = [
     { label: approvedLabel, tone: "approved" },
@@ -186,14 +181,14 @@ export function MonitoringOverview({
     return () => window.cancelAnimationFrame(rafId)
   }, [matrixExpanded])
 
+  const { nowMs } = useReporting()
   const coverage = reportingCoverage(records, year, quarter, unit)
   const period = periods[`${year}-${quarter}`]
-  const cutoff = period?.deadline ? deadlineCutoff(period.deadline) : NaN
-  const quarterStarted =
-    Date.now() >=
-    Date.UTC(Number(year), quarters.indexOf(quarter) * 3, 1) - 7 * 3600_000
+  const origDeadline = resolveEffectiveOriginalDeadline(period)
+  const cutoff = origDeadline ? deadlineCutoff(origDeadline) : NaN
+  const isClosedPeriod = isPeriodClosedForOverdue(period, nowMs)
   const overdue =
-    quarterStarted && Number.isFinite(cutoff) && Date.now() > cutoff
+    isClosedPeriod || (Number.isFinite(cutoff) && nowMs > cutoff)
 
   // Deduplicate non-draft documents in the selected year per (unit, type, period)
   const yearDocMap = new Map<string, HistoryRecord>()
@@ -204,7 +199,7 @@ export function MonitoringOverview({
     if (unit && !matchesOrganization(rec, unit)) continue
     const org = resolveOrganization(rec)
     const unitCode = org?.subUnit ?? rec.subUnit ?? rec.unit
-    const dedupeKey = `${unitCode}::${rec.type}::${rec.period}`
+    const dedupeKey = `${unitCode.toLowerCase()}::${rec.type.toLowerCase()}::${rec.period.toLowerCase()}`
     const prev = yearDocMap.get(dedupeKey)
     const recTs =
       (rec.updatedAt ? Date.parse(rec.updatedAt) : 0) ||
@@ -269,7 +264,7 @@ export function MonitoringOverview({
           period: periods[`${year}-${quarterCode}`],
           quarter: quarterCode!,
           activeQuarter: quarter,
-          nowMs: Date.now(),
+          nowMs,
           hasApprovedAnnual: annualByUnit.get(subUnit)?.status === "Disetujui",
         })
       return (
@@ -346,7 +341,7 @@ export function MonitoringOverview({
               aria-selected={activeTab === "Belum"}
               onClick={() => setActiveTab("Belum")}
             >
-              Belum ({missingRows.length})
+              {isClosedPeriod ? "Tidak Terlaporkan" : "Belum"} ({missingRows.length})
             </button>
             <button
               type="button"
@@ -382,7 +377,11 @@ export function MonitoringOverview({
                     <span
                       className={`monitoring-status monitoring-${overdue ? "revision" : "missing"}`}
                     >
-                      {overdue ? "Lewat Tenggat" : "Belum mengirim"}
+                      {isClosedPeriod
+                        ? "Tidak Terlaporkan"
+                        : overdue
+                          ? "Lewat Tenggat"
+                          : "Belum Mengirim"}
                     </span>
                   </li>
                 ))}

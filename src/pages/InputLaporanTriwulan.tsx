@@ -8,7 +8,9 @@ import {
   formatPeriodStatusTag,
   formatStatusLabel,
   getPeriodState,
+  isPeriodClosedForOverdue,
   quarterFromMonth,
+  resolveEffectiveOriginalDeadline,
 } from "../utils/workflow"
 import { collectReportingYears, useReporting } from "../ReportingContext"
 import { DetailModal } from "../components/DetailModal"
@@ -91,6 +93,7 @@ import {
   markNotificationsActedForRecord,
 } from "../utils/notifications"
 import { parseSentAtTimestamp } from "../utils/organizations"
+import { resolveRecordSubmittedTimestamp } from "../utils/statusRules"
 import type {
   EvidenceAttachment,
   HistoryRecord,
@@ -105,6 +108,25 @@ type InputLaporanTriwulanProps = {
   requestedPeriod?: { year: string; quarter: string; seq: number } | null
   onViewHistory?: () => void
   onOpenSasaranKinerja?: () => void
+}
+
+function inferEvidenceMimeType(file: File): string {
+  const raw = (file.type || "").split(";")[0]?.trim().toLowerCase() ?? ""
+  if (raw && raw !== "application/octet-stream") return raw
+  const lower = file.name.trim().toLowerCase()
+  if (lower.endsWith(".pdf")) return "application/pdf"
+  if (lower.endsWith(".png")) return "image/png"
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg"
+  if (lower.endsWith(".webp")) return "image/webp"
+  if (lower.endsWith(".doc")) return "application/msword"
+  if (lower.endsWith(".docx")) {
+    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  }
+  if (lower.endsWith(".xls")) return "application/vnd.ms-excel"
+  if (lower.endsWith(".xlsx")) {
+    return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  }
+  return "application/octet-stream"
 }
 
 function parseResumePeriod(
@@ -318,8 +340,10 @@ export function InputLaporanTriwulan({
   }
 
   useDialog(
-    Boolean(modalState) && !evidencePreview && !confirmRemoveEvidence,
-    closeRowModal,
+    Boolean(modalState),
+    () => {
+      if (!evidencePreview && !confirmRemoveEvidence) closeRowModal()
+    },
     ".triwulan-row-modal-overlay",
   )
 
@@ -453,6 +477,7 @@ export function InputLaporanTriwulan({
           }
         }
         const pctNum = Number.parseFloat(sas.percentage || "0") || 0
+        const targetPeriod = data.periods[`${year}-${targetQ}`]
         const lateStatus = computeLateStatus({
           currentQuarter,
           targetQuarter: targetQ,
@@ -460,6 +485,16 @@ export function InputLaporanTriwulan({
           completedInQuarter: sas.completedInQuarter,
           explicitOverride: sas.adminLateNote ? sas.lateStatus : undefined,
           hasRealInput: true,
+          originalDeadline: resolveEffectiveOriginalDeadline(targetPeriod),
+          submittedAtMs:
+            currentQuarter === targetQ && !sas.isLockedCompleted
+              ? (resolveRecordSubmittedTimestamp(latestSubmittedPeriodRecord) ??
+                nowMs)
+              : null,
+          nowMs,
+          isTargetPeriodClosed:
+            Boolean(targetPeriod) &&
+            isPeriodClosedForOverdue(targetPeriod, nowMs),
         })
         return {
           ...sas,
@@ -689,14 +724,7 @@ export function InputLaporanTriwulan({
     prereq.canAccessTriwulan &&
     !hasManualSubmission &&
     (hasValidatedUnsubmittedClosed ||
-      (isPeriodLocked &&
-        (periodState.status === "expired" ||
-          (periodState.status === "closed" &&
-            Boolean(
-              currentPeriod?.closedByAdmin ||
-                currentPeriod?.deadline?.trim() ||
-                currentPeriod?.startDate?.trim(),
-            ))))),
+      (isPeriodLocked && isPeriodClosedForOverdue(currentPeriod, nowMs))),
   )
 
   const isValidationCancelledRevision = Boolean(
@@ -879,28 +907,62 @@ export function InputLaporanTriwulan({
       const normalized = normalizeTriwulanPrograms(
         latestSubmittedPeriodRecord.triwulanPrograms,
       )
+      const submittedMs = resolveRecordSubmittedTimestamp(
+        latestSubmittedPeriodRecord,
+      )
       return normalized.map((prog) => ({
         ...prog,
-        sasaranList: prog.sasaranList.map((sas) => ({
-          ...sas,
-          lateStatus: resolveEffectiveTriwulanLateStatus(sas, quarter, {
-            explicitOverride: latestSubmittedPeriodRecord.lateNotes?.[sas.id],
-            isSubmitted: true,
-          }),
-        })),
+        sasaranList: prog.sasaranList.map((sas) => {
+          const targetQ =
+            sas.targetQuarter ||
+            quarterFromMonth(sas.monthEnd || sas.monthStart) ||
+            quarter
+          const targetPeriod = data.periods[`${year}-${targetQ}`]
+          return {
+            ...sas,
+            lateStatus: resolveEffectiveTriwulanLateStatus(sas, quarter, {
+              explicitOverride: latestSubmittedPeriodRecord.lateNotes?.[sas.id],
+              isSubmitted: true,
+              originalDeadline: resolveEffectiveOriginalDeadline(targetPeriod),
+              submittedAtMs:
+                quarter === targetQ && !sas.isLockedCompleted
+                  ? submittedMs
+                  : null,
+              nowMs,
+              isTargetPeriodClosed:
+                Boolean(targetPeriod) &&
+                isPeriodClosedForOverdue(targetPeriod, nowMs),
+            }),
+          }
+        }),
       }))
-    }
-    if (quarter.trim().toUpperCase() !== "IV") {
-      return programs
     }
     return programs.map((prog) => ({
       ...prog,
-      sasaranList: prog.sasaranList.map((sas) => ({
-        ...sas,
-        lateStatus: resolveEffectiveTriwulanLateStatus(sas, quarter, {
-          isSubmitted: false,
-        }),
-      })),
+      sasaranList: prog.sasaranList.map((sas) => {
+        const targetQ =
+          sas.targetQuarter ||
+          quarterFromMonth(sas.monthEnd || sas.monthStart) ||
+          quarter
+        const targetPeriod = data.periods[`${year}-${targetQ}`]
+        return {
+          ...sas,
+          lateStatus: resolveEffectiveTriwulanLateStatus(sas, quarter, {
+            isSubmitted: false,
+            originalDeadline: resolveEffectiveOriginalDeadline(targetPeriod),
+            submittedAtMs:
+              quarter === targetQ && !sas.isLockedCompleted
+                ? (resolveRecordSubmittedTimestamp(
+                    latestSubmittedPeriodRecord,
+                  ) ?? nowMs)
+                : null,
+            nowMs,
+            isTargetPeriodClosed:
+              Boolean(targetPeriod) &&
+              isPeriodClosedForOverdue(targetPeriod, nowMs),
+          }),
+        }
+      }),
     }))
   }, [
     isClosedWithoutSubmission,
@@ -908,6 +970,9 @@ export function InputLaporanTriwulan({
     latestSubmittedPeriodRecord,
     programs,
     quarter,
+    year,
+    data.periods,
+    nowMs,
   ])
 
   const flatRows = useMemo<FlatTriwulanRow[]>(() => {
@@ -1076,7 +1141,7 @@ export function InputLaporanTriwulan({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           filename: file.name,
-          mimeType: file.type || "application/octet-stream",
+          mimeType: inferEvidenceMimeType(file),
           dataBase64,
         }),
       })
@@ -1213,11 +1278,22 @@ export function InputLaporanTriwulan({
       return
     }
 
+    const modalTargetPeriod = data.periods[`${year}-${modalState.targetQuarter}`]
     const computedLate = computeLateStatus({
       currentQuarter: quarter,
       targetQuarter: modalState.targetQuarter,
       percentage: numericPct,
       hasRealInput: action !== "saveDraft",
+      originalDeadline: resolveEffectiveOriginalDeadline(modalTargetPeriod),
+      submittedAtMs:
+        quarter === modalState.targetQuarter
+          ? (resolveRecordSubmittedTimestamp(latestSubmittedPeriodRecord) ??
+            nowMs)
+          : null,
+      nowMs,
+      isTargetPeriodClosed:
+        Boolean(modalTargetPeriod) &&
+        isPeriodClosedForOverdue(modalTargetPeriod, nowMs),
     })
 
     const nowIso = new Date().toISOString()
@@ -1355,8 +1431,9 @@ export function InputLaporanTriwulan({
     setPreviewOpen(false)
     setPrintPreviewRecord(null)
 
-    const nowIso = new Date().toISOString()
-    const sentAt = new Date().toLocaleString("id-ID")
+    const nowDate = new Date()
+    const nowIso = nowDate.toISOString()
+    const sentAt = nowDate.toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })
     const finalPrograms = prepareProgramsForRecord(programs, quarter)
     const lateNotesMap: Record<string, NonNullable<TriwulanSasaranItem["lateStatus"]>> = {}
     for (const p of finalPrograms) {
@@ -1392,7 +1469,15 @@ export function InputLaporanTriwulan({
       subUnit: subUnit || unit,
       sentAt,
       submittedAt: nowIso,
-      firstSubmittedAt: priorRevisionRecord?.firstSubmittedAt ?? nowIso,
+      firstSubmittedAt:
+        priorRevisionRecord?.firstSubmittedAt ||
+        priorRevisionRecord?.submittedAt ||
+        (priorRevisionRecord?.sentAt &&
+        parseSentAtTimestamp(priorRevisionRecord.sentAt) > 0
+          ? new Date(
+              parseSentAtTimestamp(priorRevisionRecord.sentAt),
+            ).toISOString()
+          : nowIso),
       updatedAt: nowIso,
       status: "Menunggu",
       progress: 100,
@@ -1457,13 +1542,22 @@ export function InputLaporanTriwulan({
             ...droppedIds,
           }
           delete nextDeleted[standardizedId]
-          const clearedNotifs = markNotificationsActedForRecord(
+          let clearedNotifs = markNotificationsActedForRecord(
             current.notifications,
             standardizedId,
             ["revision_requested", "validation_cancelled"],
             "staff",
             subUnit || unit,
           )
+          if (priorRevisionRecord && priorRevisionRecord.id !== standardizedId) {
+            clearedNotifs = markNotificationsActedForRecord(
+              clearedNotifs,
+              priorRevisionRecord.id,
+              ["revision_requested", "validation_cancelled"],
+              "staff",
+              subUnit || unit,
+            )
+          }
           return {
             ...current,
             records: promoteDraftToSubmitted(
@@ -3280,6 +3374,9 @@ export function InputLaporanTriwulan({
           if (s.isLockedCompleted) {
             label = `Selesai di Triwulan ${s.completedInQuarter ?? ""}`.trim()
             tone = "approved"
+          } else if (pct >= 100 && s.lateStatus === "Pencapaian Terlambat") {
+            label = "Selesai Terlambat (100%)"
+            tone = "late"
           } else if (pct >= 100) {
             label = "Selesai 100%"
             tone = "approved"
@@ -3420,7 +3517,9 @@ export function InputLaporanTriwulan({
         record={previewRecord}
         isDraftPreview={!isPeriodSubmittedReadonly}
         onClose={() => setPreviewOpen(false)}
-        onExportExcel={(rec) => notify(exportRecordExcel(rec))}
+        onExportExcel={(rec) =>
+          notify(exportRecordExcel(rec, { periods: data.periods, nowMs }))
+        }
         onPrintPreview={(rec) => {
           setPreviewOpen(false)
           setPrintPreviewRecord(rec)

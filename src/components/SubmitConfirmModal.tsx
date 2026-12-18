@@ -25,7 +25,13 @@ export function SubmitConfirmModal({
   onConfirm,
   busy = false,
 }: SubmitConfirmModalProps) {
-  useDialog(!!info && !busy, onCancel, ".submit-confirm-overlay")
+  useDialog(
+    !!info,
+    () => {
+      if (!busy) onCancel()
+    },
+    ".submit-confirm-overlay",
+  )
   if (!info) return null
 
   return (

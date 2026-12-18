@@ -5,11 +5,15 @@ import type {
   ReportRealStatus,
   TriwulanProgramItem,
 } from "../types/index.ts"
-import { parseSentAtTimestamp } from "./organizations.ts"
+import {
+  getOrganizationNode,
+  parseSentAtTimestamp,
+  resolveOrganization,
+} from "./organizations.ts"
 import {
   compareQuarters,
   deadlineCutoff,
-  getPeriodState,
+  isPeriodClosedForOverdue,
   quarterFromMonth,
   resolveEffectiveOriginalDeadline,
   type Period,
@@ -35,12 +39,7 @@ export function isTw4PeriodFinalized(
   nowMs = Date.now(),
 ): boolean {
   const tw4Period = periods?.[`${year}-IV`]
-  if (!tw4Period) return false
-  const tw4State = getPeriodState(tw4Period, nowMs)
-  return (
-    tw4State.status === "expired" ||
-    Boolean(tw4State.status === "closed" && tw4Period.closedByAdmin)
-  )
+  return isPeriodClosedForOverdue(tw4Period, nowMs)
 }
 
 /**
@@ -106,7 +105,8 @@ export function deriveTargetRealStatus(
     if (isSubmittedOnTimeOrigDeadline) {
       return "Selesai"
     }
-    if (completedQ && completedQ === targetQ && !hasValidOrigCutoff) {
+    if (completedQ && completedQ === targetQ && submittedMs === null) {
+      // Locked prior-quarter 100% row without explicit late override stays Selesai
       return "Selesai"
     }
     const completedLate = isPastTargetQuarter
@@ -359,18 +359,12 @@ export function summarizeQuarterRealCondition({
           : 0
 
       const targetPeriod = periods?.[`${year}-${targetQ}`]
-      const targetPeriodState = targetPeriod
-        ? getPeriodState(targetPeriod, nowMs)
-        : null
       const originalDeadline = resolveEffectiveOriginalDeadline(targetPeriod)
       const isTargetPeriodClosed =
-        targetPeriodState?.status === "expired" ||
-        Boolean(
-          targetPeriodState?.status === "closed" &&
-            targetPeriod?.closedByAdmin &&
-            compareQuarters(qCode, targetQ) >= 0,
-        )
+        isPeriodClosedForOverdue(targetPeriod, nowMs) &&
+        compareQuarters(qCode, targetQ) >= 0
 
+      const completedQ = sas.completedInQuarter?.trim().toUpperCase()
       const realStatus = deriveTargetRealStatus({
         percentage: pct,
         targetQuarter: targetQ,
@@ -381,7 +375,9 @@ export function summarizeQuarterRealCondition({
         isUnsubmittedClosed: Boolean(record?.unsubmittedClosed),
         adminLateStatus: record?.lateNotes?.[sas.id] ?? sas.lateStatus,
         submittedAtMs:
-          qCode === targetQ && !sas.completedInQuarter ? submittedAtMs : null,
+          qCode === targetQ && (!completedQ || completedQ === targetQ)
+            ? submittedAtMs
+            : null,
         originalDeadline,
         nowMs,
       })
@@ -450,13 +446,13 @@ export function summarizeQuarterRealCondition({
 
   if (total === 0) return empty
 
-  const perSs: SsConditionBreakdown[] = Array.from(ssMap.values()).map(
-    ({ pctSum, ...rest }) => ({
+  const perSs: SsConditionBreakdown[] = Array.from(ssMap.values())
+    .map(({ pctSum, ...rest }) => ({
       ...rest,
       averagePercent: rest.total ? Math.round((pctSum / rest.total) * 10) / 10 : 0,
       summaryText: formatConditionParts(rest),
-    }),
-  )
+    }))
+    .sort((a, b) => a.ssCode.localeCompare(b.ssCode, undefined, { numeric: true }))
 
   return {
     total,
@@ -476,5 +472,195 @@ export function summarizeQuarterRealCondition({
     }),
     perSs,
     perSasaran,
+  }
+}
+
+export type AggregatedSsConditionRow = SsConditionBreakdown & {
+  unitCount: number
+  completionPercent: number
+}
+
+export type AggregatedQuarterCondition = Omit<
+  QuarterConditionBreakdown,
+  "perSs" | "perSasaran"
+> & {
+  unitCount: number
+  averagePercent: number
+  completionPercent: number
+  perSs: AggregatedSsConditionRow[]
+}
+
+/**
+ * Aggregates real condition per Sasaran Strategis across multiple units for Admin
+ * and Pimpinan dashboards, deduplicating the latest non-draft Triwulan record per
+ * canonical unit and merging counts/exact percentages by canonical SS code.
+ */
+export function aggregateQuarterRealCondition({
+  records,
+  quarter,
+  year,
+  periods,
+  strategicGoals = [],
+  allowedSubUnits,
+  nowMs = Date.now(),
+}: {
+  records: HistoryRecord[]
+  quarter: string
+  year: string
+  periods?: Record<string, Period>
+  strategicGoals?: MasterStrategicGoal[]
+  allowedSubUnits?: string[]
+  nowMs?: number
+}): AggregatedQuarterCondition {
+  const qCode = (quarter || "I").trim().toUpperCase()
+  const targetPeriodLabel = `Triwulan ${qCode} · ${year}`
+  const allowedSet =
+    allowedSubUnits && allowedSubUnits.length > 0
+      ? new Set(
+          allowedSubUnits.map((id) =>
+            (getOrganizationNode(id)?.id ?? id).trim().toLowerCase(),
+          ),
+        )
+      : null
+
+  const latestByUnit = new Map<string, { rec: HistoryRecord; ts: number }>()
+  for (const rec of records) {
+    if (rec.type !== "Laporan Triwulan" || rec.status === "Draf") continue
+    if (rec.period !== targetPeriodLabel) continue
+    if (!rec.triwulanPrograms || rec.triwulanPrograms.length === 0) continue
+    const rawUnit =
+      resolveOrganization(rec)?.subUnit || rec.subUnit || rec.unit || ""
+    const unitKey = (getOrganizationNode(rawUnit)?.id ?? rawUnit)
+      .trim()
+      .toLowerCase()
+    if (!unitKey) continue
+    if (allowedSet && !allowedSet.has(unitKey)) continue
+    const ts =
+      (rec.updatedAt ? Date.parse(rec.updatedAt) : 0) ||
+      parseSentAtTimestamp(rec.sentAt || "")
+    const prev = latestByUnit.get(unitKey)
+    if (!prev || ts >= prev.ts) {
+      latestByUnit.set(unitKey, { rec, ts })
+    }
+  }
+
+  const masterNameByCode = new Map<string, string>()
+  for (const g of strategicGoals) {
+    if (g.name) {
+      const code = compactSsCode(g.code)
+      if (!masterNameByCode.has(code) || g.active !== false) {
+        masterNameByCode.set(code, g.name)
+      }
+    }
+  }
+
+  type Acc = SsConditionBreakdown & { pctSum: number; units: Set<string> }
+  const ssMap = new Map<string, Acc>()
+  let total = 0
+  let totalPctSum = 0
+  let selesai = 0
+  let selesaiTerlambat = 0
+  let belumSelesai = 0
+  let belumSelesaiTerlewat = 0
+  let tidakTerselesaikan = 0
+  let tidakTerlaporkan = 0
+
+  for (const [unitKey, { rec }] of latestByUnit.entries()) {
+    const breakdown = summarizeQuarterRealCondition({
+      record: rec,
+      quarter: qCode,
+      year,
+      periods,
+      strategicGoals,
+      nowMs,
+    })
+    for (const item of breakdown.perSasaran) {
+      total += 1
+      totalPctSum += item.percentage
+      if (item.realStatus === "Selesai") selesai += 1
+      else if (item.realStatus === "Selesai Terlambat") selesaiTerlambat += 1
+      else if (item.realStatus === "Belum Selesai dan Belum Terlewat")
+        belumSelesai += 1
+      else if (item.realStatus === "Belum Selesai dan Terlewat")
+        belumSelesaiTerlewat += 1
+      else if (item.realStatus === "Tidak Terselesaikan")
+        tidakTerselesaikan += 1
+      else if (item.realStatus === "Tidak Terlaporkan") tidakTerlaporkan += 1
+
+      const code = item.ssCode || "SS01"
+      let acc = ssMap.get(code)
+      if (!acc) {
+        acc = {
+          ssCode: code,
+          strategicGoal: masterNameByCode.get(code) || item.strategicGoal,
+          total: 0,
+          selesai: 0,
+          selesaiTerlambat: 0,
+          belumSelesai: 0,
+          belumSelesaiTerlewat: 0,
+          tidakTerselesaikan: 0,
+          tidakTerlaporkan: 0,
+          averagePercent: 0,
+          summaryText: "",
+          pctSum: 0,
+          units: new Set<string>(),
+        }
+        ssMap.set(code, acc)
+      }
+      acc.total += 1
+      acc.pctSum += item.percentage
+      acc.units.add(unitKey)
+      if (item.realStatus === "Selesai") acc.selesai += 1
+      else if (item.realStatus === "Selesai Terlambat")
+        acc.selesaiTerlambat += 1
+      else if (item.realStatus === "Belum Selesai dan Belum Terlewat")
+        acc.belumSelesai += 1
+      else if (item.realStatus === "Belum Selesai dan Terlewat")
+        acc.belumSelesaiTerlewat += 1
+      else if (item.realStatus === "Tidak Terselesaikan")
+        acc.tidakTerselesaikan += 1
+      else if (item.realStatus === "Tidak Terlaporkan")
+        acc.tidakTerlaporkan += 1
+    }
+  }
+
+  const perSs: AggregatedSsConditionRow[] = Array.from(ssMap.values())
+    .map(({ pctSum, units, ...rest }) => {
+      const doneCount = rest.selesai + rest.selesaiTerlambat
+      return {
+        ...rest,
+        unitCount: units.size,
+        averagePercent: rest.total
+          ? Math.round((pctSum / rest.total) * 10) / 10
+          : 0,
+        completionPercent: rest.total
+          ? Math.round((doneCount / rest.total) * 1000) / 10
+          : 0,
+        summaryText: formatConditionParts(rest),
+      }
+    })
+    .sort((a, b) => a.ssCode.localeCompare(b.ssCode, undefined, { numeric: true }))
+
+  const doneTotal = selesai + selesaiTerlambat
+  return {
+    unitCount: latestByUnit.size,
+    total,
+    selesai,
+    selesaiTerlambat,
+    belumSelesai,
+    belumSelesaiTerlewat,
+    tidakTerselesaikan,
+    tidakTerlaporkan,
+    averagePercent: total ? Math.round((totalPctSum / total) * 10) / 10 : 0,
+    completionPercent: total ? Math.round((doneTotal / total) * 1000) / 10 : 0,
+    summaryText: formatConditionParts({
+      selesai,
+      selesaiTerlambat,
+      belumSelesai,
+      belumSelesaiTerlewat,
+      tidakTerselesaikan,
+      tidakTerlaporkan,
+    }),
+    perSs,
   }
 }

@@ -22,12 +22,12 @@ export function SubmitSuccessModal({
   onClose,
   onViewHistory,
 }: SubmitSuccessModalProps) {
-  useDialog(!!info, onClose, ".submit-success-overlay")
+  useDialog(!!info, onClose, ".submit-success-modal-overlay")
   if (!info) return null
 
   return (
     <div
-      className="submit-success-overlay"
+      className="submit-success-overlay submit-success-modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="submit-success-title"

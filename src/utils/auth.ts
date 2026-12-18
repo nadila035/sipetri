@@ -170,7 +170,7 @@ export interface AuthAdapter {
   login(username: string, password: string): Promise<LoginResult> | LoginResult
   getSession(): AuthSession | null
   saveSession(session: AuthSession): boolean
-  clearSession(): void
+  clearSession(options?: { skipServerCall?: boolean }): void
 }
 
 export function authenticateCredentials(
@@ -247,13 +247,32 @@ export function parseStoredSession(raw: string | null): AuthSession | null {
     }
 
     const uname = parsed.username.trim().toLowerCase()
+    const rawMeta = parsed as Record<string, unknown>
+    const preservedServerAuth = Boolean(rawMeta.serverAuthenticated)
+    const preservedTokenVersion =
+      typeof rawMeta.tokenVersion === "number" ? rawMeta.tokenVersion : undefined
+    const preservedCreatedAt =
+      typeof rawMeta.createdAt === "string" && rawMeta.createdAt.trim()
+        ? rawMeta.createdAt
+        : undefined
+    const preservedUserId =
+      typeof parsed.userId === "string" && parsed.userId.trim()
+        ? parsed.userId.trim()
+        : uname
+
     const adminMatch = ADMIN_ACCOUNTS[uname]
     if (adminMatch) {
       if (parsed.role !== "admin") return null
       return {
         ...adminMatch,
+        userId: preservedUserId || adminMatch.userId,
         displayName: parsed.displayName || adminMatch.displayName,
         loggedInAt: parsed.loggedInAt,
+        ...(preservedTokenVersion !== undefined
+          ? { tokenVersion: preservedTokenVersion }
+          : {}),
+        ...(preservedCreatedAt ? { createdAt: preservedCreatedAt } : {}),
+        ...(preservedServerAuth ? { serverAuthenticated: true } : {}),
       }
     }
 
@@ -270,7 +289,18 @@ export function parseStoredSession(raw: string | null): AuthSession | null {
       }
       return {
         ...unitMatch,
+        userId: preservedUserId || unitMatch.userId,
+        displayName: parsed.displayName || unitMatch.displayName,
+        ...(Array.isArray(parsed.monitoredSubUnits) &&
+        parsed.monitoredSubUnits.length > 0
+          ? { monitoredSubUnits: parsed.monitoredSubUnits }
+          : {}),
         loggedInAt: parsed.loggedInAt,
+        ...(preservedTokenVersion !== undefined
+          ? { tokenVersion: preservedTokenVersion }
+          : {}),
+        ...(preservedCreatedAt ? { createdAt: preservedCreatedAt } : {}),
+        ...(preservedServerAuth ? { serverAuthenticated: true } : {}),
       }
     }
 
@@ -302,6 +332,10 @@ export function parseStoredSession(raw: string | null): AuthSession | null {
           hierarchyPath: parsed.hierarchyPath,
           monitoredSubUnits: parsed.monitoredSubUnits,
           loggedInAt: parsed.loggedInAt,
+          ...(preservedTokenVersion !== undefined
+            ? { tokenVersion: preservedTokenVersion }
+            : {}),
+          ...(preservedCreatedAt ? { createdAt: preservedCreatedAt } : {}),
           serverAuthenticated: true,
         }
       }
@@ -474,8 +508,8 @@ export const browserAuthAdapter: AuthAdapter = {
     }
     return savedAny
   },
-  clearSession(): void {
-    if (typeof fetch === "function") {
+  clearSession(options?: { skipServerCall?: boolean }): void {
+    if (!options?.skipServerCall && typeof fetch === "function") {
       fetch("/api/auth/logout", {
         method: "POST",
         credentials: "include",
@@ -652,9 +686,10 @@ export function canNotificationReachSession(
 }
 
 export function getUserReadStorageKey(session: AuthSession | null): string {
-  return session
-    ? `sipetri-user-read-notifications-v1:${session.userId}`
-    : "sipetri-user-read-notifications-v1:guest"
+  const key = (session?.username || session?.userId || "guest")
+    .trim()
+    .toLowerCase()
+  return `sipetri-user-read-notifications-v1:${key}`
 }
 
 export function getSessionRoleSubtitle(

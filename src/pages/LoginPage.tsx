@@ -192,9 +192,16 @@ export function LoginPage({
     }
     if (!pendingSwitchSession) {
       const otherSession = await checkOtherTabActiveSession()
+      const resolvedTargetUsername = (
+        resolveAccountPreview(cleanUser)?.username ?? cleanUser
+      )
+        .trim()
+        .toLowerCase()
+      const otherUsername = otherSession?.username.trim().toLowerCase() ?? ""
       if (
         otherSession &&
-        otherSession.username.trim().toLowerCase() !== cleanUser.toLowerCase()
+        otherUsername !== cleanUser.toLowerCase() &&
+        otherUsername !== resolvedTargetUsername
       ) {
         setPendingSwitchSession({
           username: otherSession.username,

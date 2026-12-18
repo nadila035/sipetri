@@ -343,7 +343,7 @@ export function animateDialog(dialog: HTMLElement) {
     media.add("screen and (prefers-reduced-motion: no-preference)", () => {
       const surface =
         dialog.querySelector(
-          ".detail-drawer, .print-preview-bar, .submit-success-dialog",
+          ".detail-drawer, .print-preview-bar, .submit-success-dialog, .admin-review-modal, .admin-undo-dialog, .aum-modal, .notification-all-dialog, .admin-reminder-dialog, .evidence-preview-dialog, .command-palette-dialog, .triwulan-row-modal",
         ) ?? dialog
 
       gsap.from(surface, {

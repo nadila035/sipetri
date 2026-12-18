@@ -163,6 +163,14 @@ export function getPeriodState(
         deadlineAt: null,
       }
     }
+    if (!period.closedByAdmin && parsedDeadline !== null && now > parsedDeadline) {
+      return {
+        status: "expired",
+        canSubmit: false,
+        startAt: parsedStart,
+        deadlineAt: parsedDeadline,
+      }
+    }
     return {
       status: "closed",
       canSubmit: false,
@@ -208,6 +216,29 @@ export function getPeriodState(
 
 export function canSubmit(period?: Period, now = Date.now()): boolean {
   return getPeriodState(period, now).canSubmit
+}
+
+/**
+ * Returns true when a period should be treated as closed/expired for overdue calculations.
+ * Never flags a future period saved with open: false and !closedByAdmin as already closed.
+ */
+export function isPeriodClosedForOverdue(
+  period?: Period,
+  now = Date.now(),
+): boolean {
+  if (!period) return false
+  const state = getPeriodState(period, now)
+  if (state.status === "expired") return true
+  if (state.status === "closed") {
+    if (period.closedByAdmin) return true
+    const origDeadline = resolveEffectiveOriginalDeadline(period)
+    if (origDeadline) {
+      const cutoff = deadlineCutoff(origDeadline)
+      if (Number.isFinite(cutoff) && now > cutoff) return true
+    }
+    return false
+  }
+  return false
 }
 
 export function resolveRecordPeriodKey(record: {
@@ -304,8 +335,16 @@ export function formatDeadlineSummary(
 ): string {
   const state = getPeriodState(period, now)
   const deadlineStr = period?.deadline?.trim() ?? ""
+  const origStr = period?.originalDeadline?.trim() ?? ""
+  const hasDistinctOrig = Boolean(origStr && origStr !== deadlineStr)
   if (deadlineStr && state.status !== "invalid" && state.deadlineAt !== null) {
-    return `${formatJakartaDate(deadlineStr)}${state.canSubmit ? "" : " (Terkunci)"}`
+    const origNote = hasDistinctOrig ? ` (Asli: ${formatJakartaDate(origStr)})` : ""
+    return `${formatJakartaDate(deadlineStr)}${origNote}${state.canSubmit ? "" : " (Terkunci)"}`
+  }
+  if (!deadlineStr && origStr && state.status !== "invalid") {
+    return state.canSubmit
+      ? `Susulan · Tenggat asli ${formatJakartaDate(origStr)}`
+      : `${formatJakartaDate(origStr)} (Terkunci)`
   }
   if (state.status === "invalid") return "Jadwal tidak valid"
   return "Belum Dijadwalkan"
@@ -318,9 +357,16 @@ export function formatPeriodCardStatusNote(
   const state = getPeriodState(period, now)
   const startStr = period?.startDate?.trim() ?? ""
   const deadlineStr = period?.deadline?.trim() ?? ""
+  const origStr = period?.originalDeadline?.trim() ?? ""
+  const hasDistinctOrig = Boolean(origStr && origStr !== deadlineStr)
 
   if (state.status === "open") {
-    if (deadlineStr) return `Dibuka · s.d. ${formatJakartaDate(deadlineStr)}`
+    if (deadlineStr) {
+      return hasDistinctOrig
+        ? `Dibuka (Susulan) · s.d. ${formatJakartaDate(deadlineStr)}`
+        : `Dibuka · s.d. ${formatJakartaDate(deadlineStr)}`
+    }
+    if (origStr) return `Dibuka (Susulan) · Asli ${formatJakartaDate(origStr)}`
     if (startStr) return `Dibuka · Mulai ${formatJakartaDate(startStr)}`
     return "Dibuka · Tanpa batas tanggal"
   }
@@ -330,8 +376,9 @@ export function formatPeriodCardStatusNote(
       : "Belum Dibuka"
   }
   if (state.status === "expired") {
-    return deadlineStr
-      ? `Lewat Tenggat · ${formatJakartaDate(deadlineStr)}`
+    const shown = deadlineStr || origStr
+    return shown
+      ? `Lewat Tenggat · ${formatJakartaDate(shown)}`
       : "Lewat Tenggat"
   }
   if (state.status === "invalid") {
@@ -340,7 +387,7 @@ export function formatPeriodCardStatusNote(
   if (state.status === "closed") {
     return "Dikunci Admin"
   }
-  return "Belum dibuka"
+  return "Belum Dibuka"
 }
 
 const QUARTER_KEYS = ["I", "II", "III", "IV"] as const
@@ -422,7 +469,9 @@ export function todayJakartaDateString(now = Date.now()): string {
 }
 
 export function addDaysToDateString(baseDate: string, days: number): string {
-  const parts = parseJakartaDateParts(baseDate)
+  const parts =
+    parseJakartaDateParts(baseDate) ??
+    parseJakartaDateParts(todayJakartaDateString())
   const anchor = parts
     ? Date.UTC(parts.year, parts.month - 1, parts.day)
     : Date.now()
@@ -488,15 +537,31 @@ export function getDeadlineCardModel(
               ),
             )
 
+      const origStr = period?.originalDeadline?.trim() ?? ""
+      const origNote =
+        origStr && origStr !== deadlineStr
+          ? ` · Tenggat asli ${formatJakartaDate(origStr)}`
+          : ""
       return {
         title: "Batas pengumpulan",
         headline: formatJakartaDate(deadlineStr),
         countdownHighlight:
           daysUntilDeadline > 0 ? String(daysUntilDeadline) : "Hari ini",
-        countdownSuffix:
-          daysUntilDeadline > 0 ? "hari lagi" : "batas terakhir",
+        countdownSuffix: `${daysUntilDeadline > 0 ? "hari lagi" : "batas terakhir"}${origNote}`,
         progressPercent,
         tone: "open",
+      }
+    }
+
+    const origStr = period?.originalDeadline?.trim() ?? ""
+    if (origStr && parseJakartaDateParts(origStr)) {
+      return {
+        title: "Batas pengumpulan",
+        headline: formatJakartaDate(origStr),
+        countdownHighlight: "",
+        countdownSuffix: "Dibuka susulan · Lewat tenggat asli",
+        progressPercent: 100,
+        tone: "expired",
       }
     }
 
@@ -557,12 +622,15 @@ export function getDeadlineCardModel(
     }
   }
 
+  const origStr = period?.originalDeadline?.trim() ?? ""
   return {
     title: "Batas pengumpulan",
     headline:
       deadlineStr && deadlineDayMs !== null
         ? formatJakartaDate(deadlineStr)
-        : "Belum Dijadwalkan",
+        : origStr && parseJakartaDateParts(origStr)
+          ? formatJakartaDate(origStr)
+          : "Belum Dijadwalkan",
     countdownHighlight: "",
     countdownSuffix:
       state.status === "unscheduled"

@@ -190,13 +190,19 @@ function isMultiUnitBroadcastNotification(item: AppNotification): boolean {
   return true
 }
 
+function canonicalUnitKey(raw?: string | null): string {
+  const trimmed = (raw ?? "").trim()
+  if (!trimmed) return ""
+  return (getOrganizationNode(trimmed)?.id ?? trimmed).trim().toLowerCase()
+}
+
 export function isNotificationReadForUnit(
   item: AppNotification,
   unitKey?: string | null,
 ): boolean {
-  const cleanKey = (unitKey ?? "").trim().toLowerCase()
+  const cleanKey = canonicalUnitKey(unitKey)
   if (cleanKey && Array.isArray(item.readByUnits)) {
-    if (item.readByUnits.some((u) => u.trim().toLowerCase() === cleanKey)) {
+    if (item.readByUnits.some((u) => canonicalUnitKey(u) === cleanKey)) {
       return true
     }
   }
@@ -214,17 +220,19 @@ export function markStoredNotificationsRead(
 ): AppNotification[] {
   const targetSet = ids === "all" ? null : new Set(ids)
   const cleanUnit = (unitKey ?? "").trim()
+  const canonUnit = canonicalUnitKey(cleanUnit)
+  const storedUnitLabel = (getOrganizationNode(cleanUnit)?.id ?? cleanUnit).trim()
   return (list ?? []).map((item) => {
     if (item.recipient !== recipient) return item
     if (targetSet !== null && !targetSet.has(item.id)) return item
-    if (cleanUnit && isMultiUnitBroadcastNotification(item)) {
+    if (canonUnit && isMultiUnitBroadcastNotification(item)) {
       const prevUnits = Array.isArray(item.readByUnits) ? item.readByUnits : []
-      if (prevUnits.some((u) => u.toLowerCase() === cleanUnit.toLowerCase())) {
+      if (prevUnits.some((u) => canonicalUnitKey(u) === canonUnit)) {
         return item
       }
       return {
         ...item,
-        readByUnits: [...prevUnits, cleanUnit],
+        readByUnits: [...prevUnits, storedUnitLabel || cleanUnit],
       }
     }
     return item.read ? item : { ...item, read: true }
@@ -549,19 +557,19 @@ export function collectActiveStaffReminders({
   storedNotifications,
   nowMs = Date.now(),
   unitKey,
+  accountCreatedAt,
 }: {
   storedNotifications?: AppNotification[]
   nowMs?: number
   unitKey?: string | null
+  accountCreatedAt?: string | null
 }): AppNotification[] {
   const priorityRank = (priority?: NotificationPriority) =>
     priority === "urgent" ? 2 : priority === "important" ? 1 : 0
+  const accountCreatedTs = accountCreatedAt ? Date.parse(accountCreatedAt) : NaN
+  const hasAccountCreated = Number.isFinite(accountCreatedTs) && accountCreatedTs > 0
 
-  const normalizedUnit = (
-    getOrganizationNode(unitKey ?? "")?.id ?? (unitKey ?? "")
-  )
-    .trim()
-    .toLowerCase()
+  const normalizedUnit = canonicalUnitKey(unitKey)
 
   return (storedNotifications ?? [])
     .filter((item) => {
@@ -569,6 +577,12 @@ export function collectActiveStaffReminders({
       if (isNotificationReadForUnit(item, unitKey)) return false
       if (priorityRank(item.priority) <= 0) return false
       if (!isAdminReminderActive(item, nowMs)) return false
+      if (hasAccountCreated) {
+        const itemTs = Date.parse(item.createdAt || "")
+        if (Number.isFinite(itemTs) && itemTs > 0 && itemTs < accountCreatedTs) {
+          return false
+        }
+      }
       if (normalizedUnit) {
         if (item.targetUnit?.trim()) {
           const targetNorm = (
@@ -683,13 +697,21 @@ export function buildDeadlineReminderNotifications({
   year,
   quarter,
   nowMs = Date.now(),
+  requireApprovedAnnualForQuarter = false,
 }: {
   periods: Record<string, Period>
   records: HistoryRecord[]
   year: string
   quarter: string
   nowMs?: number
+  requireApprovedAnnualForQuarter?: boolean
 }): AppNotification[] {
+  const hasApprovedAnnual = records.some(
+    (r) =>
+      r.type === "Sasaran Kinerja" &&
+      r.period === `Tahun ${year}` &&
+      r.status === "Disetujui",
+  )
   const candidates = [
     {
       key: `${year}-annual`,
@@ -703,18 +725,22 @@ export function buildDeadlineReminderNotifications({
           r.status !== "Draf",
       ),
     },
-    {
-      key: `${year}-${quarter}`,
-      periodLabel: `Triwulan ${quarter} · ${year}`,
-      docTitle: `Laporan Triwulan ${quarter} (${year})`,
-      targetMenu: "Isi Laporan Triwulan",
-      hasSubmitted: records.some(
-        (r) =>
-          r.type === "Laporan Triwulan" &&
-          r.period === `Triwulan ${quarter} · ${year}` &&
-          r.status !== "Draf",
-      ),
-    },
+    ...(!requireApprovedAnnualForQuarter || hasApprovedAnnual
+      ? [
+          {
+            key: `${year}-${quarter}`,
+            periodLabel: `Triwulan ${quarter} · ${year}`,
+            docTitle: `Laporan Triwulan ${quarter} (${year})`,
+            targetMenu: "Isi Laporan Triwulan",
+            hasSubmitted: records.some(
+              (r) =>
+                r.type === "Laporan Triwulan" &&
+                r.period === `Triwulan ${quarter} · ${year}` &&
+                r.status !== "Draf",
+            ),
+          },
+        ]
+      : []),
   ]
 
   const reminders: AppNotification[] = []
@@ -779,6 +805,7 @@ export function collectRecipientNotifications({
   sessionSubUnit,
   legacyReadKeys = [],
   nowMs = Date.now(),
+  accountCreatedAt,
 }: {
   recipient: NotificationRecipient
   storedNotifications?: AppNotification[]
@@ -789,12 +816,16 @@ export function collectRecipientNotifications({
   sessionSubUnit?: string
   legacyReadKeys?: string[]
   nowMs?: number
+  accountCreatedAt?: string | null
 }): DisplayNotification[] {
-  const normalizedSub = (
-    getOrganizationNode(sessionSubUnit ?? "")?.id ?? (sessionSubUnit ?? "")
-  )
-    .trim()
-    .toLowerCase()
+  if (recipient === "staff" && sessionSubUnit !== undefined && !sessionSubUnit.trim()) {
+    return []
+  }
+  const accountCreatedTs = accountCreatedAt ? Date.parse(accountCreatedAt) : NaN
+  const hasAccountCreated = Number.isFinite(accountCreatedTs) && accountCreatedTs > 0
+  const isBeforeAccountCreated = (ts: number) =>
+    hasAccountCreated && Number.isFinite(ts) && ts > 0 && ts < accountCreatedTs
+  const normalizedSub = canonicalUnitKey(sessionSubUnit)
   const scopedRecords =
     recipient === "staff" && normalizedSub
       ? records.filter((r) => {
@@ -866,22 +897,31 @@ export function collectRecipientNotifications({
       ? (rec.updatedAt ? Date.parse(rec.updatedAt) : 0) ||
         parseSentAtTimestamp(rec.sentAt)
       : 0
+    const isDocWorkflowCategory =
+      item.category === "document_submitted" ||
+      item.category === "revision_resubmitted" ||
+      item.category === "revision_requested" ||
+      item.category === "validation_cancelled" ||
+      item.category === "document_approved"
+    const isOrphanedDoc = Boolean(item.recordId && isDocWorkflowCategory && !rec)
     const isActedSuperseded = Boolean(
-      rec &&
-        ((recipient === "admin" &&
-          (item.category === "document_submitted" ||
-            item.category === "revision_resubmitted") &&
-          rec.status !== "Menunggu") ||
-          (recipient === "staff" &&
-            (item.category === "revision_requested" ||
-              item.category === "validation_cancelled") &&
-            (rec.status === "Disetujui" ||
-              (rec.status === "Menunggu" && recTs > itemTs)))),
+      isOrphanedDoc ||
+        (rec &&
+          ((recipient === "admin" &&
+            (item.category === "document_submitted" ||
+              item.category === "revision_resubmitted") &&
+            rec.status !== "Menunggu") ||
+            (recipient === "staff" &&
+              (item.category === "revision_requested" ||
+                item.category === "validation_cancelled") &&
+              (rec.status === "Disetujui" ||
+                (rec.status === "Menunggu" && recTs > itemTs))))),
     )
     const isRead =
       isNotificationReadForUnit(item, sessionSubUnit) ||
       legacySet.has(item.id) ||
-      isActedSuperseded
+      isActedSuperseded ||
+      isBeforeAccountCreated(itemTs)
     results.push({
       notification: { ...item, read: isRead },
       isRead,
@@ -934,11 +974,15 @@ export function collectRecipientNotifications({
         periodLabel: record.period,
         read: legacySet.has(legacyKey),
       }
+      const legacyTs = getNotificationSortTimestamp(notification, record)
+      const isReadLegacy =
+        legacySet.has(legacyKey) || isBeforeAccountCreated(legacyTs)
+      notification.read = isReadLegacy
       results.push({
         notification,
-        isRead: legacySet.has(legacyKey),
+        isRead: isReadLegacy,
         legacyReadKey: legacyKey,
-        sortTs: getNotificationSortTimestamp(notification, record),
+        sortTs: legacyTs,
       })
     }
 
@@ -948,6 +992,7 @@ export function collectRecipientNotifications({
       year,
       quarter,
       nowMs,
+      requireApprovedAnnualForQuarter: Boolean(sessionSubUnit !== undefined),
     })
     for (const reminder of reminders) {
       const read = legacySet.has(reminder.id)
@@ -987,11 +1032,15 @@ export function collectRecipientNotifications({
         periodLabel: record.period,
         read: legacySet.has(legacyKey),
       }
+      const legacyAdminTs = parseSentAtTimestamp(record.sentAt)
+      const isReadAdminLegacy =
+        legacySet.has(legacyKey) || isBeforeAccountCreated(legacyAdminTs)
+      notification.read = isReadAdminLegacy
       results.push({
         notification,
-        isRead: legacySet.has(legacyKey),
+        isRead: isReadAdminLegacy,
         legacyReadKey: legacyKey,
-        sortTs: parseSentAtTimestamp(record.sentAt),
+        sortTs: legacyAdminTs,
       })
     }
   }
