@@ -140,6 +140,19 @@ export function NotificationBell({
     )
     if (newKeys.length === 0) return
 
+    const prevReadIds = readIds
+    const nextUserRead = [
+      ...new Set([...loadStoredStringArray(userReadKey), ...newKeys]),
+    ]
+    // Optimistically update local badge immediately so count drops without lag
+    setReadIds((prev) => [...new Set([...prev, ...newKeys])])
+    try {
+      localStorage.setItem(userReadKey, JSON.stringify(nextUserRead))
+      setSaveError(false)
+    } catch {
+      setSaveError(true)
+    }
+
     const storedIds = targets
       .filter((t) => !t.isSyntheticReminder && !t.legacyReadKey)
       .map((t) => t.notification.id)
@@ -161,28 +174,21 @@ export function NotificationBell({
         ),
       }))
       if (!saved.ok) {
+        setReadIds(prevReadIds)
+        try {
+          localStorage.setItem(userReadKey, JSON.stringify(prevReadIds))
+        } catch {
+          // Ignore storage rollback error
+        }
         setSaveError(true)
         return
       }
-      if (recipient === "staff") {
-        localNotificationTransport.publishEvent({
-          type: "reminder_acknowledged",
-          notificationIds: storedIds,
-          acknowledgedAt,
-          acknowledgedBy,
-        })
-      }
-    }
-
-    const nextUserRead = [
-      ...new Set([...loadStoredStringArray(userReadKey), ...newKeys]),
-    ]
-    try {
-      localStorage.setItem(userReadKey, JSON.stringify(nextUserRead))
-      setReadIds((prev) => [...new Set([...prev, ...newKeys])])
-      setSaveError(false)
-    } catch {
-      setSaveError(true)
+      localNotificationTransport.publishEvent({
+        type: "reminder_acknowledged",
+        notificationIds: storedIds,
+        acknowledgedAt,
+        acknowledgedBy,
+      })
     }
   }
 

@@ -10,6 +10,7 @@ import type {
 import { getSessionLockedOrganization } from "../utils/auth"
 import {
   collectLateTriwulanItems,
+  computeMonitoringSummaryCounts,
   computeOverallCompletionSummary,
   filterLateMonitoringEntries,
   type LateMonitoringEntry,
@@ -23,8 +24,8 @@ import {
 import {
   getGroupedMonitoredUnitOptions,
   getOrganizationNode,
+  getUniqueUnitFilterGroups,
   reportingUnits,
-  unitOptions,
 } from "../utils/organizations"
 import { Icon } from "./Icon"
 import {
@@ -80,7 +81,7 @@ export function LateMonitoringPage({
   onOpenDocument,
   onOpenBroadcast,
 }: LateMonitoringPageProps) {
-  const { data, saveStateNow, nowMs } = useReporting()
+  const { data, saveStateNow, nowMs, directoryVersion } = useReporting()
   const { session } = useAuth()
   const lockedOrg = getSessionLockedOrganization(session)
   const filterStorageKey = `sipetri_late_filters_${role}_${lockedOrg.subUnit || "all"}`
@@ -113,6 +114,12 @@ export function LateMonitoringPage({
     persisted.unitFilter || "Semua",
   )
   const [query, setQuery] = useState<string>(persisted.query || "")
+
+  useEffect(() => {
+    if (selectedYear !== "Semua" && !yearOptions.includes(selectedYear)) {
+      setSelectedYear(data.year)
+    }
+  }, [selectedYear, yearOptions, data.year])
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -165,6 +172,9 @@ export function LateMonitoringPage({
         records: data.records,
         periods: data.periods,
         year: selectedYear,
+        years: yearOptions,
+        deletedYears: data.deletedYears,
+        activeYear: data.year,
         activeQuarter: data.quarter,
         sessionSubUnit:
           role === "admin" || hasMonitoredUnits ? undefined : lockedOrg.subUnit,
@@ -180,7 +190,10 @@ export function LateMonitoringPage({
     [
       data.records,
       data.periods,
+      data.deletedYears,
+      data.year,
       selectedYear,
+      yearOptions,
       data.quarter,
       role,
       hasMonitoredUnits,
@@ -189,6 +202,7 @@ export function LateMonitoringPage({
       monitoredSubUnits,
       extraUnits,
       nowMs,
+      directoryVersion,
     ],
   )
 
@@ -241,34 +255,43 @@ export function LateMonitoringPage({
   )
 
   const quarterCounts = useMemo(() => {
+    const baseForQuarter = filterLateMonitoringEntries(rawEntries, {
+      overdueQuarter: "Semua",
+      lateStatus: lateStatusFilter,
+      unitFilter:
+        role === "admin" || (hasMonitoredUnits && scope !== "own")
+          ? unitFilter
+          : "Semua",
+      query,
+    })
     const counts: Record<string, number> = {
-      Semua: rawEntries.length,
+      Semua: baseForQuarter.length,
       I: 0,
       II: 0,
       III: 0,
       IV: 0,
     }
-    for (const item of rawEntries) {
+    for (const item of baseForQuarter) {
       counts[item.targetQuarter] = (counts[item.targetQuarter] ?? 0) + 1
     }
     return counts
-  }, [rawEntries])
+  }, [rawEntries, lateStatusFilter, role, hasMonitoredUnits, scope, unitFilter, query])
 
-  const unsubmittedCount = filteredEntries.filter(
-    (e) => e.lateTrigger === "unsubmitted_period",
-  ).length
-  const incompleteCount = filteredEntries.filter(
-    (e) =>
-      e.lateTrigger !== "unsubmitted_period" &&
-      (e.realStatus === "Tidak Terselesaikan" ||
-        e.realStatus === "Belum Selesai dan Terlewat"),
-  ).length
-  const completedLateCount = filteredEntries.filter(
-    (e) =>
-      e.realStatus === "Selesai Terlambat" ||
-      e.lateStatus === "Pencapaian Terlambat",
-  ).length
-  const unmappedCount = filteredEntries.filter((e) => e.unmappedOrg).length
+  const summaryCounts = useMemo(
+    () => computeMonitoringSummaryCounts(filteredEntries),
+    [filteredEntries],
+  )
+  const {
+    unsubmittedCount,
+    incompleteCount,
+    completedLateCount,
+    unmappedCount,
+    attentionCount,
+  } = summaryCounts
+  const uniqueAdminUnitGroups = useMemo(() => {
+    void directoryVersion
+    return getUniqueUnitFilterGroups()
+  }, [directoryVersion])
   const isAdminView = role === "admin"
   const showUnitCol = isAdminView || hasMonitoredUnits
   const hasActiveFilters = Boolean(
@@ -444,13 +467,20 @@ export function LateMonitoringPage({
 
   const handleExportLateCsv = () => {
     const csvEscape = (val: string | number) => {
-      const str = String(val ?? "")
+      let str = String(val ?? "")
+      if (/^[=+\-@\t\r]/.test(str)) {
+        str = `'${str}`
+      }
       return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str
     }
     const metaRows: (string | number)[][] = [
       ["LAPORAN MONITORING KETERLAMBATAN SIPETRI ITPLN"],
       ["Cakupan Ekspor", exportScopeTag],
-      ["Jumlah Baris", filteredEntries.length],
+      ["Total Baris", filteredEntries.length],
+      ["Tidak Terlaporkan", unsubmittedCount],
+      ["Tidak Terselesaikan", incompleteCount],
+      ["Selesai Terlambat", completedLateCount],
+      ["Perlu Tindak Lanjut (Badge/Dashboard)", attentionCount],
       [],
     ]
     const header = [
@@ -715,7 +745,7 @@ export function LateMonitoringPage({
         </header>
       )}
 
-      <div className="admin-kpis late-kpi-grid is-unit-strip is-four-cards">
+      <div className="admin-kpis late-kpi-grid is-unit-strip is-five-cards">
         <article className="panel kpi-card admin-kpi-card">
           <div className="admin-kpi-copy">
             <span className="kpi-label admin-kpi-label">Tidak Terlaporkan</span>
@@ -732,7 +762,7 @@ export function LateMonitoringPage({
             </span>
             <strong className="kpi-num-orange">{incompleteCount}</strong>
             <small className="admin-kpi-note-orange">
-              Program kerja dengan capaian &lt; 100%
+              Belum selesai / lewat tenggat (&lt; 100%)
             </small>
           </div>
         </article>
@@ -741,20 +771,31 @@ export function LateMonitoringPage({
             <span className="kpi-label admin-kpi-label">Terlambat</span>
             <strong className="kpi-num-amber">{completedLateCount}</strong>
             <small className="admin-kpi-note-amber">
-              Selesai 100% melewati target waktu
+              Selesai 100% melewati tenggat asli
             </small>
           </div>
         </article>
         <article className="panel kpi-card admin-kpi-card">
           <div className="admin-kpi-copy">
-            <span className="kpi-label admin-kpi-label">Ketuntasan</span>
+            <span className="kpi-label admin-kpi-label">
+              Ketuntasan (100%)
+            </span>
             <strong className="kpi-num-green">
-              {overallCompletion.totalSasaran}
+              {overallCompletion.completedSasaran}/{overallCompletion.totalSasaran}
             </strong>
             <small className="admin-kpi-note-green">
-              Total keseluruhan sasaran ({overallCompletion.completedSasaran}{" "}
-              selesai 100% ·{" "}
-              {formatCapaianPercent(overallCompletion.capaianPercent)})
+              {formatCapaianPercent(overallCompletion.completionPercent)} sasaran selesai 100%
+            </small>
+          </div>
+        </article>
+        <article className="panel kpi-card admin-kpi-card">
+          <div className="admin-kpi-copy">
+            <span className="kpi-label admin-kpi-label">Rata-rata Capaian</span>
+            <strong className="stat-num-blue">
+              {formatCapaianPercent(overallCompletion.capaianPercent)}
+            </strong>
+            <small>
+              Dari {overallCompletion.totalSasaran} total sasaran ({overallCompletion.evaluatedUnits} unit)
             </small>
           </div>
         </article>
@@ -773,7 +814,7 @@ export function LateMonitoringPage({
             <div className="late-toolbar-meta">
               <span className="late-toolbar-count">
                 Menampilkan <strong>{filteredEntries.length}</strong> dari{" "}
-                {rawEntries.length} item
+                {rawEntries.length} item ({attentionCount} perlu tindak lanjut)
               </span>
               {hasActiveFilters && (
                 <button
@@ -851,15 +892,11 @@ export function LateMonitoringPage({
                   onChange={(e) => setUnitFilter(e.target.value)}
                 >
                   <option value="Semua">Semua Unit</option>
-                  {Object.entries(unitOptions).map(([parent, children]) => (
-                    <optgroup key={parent} label={parent}>
-                      <option value={parent}>
-                        {parent}
-                        {children.length ? " (Semua Subunit)" : ""}
-                      </option>
-                      {children.map((child) => (
-                        <option key={child} value={child}>
-                          {child}
+                  {uniqueAdminUnitGroups.map((group) => (
+                    <optgroup key={group.label} label={group.label}>
+                      {group.options.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
                         </option>
                       ))}
                     </optgroup>

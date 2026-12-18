@@ -382,7 +382,7 @@ export function MonitoringOverview({
                     <span
                       className={`monitoring-status monitoring-${overdue ? "revision" : "missing"}`}
                     >
-                      {overdue ? "Lewat tenggat" : "Belum mengirim"}
+                      {overdue ? "Lewat Tenggat" : "Belum mengirim"}
                     </span>
                   </li>
                 ))}

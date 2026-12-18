@@ -1,4 +1,6 @@
 import { useDialog } from "../utils/useDialog"
+import { useReporting } from "../ReportingContext"
+import { buildGoalCodeLookup, resolveGoalCode } from "./WorkflowHeroCard"
 import { Icon } from "./Icon"
 import type { HistoryRecord } from "../types"
 import {
@@ -50,8 +52,16 @@ export function PrintPreviewModal({
   confirmSubmitTitle,
   onConfirmSubmit,
 }: PrintPreviewModalProps) {
+  const { data } = useReporting()
   useDialog(!!record, onClose, ".print-preview")
   if (!record) return null
+  const goalCodeMap = buildGoalCodeLookup(data.strategicGoals ?? [])
+  const formatGoalLabel = (raw?: string | null) => {
+    const clean = formatPrintText(raw)
+    if (clean === "-" || /^SS[\s_-]*0*\d+/i.test(clean)) return clean
+    const code = resolveGoalCode(goalCodeMap, undefined, clean)
+    return code ? `${code} - ${clean}` : clean
+  }
 
   const docYear = record.period.match(/\b(\d{4})\b/)?.[1] ?? "2026"
   const quarterRoman =
@@ -209,7 +219,7 @@ export function PrintPreviewModal({
               <tbody>
                 {displayRows.map((row, idx) => {
                   const span = spans[idx]
-                  const stratText = formatPrintText(row.strategicGoal)
+                  const stratText = formatGoalLabel(row.strategicGoal)
                   const progText = formatPrintText(row.programName)
                   const sasText = formatPrintText(row.sasaran)
                   const bulanText = formatPrintText(row.bulanFormatted)
@@ -338,7 +348,7 @@ export function PrintPreviewModal({
                 {displayRows.map((row, idx) => {
                   const span = spans[idx]
                   const sas = row.sasaran
-                  const goalText = formatPrintText(row.strategicGoal)
+                  const goalText = formatGoalLabel(row.strategicGoal)
                   const programText = formatPrintText(row.programName)
                   const targetText = formatPrintText(sas.target)
                   const monthText = formatPrintText(sas.month)

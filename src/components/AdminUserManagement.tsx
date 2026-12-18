@@ -8,9 +8,11 @@ import type {
 } from "../types"
 import {
   getDescendantUnitIds,
+  getHierarchyPath,
   getOrganizationNode,
+  getValidParentUnitOptions,
+  isLeaderUnit,
   ORGANIZATION_NODES,
-  unitOptions,
 } from "../utils/organizations"
 import { useDialog } from "../utils/useDialog"
 import { Icon } from "./Icon"
@@ -140,6 +142,40 @@ function generateReadablePassword(): string {
   return chars.join("")
 }
 
+function getAccountInitials(
+  username: string,
+  displayName: string,
+  role: UserRole,
+): string {
+  if (role === "admin") return "AD"
+  const words = (displayName || username)
+    .replace(/[^a-zA-Z0-9\s]/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[1][0]}`.toUpperCase()
+  }
+  const single = words[0] || username || "U"
+  return single.slice(0, 2).toUpperCase()
+}
+
+function isAccountMapped(u: ManagedUserAccount): boolean {
+  if (u.role === "admin") return true
+  const sub = (u.subUnit ?? "").trim()
+  const parent = (u.parentUnit ?? "").trim()
+  if (sub === "Rektor") return true
+  if (parent && parent.toLowerCase() !== sub.toLowerCase()) {
+    return Boolean(getOrganizationNode(parent))
+  }
+  if (sub) {
+    const node = getOrganizationNode(sub)
+    if (!node) return false
+    return node.id === "Rektor" || Boolean(node.parentId || node.bidangId)
+  }
+  return false
+}
+
 function evaluatePasswordStrength(pwd: string): {
   level: 0 | 1 | 2 | 3
   label: string
@@ -179,6 +215,9 @@ export function AdminUserManagement({
   const [userQuery, setUserQuery] = useState("")
   const [roleFilter, setRoleFilter] = useState<"" | UserRole>("")
   const [statusFilter, setStatusFilter] = useState<"" | "active" | "inactive">("")
+  const [mappingFilter, setMappingFilter] = useState<
+    "" | "mapped" | "unmapped"
+  >("")
 
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([])
   const [auditLoading, setAuditLoading] = useState(false)
@@ -200,31 +239,25 @@ export function AdminUserManagement({
     useState<ManagedUserAccount | null>(null)
   const [deleting, setDeleting] = useState(false)
 
-  const parentUnitNames = useMemo(
-    () =>
-      Array.from(
-        new Set([
-          ...Object.keys(unitOptions),
-          "Rektor",
-          "WR I",
-          "WR II",
-          "WR III",
-          "WR IV",
-        ]),
-      ),
-    [],
-  )
+  const validParentOptions = useMemo(() => {
+    void users
+    return getValidParentUnitOptions()
+  }, [users])
 
-  const leaderUnitOptions = useMemo(
-    () => ORGANIZATION_NODES.filter((n) => n.tier <= 2),
-    [],
-  )
+  const leaderUnitOptions = validParentOptions
+
+  const selectableParentOptions = useMemo(() => {
+    const currentSub = form.subUnit.trim().toLowerCase()
+    return validParentOptions.filter(
+      (n) => n.id.toLowerCase() !== currentSub || n.id === "Rektor",
+    )
+  }, [validParentOptions, form.subUnit])
 
   const filteredPresetNodes = useMemo(() => {
     const q = presetQuery.trim().toLowerCase()
     const pool =
       form.role === "pimpinan"
-        ? ORGANIZATION_NODES.filter((n) => n.tier <= 2)
+        ? ORGANIZATION_NODES.filter((n) => isLeaderUnit(n.id))
         : ORGANIZATION_NODES
     if (!q) return pool
     return pool.filter((node) =>
@@ -335,15 +368,16 @@ export function AdminUserManagement({
       if (roleFilter && u.role !== roleFilter) return false
       if (statusFilter === "active" && !u.active) return false
       if (statusFilter === "inactive" && u.active) return false
+      const mapped = isAccountMapped(u)
+      if (mappingFilter === "mapped" && !mapped) return false
+      if (mappingFilter === "unmapped" && mapped) return false
       if (!q) return true
-      const mapped =
-        u.role === "admin" ||
-        Boolean(getOrganizationNode(u.subUnit || u.parentUnit))
       const hay = [
         u.username,
         u.displayName,
         u.parentUnit ?? "",
         u.subUnit ?? "",
+        u.unitCode ?? "",
         ROLE_LABELS[u.role],
         mapped ? "terpetakan" : "belum dipetakan",
       ]
@@ -351,30 +385,39 @@ export function AdminUserManagement({
         .toLowerCase()
       return hay.includes(q)
     })
-  }, [users, userQuery, roleFilter, statusFilter])
+  }, [users, userQuery, roleFilter, statusFilter, mappingFilter])
+
+  const hasActiveUserFilters = Boolean(
+    userQuery.trim() || roleFilter || statusFilter || mappingFilter,
+  )
+
+  const hasActiveAuditFilters = Boolean(auditQuery.trim() || auditActionFilter)
 
   const userSummary = useMemo(() => {
     let staffCount = 0
     let leaderOrAdminCount = 0
+    let adminCount = 0
     let inactiveCount = 0
     let unmappedCount = 0
+    let attentionCount = 0
     for (const u of users) {
       if (u.role === "staff") staffCount += 1
       else leaderOrAdminCount += 1
-      if (!u.active) inactiveCount += 1
-      if (
-        u.role !== "admin" &&
-        !getOrganizationNode(u.subUnit || u.parentUnit)
-      ) {
-        unmappedCount += 1
-      }
+      if (u.role === "admin") adminCount += 1
+      const isInactive = !u.active
+      const isUnmapped = !isAccountMapped(u)
+      if (isInactive) inactiveCount += 1
+      if (isUnmapped) unmappedCount += 1
+      if (isInactive || isUnmapped) attentionCount += 1
     }
     return {
       total: users.length,
       staffCount,
       leaderOrAdminCount,
+      adminCount,
       inactiveCount,
       unmappedCount,
+      attentionCount,
     }
   }, [users])
 
@@ -466,9 +509,13 @@ export function AdminUserManagement({
     if (!orgId) return
     const node = ORGANIZATION_NODES.find((n) => n.id === orgId)
     if (!node) return
-    const nextRole: UserRole = node.tier === 1 ? "pimpinan" : "staff"
+    const nextRole: UserRole = isLeaderUnit(node.id) ? "pimpinan" : "staff"
     const parentLabel =
-      node.parentId && node.parentId !== node.id ? node.parentId : node.bidangId
+      node.id === "Rektor"
+        ? "Rektor"
+        : node.parentId && node.parentId !== node.id
+          ? node.parentId
+          : node.bidangId
     setFormError("")
     setForm((current) => ({
       ...current,
@@ -508,6 +555,39 @@ export function AdminUserManagement({
     [form.role, form.subUnit],
   )
 
+  const resolvedParentNode = useMemo(() => {
+    if (form.role === "admin") return undefined
+    const p = form.parentUnit.trim()
+    return p ? getOrganizationNode(p) : undefined
+  }, [form.role, form.parentUnit])
+
+  const ancestorChainPreview = useMemo(() => {
+    if (form.role === "admin") return []
+    const sub = form.subUnit.trim()
+    if (sub === "Rektor") return ["Rektor"]
+    const parent = form.parentUnit.trim()
+    if (!parent) return sub ? [sub] : []
+    const base = getHierarchyPath(parent)
+    const chain = base.length > 0 ? [...base] : [parent]
+    if (
+      sub &&
+      !chain.some((item) => item.toLowerCase() === sub.toLowerCase())
+    ) {
+      chain.push(sub)
+    }
+    return chain
+  }, [form.role, form.subUnit, form.parentUnit])
+
+  const isFormMappingValid = useMemo(() => {
+    if (form.role === "admin") return true
+    const sub = form.subUnit.trim()
+    if (sub === "Rektor") return true
+    const parent = form.parentUnit.trim()
+    if (!parent) return false
+    if (sub && parent.toLowerCase() === sub.toLowerCase()) return false
+    return Boolean(resolvedParentNode)
+  }, [form.role, form.subUnit, form.parentUnit, resolvedParentNode])
+
   const leaderDescendantCount = useMemo(
     () =>
       form.role === "pimpinan" && form.subUnit.trim()
@@ -532,9 +612,12 @@ export function AdminUserManagement({
       ? "Admin"
       : form.displayName.trim()
     const subUnit = isAdminRole ? "Admin" : form.subUnit.trim()
+    const isRektorAccount = !isAdminRole && subUnit === "Rektor"
     const parentUnit = isAdminRole
       ? ""
-      : (form.parentUnit || subUnit).trim()
+      : isRektorAccount
+        ? "Rektor"
+        : form.parentUnit.trim()
     const unitCode = isAdminRole ? "" : form.unitCode.trim()
 
     if (modalMode === "create") {
@@ -542,9 +625,9 @@ export function AdminUserManagement({
         setFormError("Username login wajib diisi.")
         return
       }
-      if (!/^[a-z0-9._-]{2,64}$/.test(username)) {
+      if (!/^[a-z0-9._-]{2,40}$/.test(username)) {
         setFormError(
-          "Username harus 2-64 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).",
+          "Username harus 2-40 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).",
         )
         return
       }
@@ -569,9 +652,37 @@ export function AdminUserManagement({
       )
       return
     }
+    if (!isAdminRole && !isRektorAccount && !parentUnit) {
+      setFormError(
+        "Induk unit / atasan langsung wajib dipilih agar akun terpetakan ke Dashboard, Monitoring, Pantauan Pimpinan, Riwayat, dan Reminder.",
+      )
+      return
+    }
+    if (
+      !isAdminRole &&
+      !isRektorAccount &&
+      parentUnit.toLowerCase() === subUnit.toLowerCase()
+    ) {
+      setFormError("Induk unit / atasan tidak boleh sama dengan unit itu sendiri.")
+      return
+    }
 
     const monitoredSubUnits =
       form.role === "pimpinan" ? getDescendantUnitIds(subUnit) : []
+    const hierarchyPath = isAdminRole
+      ? []
+      : isRektorAccount
+        ? ["Rektor"]
+        : (() => {
+            const base = getHierarchyPath(parentUnit)
+            const chain = base.length > 0 ? [...base] : [parentUnit]
+            if (
+              !chain.some((item) => item.toLowerCase() === subUnit.toLowerCase())
+            ) {
+              chain.push(subUnit)
+            }
+            return chain
+          })()
 
     setSaving(true)
     try {
@@ -589,6 +700,7 @@ export function AdminUserManagement({
               role: form.role,
               parentUnit,
               subUnit,
+              ...(hierarchyPath.length > 0 ? { hierarchyPath } : {}),
               ...(unitCode ? { unitCode } : {}),
               ...(monitoredSubUnits.length > 0 ? { monitoredSubUnits } : {}),
               active: form.active,
@@ -598,6 +710,7 @@ export function AdminUserManagement({
               role: form.role,
               parentUnit,
               subUnit,
+              ...(hierarchyPath.length > 0 ? { hierarchyPath } : {}),
               ...(unitCode ? { unitCode } : {}),
               ...(form.role === "pimpinan" ? { monitoredSubUnits } : {}),
               active: form.active,
@@ -713,42 +826,77 @@ export function AdminUserManagement({
   }
 
   return (
-    <div className="admin-user-mgmt">
-      <div className="history-stats is-admin-strip">
-        <div>
-          <p>
-            Total Akun Terdaftar
-            <strong>{userSummary.total}</strong>
-          </p>
-        </div>
-        <div>
-          <p>
-            Akun Unit Pelapor
-            <strong className="stat-num-blue">{userSummary.staffCount}</strong>
-          </p>
-        </div>
-        <div>
-          <p>
-            Pimpinan &amp; Admin
-            <strong className="stat-num-green">
-              {userSummary.leaderOrAdminCount}
-            </strong>
-          </p>
-        </div>
-        <div>
-          <p>
-            Nonaktif / Belum Dipetakan
-            <strong className="stat-num-amber">
-              {userSummary.inactiveCount + userSummary.unmappedCount}
-            </strong>
-          </p>
-        </div>
+    <div className="admin-user-mgmt aum-page">
+      <div className="aum-kpi-grid" aria-label="Ringkasan akun pengguna">
+        <article className="aum-kpi-card">
+          <div className="aum-kpi-top">
+            <span className="aum-kpi-label">Total Akun Terdaftar</span>
+            <span className="aum-kpi-icon is-neutral" aria-hidden="true">
+              <Icon name="users" size={16} />
+            </span>
+          </div>
+          <strong className="aum-kpi-value">{userSummary.total}</strong>
+          <small className="aum-kpi-meta">
+            {userSummary.total - userSummary.adminCount} unit/pimpinan ·{" "}
+            {userSummary.adminCount} admin
+          </small>
+        </article>
+
+        <article className="aum-kpi-card">
+          <div className="aum-kpi-top">
+            <span className="aum-kpi-label">Akun Unit Pelapor</span>
+            <span className="aum-kpi-icon is-blue" aria-hidden="true">
+              <Icon name="target" size={16} />
+            </span>
+          </div>
+          <strong className="aum-kpi-value is-blue">
+            {userSummary.staffCount}
+          </strong>
+          <small className="aum-kpi-meta">Penyusun SK &amp; Laporan Triwulan</small>
+        </article>
+
+        <article className="aum-kpi-card">
+          <div className="aum-kpi-top">
+            <span className="aum-kpi-label">Pimpinan &amp; Admin</span>
+            <span className="aum-kpi-icon is-green" aria-hidden="true">
+              <Icon name="shield" size={16} />
+            </span>
+          </div>
+          <strong className="aum-kpi-value is-green">
+            {userSummary.leaderOrAdminCount}
+          </strong>
+          <small className="aum-kpi-meta">
+            {userSummary.leaderOrAdminCount - userSummary.adminCount} pimpinan ·{" "}
+            {userSummary.adminCount} admin
+          </small>
+        </article>
+
+        <article className="aum-kpi-card">
+          <div className="aum-kpi-top">
+            <span className="aum-kpi-label">Nonaktif / Belum Dipetakan</span>
+            <span
+              className={`aum-kpi-icon ${userSummary.attentionCount > 0 ? "is-amber" : "is-neutral"}`}
+              aria-hidden="true"
+            >
+              <Icon name="alert" size={16} />
+            </span>
+          </div>
+          <strong
+            className={`aum-kpi-value ${userSummary.attentionCount > 0 ? "is-amber" : ""}`}
+          >
+            {userSummary.attentionCount}
+          </strong>
+          <small className="aum-kpi-meta">
+            {userSummary.inactiveCount} nonaktif · {userSummary.unmappedCount}{" "}
+            belum dipetakan
+          </small>
+        </article>
       </div>
 
-      <section className="panel admin-panel history-panel">
-        <div className="admin-archive-top-row">
+      <section className="aum-panel">
+        <div className="aum-toolbar">
           <div
-            className="history-tabs"
+            className="aum-tabs"
             role="tablist"
             aria-label="Submenu manajemen akun"
           >
@@ -756,52 +904,54 @@ export function AdminUserManagement({
               type="button"
               role="tab"
               aria-selected={activeTab === "users"}
-              className={activeTab === "users" ? "active" : ""}
+              className={`aum-tab${activeTab === "users" ? " is-active" : ""}`}
               onClick={() => setActiveTab("users")}
             >
-              Daftar Akun ({users.length})
+              <span>Daftar Akun</span>
+              <span className="aum-tab-count">{users.length}</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === "audit"}
-              className={activeTab === "audit" ? "active" : ""}
+              className={`aum-tab${activeTab === "audit" ? " is-active" : ""}`}
               onClick={() => setActiveTab("audit")}
             >
-              Log Audit Aktivitas
+              <Icon name="history" size={14} />
+              <span>Log Audit Aktivitas</span>
             </button>
           </div>
 
-          <div className="admin-user-top-actions">
+          <div className="aum-toolbar-actions">
             {activeTab === "users" ? (
               <>
                 <button
                   type="button"
-                  className="admin-secondary-btn"
+                  className="aum-btn-secondary"
                   onClick={() => void loadUsers()}
                   disabled={usersLoading}
                 >
-                  <Icon name="rotateCcw" size={14} />
-                  <span>Muat Ulang</span>
+                  <Icon name="rotateCcw" size={15} />
+                  <span>{usersLoading ? "Memuat..." : "Muat Ulang"}</span>
                 </button>
                 <button
                   type="button"
-                  className="admin-primary"
+                  className="aum-btn-primary"
                   onClick={openCreateModal}
                 >
-                  <Icon name="plus" size={14} />
+                  <Icon name="plus" size={15} />
                   <span>Tambah Akun</span>
                 </button>
               </>
             ) : (
               <button
                 type="button"
-                className="admin-secondary-btn"
+                className="aum-btn-secondary"
                 onClick={() => void loadAuditLogs()}
                 disabled={auditLoading}
               >
-                <Icon name="rotateCcw" size={14} />
-                <span>Muat Ulang Log</span>
+                <Icon name="rotateCcw" size={15} />
+                <span>{auditLoading ? "Memuat..." : "Muat Ulang Log"}</span>
               </button>
             )}
           </div>
@@ -809,24 +959,22 @@ export function AdminUserManagement({
 
         {activeTab === "users" ? (
           <>
-            <div className="admin-archive-filter-row">
-              <label
-                className="matrix-search-input is-wide"
-                htmlFor="admin-user-search"
-              >
+            <div className="aum-filterbar">
+              <label className="aum-search" htmlFor="admin-user-search">
                 <Icon name="search" size={15} />
                 <input
                   id="admin-user-search"
                   name="userQuery"
                   type="search"
-                  placeholder="Cari username, nama unit, induk unit, atau status pemetaan..."
+                  placeholder="Cari username, nama unit, kode, induk unit, atau pemetaan..."
                   value={userQuery}
                   onChange={(e) => setUserQuery(e.target.value)}
                 />
               </label>
-              <div className="history-filters admin-queue-filters-inline">
+              <div className="aum-filter-group">
                 <select
                   id="admin-user-role-filter"
+                  className="aum-select"
                   aria-label="Filter peran akun"
                   value={roleFilter}
                   onChange={(e) =>
@@ -840,6 +988,7 @@ export function AdminUserManagement({
                 </select>
                 <select
                   id="admin-user-status-filter"
+                  className="aum-select"
                   aria-label="Filter status akun"
                   value={statusFilter}
                   onChange={(e) =>
@@ -852,18 +1001,66 @@ export function AdminUserManagement({
                   <option value="active">Aktif</option>
                   <option value="inactive">Nonaktif</option>
                 </select>
+                <select
+                  id="admin-user-mapping-filter"
+                  className="aum-select"
+                  aria-label="Filter status pemetaan unit"
+                  value={mappingFilter}
+                  onChange={(e) =>
+                    setMappingFilter(
+                      e.target.value as "" | "mapped" | "unmapped",
+                    )
+                  }
+                >
+                  <option value="">Semua Pemetaan</option>
+                  <option value="mapped">Terpetakan</option>
+                  <option value="unmapped">Belum dipetakan</option>
+                </select>
+                {hasActiveUserFilters && (
+                  <button
+                    type="button"
+                    className="aum-filter-reset"
+                    onClick={() => {
+                      setUserQuery("")
+                      setRoleFilter("")
+                      setStatusFilter("")
+                      setMappingFilter("")
+                    }}
+                  >
+                    Reset
+                  </button>
+                )}
               </div>
             </div>
 
+            <div className="aum-results-meta">
+              <span>
+                Menampilkan <strong>{filteredUsers.length}</strong> dari{" "}
+                <strong>{users.length}</strong> akun
+              </span>
+              {userSummary.unmappedCount > 0 && mappingFilter !== "unmapped" && (
+                <button
+                  type="button"
+                  className="aum-unmapped-jump"
+                  onClick={() => setMappingFilter("unmapped")}
+                >
+                  <Icon name="alert" size={13} />
+                  <span>
+                    {userSummary.unmappedCount} akun belum dipetakan · Tampilkan
+                  </span>
+                </button>
+              )}
+            </div>
+
             {usersError && (
-              <div className="admin-slot-gate-alert" role="alert">
-                <div className="admin-slot-gate-copy">
+              <div className="aum-error-banner" role="alert">
+                <div className="aum-error-copy">
                   <Icon name="alert" size={16} />
                   <span>{usersError}</span>
                 </div>
                 <button
                   type="button"
-                  className="admin-slot-gate-btn"
+                  className="aum-btn-secondary"
                   onClick={() => void loadUsers()}
                 >
                   Coba Lagi
@@ -871,60 +1068,83 @@ export function AdminUserManagement({
               </div>
             )}
 
-            <div className="admin-table-wrap">
-              <table>
+            <div className="aum-table-wrap" data-lenis-prevent>
+              <table className="aum-table">
                 <thead>
                   <tr>
-                    <th>USERNAME</th>
+                    <th>AKUN</th>
                     <th>NAMA TAMPILAN</th>
                     <th>PERAN</th>
-                    <th>UNIT / PEMETAAN</th>
+                    <th>UNIT &amp; PEMETAAN</th>
                     <th>STATUS</th>
-                    <th>AKSI</th>
+                    <th className="is-actions-col">AKSI</th>
                   </tr>
                 </thead>
                 <tbody>
                   {usersLoading ? (
                     <tr>
-                      <td colSpan={6} className="admin-empty-cell">
-                        <div className="empty-history" role="status">
-                          Memuat daftar akun dari server...
+                      <td colSpan={6} className="aum-empty-cell">
+                        <div className="aum-empty-state" role="status">
+                          <strong>Memuat daftar akun...</strong>
+                          <span>Mengambil data terbaru dari database server.</span>
                         </div>
                       </td>
                     </tr>
                   ) : filteredUsers.length > 0 ? (
                     filteredUsers.map((u) => {
                       const isSelf = u.username === session?.username
-                      const mappedNode =
-                        u.role === "admin"
-                          ? null
-                          : getOrganizationNode(u.subUnit || u.parentUnit)
+                      const mapped = isAccountMapped(u)
+                      const shownName =
+                        u.role === "admin" ? "Admin" : u.displayName
+                      const initials = getAccountInitials(
+                        u.username,
+                        shownName,
+                        u.role,
+                      )
                       return (
-                        <tr key={u.username}>
+                        <tr
+                          key={u.username}
+                          className={!u.active ? "is-inactive-row" : undefined}
+                        >
                           <td>
-                            <strong className="admin-unit-main">
-                              @{u.username}
-                            </strong>
-                            {isSelf && (
-                              <small className="admin-unit-parent">
-                                Akun aktif saat ini
-                              </small>
-                            )}
+                            <div className="aum-account-cell">
+                              <span
+                                className={`aum-avatar is-${u.role}`}
+                                aria-hidden="true"
+                              >
+                                {initials}
+                              </span>
+                              <div className="aum-account-text">
+                                <strong className="aum-username">
+                                  @{u.username}
+                                </strong>
+                                {isSelf && (
+                                  <small className="aum-self-note">
+                                    Sesi aktif Anda
+                                  </small>
+                                )}
+                              </div>
+                            </div>
                           </td>
                           <td>
-                            <strong>
-                              {u.role === "admin" ? "Admin" : u.displayName}
-                            </strong>
-                            {u.isCustom && (
-                              <small className="admin-unit-parent">
-                                Akun tambahan Admin
-                              </small>
-                            )}
+                            <div className="aum-name-cell">
+                              <strong className="aum-display-name">
+                                {shownName}
+                              </strong>
+                              {(u.isCustom || u.unitCode) && (
+                                <span className="aum-sub-meta">
+                                  {u.unitCode ? (
+                                    <code className="aum-code-chip">
+                                      {u.unitCode}
+                                    </code>
+                                  ) : null}
+                                  {u.isCustom ? "Akun tambahan" : ""}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td>
-                            <span
-                              className={`status-chip ${u.role === "admin" ? "disetujui" : u.role === "pimpinan" ? "menunggu" : "draf"}`}
-                            >
+                            <span className={`aum-role-badge is-${u.role}`}>
                               {ROLE_LABELS[u.role]}
                             </span>
                           </td>
@@ -934,33 +1154,38 @@ export function AdminUserManagement({
                                 Pusat Kendali
                               </span>
                             ) : (
-                              <div className="aum-unit-cell">
-                                <strong>{u.subUnit || u.parentUnit}</strong>
+                              <div className="aum-unit-stack">
+                                <div className="aum-unit-line">
+                                  <strong className="aum-unit-code">
+                                    {u.subUnit || u.parentUnit || "-"}
+                                  </strong>
+                                  <span
+                                    className={`aum-map-pill ${mapped ? "is-mapped" : "is-unmapped"}`}
+                                  >
+                                    {mapped ? "Terpetakan" : "Belum dipetakan"}
+                                  </span>
+                                </div>
                                 {u.parentUnit && u.parentUnit !== u.subUnit && (
-                                  <small className="admin-unit-parent">
-                                    {u.parentUnit}
+                                  <small className="aum-unit-parent">
+                                    Induk: {u.parentUnit}
                                   </small>
                                 )}
-                                <span
-                                  className={`aum-map-pill ${mappedNode ? "is-mapped" : "is-unmapped"}`}
-                                >
-                                  {mappedNode ? "Terpetakan" : "Belum dipetakan"}
-                                </span>
                               </div>
                             )}
                           </td>
                           <td>
                             <span
-                              className={`status-chip ${u.active ? "disetujui" : "revisi"}`}
+                              className={`aum-status-badge ${u.active ? "is-active" : "is-inactive"}`}
                             >
-                              {u.active ? "Aktif" : "Nonaktif"}
+                              <span className="aum-status-dot" aria-hidden="true" />
+                              <span>{u.active ? "Aktif" : "Nonaktif"}</span>
                             </span>
                           </td>
-                          <td>
-                            <div className="admin-row-icon-actions">
+                          <td className="is-actions-col">
+                            <div className="aum-row-actions">
                               <button
                                 type="button"
-                                className="admin-row-icon-btn"
+                                className="aum-icon-btn"
                                 title="Ubah Data atau Reset Kata Sandi"
                                 aria-label={`Ubah akun ${u.username}`}
                                 onClick={() => openEditModal(u)}
@@ -969,7 +1194,7 @@ export function AdminUserManagement({
                               </button>
                               <button
                                 type="button"
-                                className="admin-row-icon-btn"
+                                className="aum-icon-btn"
                                 disabled={isSelf}
                                 title={
                                   isSelf
@@ -998,7 +1223,7 @@ export function AdminUserManagement({
                               </button>
                               <button
                                 type="button"
-                                className="admin-row-icon-btn is-danger"
+                                className="aum-icon-btn is-danger"
                                 disabled={isSelf}
                                 title={
                                   isSelf
@@ -1016,16 +1241,30 @@ export function AdminUserManagement({
                       )
                     })
                   ) : (
-                    <tr className="admin-empty-row">
-                      <td colSpan={6} className="admin-empty-cell">
-                        <div className="empty-history" role="status">
+                    <tr>
+                      <td colSpan={6} className="aum-empty-cell">
+                        <div className="aum-empty-state" role="status">
                           <strong>
                             Tidak ada akun yang cocok dengan pencarian
                           </strong>
                           <span>
-                            Ubah kata kunci atau reset filter peran/status di
-                            atas.
+                            Ubah kata kunci atau reset filter peran, status, dan
+                            pemetaan di atas.
                           </span>
+                          {hasActiveUserFilters && (
+                            <button
+                              type="button"
+                              className="aum-btn-secondary"
+                              onClick={() => {
+                                setUserQuery("")
+                                setRoleFilter("")
+                                setStatusFilter("")
+                                setMappingFilter("")
+                              }}
+                            >
+                              Reset Semua Filter
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1036,11 +1275,8 @@ export function AdminUserManagement({
           </>
         ) : (
           <>
-            <div className="admin-archive-filter-row">
-              <label
-                className="matrix-search-input is-wide"
-                htmlFor="admin-audit-search"
-              >
+            <div className="aum-filterbar">
+              <label className="aum-search" htmlFor="admin-audit-search">
                 <Icon name="search" size={15} />
                 <input
                   id="admin-audit-search"
@@ -1051,9 +1287,10 @@ export function AdminUserManagement({
                   onChange={(e) => setAuditQuery(e.target.value)}
                 />
               </label>
-              <div className="history-filters admin-queue-filters-inline">
+              <div className="aum-filter-group">
                 <select
                   id="admin-audit-action-filter"
+                  className="aum-select"
                   aria-label="Filter jenis aktivitas audit"
                   value={auditActionFilter}
                   onChange={(e) => setAuditActionFilter(e.target.value)}
@@ -1065,18 +1302,37 @@ export function AdminUserManagement({
                     </option>
                   ))}
                 </select>
+                {hasActiveAuditFilters && (
+                  <button
+                    type="button"
+                    className="aum-filter-reset"
+                    onClick={() => {
+                      setAuditQuery("")
+                      setAuditActionFilter("")
+                    }}
+                  >
+                    Reset
+                  </button>
+                )}
               </div>
             </div>
 
+            <div className="aum-results-meta">
+              <span>
+                Menampilkan <strong>{filteredLogs.length}</strong> dari{" "}
+                <strong>{auditLogs.length}</strong> catatan audit
+              </span>
+            </div>
+
             {auditError && (
-              <div className="admin-slot-gate-alert" role="alert">
-                <div className="admin-slot-gate-copy">
+              <div className="aum-error-banner" role="alert">
+                <div className="aum-error-copy">
                   <Icon name="alert" size={16} />
                   <span>{auditError}</span>
                 </div>
                 <button
                   type="button"
-                  className="admin-slot-gate-btn"
+                  className="aum-btn-secondary"
                   onClick={() => void loadAuditLogs()}
                 >
                   Coba Lagi
@@ -1084,8 +1340,8 @@ export function AdminUserManagement({
               </div>
             )}
 
-            <div className="admin-table-wrap">
-              <table>
+            <div className="aum-table-wrap" data-lenis-prevent>
+              <table className="aum-table">
                 <thead>
                   <tr>
                     <th>WAKTU</th>
@@ -1098,44 +1354,55 @@ export function AdminUserManagement({
                 <tbody>
                   {auditLoading ? (
                     <tr>
-                      <td colSpan={5} className="admin-empty-cell">
-                        <div className="empty-history" role="status">
-                          Memuat catatan audit...
+                      <td colSpan={5} className="aum-empty-cell">
+                        <div className="aum-empty-state" role="status">
+                          <strong>Memuat catatan audit...</strong>
+                          <span>Mengambil riwayat aktivitas terbaru dari server.</span>
                         </div>
                       </td>
                     </tr>
                   ) : filteredLogs.length > 0 ? (
                     filteredLogs.map((log) => (
                       <tr key={log.id}>
-                        <td>
+                        <td className="aum-audit-time">
                           <span>{formatAuditTime(log.createdAt)}</span>
                         </td>
                         <td>
-                          <strong>{log.actorName || log.actorUsername}</strong>
-                          <small className="admin-unit-parent">
-                            {log.actorUsername} ·{" "}
-                            {ROLE_LABELS[log.actorRole as UserRole] ??
-                              log.actorRole}
-                          </small>
+                          <div className="aum-name-cell">
+                            <strong className="aum-display-name">
+                              {log.actorName || log.actorUsername}
+                            </strong>
+                            <small className="aum-unit-parent">
+                              @{log.actorUsername} ·{" "}
+                              {ROLE_LABELS[log.actorRole as UserRole] ??
+                                log.actorRole}
+                            </small>
+                          </div>
                         </td>
                         <td>
-                          <span className="status-chip menunggu">
+                          <span className="aum-role-badge is-pimpinan">
                             {AUDIT_ACTION_LABELS[log.action] ?? log.action}
                           </span>
                         </td>
                         <td>
-                          <strong>{log.entityId || "-"}</strong>
-                          <small className="admin-unit-parent">
-                            {log.entityType}
-                          </small>
+                          <div className="aum-name-cell">
+                            <strong className="aum-unit-code">
+                              {log.entityId || "-"}
+                            </strong>
+                            <small className="aum-unit-parent">
+                              {log.entityType}
+                            </small>
+                          </div>
                         </td>
-                        <td>{log.summary || "-"}</td>
+                        <td className="aum-audit-summary">
+                          {log.summary || "-"}
+                        </td>
                       </tr>
                     ))
                   ) : (
-                    <tr className="admin-empty-row">
-                      <td colSpan={5} className="admin-empty-cell">
-                        <div className="empty-history" role="status">
+                    <tr>
+                      <td colSpan={5} className="aum-empty-cell">
+                        <div className="aum-empty-state" role="status">
                           <strong>Belum ada catatan audit sesuai filter</strong>
                           <span>
                             Setiap perubahan akun, validasi, penghapusan, dan
@@ -1327,6 +1594,7 @@ export function AdminUserManagement({
                       <input
                         id="admin-user-username"
                         type="text"
+                        maxLength={40}
                         disabled={modalMode === "edit"}
                         autoComplete="off"
                         spellCheck={false}
@@ -1345,7 +1613,7 @@ export function AdminUserManagement({
                       )}
                     </div>
                     <small className="aum-field-hint">
-                      2-64 karakter huruf kecil, angka, titik, -, atau _
+                      2-40 karakter huruf kecil, angka, titik, -, atau _
                     </small>
                   </div>
 
@@ -1440,27 +1708,42 @@ export function AdminUserManagement({
 
                       <div className="aum-field">
                         <label htmlFor="admin-user-parent">
-                          Induk Unit / Fakultas / Bidang
+                          Induk Unit / Atasan Langsung{" "}
+                          <b aria-hidden="true">*</b>
                         </label>
-                        <input
+                        <select
                           id="admin-user-parent"
-                          type="text"
-                          list="admin-parent-unit-list"
-                          maxLength={80}
-                          placeholder="Contoh: FTEN, PMA, atau WR I"
+                          required
                           value={form.parentUnit}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            setFormError("")
                             setForm((cur) => ({
                               ...cur,
                               parentUnit: e.target.value,
                             }))
-                          }
-                        />
-                        <datalist id="admin-parent-unit-list">
-                          {parentUnitNames.map((name) => (
-                            <option key={name} value={name} />
+                          }}
+                        >
+                          <option value="">
+                            Pilih induk unit / atasan langsung...
+                          </option>
+                          {form.parentUnit &&
+                            !selectableParentOptions.some(
+                              (n) => n.id === form.parentUnit,
+                            ) && (
+                              <option value={form.parentUnit}>
+                                {form.parentUnit} (pemetaan lama)
+                              </option>
+                            )}
+                          {selectableParentOptions.map((n) => (
+                            <option key={n.id} value={n.id}>
+                              {n.id} · {n.name}
+                            </option>
                           ))}
-                        </datalist>
+                        </select>
+                        <small className="aum-field-hint">
+                          Wajib dipilih agar unit otomatis masuk monitoring &amp;
+                          pantauan pimpinan
+                        </small>
                       </div>
                     </>
                   )}
@@ -1485,7 +1768,11 @@ export function AdminUserManagement({
                               ...cur,
                               subUnit: nextId,
                               parentUnit:
-                                node?.parentId || node?.bidangId || cur.parentUnit,
+                                nextId === "Rektor"
+                                  ? "Rektor"
+                                  : node?.parentId ||
+                                    node?.bidangId ||
+                                    cur.parentUnit,
                               displayName:
                                 cur.displayName || node?.name || "",
                             }))
@@ -1508,51 +1795,86 @@ export function AdminUserManagement({
 
                       <div className="aum-field">
                         <label htmlFor="admin-user-parent">
-                          Induk / Atasan Langsung
+                          Induk / Atasan Langsung{" "}
+                          {form.subUnit !== "Rektor" && (
+                            <b aria-hidden="true">*</b>
+                          )}
                         </label>
-                        <input
-                          id="admin-user-parent"
-                          type="text"
-                          list="admin-parent-unit-list"
-                          maxLength={80}
-                          placeholder="Contoh: Rektor"
-                          value={form.parentUnit}
-                          onChange={(e) =>
-                            setForm((cur) => ({
-                              ...cur,
-                              parentUnit: e.target.value,
-                            }))
-                          }
-                        />
-                        <datalist id="admin-parent-unit-list">
-                          {parentUnitNames.map((name) => (
-                            <option key={name} value={name} />
-                          ))}
-                        </datalist>
+                        {form.subUnit === "Rektor" ? (
+                          <>
+                            <input
+                              id="admin-user-parent"
+                              type="text"
+                              value="Rektor (Pucuk Pimpinan)"
+                              disabled
+                            />
+                            <small className="aum-field-hint">
+                              Rektor memantau seluruh unit aktif di ITPLN
+                            </small>
+                          </>
+                        ) : (
+                          <>
+                            <select
+                              id="admin-user-parent"
+                              required
+                              value={form.parentUnit}
+                              onChange={(e) => {
+                                setFormError("")
+                                setForm((cur) => ({
+                                  ...cur,
+                                  parentUnit: e.target.value,
+                                }))
+                              }}
+                            >
+                              <option value="">
+                                Pilih atasan langsung...
+                              </option>
+                              {form.parentUnit &&
+                                !selectableParentOptions.some(
+                                  (n) => n.id === form.parentUnit,
+                                ) && (
+                                  <option value={form.parentUnit}>
+                                    {form.parentUnit} (pemetaan lama)
+                                  </option>
+                                )}
+                              {selectableParentOptions.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  {n.id} · {n.name}
+                                </option>
+                              ))}
+                            </select>
+                            <small className="aum-field-hint">
+                              Wajib dipilih agar jalur koordinasi pimpinan
+                              lengkap
+                            </small>
+                          </>
+                        )}
                       </div>
                     </>
                   )}
                 </div>
 
-                {form.role !== "admin" && form.subUnit.trim() !== "" && (
+                {form.role !== "admin" && (
                   <div
-                    className={`aum-mapping-card ${resolvedOrgNode ? "is-mapped" : "is-unmapped"}`}
+                    className={`aum-mapping-card ${isFormMappingValid ? "is-mapped" : "is-unmapped"}`}
                     role="status"
                   >
                     <Icon
-                      name={resolvedOrgNode ? "check" : "alert"}
+                      name={isFormMappingValid ? "check" : "alert"}
                       size={16}
                     />
                     <div>
                       <strong>
-                        {resolvedOrgNode
-                          ? `Terpetakan di Struktur ITPLN (${resolvedOrgNode.bidangId})`
-                          : "Unit Baru (Belum Dipetakan di Struktur Bawaan)"}
+                        {isFormMappingValid
+                          ? `Terpetakan: ${ancestorChainPreview.join(" > ")}`
+                          : "Induk Unit / Atasan Belum Dipilih"}
                       </strong>
                       <span>
-                        {resolvedOrgNode
-                          ? `Otomatis masuk grafik kepatuhan, matriks tahunan, dan monitoring keterlambatan di bawah ${resolvedOrgNode.parentId || resolvedOrgNode.bidangId}.`
-                          : "Akun tetap dapat menyusun SK dan Laporan Triwulan penuh, serta tampil dengan label 'Belum dipetakan' di Monitoring."}
+                        {isFormMappingValid
+                          ? resolvedOrgNode
+                            ? `Terdaftar di struktur ITPLN (${resolvedOrgNode.bidangId}). Otomatis masuk Dashboard, Monitoring Keterlambatan, Pantauan Pimpinan/Rektor, Riwayat, dan Reminder.`
+                            : `Unit baru akan otomatis terpetakan di bawah ${form.parentUnit} dan langsung masuk Dashboard, Monitoring Keterlambatan, Pantauan Pimpinan/Rektor, Riwayat, dan Reminder.`
+                          : "Pilih Induk Unit / Atasan Langsung agar akun baru otomatis masuk Dashboard, Monitoring, Pantauan Pimpinan/Rektor, Riwayat, dan Reminder."}
                       </span>
                     </div>
                   </div>

@@ -11620,3 +11620,1234 @@ footer {
     min-height: 44px;
   }
 }
+
+
+/* ============================================================================
+   ANTISLOP-AI: Redesigned Admin User Management Main Page (.aum-page)
+   Matches ITPLN institutional palette (all text pairs WCAG AA >= 5.0:1)
+   ============================================================================ */
+#root .app-shell .admin-user-mgmt.aum-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+}
+
+#root .app-shell .admin-user-mgmt .aum-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+#root .app-shell .admin-user-mgmt .aum-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 16px 18px;
+  background: #ffffff;
+  border: 1px solid #dce4ef;
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+#root .app-shell .admin-user-mgmt .aum-kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#root .app-shell .admin-user-mgmt .aum-kpi-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #475569;
+}
+
+#root .app-shell .admin-user-mgmt .aum-kpi-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+}
+
+#root .app-shell .admin-user-mgmt .aum-kpi-icon.is-blue {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+#root .app-shell .admin-user-mgmt .aum-kpi-icon.is-green {
+  background: #ecfdf5;
+  border-color: #bbf7d0;
+  color: #166534;
+}
+
+#root .app-shell .admin-user-mgmt .aum-kpi-icon.is-amber {
+  background: #fef3c7;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+#root .app-shell .admin-user-mgmt .aum-kpi-value {
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: #0f2342;
+}
+
+#root .app-shell .admin-user-mgmt .aum-kpi-value.is-blue {
+  color: #1d4ed8;
+}
+
+#root .app-shell .admin-user-mgmt .aum-kpi-value.is-green {
+  color: #15803d;
+}
+
+#root .app-shell .admin-user-mgmt .aum-kpi-value.is-amber {
+  color: #b45309;
+}
+
+#root .app-shell .admin-user-mgmt .aum-kpi-meta {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: #475569;
+}
+
+#root .app-shell .admin-user-mgmt .aum-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  background: #ffffff;
+  border: 1px solid #dce4ef;
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  overflow: hidden;
+}
+
+#root .app-shell .admin-user-mgmt .aum-toolbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+  border-bottom: 1px solid #e6edf5;
+  background: #ffffff;
+}
+
+#root .app-shell .admin-user-mgmt .aum-tabs {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  max-width: 100%;
+}
+
+#root .app-shell .admin-user-mgmt .aum-tab {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 6px 14px;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+#root .app-shell .admin-user-mgmt .aum-tab svg {
+  flex: 0 0 auto;
+}
+
+#root .app-shell .admin-user-mgmt .aum-tab:hover:not(.is-active) {
+  color: #0f2342;
+  background: rgba(255, 255, 255, 0.65);
+}
+
+#root .app-shell .admin-user-mgmt .aum-tab.is-active {
+  background: #ffffff;
+  color: #0f2342;
+  border-color: #d5dfec;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+#root .app-shell .admin-user-mgmt .aum-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+#root .app-shell .admin-user-mgmt .aum-tab.is-active .aum-tab-count {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+#root .app-shell .admin-user-mgmt .aum-toolbar-actions {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#root .app-shell .admin-user-mgmt .aum-btn-secondary,
+#root .app-shell .admin-user-mgmt .aum-btn-primary {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 14px;
+  margin: 0;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+#root .app-shell .admin-user-mgmt .aum-btn-secondary svg,
+#root .app-shell .admin-user-mgmt .aum-btn-primary svg {
+  flex: 0 0 auto;
+}
+
+#root .app-shell .admin-user-mgmt .aum-btn-secondary {
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+}
+
+#root .app-shell .admin-user-mgmt .aum-btn-secondary:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #94a3b8;
+}
+
+#root .app-shell .admin-user-mgmt .aum-btn-primary {
+  background: #1d4ed8;
+  color: #ffffff;
+  border: 1px solid #1d4ed8;
+}
+
+#root .app-shell .admin-user-mgmt .aum-btn-primary:hover:not(:disabled) {
+  background: #1e40af;
+  border-color: #1e40af;
+}
+
+#root .app-shell .admin-user-mgmt .aum-btn-secondary:disabled,
+#root .app-shell .admin-user-mgmt .aum-btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+#root .app-shell .admin-user-mgmt .aum-filterbar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 14px 20px 10px;
+  background: #ffffff;
+}
+
+#root .app-shell .admin-user-mgmt .aum-search {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 9px;
+  flex: 1 1 280px;
+  min-width: 220px;
+  height: 38px;
+  padding: 0 12px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  color: #475569;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+#root .app-shell .admin-user-mgmt .aum-search svg {
+  flex: 0 0 auto;
+  color: #475569;
+}
+
+#root .app-shell .admin-user-mgmt .aum-search:focus-within {
+  background: #ffffff;
+  border-color: #1d4ed8;
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
+}
+
+#root .app-shell .admin-user-mgmt .aum-search input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  color: #0f172a;
+}
+
+#root .app-shell .admin-user-mgmt .aum-search input::placeholder {
+  color: #475569;
+}
+
+#root .app-shell .admin-user-mgmt .aum-filter-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#root .app-shell .admin-user-mgmt .aum-select {
+  height: 38px;
+  min-width: 142px;
+  padding: 0 12px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+#root .app-shell .admin-user-mgmt .aum-select:hover {
+  border-color: #94a3b8;
+}
+
+#root .app-shell .admin-user-mgmt .aum-filter-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid #dbeafe;
+  border-radius: 9px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#root .app-shell .admin-user-mgmt .aum-filter-reset:hover {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+#root .app-shell .admin-user-mgmt .aum-results-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 0 20px 12px;
+  font-size: 12px;
+  color: #475569;
+  border-bottom: 1px solid #eef2f7;
+}
+
+#root .app-shell .admin-user-mgmt .aum-results-meta strong {
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+#root .app-shell .admin-user-mgmt .aum-unmapped-jump {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #fde68a;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#root .app-shell .admin-user-mgmt .aum-unmapped-jump:hover {
+  background: #fde68a;
+}
+
+#root .app-shell .admin-user-mgmt .aum-error-banner {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 20px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+#root .app-shell .admin-user-mgmt .aum-error-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#root .app-shell .admin-user-mgmt .aum-table-wrap {
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+#root .app-shell .admin-user-mgmt .aum-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  min-width: 780px;
+}
+
+#root .app-shell .admin-user-mgmt .aum-table thead th {
+  padding: 11px 16px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #475569;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-user-mgmt .aum-table thead th:first-child,
+#root .app-shell .admin-user-mgmt .aum-table tbody td:first-child {
+  padding-left: 20px;
+}
+
+#root .app-shell .admin-user-mgmt .aum-table thead th:last-child,
+#root .app-shell .admin-user-mgmt .aum-table tbody td:last-child {
+  padding-right: 20px;
+}
+
+#root .app-shell .admin-user-mgmt .aum-table tbody td {
+  padding: 12px 16px;
+  border-bottom: 1px solid #eef2f7;
+  vertical-align: middle;
+  font-size: 13px;
+  color: #0f172a;
+}
+
+#root .app-shell .admin-user-mgmt .aum-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+#root .app-shell .admin-user-mgmt .aum-table tbody tr:hover td {
+  background: #f8fafc;
+}
+
+#root .app-shell .admin-user-mgmt .aum-table tbody tr.is-inactive-row td {
+  background: #fafafa;
+}
+
+#root .app-shell .admin-user-mgmt .aum-table .is-actions-col {
+  text-align: right;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-user-mgmt .aum-account-cell {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-width: 150px;
+}
+
+#root .app-shell .admin-user-mgmt .aum-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+#root .app-shell .admin-user-mgmt .aum-avatar.is-admin {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+#root .app-shell .admin-user-mgmt .aum-avatar.is-pimpinan {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fde68a;
+}
+
+#root .app-shell .admin-user-mgmt .aum-account-text,
+#root .app-shell .admin-user-mgmt .aum-name-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+#root .app-shell .admin-user-mgmt .aum-username {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f2342;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-user-mgmt .aum-self-note {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #1d4ed8;
+}
+
+#root .app-shell .admin-user-mgmt .aum-display-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.35;
+}
+
+#root .app-shell .admin-user-mgmt .aum-sub-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #475569;
+}
+
+#root .app-shell .admin-user-mgmt .aum-code-chip {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+}
+
+#root .app-shell .admin-user-mgmt .aum-role-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+#root .app-shell .admin-user-mgmt .aum-role-badge.is-admin {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+#root .app-shell .admin-user-mgmt .aum-role-badge.is-pimpinan {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fde68a;
+}
+
+#root .app-shell .admin-user-mgmt .aum-unit-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 170px;
+}
+
+#root .app-shell .admin-user-mgmt .aum-unit-line {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+#root .app-shell .admin-user-mgmt .aum-unit-code {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f2342;
+  line-height: 1.3;
+}
+
+#root .app-shell .admin-user-mgmt .aum-unit-parent {
+  font-size: 12px;
+  font-weight: 500;
+  color: #475569;
+  line-height: 1.3;
+}
+
+#root .app-shell .admin-user-mgmt .aum-status-badge {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+#root .app-shell .admin-user-mgmt .aum-status-badge.is-active {
+  background: #ecfdf5;
+  color: #166534;
+  border: 1px solid #bbf7d0;
+}
+
+#root .app-shell .admin-user-mgmt .aum-status-badge.is-inactive {
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+}
+
+#root .app-shell .admin-user-mgmt .aum-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  flex: 0 0 auto;
+}
+
+#root .app-shell .admin-user-mgmt .aum-row-actions {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+#root .app-shell .admin-user-mgmt .aum-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+#root .app-shell .admin-user-mgmt .aum-icon-btn:hover:not(:disabled) {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+#root .app-shell .admin-user-mgmt .aum-icon-btn.is-danger {
+  color: #991b1b;
+  border-color: #fecaca;
+}
+
+#root .app-shell .admin-user-mgmt .aum-icon-btn.is-danger:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #f87171;
+  color: #991b1b;
+}
+
+#root .app-shell .admin-user-mgmt .aum-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+#root .app-shell .admin-user-mgmt .aum-audit-time {
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+}
+
+#root .app-shell .admin-user-mgmt .aum-audit-summary {
+  min-width: 240px;
+  line-height: 1.45;
+  color: #0f172a;
+}
+
+#root .app-shell .admin-user-mgmt .aum-empty-cell {
+  padding: 40px 20px;
+  text-align: center;
+}
+
+#root .app-shell .admin-user-mgmt .aum-empty-state {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 380px;
+  color: #475569;
+  font-size: 13px;
+}
+
+#root .app-shell .admin-user-mgmt .aum-empty-state strong {
+  color: #0f2342;
+  font-size: 14px;
+}
+
+#root .app-shell .admin-user-mgmt .aum-empty-state .aum-btn-secondary {
+  margin-top: 8px;
+}
+
+#root .app-shell .admin-user-mgmt button:focus-visible,
+#root .app-shell .admin-user-mgmt select:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+@media (max-width: 1080px) {
+  #root .app-shell .admin-user-mgmt .aum-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  #root .app-shell .admin-user-mgmt .aum-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-kpi-card {
+    padding: 13px 14px;
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-kpi-value {
+    font-size: 24px;
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-toolbar {
+    padding: 14px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-tab {
+    min-height: 44px;
+    padding: 8px 10px;
+    font-size: 12.5px;
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-toolbar-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-toolbar-actions > :only-child {
+    grid-column: 1 / -1;
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-btn-secondary,
+  #root .app-shell .admin-user-mgmt .aum-btn-primary,
+  #root .app-shell .admin-user-mgmt .aum-select,
+  #root .app-shell .admin-user-mgmt .aum-filter-reset,
+  #root .app-shell .admin-user-mgmt .aum-search {
+    min-height: 44px;
+    height: auto;
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-filterbar {
+    padding: 12px 14px 10px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-search {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+    padding: 0 12px;
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-search input {
+    min-height: 42px;
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-filter-group {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-select {
+    width: 100%;
+    min-width: 0;
+    padding: 10px 12px;
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-results-meta {
+    padding: 0 14px 12px;
+  }
+
+  #root .app-shell .admin-user-mgmt .aum-icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (max-width: 440px) {
+  #root .app-shell .admin-user-mgmt .aum-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================================
+   QA Revision Additions: 5-card Monitoring KPI, Real Condition Box,
+   Reminder Preview, QA Cleanup Preview, Original Deadline, Evidence Status,
+   Multi-tab Login Warning, and Inline Revision Notes
+   ============================================================================ */
+#root .app-shell .late-monitoring-page .late-kpi-grid.is-five-cards {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+@media (max-width: 1220px) {
+  #root .app-shell .late-monitoring-page .late-kpi-grid.is-five-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  #root .app-shell .late-monitoring-page .late-kpi-grid.is-five-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  #root .app-shell .late-monitoring-page .late-kpi-grid.is-five-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+#root .login-switch-warning {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+#root .login-switch-warning-copy {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+#root .login-switch-warning-copy svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+#root .login-switch-warning-copy strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 13.5px;
+  color: #78350f;
+}
+
+#root .login-switch-warning-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#root .app-shell .admin-reminder-target-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #dce4ef;
+  font-size: 12.5px;
+  color: #334155;
+}
+
+#root .app-shell .admin-reminder-target-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#root .app-shell .admin-reminder-target-head strong {
+  color: #0f2342;
+  font-size: 13px;
+}
+
+#root .app-shell .admin-reminder-target-chips {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#root .app-shell .admin-reminder-target-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #0f2342;
+}
+
+#root .app-shell .admin-reminder-target-chip small {
+  font-weight: 500;
+  color: #475569;
+}
+
+#root .app-shell .admin-reminder-target-chip.is-missing-account {
+  background: #fef3c7;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+#root .app-shell .admin-reminder-target-chip.is-more {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+#root .app-shell .admin-reminder-target-empty,
+#root .app-shell .admin-reminder-target-warn {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #92400e;
+}
+
+#root .app-shell .dash-real-condition-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #e6edf5;
+}
+
+#root .app-shell .dash-real-condition-head {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#root .app-shell .dash-real-condition-head strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #0f2342;
+}
+
+#root .app-shell .dash-real-condition-head span {
+  font-size: 12.5px;
+  color: #475569;
+}
+
+#root .app-shell .dash-ss-condition-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+#root .app-shell .dash-ss-condition-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #dce4ef;
+  min-width: 0;
+}
+
+#root .app-shell .dash-ss-condition-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+#root .app-shell .dash-ss-condition-top code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+#root .app-shell .dash-ss-condition-top b {
+  font-size: 11.5px;
+  color: #0f2342;
+  font-variant-numeric: tabular-nums;
+}
+
+#root .app-shell .dash-ss-condition-card p {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+#root .app-shell .dash-ss-condition-card small {
+  font-size: 11.5px;
+  color: #475569;
+}
+
+#root .app-shell .dash-sasaran-condition-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+#root .app-shell .dash-sasaran-condition-list li {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid #eef2f7;
+  background: #ffffff;
+  font-size: 12.5px;
+}
+
+#root .app-shell .dash-sasaran-condition-list li:last-child {
+  border-bottom: 0;
+}
+
+#root .app-shell .dash-sasaran-condition-list code {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+#root .app-shell .dash-sasaran-condition-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#root .app-shell .dash-sasaran-condition-copy strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.35;
+}
+
+#root .app-shell .dash-sasaran-condition-copy small {
+  font-size: 11.5px;
+  color: #475569;
+}
+
+#root .app-shell .dash-sasaran-condition-pct {
+  flex: 0 0 auto;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #0f2342;
+}
+
+#root .app-shell .dash-real-status-pill {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+#root .app-shell .dash-real-status-pill.is-done {
+  background: #ecfdf5;
+  color: #166534;
+  border: 1px solid #bbf7d0;
+}
+
+#root .app-shell .dash-real-status-pill.is-late-done {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+#root .app-shell .dash-real-status-pill.is-progress {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+#root .app-shell .dash-real-status-pill.is-overdue,
+#root .app-shell .dash-real-status-pill.is-unresolved,
+#root .app-shell .dash-real-status-pill.is-unreported {
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+}
+
+@media (max-width: 640px) {
+  #root .app-shell .dash-sasaran-condition-list li {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+}
+
+#root .app-shell .admin-slot-orig-deadline {
+  margin: 4px 0 0;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+#root .app-shell .admin-qa-preview-box {
+  padding: 10px 12px;
+  margin: 6px 0 10px;
+  border-radius: 9px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+#root .app-shell .admin-evidence-status-bar,
+#root .app-shell .riwayat-evidence-status-summary {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#root .app-shell .sk-revision-note-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+#root .app-shell .sk-inline-revision-note,
+#root .app-shell .tw-inline-revision-note {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+#root .app-shell tr.is-row-revision td {
+  background: #fffbeb;
+}

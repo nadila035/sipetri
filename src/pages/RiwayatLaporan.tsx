@@ -24,9 +24,11 @@ import {
 import type { HistoryRecord, HistoryStatus, HistoryType, NotifyFn } from "../types"
 import { exportRecordExcel } from "../utils/exportExcel"
 import {
-  collectVerifiedEvidenceArchive,
+  collectEvidenceArchiveByStatus,
   exportVerifiedEvidenceCsv,
   summarizeEvidenceArchiveCounts,
+  summarizeEvidenceCountsByStatus,
+  type EvidenceStatusFilter,
 } from "../utils/archive"
 import {
   EvidencePreviewModal,
@@ -122,6 +124,8 @@ export function RiwayatLaporan({
   >("Semua")
   const [status, setStatus] = useState<"Semua" | HistoryStatus>(initialStatus)
   const [yearFilter, setYearFilter] = useState(data.year)
+  const [evidenceStatusFilter, setEvidenceStatusFilter] =
+    useState<EvidenceStatusFilter>("Disetujui")
   const [query, setQuery] = useState("")
   const yearOptions = collectReportingYears(data)
   const [selected, setSelected] = useState<HistoryRecord | null>(null)
@@ -201,18 +205,36 @@ export function RiwayatLaporan({
     [scopedRecords, yearFilter],
   )
 
+  const evidenceStatusCounts = useMemo(() => {
+    const baseRecords = scopedRecords.filter(
+      (r) =>
+        !childUnitFilter ||
+        scope === "own" ||
+        matchesScopedUnitFilter(
+          r.subUnit || r.unit,
+          childUnitFilter,
+          r.parentUnit,
+        ),
+    )
+    return summarizeEvidenceCountsByStatus(baseRecords, {
+      year: yearFilter,
+      query,
+    })
+  }, [scopedRecords, yearFilter, query, childUnitFilter, scope])
+
   const verifiedEvidenceList = useMemo(
     () =>
-      collectVerifiedEvidenceArchive(scopedRecords, {
+      collectEvidenceArchiveByStatus(scopedRecords, {
         year: yearFilter,
         query,
+        status: evidenceStatusFilter,
       }).filter(
         (ev) =>
           !childUnitFilter ||
           scope === "own" ||
           matchesScopedUnitFilter(ev.subUnit, childUnitFilter, ev.parentUnit),
       ),
-    [scopedRecords, yearFilter, query, childUnitFilter, scope],
+    [scopedRecords, yearFilter, query, childUnitFilter, scope, evidenceStatusFilter],
   )
   const evidenceCounts = useMemo(
     () => summarizeEvidenceArchiveCounts(verifiedEvidenceList),
@@ -592,7 +614,7 @@ export function RiwayatLaporan({
         <div>
           <p>
             Total Dokumen
-            <strong>{scopedRecords.length}</strong>
+            <strong>{yearScopedRecords.length}</strong>
             <small>
               {counts.Draf > 0
                 ? `Termasuk ${counts.Draf} draf aktif`
@@ -729,10 +751,45 @@ export function RiwayatLaporan({
         {tab === "Arsip Eviden" ? (
           <div className="riwayat-evidence-wrap">
             <div className="riwayat-evidence-bar">
-              <span>
-                Terkumpul otomatis dari Laporan Triwulan berstatus{" "}
-                <strong>Sudah Dilaporkan</strong> ({evidenceCounts.summaryLabel}).
-              </span>
+              <div className="riwayat-evidence-status-summary">
+                <div
+                  className="history-tabs"
+                  role="tablist"
+                  aria-label="Filter status bukti eviden"
+                >
+                  {(
+                    [
+                      {
+                        key: "all" as const,
+                        label: `Semua (${evidenceStatusCounts.total.total})`,
+                      },
+                      {
+                        key: "Disetujui" as const,
+                        label: `Sudah Dilaporkan (${evidenceStatusCounts.approved.total})`,
+                      },
+                      {
+                        key: "Menunggu" as const,
+                        label: `Menunggu (${evidenceStatusCounts.waiting.total})`,
+                      },
+                      {
+                        key: "Revisi" as const,
+                        label: `Revisi (${evidenceStatusCounts.revision.total})`,
+                      },
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={evidenceStatusFilter === st.key}
+                      className={evidenceStatusFilter === st.key ? "active" : ""}
+                      onClick={() => setEvidenceStatusFilter(st.key)}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <button
                 type="button"
                 className="secondary-button"
@@ -812,7 +869,9 @@ export function RiwayatLaporan({
                           </button>
                         </td>
                         <td>
-                          <span className="status-chip disetujui">
+                          <span
+                            className={`status-chip ${ev.recordStatus === "Disetujui" ? "disetujui" : ev.recordStatus === "Revisi" ? "revisi" : "menunggu"}`}
+                          >
                             {ev.statusLabel}
                           </span>
                         </td>

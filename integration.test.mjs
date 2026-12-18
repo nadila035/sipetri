@@ -702,6 +702,14 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
       if (params[11]) {
         row.token_version = Number(row.token_version ?? 1) + 1
       }
+      if (params.length > 12) {
+        row.hierarchy_path =
+          typeof params[12] === "string" ? JSON.parse(params[12]) : params[12]
+      }
+      if (params.length > 13) {
+        row.monitored_sub_units =
+          typeof params[13] === "string" ? JSON.parse(params[13]) : params[13]
+      }
       row.updated_at = new Date()
       return { rows: [row], rowCount: 1 }
     }
@@ -1357,6 +1365,50 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
     })
     assert.equal(badCleanup.status, 400)
 
+    // Legacy "HAPUS QA" phrase rejected when targeting a specific QA year
+    const legacyPhraseCleanup = await fetch(`${baseUrl}/api/admin/qa-cleanup`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        year: "2099",
+        reason: "Cleanup QA testing data",
+        confirmPhrase: "HAPUS QA",
+      }),
+    })
+    assert.equal(legacyPhraseCleanup.status, 400)
+
+    // Non-4-digit year and active/production year 2026 rejected
+    const badYearFmt = await fetch(`${baseUrl}/api/admin/qa-cleanup`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        year: "20",
+        reason: "Invalid year test",
+        confirmPhrase: "20",
+      }),
+    })
+    assert.equal(badYearFmt.status, 400)
+
+    const prodYearCleanup = await fetch(`${baseUrl}/api/admin/qa-cleanup`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        year: "2026",
+        reason: "Attempt to remove production year",
+        confirmPhrase: "2026",
+      }),
+    })
+    assert.equal(prodYearCleanup.status, 400)
+
     const okCleanup = await fetch(`${baseUrl}/api/admin/qa-cleanup`, {
       method: "POST",
       headers: {
@@ -1366,18 +1418,231 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
       body: JSON.stringify({
         year: "2099",
         reason: "Pembersihan data QA tahun 2099 pasca pengujian",
-        confirmPhrase: "HAPUS QA",
+        confirmPhrase: "2099",
       }),
     })
     assert.equal(okCleanup.status, 200)
     const cleanupBody = await okCleanup.json()
     assert.equal(cleanupBody.ok, true)
     assert.ok(cleanupBody.removedCount >= 150)
+    assert.equal(typeof cleanupBody.deletedSubmittedCount, "number")
+    assert.equal(typeof cleanupBody.deletedDraftCount, "number")
     assert.equal(
       appStateRow.state_json.records.some((r) => r.period.includes("2099")),
       false,
     )
     assert.ok(auditLogs.some((l) => l.action === "qa_cleanup"))
+
+    // 10. QA Revision Item 7: Traversal filenames, spoofed PDF magic bytes, reserved names, malformed ID
+    const fakePdfTraversal = await fetch(`${baseUrl}/api/evidence`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        filename: "%2e%2e%2ffake.pdf",
+        mimeType: "application/pdf",
+        dataBase64: Buffer.from("<html>%PDF-1.4 spoof</html>").toString("base64"),
+      }),
+    })
+    assert.equal(fakePdfTraversal.status, 400)
+
+    const validPdfBytes = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF").toString("base64")
+    const realPdfTraversal = await fetch(`${baseUrl}/api/evidence`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        filename: "%2e%2e%2freal.pdf",
+        mimeType: "application/pdf",
+        dataBase64: validPdfBytes,
+      }),
+    })
+    assert.equal(realPdfTraversal.status, 201)
+    const realPdfBody = await realPdfTraversal.json()
+    const realFile = realPdfBody.file ?? realPdfBody.attachment
+    assert.equal(realFile.name, "real.pdf")
+
+    const reservedPdf = await fetch(`${baseUrl}/api/evidence`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        filename: "CON.tar.pdf",
+        mimeType: "application/pdf",
+        dataBase64: validPdfBytes,
+      }),
+    })
+    assert.equal(reservedPdf.status, 201)
+    const reservedBody = await reservedPdf.json()
+    const reservedFile = reservedBody.file ?? reservedBody.attachment
+    assert.equal(reservedFile.name, "berkas_CON.tar.pdf")
+
+    const badUriId = await fetch(`${baseUrl}/api/evidence/%E0%A4%A`, {
+      headers: { Cookie: adminLogin.cookie },
+    })
+    assert.equal(badUriId.status, 400)
+
+    // Unsafe javascript: evidenceFile.url rejected on PUT /api/state
+    const unsafeEvUrl = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        ...appStateRow.state_json,
+        baseVersion: appStateRow.version,
+        records: [
+          {
+            id: "LTW-I-2026-BPTI-PMA",
+            type: "Laporan Triwulan",
+            title: "Laporan Realisasi Triwulan I",
+            period: "Triwulan I · 2026",
+            unit: "BPTI",
+            parentUnit: "PMA",
+            subUnit: "BPTI",
+            sentAt: "10/03/2026",
+            status: "Menunggu",
+            progress: 100,
+            items: [],
+            triwulanPrograms: [
+              {
+                id: "p1",
+                strategicGoal: "Sasaran Aktif 2026",
+                program: "Prog 1",
+                sasaranList: [
+                  {
+                    id: "s1",
+                    target: "T1",
+                    percentage: "50",
+                    stage: "S",
+                    realization: "R",
+                    evidenceFile: {
+                      id: "ev1",
+                      name: "x.pdf",
+                      mimeType: "application/pdf",
+                      size: 10,
+                      url: "javascript:alert(1)",
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    })
+    assert.equal(unsafeEvUrl.status, 400)
+
+    // 11. QA Revision Item 5: Server rejects exact duplicate SK rows (treating "-" == "")
+    const dupSkRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        ...appStateRow.state_json,
+        baseVersion: appStateRow.version,
+        records: [
+          {
+            id: "SK-2026-BPTI-PMA-DUP",
+            type: "Sasaran Kinerja",
+            title: "Sasaran Kinerja Tahun 2026",
+            period: "Tahun 2026",
+            unit: "BPTI",
+            parentUnit: "PMA",
+            subUnit: "BPTI",
+            sentAt: "10/03/2026",
+            status: "Menunggu",
+            progress: 100,
+            items: [],
+            criteriaData: [
+              {
+                id: "c1",
+                name: "Sasaran Aktif 2026",
+                strategy: {
+                  id: "st1",
+                  strategicGoalId: "sg-active",
+                  name: "Sasaran Aktif 2026",
+                  programs: [
+                    {
+                      id: "p1",
+                      name: "Prog Sama",
+                      sasaranList: [
+                        { id: "s1", sasaran: "Target Sama", keterangan: "" },
+                        { id: "s2", sasaran: "Target Sama", keterangan: "-" },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    })
+    assert.equal(dupSkRes.status, 400)
+
+    // 12. QA Revision Item 4: New non-admin account requires valid parentUnit and propagates to parent & Rektor scope
+    const missingParentRes = await fetch(`${baseUrl}/api/admin/users`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        username: "qa.noparent",
+        password: "Password123!",
+        displayName: "Unit Tanpa Induk",
+        role: "staff",
+        subUnit: "UNIT-NOPARENT",
+        parentUnit: "",
+      }),
+    })
+    assert.equal(missingParentRes.status, 400)
+
+    const mappedUnitRes = await fetch(`${baseUrl}/api/admin/users`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        username: "qa.mappedunit",
+        password: "Password123!",
+        displayName: "Unit QA Terpetakan",
+        role: "staff",
+        subUnit: "UNIT-QA-TEST",
+        parentUnit: "PMA",
+      }),
+    })
+    assert.equal(mappedUnitRes.status, 201)
+
+    const rektorLogin = await loginAs("rektor", "sipetri2026")
+    assert.equal(rektorLogin.status, 200)
+    assert.ok(
+      rektorLogin.body.session.monitoredSubUnits.includes("UNIT-QA-TEST"),
+      "Rektor should dynamically monitor newly mapped custom unit",
+    )
+    const pmaLogin = await loginAs("pma", "sipetri2026")
+    assert.equal(pmaLogin.status, 200)
+    assert.ok(
+      pmaLogin.body.session.monitoredSubUnits.includes("UNIT-QA-TEST"),
+      "Parent unit PMA should dynamically monitor newly mapped custom unit",
+    )
+
+    const delMappedRes = await fetch(`${baseUrl}/api/admin/users/qa.mappedunit`, {
+      method: "DELETE",
+      headers: { Cookie: adminLogin.cookie },
+    })
+    assert.equal(delMappedRes.status, 200)
   } finally {
     await new Promise((resolve) => server.close(resolve))
     await app.close()

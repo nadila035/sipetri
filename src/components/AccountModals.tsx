@@ -486,7 +486,7 @@ export function HelpGuideModal({
                     className={`sop-pdf-btn${effectiveRole === "staff" ? " is-primary" : ""}`}
                     onClick={() => setSelectedGuideRole("staff")}
                   >
-                    Panduan Unit
+                    Panduan Unit &amp; Pimpinan
                   </button>
                 </div>
               )}

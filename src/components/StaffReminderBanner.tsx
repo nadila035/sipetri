@@ -15,11 +15,12 @@ export function StaffReminderBanner({
   onOpenTarget: (notification: AppNotification) => void
   onAcknowledge: (id: string) => void
 }) {
-  const { data } = useReporting()
+  const { data, nowMs } = useReporting()
   const { session } = useAuth()
   const activeReminders = collectActiveStaffReminders({
     storedNotifications: data.notifications,
     unitKey: session?.subUnit || session?.username,
+    nowMs,
   }).filter((item) => canNotificationReachSession(item, session))
 
   if (activeReminders.length === 0) return null

@@ -6,7 +6,10 @@ import { adminMenus } from "../pages/Admin"
 import { useReporting } from "../ReportingContext"
 import { filterRecordsForSession, getSessionLockedOrganization } from "../utils/auth"
 import { getUnitAnnualPrerequisiteState } from "../utils/annualSources"
-import { collectLateTriwulanItems } from "../utils/lateMonitoring"
+import {
+  collectLateTriwulanItems,
+  computeMonitoringSummaryCounts,
+} from "../utils/lateMonitoring"
 
 export const navItems: NavItem[] = [
   { label: "Dashboard", icon: "grid" },
@@ -53,7 +56,7 @@ export function Sidebar({
   onOpenHelp,
   onLogout,
 }: SidebarProps) {
-  const { data, nowMs } = useReporting()
+  const { data, nowMs, directoryVersion } = useReporting()
   const lockedOrg = getSessionLockedOrganization(session)
   const unitRecords = filterRecordsForSession(data.records, session)
   const isUnitRole = session.role !== "admin"
@@ -140,26 +143,26 @@ export function Sidebar({
   const monitoredSubUnits = session.monitoredSubUnits ?? []
   const hasMonitoredUnits = isPimpinan && monitoredSubUnits.length > 0
 
-  const overdueCount = collectLateTriwulanItems({
-    records: data.records,
-    periods: data.periods,
-    year: data.year,
-    activeQuarter: data.quarter,
-    sessionSubUnit:
-      isUnitRole && !hasMonitoredUnits ? lockedOrg.subUnit : undefined,
-    sessionSubUnits: hasMonitoredUnits
-      ? [lockedOrg.subUnit, ...monitoredSubUnits]
-      : undefined,
-    excludeDraftForSubUnits: hasMonitoredUnits
-      ? monitoredSubUnits
-      : undefined,
-    nowMs,
-  }).filter(
-    (item) =>
-      item.realStatus === "Tidak Terlaporkan" ||
-      item.realStatus === "Belum Selesai dan Terlewat" ||
-      item.realStatus === "Tidak Terselesaikan",
-  ).length
+  void directoryVersion
+  const overdueCount = computeMonitoringSummaryCounts(
+    collectLateTriwulanItems({
+      records: data.records,
+      periods: data.periods,
+      year: data.year,
+      activeYear: data.year,
+      activeQuarter: data.quarter,
+      deletedYears: data.deletedYears,
+      sessionSubUnit:
+        isUnitRole && !hasMonitoredUnits ? lockedOrg.subUnit : undefined,
+      sessionSubUnits: hasMonitoredUnits
+        ? [lockedOrg.subUnit, ...monitoredSubUnits]
+        : undefined,
+      excludeDraftForSubUnits: hasMonitoredUnits
+        ? monitoredSubUnits
+        : undefined,
+      nowMs,
+    }),
+  ).attentionCount
 
   const menuGroups: Array<{ title: string; items: NavItem[] }> =
     session.role === "admin"

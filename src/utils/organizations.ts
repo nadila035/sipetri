@@ -893,23 +893,36 @@ export const ORGANIZATION_NODES: OrgNode[] = [
   },
 ]
 
+const BASE_ORGANIZATION_NODES: readonly OrgNode[] = ORGANIZATION_NODES.map(
+  (node) => ({ ...node, ...(node.aliases ? { aliases: [...node.aliases] } : {}) }),
+)
+
 const NODE_BY_ID = new Map<string, OrgNode>()
 const NODE_BY_LOOKUP = new Map<string, OrgNode>()
 const CHILDREN_BY_PARENT = new Map<string, OrgNode[]>()
 
-for (const node of ORGANIZATION_NODES) {
-  NODE_BY_ID.set(node.id, node)
-  NODE_BY_LOOKUP.set(node.id.toLowerCase(), node)
-  NODE_BY_LOOKUP.set(node.username.toLowerCase(), node)
-  for (const alias of node.aliases ?? []) {
-    NODE_BY_LOOKUP.set(alias.toLowerCase(), node)
-  }
-  if (node.parentId) {
-    const list = CHILDREN_BY_PARENT.get(node.parentId) ?? []
-    list.push(node)
-    CHILDREN_BY_PARENT.set(node.parentId, list)
+function rebuildOrganizationIndexes() {
+  NODE_BY_ID.clear()
+  NODE_BY_LOOKUP.clear()
+  CHILDREN_BY_PARENT.clear()
+  for (const node of ORGANIZATION_NODES) {
+    NODE_BY_ID.set(node.id, node)
+    NODE_BY_LOOKUP.set(node.id.toLowerCase(), node)
+    if (node.username) {
+      NODE_BY_LOOKUP.set(node.username.toLowerCase(), node)
+    }
+    for (const alias of node.aliases ?? []) {
+      NODE_BY_LOOKUP.set(alias.toLowerCase(), node)
+    }
+    if (node.parentId) {
+      const list = CHILDREN_BY_PARENT.get(node.parentId) ?? []
+      list.push(node)
+      CHILDREN_BY_PARENT.set(node.parentId, list)
+    }
   }
 }
+
+rebuildOrganizationIndexes()
 
 export function getOrganizationNode(idOrAlias?: string | null): OrgNode | undefined {
   if (!idOrAlias) return undefined
@@ -984,6 +997,19 @@ const BIDANG_GROUP_META: Array<{ bidangId: string; label: string }> = [
   { bidangId: "WR IV", label: "WR IV · Bidang Kerjasama" },
 ]
 
+export type DynamicOrgAccountInput = {
+  username: string
+  displayName: string
+  role: "staff" | "pimpinan" | "admin"
+  parentUnit?: string
+  subUnit?: string
+  unitCode?: string
+  tier?: OrgTier
+  tierLabel?: string
+  positionTitle?: string
+  active?: boolean
+}
+
 export function getBidangSelectGroups(): OrgBidangGroup[] {
   return BIDANG_GROUP_META.map(({ bidangId, label }) => {
     const root = NODE_BY_ID.get(bidangId)
@@ -1005,6 +1031,45 @@ export function getBidangSelectGroups(): OrgBidangGroup[] {
     if (root) visit(root)
     return { bidangId, label, units: ordered }
   })
+}
+
+export type UniqueUnitFilterGroup = {
+  label: string
+  options: Array<{ value: string; label: string; isLeader: boolean; tier: OrgTier }>
+}
+
+/**
+ * Daftar unit untuk dropdown filter Admin/Monitoring tanpa duplikat
+ * (menghilangkan duplikasi SPI, PJM, Perpustakaan, WR, dan Fakultas).
+ */
+export function getUniqueUnitFilterGroups(): UniqueUnitFilterGroup[] {
+  const seen = new Set<string>()
+  return getBidangSelectGroups()
+    .map((group) => {
+      const options: UniqueUnitFilterGroup["options"] = []
+      for (const node of group.units) {
+        const key = node.id.toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        const leader = isLeaderUnit(node.id)
+        const indent = node.tier === 3 ? "  " : node.tier === 2 ? " " : ""
+        options.push({
+          value: node.id,
+          label: `${indent}${node.id}${leader ? " (Semua Subunit)" : ""}`,
+          isLeader: leader,
+          tier: node.tier,
+        })
+      }
+      return { label: group.label, options }
+    })
+    .filter((group) => group.options.length > 0)
+}
+
+/**
+ * Daftar induk unit / atasan yang valid untuk pemetaan akun baru (hanya unit yang memiliki koordinasi atau Rektor/WR/Fakultas/Unit Induk, mengecualikan leaf SPI/PJM/Perpustakaan).
+ */
+export function getValidParentUnitOptions(): OrgNode[] {
+  return ORGANIZATION_NODES.filter((node) => isLeaderUnit(node.id))
 }
 
 export type MonitoredUnitSelectOption = {
@@ -1045,7 +1110,16 @@ export function matchesScopedUnitFilter(
         id.toLowerCase(),
       ),
     )
-    return descendants.has(canonicalLower)
+    if (descendants.has(canonicalLower)) return true
+    if (parentFallback) {
+      const canonicalParent = (
+        getOrganizationNode(parentFallback)?.id ?? parentFallback
+      )
+        .trim()
+        .toLowerCase()
+      return descendants.has(canonicalParent)
+    }
+    return false
   }
 
   if (filterValue.startsWith("direct:")) {
@@ -1054,17 +1128,42 @@ export function matchesScopedUnitFilter(
       getOrganizationNode(ownerId)?.id ?? ownerId
     ).trim()
     const node = getOrganizationNode(canonicalEntry)
+    if (node) {
+      return (
+        node.parentId === canonicalOwner &&
+        getDirectChildUnitIds(canonicalEntry).length === 0
+      )
+    }
     return (
-      node?.parentId === canonicalOwner &&
-      getDirectChildUnitIds(canonicalEntry).length === 0
+      Boolean(parentFallback) &&
+      (getOrganizationNode(parentFallback!)?.id ?? parentFallback!).trim() ===
+        canonicalOwner
     )
   }
 
-  return (
-    parentFallback === filterValue ||
-    unitCode === filterValue ||
-    canonicalEntry === filterValue
-  )
+  const canonicalFilter = (
+    getOrganizationNode(filterValue)?.id ?? filterValue
+  ).trim()
+  if (canonicalLower === canonicalFilter.toLowerCase()) return true
+  if (parentFallback === filterValue || unitCode === filterValue) return true
+  const filterDescendants = getDescendantUnitIds(canonicalFilter)
+  if (filterDescendants.some((d) => d.toLowerCase() === canonicalLower)) {
+    return true
+  }
+  if (parentFallback) {
+    const canonicalParent = (
+      getOrganizationNode(parentFallback)?.id ?? parentFallback
+    ).trim()
+    if (
+      canonicalParent.toLowerCase() === canonicalFilter.toLowerCase() ||
+      filterDescendants.some(
+        (d) => d.toLowerCase() === canonicalParent.toLowerCase(),
+      )
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 export function getGroupedMonitoredUnitOptions(
@@ -1152,6 +1251,27 @@ export function getGroupedMonitoredUnitOptions(
     })
   }
 
+  const emittedIds = new Set<string>(
+    groups.flatMap((g) =>
+      g.options
+        .filter((o) => o.value.startsWith("unit:"))
+        .map((o) => o.value.slice(5).toLowerCase()),
+    ),
+  )
+  const extraUnlisted = Array.from(monitoredSet).filter(
+    (id) => !emittedIds.has(id.toLowerCase()),
+  )
+  if (extraUnlisted.length > 0) {
+    groups.push({
+      label: `Unit Tambahan (${canonicalOwner})`,
+      filterValue: `scope:${canonicalOwner}`,
+      options: extraUnlisted.map((id) => ({
+        value: `unit:${id}`,
+        label: id,
+      })),
+    })
+  }
+
   return groups
 }
 
@@ -1182,6 +1302,109 @@ export const reportingUnits: ReportingUnitEntry[] = ORGANIZATION_NODES.map(
 const REPORTING_BY_SUBUNIT = new Map<string, ReportingUnitEntry>(
   reportingUnits.map((entry) => [entry.subUnit, entry]),
 )
+
+function rebuildDerivedOrgCollections() {
+  const nextReporting: ReportingUnitEntry[] = ORGANIZATION_NODES.map(
+    (node) => ({
+      parentUnit: node.parentId ?? node.id,
+      subUnit: node.id,
+      tier: node.tier,
+      tierLabel: node.tierLabel,
+      name: node.name,
+      officialCode: node.officialCode,
+      bidangId: node.bidangId,
+      isLeader: isLeaderUnit(node.id),
+    }),
+  )
+  reportingUnits.splice(0, reportingUnits.length, ...nextReporting)
+  REPORTING_BY_SUBUNIT.clear()
+  for (const entry of reportingUnits) {
+    REPORTING_BY_SUBUNIT.set(entry.subUnit, entry)
+  }
+  const existingKeys = Object.keys(unitOptions)
+  for (const k of existingKeys) {
+    delete unitOptions[k]
+  }
+  for (const node of ORGANIZATION_NODES) {
+    if (
+      node.tier <= 2 &&
+      (node.id !== "Rektor" || getDirectChildUnitIds(node.id).length > 0)
+    ) {
+      unitOptions[node.id] = getDirectChildUnitIds(node.id)
+    }
+  }
+}
+
+/**
+ * Menyinkronkan akun unit/pimpinan tambahan dari database server ke graf organisasi
+ * secara idempoten agar Dashboard, Monitoring, Pantauan Pimpinan/Rektor, Riwayat,
+ * dan Reminder otomatis mencakup akun baru yang sudah dipetakan ke induknya.
+ */
+export function syncDynamicOrganizationNodes(
+  accounts: DynamicOrgAccountInput[],
+): number {
+  const nextNodes: OrgNode[] = BASE_ORGANIZATION_NODES.map((node) => ({
+    ...node,
+    ...(node.aliases ? { aliases: [...node.aliases] } : {}),
+  }))
+  const knownLower = new Set<string>(nextNodes.map((n) => n.id.toLowerCase()))
+  const nodeMap = new Map<string, OrgNode>(
+    nextNodes.map((n) => [n.id.toLowerCase(), n]),
+  )
+  for (const n of nextNodes) {
+    for (const alias of n.aliases ?? []) {
+      nodeMap.set(alias.toLowerCase(), n)
+    }
+  }
+
+  let added = 0
+  const pending = accounts.filter(
+    (acc) => acc.role !== "admin" && acc.active !== false && Boolean(acc.subUnit?.trim()),
+  )
+  // Two passes allow a custom unit nested beneath another custom unit
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (const acc of pending) {
+      const sub = (acc.subUnit ?? "").trim()
+      if (!sub || knownLower.has(sub.toLowerCase())) continue
+      const existingAlias = nodeMap.get(sub.toLowerCase())
+      if (existingAlias) {
+        knownLower.add(sub.toLowerCase())
+        continue
+      }
+      const rawParent = (acc.parentUnit ?? "").trim()
+      const parentNode = rawParent ? nodeMap.get(rawParent.toLowerCase()) : undefined
+      if (!parentNode && pass === 0) continue
+      const resolvedParentId = parentNode?.id ?? (rawParent || "Rektor")
+      const resolvedBidangId = parentNode?.bidangId ?? "Rektor"
+      const tier: OrgTier =
+        acc.tier ??
+        (acc.role === "pimpinan" ? 2 : parentNode ? (Math.min(3, parentNode.tier + 1) as OrgTier) : 3)
+      const created: OrgNode = {
+        id: sub,
+        username: acc.username.trim().toLowerCase(),
+        name: acc.displayName.trim() || sub,
+        officialCode: (acc.unitCode ?? "").trim() || "-",
+        tier,
+        tierLabel:
+          tier === 1 ? "Pimpinan" : tier === 2 ? "Manajemen Atas" : "Unit Kerja",
+        positionTitle:
+          acc.positionTitle?.trim() ||
+          (acc.role === "pimpinan" ? "Pimpinan" : "Kepala"),
+        parentId: resolvedParentId,
+        bidangId: resolvedBidangId,
+      }
+      nextNodes.push(created)
+      knownLower.add(sub.toLowerCase())
+      nodeMap.set(sub.toLowerCase(), created)
+      added += 1
+    }
+  }
+
+  ORGANIZATION_NODES.splice(0, ORGANIZATION_NODES.length, ...nextNodes)
+  rebuildOrganizationIndexes()
+  rebuildDerivedOrgCollections()
+  return added
+}
 
 export function resolveOrganization(
   record: Pick<HistoryRecord, "unit" | "parentUnit" | "subUnit">,
@@ -1228,7 +1451,16 @@ export function matchesOrganization(record: HistoryRecord, selection: string) {
   const organization = resolveOrganization(record)
   const selectedNode = getOrganizationNode(selection)
   if (!organization || !selectedNode) {
-    return record.unit === selection
+    if (record.unit === selection || record.subUnit === selection) return true
+    if (selectedNode && record.parentUnit) {
+      const parentNode = getOrganizationNode(record.parentUnit)
+      if (parentNode) {
+        if (parentNode.id === selectedNode.id) return true
+        return getDescendantUnitIds(selectedNode.id).includes(parentNode.id)
+      }
+      return record.parentUnit.trim().toLowerCase() === selectedNode.id.toLowerCase()
+    }
+    return false
   }
   if (organization.subUnit === selectedNode.id) return true
   const descendants = getDescendantUnitIds(selectedNode.id)

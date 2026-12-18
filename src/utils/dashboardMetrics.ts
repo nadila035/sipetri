@@ -168,6 +168,7 @@ function findUnitQuarterRecord(
     .filter(
       (r) =>
         r.type === "Laporan Triwulan" &&
+        !r.unsubmittedClosed &&
         r.period === `Triwulan ${quarter} · ${year}` &&
         recordMatchesUnitCode(r, unitCode),
     )
@@ -197,12 +198,15 @@ export function buildProgramAchievementBars(
 ): DashboardProgramBar[] {
   const codeById = new Map<string, string>()
   const codeByName = new Map<string, string>()
+  const usedMasterCodes = new Set<string>()
   for (const g of strategicGoals) {
-    if (g.id) codeById.set(g.id, g.code)
-    if (g.name) codeByName.set(g.name.trim().toLowerCase(), g.code)
+    const compact = normalizeCompactSsCode(g.code)
+    usedMasterCodes.add(compact)
+    if (g.id) codeById.set(g.id, compact)
+    if (g.name) codeByName.set(g.name.trim().toLowerCase(), compact)
   }
 
-  const fallbackGoalSeq = new Map<string, number>()
+  const fallbackGoalCode = new Map<string, string>()
   let nextGoalSeq = 1
 
   const resolveSsForItem = (goalId?: string, goalName?: string): string => {
@@ -210,13 +214,18 @@ export function buildProgramAchievementBars(
       (goalId ? codeById.get(goalId) : undefined) ||
       (goalName ? codeByName.get(goalName.trim().toLowerCase()) : undefined)
     if (rawFromMaster) {
-      return normalizeCompactSsCode(rawFromMaster)
+      return rawFromMaster
     }
     const normName = (goalName ?? "").trim().toLowerCase() || "__default__"
-    if (!fallbackGoalSeq.has(normName)) {
-      fallbackGoalSeq.set(normName, nextGoalSeq++)
+    const existing = fallbackGoalCode.get(normName)
+    if (existing) return existing
+    let candidate = normalizeCompactSsCode("", nextGoalSeq++)
+    while (usedMasterCodes.has(candidate)) {
+      candidate = normalizeCompactSsCode("", nextGoalSeq++)
     }
-    return normalizeCompactSsCode("", fallbackGoalSeq.get(normName)!)
+    usedMasterCodes.add(candidate)
+    fallbackGoalCode.set(normName, candidate)
+    return candidate
   }
 
   type GroupBucket = {

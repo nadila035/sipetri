@@ -30,14 +30,31 @@ export type VerifiedEvidenceEntry = {
   evidenceKind: "file" | "link"
   evidenceFile?: EvidenceAttachment
   providerLabel: string
+  recordStatus: HistoryRecord["status"]
   statusLabel: string
   approvedAt: string
   completionLabel?: string
 }
 
+export type EvidenceArchiveCounts = {
+  total: number
+  links: number
+  files: number
+  summaryLabel: string
+}
+
+export type EvidenceStatusFilter = "all" | "Disetujui" | "Menunggu" | "Revisi"
+
+export type EvidenceCountsByStatus = {
+  approved: EvidenceArchiveCounts
+  waiting: EvidenceArchiveCounts
+  revision: EvidenceArchiveCounts
+  total: EvidenceArchiveCounts
+}
+
 export function summarizeEvidenceArchiveCounts(
   entries: VerifiedEvidenceEntry[],
-): { total: number; links: number; files: number; summaryLabel: string } {
+): EvidenceArchiveCounts {
   let links = 0
   let files = 0
   for (const entry of entries) {
@@ -58,33 +75,41 @@ export function summarizeEvidenceArchiveCounts(
 }
 
 /**
- * Mengumpulkan seluruh tautan dan berkas eviden secara otomatis dari Laporan Triwulan
- * yang telah disahkan berstatus "Sudah Dilaporkan" (Disetujui) oleh Admin.
+ * Mengumpulkan seluruh tautan dan berkas eviden dari Laporan Triwulan
+ * sesuai filter status (Disetujui / Menunggu / Revisi / all).
  */
-export function collectVerifiedEvidenceArchive(
+export function collectEvidenceArchiveByStatus(
   records: HistoryRecord[],
   filters?: {
     year?: string
     quarter?: string
     unit?: string
     query?: string
+    status?: EvidenceStatusFilter
   },
 ): VerifiedEvidenceEntry[] {
   const yearFilter = filters?.year?.trim() ?? ""
   const quarterFilter = filters?.quarter?.trim().toUpperCase() ?? ""
   const unitFilter = filters?.unit?.trim() ?? ""
   const queryLower = filters?.query?.trim().toLowerCase() ?? ""
+  const statusFilter: EvidenceStatusFilter = filters?.status ?? "Disetujui"
+  const yearRe = yearFilter && /^\d{4}$/.test(yearFilter) ? new RegExp(`\\b${yearFilter}\\b`) : null
 
-  const approvedTriwulan = records
+  const matchingTriwulan = records
     .filter((rec) => {
-      if (
-        rec.type !== "Laporan Triwulan" ||
-        rec.status !== "Disetujui" ||
-        rec.unsubmittedClosed
-      ) {
+      if (rec.type !== "Laporan Triwulan" || rec.unsubmittedClosed) {
         return false
       }
-      if (yearFilter && !rec.period.includes(yearFilter)) return false
+      if (statusFilter === "all") {
+        if (rec.status === "Draf") return false
+      } else if (rec.status !== statusFilter) {
+        return false
+      }
+      if (yearFilter) {
+        if (yearRe ? !yearRe.test(rec.period) : !rec.period.includes(yearFilter)) {
+          return false
+        }
+      }
       if (quarterFilter && resolveRecordQuarter(rec) !== quarterFilter) {
         return false
       }
@@ -94,20 +119,23 @@ export function collectVerifiedEvidenceArchive(
     .sort((a, b) => {
       const aTs =
         (a.updatedAt ? Date.parse(a.updatedAt) : 0) ||
-        parseSentAtTimestamp(a.sentAt)
+        parseSentAtTimestamp(a.sentAt ?? "")
       const bTs =
         (b.updatedAt ? Date.parse(b.updatedAt) : 0) ||
-        parseSentAtTimestamp(b.sentAt)
+        parseSentAtTimestamp(b.sentAt ?? "")
       return bTs - aTs
     })
 
-  // Simpan dokumen terbaru per (unit, periode) bila terdapat duplikat lama
+  // Simpan dokumen terbaru per (unit, periode, status) bila terdapat duplikat lama
   const dedupedRecords: HistoryRecord[] = []
   const seenPeriodUnit = new Set<string>()
-  for (const rec of approvedTriwulan) {
+  for (const rec of matchingTriwulan) {
     const org = resolveOrganization(rec)
     const subUnit = org?.subUnit ?? rec.subUnit ?? rec.unit
-    const key = `${subUnit.toLowerCase()}::${rec.period.toLowerCase()}`
+    const key =
+      statusFilter === "all"
+        ? `${subUnit.toLowerCase()}::${rec.period.toLowerCase()}`
+        : `${subUnit.toLowerCase()}::${rec.period.toLowerCase()}::${rec.status}`
     if (seenPeriodUnit.has(key)) continue
     seenPeriodUnit.add(key)
     dedupedRecords.push(rec)
@@ -173,6 +201,7 @@ export function collectVerifiedEvidenceArchive(
         providerLabel: isFile
           ? attachment?.name || "Berkas Terunggah"
           : linkCheck.provider || "Tautan Cloud",
+        recordStatus: rec.status,
         statusLabel: formatStatusLabel(rec.status),
         approvedAt,
         completionLabel: row.sasaran.completionLabel,
@@ -199,6 +228,49 @@ export function collectVerifiedEvidenceArchive(
   }
 
   return entries
+}
+
+/**
+ * Mengumpulkan seluruh tautan dan berkas eviden secara otomatis dari Laporan Triwulan
+ * yang telah disahkan berstatus "Sudah Dilaporkan" (Disetujui) oleh Admin.
+ */
+export function collectVerifiedEvidenceArchive(
+  records: HistoryRecord[],
+  filters?: {
+    year?: string
+    quarter?: string
+    unit?: string
+    query?: string
+  },
+): VerifiedEvidenceEntry[] {
+  return collectEvidenceArchiveByStatus(records, {
+    ...filters,
+    status: "Disetujui",
+  })
+}
+
+export function summarizeEvidenceCountsByStatus(
+  records: HistoryRecord[],
+  filters?: {
+    year?: string
+    quarter?: string
+    unit?: string
+    query?: string
+  },
+): EvidenceCountsByStatus {
+  const all = collectEvidenceArchiveByStatus(records, {
+    ...filters,
+    status: "all",
+  })
+  const approvedEntries = all.filter((e) => e.recordStatus === "Disetujui")
+  const waitingEntries = all.filter((e) => e.recordStatus === "Menunggu")
+  const revisionEntries = all.filter((e) => e.recordStatus === "Revisi")
+  return {
+    approved: summarizeEvidenceArchiveCounts(approvedEntries),
+    waiting: summarizeEvidenceArchiveCounts(waitingEntries),
+    revision: summarizeEvidenceArchiveCounts(revisionEntries),
+    total: summarizeEvidenceArchiveCounts(all),
+  }
 }
 
 export function exportVerifiedEvidenceCsv(

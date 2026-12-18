@@ -1,9 +1,44 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { unitOptions, reportingUnits, resolveOrganization, matchesOrganization, parseSentAtTimestamp, reportingCoverage, getDescendantUnitIds } from "./src/utils/organizations.ts"
+import { unitOptions, reportingUnits, resolveOrganization, matchesOrganization, parseSentAtTimestamp, reportingCoverage, getDescendantUnitIds, getUniqueUnitFilterGroups, getValidParentUnitOptions, syncDynamicOrganizationNodes } from "./src/utils/organizations.ts"
 import { computeLeaderMonitoringSummary, buildLeaderMonitoringCsv } from "./src/utils/leaderMonitor.ts"
 
 const record = (unit, overrides = {}) => ({ id: unit, unit, type: "Laporan Triwulan", period: "Triwulan I · 2026", sentAt: "11/11/2026, 10.00.00", status: "Menunggu", items: [], ...overrides })
+
+test("getUniqueUnitFilterGroups has zero duplicates, valid parents exclude leaves, and syncDynamicOrganizationNodes maps custom units", () => {
+  const groups = getUniqueUnitFilterGroups()
+  const flatIds = groups.flatMap((g) => g.options.map((o) => o.value))
+  assert.equal(flatIds.length, new Set(flatIds).size)
+  assert.equal(flatIds.filter((id) => id === "SPI").length, 1)
+  assert.equal(flatIds.filter((id) => id === "PJM").length, 1)
+  assert.equal(flatIds.filter((id) => id === "Perpustakaan").length, 1)
+
+  const parentIds = getValidParentUnitOptions().map((n) => n.id)
+  assert.equal(parentIds.includes("SPI"), false)
+  assert.equal(parentIds.includes("PJM"), false)
+  assert.equal(parentIds.includes("Perpustakaan"), false)
+  assert.equal(parentIds.includes("PMA"), true)
+
+  try {
+    syncDynamicOrganizationNodes([
+      {
+        username: "qa.dyn",
+        displayName: "Unit Dinamis QA",
+        role: "staff",
+        parentUnit: "PMA",
+        subUnit: "UNIT-DYN-QA",
+        active: true,
+      },
+    ])
+    assert.equal(reportingUnits.length, 76)
+    assert.equal(getDescendantUnitIds("PMA").includes("UNIT-DYN-QA"), true)
+    assert.equal(getDescendantUnitIds("Rektor").includes("UNIT-DYN-QA"), true)
+    assert.equal(resolveOrganization(record("UNIT-DYN-QA")).parentUnit, "PMA")
+  } finally {
+    syncDynamicOrganizationNodes([])
+    assert.equal(reportingUnits.length, 75)
+  }
+})
 
 test("master contains 23 parents and 75 unique reporters", () => {
   assert.equal(Object.keys(unitOptions).length, 23)

@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import type { OrgTier, UserRole } from "../../src/types/index.ts"
+import type { ManagedUserAccount, OrgTier, UserRole } from "../../src/types/index.ts"
+import { ORGANIZATION_NODES } from "../../src/utils/organizations.ts"
 import { formatSessionCookie, signSessionToken } from "../auth.ts"
 import {
   appendAuditLog,
@@ -17,6 +18,101 @@ import {
 import { requireVerifiedSession } from "./authRoutes.ts"
 import type { ApiContext } from "./types.ts"
 
+export function computeDynamicDescendantMap(
+  users: Pick<ManagedUserAccount, "role" | "subUnit" | "parentUnit" | "active">[],
+): Map<string, string[]> {
+  const childrenByParent = new Map<string, Set<string>>()
+  const canonicalByLower = new Map<string, string>()
+
+  for (const node of ORGANIZATION_NODES) {
+    canonicalByLower.set(node.id.toLowerCase(), node.id)
+    for (const alias of node.aliases ?? []) {
+      canonicalByLower.set(alias.toLowerCase(), node.id)
+    }
+  }
+  for (const u of users) {
+    if (u.role === "admin" || !u.active) continue
+    const sub = (u.subUnit || "").trim()
+    if (sub && !canonicalByLower.has(sub.toLowerCase())) {
+      canonicalByLower.set(sub.toLowerCase(), sub)
+    }
+  }
+
+  const addEdge = (parentRaw: string | null | undefined, childRaw: string) => {
+    const child = canonicalByLower.get(childRaw.trim().toLowerCase()) ?? childRaw.trim()
+    const parent = parentRaw
+      ? canonicalByLower.get(parentRaw.trim().toLowerCase()) ?? parentRaw.trim()
+      : ""
+    if (!child || !parent || parent.toLowerCase() === child.toLowerCase()) return
+    const key = parent.toLowerCase()
+    const set = childrenByParent.get(key) ?? new Set<string>()
+    set.add(child)
+    childrenByParent.set(key, set)
+  }
+
+  for (const node of ORGANIZATION_NODES) {
+    addEdge(node.parentId, node.id)
+  }
+  for (const u of users) {
+    if (u.role === "admin" || !u.active) continue
+    const sub = (u.subUnit || "").trim()
+    if (!sub) continue
+    addEdge(u.parentUnit, sub)
+  }
+
+  const result = new Map<string, string[]>()
+  const allParents = new Set<string>([
+    ...childrenByParent.keys(),
+    "rektor",
+  ])
+  for (const rootLower of allParents) {
+    const visited = new Set<string>([rootLower])
+    const queue: string[] = [rootLower]
+    const descendants: string[] = []
+    while (queue.length > 0) {
+      const cur = queue.shift()!
+      for (const child of childrenByParent.get(cur) ?? []) {
+        const cLower = child.toLowerCase()
+        if (visited.has(cLower)) continue
+        visited.add(cLower)
+        descendants.push(child)
+        queue.push(cLower)
+      }
+    }
+    if (rootLower === "rektor") {
+      // Rektor always oversees every active non-admin mapped unit as well
+      for (const u of users) {
+        if (u.role === "admin" || !u.active) continue
+        const sub = (u.subUnit || "").trim()
+        const canonical = canonicalByLower.get(sub.toLowerCase()) ?? sub
+        if (!canonical) continue
+        const cLower = canonical.toLowerCase()
+        if (!visited.has(cLower)) {
+          visited.add(cLower)
+          descendants.push(canonical)
+        }
+      }
+    }
+    result.set(rootLower, descendants)
+  }
+  return result
+}
+
+export function enrichUsersWithDynamicMonitored<T extends ManagedUserAccount>(
+  users: T[],
+): T[] {
+  const descMap = computeDynamicDescendantMap(users)
+  return users.map((u) => {
+    if (u.role !== "pimpinan" || !u.subUnit?.trim()) return u
+    const dynamicSubs = descMap.get(u.subUnit.trim().toLowerCase()) ?? []
+    if (dynamicSubs.length === 0) return u
+    const merged = Array.from(
+      new Set([...dynamicSubs, ...(u.monitoredSubUnits ?? [])]),
+    )
+    return { ...u, monitoredSubUnits: merged }
+  })
+}
+
 export async function handleUserRoutes(
   req: IncomingMessage,
   res: ServerResponse,
@@ -28,7 +124,8 @@ export async function handleUserRoutes(
   // Safe public active directory for Login page picker (never exposes password hashes)
   if (method === "GET" && pathname === "/api/users/directory") {
     await ctx.ensureReady()
-    const users = await listManagedUsers(ctx.pool, { activeOnly: true })
+    const rawUsers = await listManagedUsers(ctx.pool, { activeOnly: true })
+    const users = enrichUsersWithDynamicMonitored(rawUsers)
     sendJson(res, 200, {
       ok: true,
       total: users.length,
@@ -187,7 +284,8 @@ export async function handleUserRoutes(
     if (!session) return true
 
     if (method === "GET" && pathname === "/api/admin/users") {
-      const users = await listManagedUsers(ctx.pool)
+      const rawUsers = await listManagedUsers(ctx.pool)
+      const users = enrichUsersWithDynamicMonitored(rawUsers)
       sendJson(res, 200, { ok: true, total: users.length, users })
       return true
     }
@@ -253,11 +351,16 @@ export async function handleUserRoutes(
       return true
     }
 
-    const targetUsername = decodeURIComponent(
-      pathname.slice("/api/admin/users/".length),
-    )
-      .trim()
-      .toLowerCase()
+    let decodedUsername = ""
+    try {
+      decodedUsername = decodeURIComponent(
+        pathname.slice("/api/admin/users/".length),
+      )
+    } catch {
+      sendJson(res, 400, { ok: false, error: "Username akun tidak valid." })
+      return true
+    }
+    const targetUsername = decodedUsername.trim().toLowerCase()
     if (!targetUsername) {
       sendJson(res, 400, { ok: false, error: "Username akun tidak valid." })
       return true
@@ -303,6 +406,16 @@ export async function handleUserRoutes(
             typeof body?.positionTitle === "string"
               ? body.positionTitle
               : undefined,
+          hierarchyPath: Array.isArray(body?.hierarchyPath)
+            ? body.hierarchyPath.filter(
+                (v): v is string => typeof v === "string",
+              )
+            : undefined,
+          monitoredSubUnits: Array.isArray(body?.monitoredSubUnits)
+            ? body.monitoredSubUnits.filter(
+                (v): v is string => typeof v === "string",
+              )
+            : undefined,
           active: typeof body?.active === "boolean" ? body.active : undefined,
           newPassword:
             typeof body?.newPassword === "string"

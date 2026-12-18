@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion, useScroll, useSpring } from "motion/react"
 import { PortalBrandMark } from "../components/PortalBrandMark"
-import { unitOptions } from "../utils/organizations"
+import { getUniqueUnitFilterGroups } from "../utils/organizations"
 import { useDialog } from "../utils/useDialog"
 import {
   refreshScrollLayout,
@@ -149,17 +149,17 @@ function PortalUnitsModal({
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return Object.entries(unitOptions)
-      .map(([parent, children]) => {
-        const allUnits = children.length ? children : [parent]
+    return getUniqueUnitFilterGroups()
+      .map((group) => {
+        const allUnits = group.options.map((opt) => opt.value)
         if (!q) {
-          return { parent, units: allUnits }
+          return { parent: group.label, units: allUnits }
         }
-        const parentMatches = parent.toLowerCase().includes(q)
+        const parentMatches = group.label.toLowerCase().includes(q)
         const matchingUnits = parentMatches
           ? allUnits
           : allUnits.filter((u) => u.toLowerCase().includes(q))
-        return { parent, units: matchingUnits }
+        return { parent: group.label, units: matchingUnits }
       })
       .filter((group) => group.units.length > 0)
   }, [query])

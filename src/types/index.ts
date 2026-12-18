@@ -256,6 +256,8 @@ export type HistoryRecord = {
   parentUnit?: string
   subUnit?: string
   sentAt: string
+  submittedAt?: string
+  firstSubmittedAt?: string
   updatedAt?: string
   status: HistoryStatus
   unsubmittedClosed?: boolean
@@ -364,6 +366,7 @@ export type AuthAccountSummary = {
 export type AuthSession = AuthAccountSummary & {
   loggedInAt: string
   tokenVersion?: number
+  serverAuthenticated?: boolean
 }
 
 export type LoginResult =

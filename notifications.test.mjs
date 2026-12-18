@@ -12,6 +12,7 @@ import {
   createAppNotification,
   deleteAdminReminder,
   isAdminReminderActive,
+  markNotificationsActedForRecord,
   markStoredNotificationsRead,
   resolveTargetUnitsForScope,
   setAdminReminderActive,
@@ -276,7 +277,10 @@ test("legacy fallback notifications keep concise non-repetitive title and count"
   assert.equal(feed.length, 1)
   assert.equal(feed[0].notification.category, "revision_requested")
   assert.equal(feed[0].notification.title, "Laporan Realisasi Triwulan II")
-  assert.equal(feed[0].notification.message, "2 catatan indikator perlu diperbaiki")
+  assert.equal(
+    feed[0].notification.message,
+    '2 catatan revisi: "Cek nama"; "Lengkapi kendala"',
+  )
 })
 
 test("createAdminReminderNotification validates required fields and produces 1-way staff reminder", () => {
@@ -503,4 +507,80 @@ test("isAdminReminderActive, collectActiveStaffReminders, acknowledge, archive, 
     list.map((n) => n.id),
     ["rem-normal", "rem-urgent"],
   )
+})
+
+test("markNotificationsActedForRecord and superseded notifications stay accurate; 0-target reminder rejected", () => {
+  const recId = "LTW-I-2026-BPTI-PMA"
+  const adminSub = createAppNotification({
+    id: "adm-sub-1",
+    recipient: "admin",
+    category: "document_submitted",
+    title: "Laporan Realisasi Triwulan I",
+    message: "BPTI menunggu",
+    actor: "BPTI",
+    recordId: recId,
+    createdAt: "2026-03-01T00:00:00.000Z",
+  })
+  const staffRev = createAppNotification({
+    id: "stf-rev-1",
+    recipient: "staff",
+    category: "revision_requested",
+    title: "Laporan Realisasi Triwulan I",
+    message: '1 catatan revisi: "Perbaiki"',
+    actor: "Admin",
+    recordId: recId,
+    targetUnit: "BPTI",
+    createdAt: "2026-03-02T00:00:00.000Z",
+  })
+
+  // Superseded admin notification automatically marked read when record is no longer Menunggu
+  const approvedRec = sampleRecord({
+    id: recId,
+    unit: "BPTI",
+    subUnit: "BPTI",
+    parentUnit: "PMA",
+    status: "Disetujui",
+    updatedAt: "2026-03-05T00:00:00.000Z",
+  })
+  const adminFeed = collectRecipientNotifications({
+    recipient: "admin",
+    storedNotifications: [adminSub],
+    records: [approvedRec],
+    periods: {},
+    year: "2026",
+    quarter: "I",
+  })
+  assert.equal(adminFeed[0]?.isRead, true)
+
+  // Superseded staff revision notification marked read when approved
+  const staffFeed = collectRecipientNotifications({
+    recipient: "staff",
+    sessionSubUnit: "BPTI",
+    storedNotifications: [staffRev],
+    records: [approvedRec],
+    periods: {},
+    year: "2026",
+    quarter: "I",
+  })
+  const staffRevEntry = staffFeed.find((e) => e.notification.id === "stf-rev-1")
+  assert.equal(staffRevEntry?.isRead, true)
+
+  // markNotificationsActedForRecord marks matching record & unit acted
+  const updated = markNotificationsActedForRecord(
+    [staffRev],
+    recId,
+    ["revision_requested"],
+    "staff",
+    "BPTI",
+  )
+  assert.equal(updated[0].read, true)
+
+  // 0-target missing_report reminder rejected
+  const emptyReminder = createAdminReminderNotification({
+    title: "Pengingat Kosong",
+    message: "Harus ditolak karena 0 target",
+    targetScope: "missing_report",
+    targetUnits: [],
+  })
+  assert.equal(emptyReminder.ok, false)
 })

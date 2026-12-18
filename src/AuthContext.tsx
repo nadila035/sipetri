@@ -22,6 +22,7 @@ type AuthContextValue = {
   login: (username: string, password: string) => Promise<LoginResult>
   logout: () => void
   updateSession: (next: AuthSession) => void
+  checkOtherTabActiveSession: () => Promise<AuthSession | null>
   sessionNotice: string
   clearSessionNotice: () => void
   multiTabWarning: string
@@ -68,22 +69,38 @@ export function AuthProvider({
           session?: AuthSession
         } | null
         if (body?.ok && body.session) {
+          const verifiedSession: AuthSession = {
+            ...body.session,
+            serverAuthenticated: true,
+          }
           const current = sessionRef.current
           if (
             current &&
             current.username.toLowerCase() !==
-              body.session.username.toLowerCase()
+              verifiedSession.username.toLowerCase()
           ) {
             // Cookie browser sudah berganti akun di tab lain (satu sesi per browser)
-            adapter.saveSession(body.session)
-            setSession(body.session)
+            adapter.saveSession(verifiedSession)
+            setSession(verifiedSession)
             setMultiTabWarning(
-              `Sesi browser ini telah beralih ke akun @${body.session.username} (${body.session.displayName}) dari tab lain. SIPETRI menggunakan satu sesi aktif per browser agar cookie dan hak akses selalu sinkron.`,
+              `Sesi browser ini telah beralih ke akun @${verifiedSession.username} (${verifiedSession.displayName}) dari tab lain. SIPETRI menggunakan satu sesi aktif per browser agar cookie dan hak akses selalu sinkron.`,
             )
             return
           }
-          adapter.saveSession(body.session)
-          setSession(body.session)
+          const changed =
+            !current ||
+            current.displayName !== verifiedSession.displayName ||
+            current.role !== verifiedSession.role ||
+            current.subUnit !== verifiedSession.subUnit ||
+            current.parentUnit !== verifiedSession.parentUnit ||
+            current.tokenVersion !== verifiedSession.tokenVersion ||
+            current.serverAuthenticated !== true ||
+            JSON.stringify(current.monitoredSubUnits ?? []) !==
+              JSON.stringify(verifiedSession.monitoredSubUnits ?? [])
+          if (changed) {
+            adapter.saveSession(verifiedSession)
+            setSession(verifiedSession)
+          }
         }
       } else if (res.status === 401 || res.status === 403) {
         const body = (await res.json().catch(() => null)) as {
@@ -191,18 +208,32 @@ export function AuthProvider({
           const payload = event.data as
             | {
                 senderTabId?: string
-                type?: "login" | "logout" | "password_changed"
+                type?:
+                  | "login"
+                  | "logout"
+                  | "password_changed"
+                  | "session_ping"
+                  | "session_pong"
                 session?: AuthSession | null
               }
             | undefined
           if (!payload || payload.senderTabId === tabIdRef.current) return
-          if (payload.type === "logout") {
+          if (payload.type === "session_ping") {
+            if (sessionRef.current) {
+              channel?.postMessage({
+                senderTabId: tabIdRef.current,
+                type: "session_pong",
+                session: sessionRef.current,
+              })
+            }
+          } else if (payload.type === "logout") {
             syncExternalSession(null)
           } else if (payload.type === "login" && payload.session) {
             syncExternalSession(payload.session)
           } else if (payload.type === "password_changed" && payload.session) {
-            adapter.saveSession(payload.session)
-            setSession(payload.session)
+            const enriched = { ...payload.session, serverAuthenticated: true }
+            adapter.saveSession(enriched)
+            setSession(enriched)
           }
         })
       } catch {
@@ -248,6 +279,52 @@ export function AuthProvider({
     return result
   }
 
+  const checkOtherTabActiveSession = useCallback(async (): Promise<AuthSession | null> => {
+    let fromStorage: AuthSession | null = null
+    try {
+      fromStorage = parseStoredSession(localStorage.getItem(AUTH_STORAGE_KEY))
+    } catch {
+      fromStorage = null
+    }
+    if (fromStorage) return fromStorage
+    if (typeof BroadcastChannel === "undefined") return null
+    return new Promise((resolve) => {
+      let settled = false
+      let ch: BroadcastChannel | null = null
+      const finish = (found: AuthSession | null) => {
+        if (settled) return
+        settled = true
+        window.clearTimeout(timer)
+        try {
+          ch?.close()
+        } catch {
+          // Abaikan
+        }
+        resolve(found)
+      }
+      const timer = window.setTimeout(() => finish(null), 180)
+      try {
+        ch = new BroadcastChannel(AUTH_BROADCAST_CHANNEL)
+        ch.addEventListener("message", (event) => {
+          const payload = event.data as
+            | { senderTabId?: string; type?: string; session?: AuthSession | null }
+            | undefined
+          if (
+            payload &&
+            payload.senderTabId !== tabIdRef.current &&
+            payload.type === "session_pong" &&
+            payload.session
+          ) {
+            finish(payload.session)
+          }
+        })
+        ch.postMessage({ senderTabId: tabIdRef.current, type: "session_ping" })
+      } catch {
+        finish(null)
+      }
+    })
+  }, [])
+
   const updateSession = useCallback(
     (next: AuthSession) => {
       adapter.saveSession(next)
@@ -271,6 +348,7 @@ export function AuthProvider({
         login,
         logout,
         updateSession,
+        checkOtherTabActiveSession,
         sessionNotice,
         clearSessionNotice: () => setSessionNotice(""),
         multiTabWarning,

@@ -1,13 +1,35 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { AuthSession } from "../../src/types/index.ts"
 import { formatSessionCookie, signSessionToken } from "../auth.ts"
-import { getManagedUser, verifyStoredUserCredentials } from "../db.ts"
+import { getManagedUser, listManagedUsers, verifyStoredUserCredentials } from "../db.ts"
 import {
   getAuthenticatedSession,
   readJsonBody,
   sendJson,
 } from "../middleware/http.ts"
+import { computeDynamicDescendantMap } from "./userRoutes.ts"
 import type { ApiContext } from "./types.ts"
+
+async function attachDynamicMonitoredScope(
+  ctx: ApiContext,
+  session: AuthSession,
+): Promise<AuthSession> {
+  if (session.role !== "pimpinan" || !session.subUnit?.trim()) {
+    return session
+  }
+  try {
+    const activeUsers = await listManagedUsers(ctx.pool, { activeOnly: true })
+    const descMap = computeDynamicDescendantMap(activeUsers)
+    const dynamicSubs = descMap.get(session.subUnit.trim().toLowerCase()) ?? []
+    if (dynamicSubs.length === 0) return session
+    const merged = Array.from(
+      new Set([...dynamicSubs, ...(session.monitoredSubUnits ?? [])]),
+    )
+    return { ...session, monitoredSubUnits: merged }
+  } catch {
+    return session
+  }
+}
 
 export async function requireVerifiedSession(
   req: IncomingMessage,
@@ -63,11 +85,13 @@ export async function requireVerifiedSession(
   }
 
   const { active: _a, isCustom: _c, updatedAt: _u, ...summary } = liveAccount
-  const freshSession: AuthSession = {
+  const baseSession: AuthSession = {
     ...summary,
     tokenVersion: liveVersion,
     loggedInAt: tokenSession.loggedInAt,
+    serverAuthenticated: true,
   }
+  const freshSession = await attachDynamicMonitoredScope(ctx, baseSession)
 
   if (options?.requireAdmin && freshSession.role !== "admin") {
     sendJson(res, 403, {
@@ -119,7 +143,10 @@ export async function handleAuthRoutes(
       return true
     }
 
-    const session = verified.session
+    const session = await attachDynamicMonitoredScope(ctx, {
+      ...verified.session,
+      serverAuthenticated: true,
+    })
     const token = signSessionToken(
       session,
       ctx.config.auth.sessionSecret,

@@ -18,10 +18,12 @@ import {
   normalizeStrategicGoals,
 } from "./utils/strategicGoals"
 import { localNotificationTransport } from "./utils/notificationTransport"
+import { syncDynamicOrganizationNodes } from "./utils/organizations"
 import { closeOtherQuarterFlags } from "./utils/periodRules"
 import type { Period } from "./utils/workflow"
 import type {
   AppNotification,
+  AuthAccountSummary,
   CriteriaItem,
   HistoryRecord,
   MasterStrategicGoal,
@@ -70,6 +72,8 @@ export type SaveStateResult = {
   ok: boolean
   error?: string
   version?: number
+  statusCode?: number
+  reconciledAfterTimeout?: boolean
 }
 
 export type SyncStatus = "idle" | "saving" | "saved" | "error"
@@ -91,6 +95,8 @@ const ReportingContext = createContext<{
   ) => Promise<SaveStateResult>
   flushPendingSave: () => Promise<SaveStateResult>
   refreshFromServer: () => Promise<void>
+  refreshDirectory: () => Promise<void>
+  applyServerSnapshot: (nextData: unknown, version?: number) => void
   retrySync: () => Promise<void>
   syncStatus: SyncStatus
   syncError: string
@@ -99,6 +105,8 @@ const ReportingContext = createContext<{
   savedDraftUpdatedAt: Record<string, string>
   storageError: string
   nowMs: number
+  directoryUsers: AuthAccountSummary[]
+  directoryVersion: number
 } | null>(null)
 
 const storageKey = "quarterly-reporting-v1"
@@ -277,6 +285,9 @@ function parseStoredReportingData(
             availableYears: savedAvailableYears,
             records: cleanedRecords,
             periods,
+            deletedYears: Array.isArray(saved.deletedYears)
+              ? saved.deletedYears
+              : undefined,
           }),
           criteria: [],
           drafts: {},
@@ -329,6 +340,8 @@ export function ReportingProvider({
   const hasUnsyncedChangesRef = useRef(false)
   const senderTabId = getRealtimeTabId()
   const [nowMs, setNowMs] = useState<number>(() => Date.now())
+  const [directoryUsers, setDirectoryUsers] = useState<AuthAccountSummary[]>([])
+  const [directoryVersion, setDirectoryVersion] = useState(0)
 
   const [data, setData] = useState<ReportingData>(() => {
     if (initialStored.status === "ok") {
@@ -368,15 +381,23 @@ export function ReportingProvider({
         return { ok: true }
       }
       if (!remoteReadyRef.current && !serverOutageRef.current) {
-        return { ok: true }
+        const isLocalDevHost =
+          typeof window !== "undefined" &&
+          (window.location.hostname === "localhost" ||
+            window.location.hostname === "127.0.0.1")
+        if (isLocalDevHost) {
+          return { ok: true }
+        }
       }
       const runRequest = async (): Promise<SaveStateResult> => {
         setSyncStatus("saving")
         let lastErrorMsg =
           "Koneksi ke server terputus saat menyimpan perubahan. Klik Coba Simpan Ulang."
+        let lastStatusCode: number | undefined
         for (let attempt = 0; attempt < 2; attempt += 1) {
+          const sentBaseVersion = remoteVersionRef.current
           const controller = new AbortController()
-          const timeoutId = window.setTimeout(() => controller.abort(), 28_000)
+          const timeoutId = window.setTimeout(() => controller.abort(), 32_000)
           try {
             const res = await fetch("/api/state", {
               method: "PUT",
@@ -384,12 +405,13 @@ export function ReportingProvider({
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 data: stateToPersist,
-                baseVersion: remoteVersionRef.current,
+                baseVersion: sentBaseVersion,
                 ...(audit ? { audit } : {}),
               }),
               signal: controller.signal,
             })
             window.clearTimeout(timeoutId)
+            lastStatusCode = res.status
 
             const body = (await res.json().catch(() => null)) as {
               ok?: boolean
@@ -403,6 +425,7 @@ export function ReportingProvider({
 
             if (!res.ok || !body?.ok) {
               const isQuota = body?.code === "DB_QUOTA_EXCEEDED"
+              const isClientReject = res.status >= 400 && res.status < 500
               const isRetryable = res.status === 503 && !isQuota && attempt === 0
               lastErrorMsg =
                 res.status === 401
@@ -425,10 +448,10 @@ export function ReportingProvider({
                 await new Promise((r) => window.setTimeout(r, 650))
                 continue
               }
-              hasUnsyncedChangesRef.current = true
-              setSyncStatus("error")
-              setSyncError(lastErrorMsg)
-              return { ok: false, error: lastErrorMsg }
+              hasUnsyncedChangesRef.current = !isClientReject
+              setSyncStatus(isClientReject ? "idle" : "error")
+              setSyncError(isClientReject ? "" : lastErrorMsg)
+              return { ok: false, error: lastErrorMsg, statusCode: res.status }
             }
 
             if (typeof body.version === "number") {
@@ -459,8 +482,67 @@ export function ReportingProvider({
           } catch (err: unknown) {
             window.clearTimeout(timeoutId)
             const isAbort = err instanceof Error && err.name === "AbortError"
+            // Item 11: Avoid false timeout when the server already committed the transaction
+            if (isAbort && sentBaseVersion !== null) {
+              try {
+                const probeCtrl = new AbortController()
+                const probeTimer = window.setTimeout(() => probeCtrl.abort(), 5_000)
+                const probeRes = await fetch("/api/state?meta_only=1", {
+                  method: "GET",
+                  credentials: "include",
+                  headers: { Accept: "application/json" },
+                  cache: "no-store",
+                  signal: probeCtrl.signal,
+                })
+                window.clearTimeout(probeTimer)
+                if (probeRes.ok) {
+                  const meta = (await probeRes.json().catch(() => null)) as {
+                    ok?: boolean
+                    version?: number
+                  } | null
+                  if (meta?.ok && typeof meta.version === "number" && meta.version > sentBaseVersion) {
+                    const syncRes = await fetch("/api/state", {
+                      method: "GET",
+                      credentials: "include",
+                      headers: { Accept: "application/json" },
+                      cache: "no-store",
+                    })
+                    if (syncRes.ok) {
+                      const syncBody = (await syncRes.json().catch(() => null)) as {
+                        ok?: boolean
+                        version?: number
+                        data?: unknown
+                      } | null
+                      if (syncBody?.ok && syncBody.data) {
+                        const parsed = parseStoredReportingData(JSON.stringify(syncBody.data))
+                        if (parsed.status === "ok") {
+                          skipNextRemotePersistRef.current = true
+                          latestDataRef.current = parsed.data
+                          lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
+                          if (typeof syncBody.version === "number") {
+                            remoteVersionRef.current = syncBody.version
+                          }
+                          setData(parsed.data)
+                        }
+                      }
+                    }
+                    remoteVersionRef.current = meta.version
+                    remoteReadyRef.current = true
+                    serverOutageRef.current = false
+                    hasUnsyncedChangesRef.current = false
+                    setServerConnected(true)
+                    setDbHealth({ status: "healthy", checkedAt: new Date().toISOString() })
+                    setSyncStatus("saved")
+                    setSyncError("")
+                    return { ok: true, version: meta.version, reconciledAfterTimeout: true }
+                  }
+                }
+              } catch {
+                // Probe failed; fall through to real timeout handling
+              }
+            }
             lastErrorMsg = isAbort
-              ? "Gagal menyimpan data: koneksi ke server melebihi batas waktu (28 detik). Klik Coba Simpan Ulang."
+              ? "Gagal menyimpan data: koneksi ke server melebihi batas waktu (32 detik). Klik Coba Simpan Ulang."
               : "Koneksi ke server terputus saat menyimpan perubahan. Perubahan disimpan sementara di browser; klik Coba Simpan Ulang."
             if (!isAbort && attempt === 0) {
               await new Promise((r) => window.setTimeout(r, 650))
@@ -477,10 +559,10 @@ export function ReportingProvider({
             })
             setSyncStatus("error")
             setSyncError(lastErrorMsg)
-            return { ok: false, error: lastErrorMsg }
+            return { ok: false, error: lastErrorMsg, statusCode: lastStatusCode }
           }
         }
-        return { ok: false, error: lastErrorMsg }
+        return { ok: false, error: lastErrorMsg, statusCode: lastStatusCode }
       }
 
       const chained = pendingSaveChainRef.current.then(runRequest, runRequest)
@@ -518,9 +600,23 @@ export function ReportingProvider({
       }
 
       const result = await pushStateToServer(nextState, audit)
-      if (!result.ok && remoteReadyRef.current) {
-        // Keep UI truthful when validation rejects (e.g. HTTP 400 invalid % or deleted master goal)
-        // by preserving visible error state and letting user fix or retry.
+      if (
+        !result.ok &&
+        typeof result.statusCode === "number" &&
+        result.statusCode >= 400 &&
+        result.statusCode < 500
+      ) {
+        // Roll back local optimistic state on server 4xx validation/auth rejection
+        latestDataRef.current = previous
+        skipNextRemotePersistRef.current = true
+        setData(previous)
+        try {
+          const prevSerialized = JSON.stringify(previous)
+          localStorage.setItem(storageKey, prevSerialized)
+          lastPersistedRawRef.current = prevSerialized
+        } catch {
+          // Ignore storage errors
+        }
       }
       return result
     },
@@ -602,6 +698,52 @@ export function ReportingProvider({
     } catch {
       serverOutageRef.current = true
       setServerConnected(false)
+    }
+  }, [])
+
+  const applyServerSnapshot = useCallback((nextData: unknown, version?: number) => {
+    if (typeof version === "number") {
+      remoteVersionRef.current = version
+    }
+    if (!nextData) return
+    const raw = JSON.stringify(nextData)
+    const parsed = parseStoredReportingData(raw)
+    if (parsed.status === "ok") {
+      remoteReadyRef.current = true
+      serverOutageRef.current = false
+      hasUnsyncedChangesRef.current = false
+      skipNextRemotePersistRef.current = true
+      latestDataRef.current = parsed.data
+      lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
+      setLoadError(false)
+      setServerConnected(true)
+      setSyncStatus("saved")
+      setSyncError("")
+      setData(parsed.data)
+    }
+  }, [])
+
+  const refreshDirectory = useCallback(async () => {
+    if (typeof fetch !== "function") return
+    try {
+      const res = await fetch("/api/users/directory", {
+        method: "GET",
+        credentials: "include",
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      })
+      if (!res.ok) return
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean
+        users?: AuthAccountSummary[]
+      } | null
+      if (body?.ok && Array.isArray(body.users)) {
+        syncDynamicOrganizationNodes(body.users)
+        setDirectoryUsers(body.users)
+        setDirectoryVersion((v) => v + 1)
+      }
+    } catch {
+      // Keep existing static/cached org graph if temporarily unreachable
     }
   }, [])
 
@@ -709,12 +851,15 @@ export function ReportingProvider({
       pollIntervalId = window.setInterval(() => {
         if (document.visibilityState !== "visible") return
         void checkRemoteVersionMeta()
-      }, 30_000)
-      if (!visibilityListenerAttached) {
-        visibilityListenerAttached = true
-        document.addEventListener("visibilitychange", handleVisibilityChange)
-      }
+      }, 20_000)
     }
+
+    if (!visibilityListenerAttached) {
+      visibilityListenerAttached = true
+      document.addEventListener("visibilitychange", handleVisibilityChange)
+    }
+
+    void refreshDirectory()
 
     const connectRealtimeStream = () => {
       if (cancelled) return
@@ -766,7 +911,11 @@ export function ReportingProvider({
           void pullLatestRemoteState()
         })
         es.onerror = () => {
-          if (cancelled) es.close()
+          if (cancelled) {
+            es.close()
+          } else {
+            startLightweightPolling()
+          }
         }
       } catch {
         eventSource = null
@@ -891,7 +1040,7 @@ export function ReportingProvider({
         document.removeEventListener("visibilitychange", handleVisibilityChange)
       }
     }
-  }, [sessionUserId])
+  }, [sessionUserId, refreshDirectory])
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -1027,6 +1176,8 @@ export function ReportingProvider({
         saveStateNow,
         flushPendingSave,
         refreshFromServer,
+        refreshDirectory,
+        applyServerSnapshot,
         retrySync,
         syncStatus,
         syncError,
@@ -1035,6 +1186,8 @@ export function ReportingProvider({
         savedDraftUpdatedAt,
         storageError,
         nowMs,
+        directoryUsers,
+        directoryVersion,
       }}
     >
       {storageError && <div role="alert">{storageError}</div>}

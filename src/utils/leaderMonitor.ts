@@ -10,6 +10,7 @@ import {
 } from "./workflow.ts"
 import {
   collectLateTriwulanItems,
+  computeMonitoringSummaryCounts,
   isQuarterClosedForUnsubmittedTrigger,
 } from "./lateMonitoring.ts"
 import {
@@ -360,19 +361,17 @@ export function computeLeaderMonitoringSummary({
     ? Math.round((approvedCount / yearDocs.length) * 100)
     : 0
 
-  const activeCarryOverCount = collectLateTriwulanItems({
-    records,
-    periods,
-    year,
-    activeQuarter: quarter,
-    sessionSubUnits: isInstitutionWide ? undefined : monitoredSubUnits,
-    excludeDraftForSubUnits: monitoredSubUnits,
-    nowMs,
-  }).filter(
-    (item) =>
-      item.lateStatus === "Terlambat" ||
-      item.lateStatus === "Tidak Terselesaikan",
-  ).length
+  const activeCarryOverCount = computeMonitoringSummaryCounts(
+    collectLateTriwulanItems({
+      records,
+      periods,
+      year,
+      activeQuarter: quarter,
+      sessionSubUnits: isInstitutionWide ? undefined : monitoredSubUnits,
+      excludeDraftForSubUnits: monitoredSubUnits,
+      nowMs,
+    }),
+  ).attentionCount
 
   return {
     isInstitutionWide,

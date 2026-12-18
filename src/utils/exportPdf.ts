@@ -1,4 +1,5 @@
-import type { HistoryRecord } from "../types/index.ts"
+import type { HistoryRecord, MasterStrategicGoal } from "../types/index.ts"
+import { DEFAULT_STRATEGIC_GOALS } from "./strategicGoals.ts"
 import {
   buildTriwulanNotesText,
   computeTableMergeSpans,
@@ -21,10 +22,22 @@ function joinPositionAndName(titleRaw: string, nameRaw: string): string {
   if (nameLower.startsWith(titleLower)) return name
   const titleWords = title.split(/\s+/)
   const nameWords = name.split(/\s+/)
-  const lastTitleWord = titleWords[titleWords.length - 1]?.toLowerCase()
-  const firstNameWord = nameWords[0]?.toLowerCase()
-  if (lastTitleWord && firstNameWord && lastTitleWord === firstNameWord) {
-    return `${title} ${nameWords.slice(1).join(" ")}`.trim()
+  const maxOverlap = Math.min(titleWords.length, nameWords.length)
+  for (let k = maxOverlap; k >= 1; k -= 1) {
+    let matches = true
+    for (let i = 0; i < k; i += 1) {
+      if (
+        titleWords[titleWords.length - k + i].toLowerCase() !==
+        nameWords[i].toLowerCase()
+      ) {
+        matches = false
+        break
+      }
+    }
+    if (matches) {
+      const rest = nameWords.slice(k).join(" ")
+      return rest ? `${title} ${rest}` : title
+    }
   }
   return `${title} ${name}`
 }
@@ -129,15 +142,35 @@ function renderEvidenceHtml(raw?: string | null, fileName?: string | null): stri
  * agar tabel 6/13 kolom, merge sel vertikal, header berulang, status "Sudah Dilaporkan",
  * dan tautan dokumen (evidence) tercetak rapi tanpa terpotong.
  */
+function formatGoalWithCompactCode(
+  goalName: string,
+  goals: MasterStrategicGoal[] = DEFAULT_STRATEGIC_GOALS,
+): string {
+  const clean = formatCellText(goalName)
+  if (clean === "-") return "-"
+  if (/^SS[\s_-]*0*\d+/i.test(clean)) return clean
+  const norm = clean.toLowerCase()
+  const matched = goals.find((g) => g.name.trim().toLowerCase() === norm)
+  if (!matched) return clean
+  const m = matched.code.trim().toUpperCase().match(/^SS[\s_-]*0*(\d+)$/)
+  const compact = m ? `SS${m[1].padStart(2, "0")}` : matched.code.trim()
+  return `${compact} - ${clean}`
+}
+
 export function buildPrintablePdfHtml(
   record: HistoryRecord,
   options?: {
     logoUrl?: string
     printedDateText?: string
     printedAtText?: string
+    strategicGoals?: MasterStrategicGoal[]
   },
 ): string {
   const now = new Date()
+  const goalCatalog =
+    options?.strategicGoals && options.strategicGoals.length > 0
+      ? options.strategicGoals
+      : DEFAULT_STRATEGIC_GOALS
   const docYear = record.period.match(/\b(\d{4})\b/)?.[1] ?? "2026"
   const displayCode =
     record.id === "PRATINJAU-SEMENTARA"
@@ -214,7 +247,7 @@ export function buildPrintablePdfHtml(
     const bodyRows = displayRows
       .map((row, idx) => {
         const span = spans[idx]
-        const stratText = formatCellText(row.strategicGoal)
+        const stratText = formatGoalWithCompactCode(row.strategicGoal, goalCatalog)
         const progText = formatCellText(row.programName)
         const sasText = formatCellText(row.sasaran)
         const bulanText = formatCellText(row.bulanFormatted)
@@ -260,7 +293,7 @@ export function buildPrintablePdfHtml(
       .map((row, idx) => {
         const span = spans[idx]
         const sas = row.sasaran
-        const goalText = formatCellText(row.strategicGoal)
+        const goalText = formatGoalWithCompactCode(row.strategicGoal, goalCatalog)
         const programText = formatCellText(row.programName)
         const targetText = formatCellText(sas.target)
         const monthText = formatCellText(sas.month)

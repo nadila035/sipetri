@@ -16,14 +16,16 @@ type SubmitConfirmModalProps = {
   info: SubmitConfirmInfo | null
   onCancel: () => void
   onConfirm: () => void
+  busy?: boolean
 }
 
 export function SubmitConfirmModal({
   info,
   onCancel,
   onConfirm,
+  busy = false,
 }: SubmitConfirmModalProps) {
-  useDialog(!!info, onCancel, ".submit-confirm-overlay")
+  useDialog(!!info && !busy, onCancel, ".submit-confirm-overlay")
   if (!info) return null
 
   return (
@@ -62,11 +64,22 @@ export function SubmitConfirmModal({
         </dl>
 
         <div className="submit-success-actions">
-          <button type="button" className="secondary-button" onClick={onCancel}>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={busy}
+            onClick={onCancel}
+          >
             {info.cancelLabel ?? "Cek Kembali"}
           </button>
-          <button type="button" className="primary-button" onClick={onConfirm}>
-            {info.confirmLabel ?? "Kirim"} <Icon name="arrow" size={16} />
+          <button
+            type="button"
+            className="primary-button"
+            disabled={busy}
+            onClick={onConfirm}
+          >
+            {busy ? "Mengirim..." : (info.confirmLabel ?? "Kirim")}{" "}
+            {!busy && <Icon name="arrow" size={16} />}
           </button>
         </div>
       </div>
@@ -74,7 +87,10 @@ export function SubmitConfirmModal({
         type="button"
         className="overlay-close"
         aria-label="Tutup konfirmasi pengiriman"
-        onClick={onCancel}
+        disabled={busy}
+        onClick={() => {
+          if (!busy) onCancel()
+        }}
       />
     </div>
   )

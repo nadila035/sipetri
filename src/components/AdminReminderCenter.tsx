@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useAuth } from "../AuthContext"
 import { useReporting } from "../ReportingContext"
 import type {
@@ -19,7 +19,11 @@ import {
   setAdminReminderActive,
 } from "../utils/notifications"
 import { localNotificationTransport } from "../utils/notificationTransport"
-import { getBidangSelectGroups, reportingUnits } from "../utils/organizations"
+import {
+  getBidangSelectGroups,
+  getOrganizationNode,
+  reportingUnits,
+} from "../utils/organizations"
 import { useDialog } from "../utils/useDialog"
 import { Icon } from "./Icon"
 
@@ -80,7 +84,7 @@ export function AdminReminderModal({
   notify: NotifyFn
   presetRequest?: ReminderPresetRequest
 }) {
-  const { data, saveStateNow } = useReporting()
+  const { data, saveStateNow, directoryUsers, directoryVersion } = useReporting()
   const { session } = useAuth()
   const [sendingReminder, setSendingReminder] = useState(false)
 
@@ -109,7 +113,20 @@ export function AdminReminderModal({
   >("Semua")
   const [lastPresetSeq, setLastPresetSeq] = useState(0)
 
-  useDialog(open, onClose, ".admin-reminder-overlay")
+  useDialog(
+    open,
+    () => {
+      if (!sendingReminder) onClose()
+    },
+    ".admin-reminder-overlay",
+  )
+
+  useEffect(() => {
+    if (open && !presetRequest) {
+      setScopeYear(data.year)
+      setScopeQuarter(data.quarter)
+    }
+  }, [open, presetRequest, data.year, data.quarter])
 
   if (presetRequest && presetRequest.seq !== lastPresetSeq) {
     setLastPresetSeq(presetRequest.seq)
@@ -222,6 +239,7 @@ export function AdminReminderModal({
   )
 
   const filteredUnitGroups = useMemo(() => {
+    void directoryVersion
     const q = unitSearch.trim().toLowerCase()
     return getBidangSelectGroups()
       .map((group) => {
@@ -236,7 +254,45 @@ export function AdminReminderModal({
         return { parent: group.label, items: matchingItems }
       })
       .filter((group) => group.items.length > 0)
-  }, [unitSearch])
+  }, [unitSearch, directoryVersion])
+
+  const activeAccountBySubUnit = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const acc of directoryUsers) {
+      if (acc.role === "admin") continue
+      const key = (
+        getOrganizationNode(acc.subUnit)?.id ?? (acc.subUnit || "")
+      )
+        .trim()
+        .toLowerCase()
+      if (key && !map.has(key)) {
+        map.set(key, acc.username)
+      }
+    }
+    return map
+  }, [directoryUsers])
+
+  const targetAccountSummary = useMemo(() => {
+    if (activeAccountBySubUnit.size === 0) {
+      return {
+        mappedUnits: resolvedUnits,
+        unregisteredUnits: [] as string[],
+      }
+    }
+    const mappedUnits: string[] = []
+    const unregisteredUnits: string[] = []
+    for (const unitCode of resolvedUnits) {
+      const key = (getOrganizationNode(unitCode)?.id ?? unitCode)
+        .trim()
+        .toLowerCase()
+      if (activeAccountBySubUnit.has(key)) {
+        mappedUnits.push(unitCode)
+      } else {
+        unregisteredUnits.push(unitCode)
+      }
+    }
+    return { mappedUnits, unregisteredUnits }
+  }, [resolvedUnits, activeAccountBySubUnit])
 
   const allReminders = useMemo(
     () =>
@@ -534,7 +590,7 @@ export function AdminReminderModal({
                         Semua Unit ({reportingUnits.length} Unit Pelapor)
                       </option>
                       <option value="overdue_units">
-                        Unit Memiliki Tunggakan ({overdueUnits.length} Unit)
+                        Unit Belum Selesai / Terlambat ({overdueUnits.length} Unit)
                       </option>
                       <option value="missing_report">
                         Unit Belum Melapor TW {effectiveQuarter} · {effectiveYear} (
@@ -612,6 +668,65 @@ export function AdminReminderModal({
                       }}
                     />
                   </label>
+                </div>
+
+                <div className="admin-reminder-target-preview" role="status">
+                  <div className="admin-reminder-target-head">
+                    <strong>
+                      Target Terpilih: {resolvedUnits.length} unit
+                    </strong>
+                    <span>
+                      Periode:{" "}
+                      {targetMenu === "Isi Sasaran Kinerja"
+                        ? `Tahun ${effectiveYear}`
+                        : `Triwulan ${effectiveQuarter} · ${effectiveYear}`}
+                      {activeAccountBySubUnit.size > 0
+                        ? ` · ${targetAccountSummary.mappedUnits.length} akun aktif terpetakan`
+                        : ""}
+                    </span>
+                  </div>
+                  {resolvedUnits.length > 0 ? (
+                    <div className="admin-reminder-target-chips">
+                      {resolvedUnits.slice(0, 12).map((code) => {
+                        const key = (getOrganizationNode(code)?.id ?? code)
+                          .trim()
+                          .toLowerCase()
+                        const uname = activeAccountBySubUnit.get(key)
+                        return (
+                          <span
+                            key={code}
+                            className={`admin-reminder-target-chip${activeAccountBySubUnit.size > 0 && !uname ? " is-missing-account" : ""}`}
+                            title={
+                              uname
+                                ? `${code} (@${uname})`
+                                : activeAccountBySubUnit.size > 0
+                                  ? `${code} (belum ada akun aktif)`
+                                  : code
+                            }
+                          >
+                            {code}
+                            {uname ? <small>@{uname}</small> : null}
+                          </span>
+                        )
+                      })}
+                      {resolvedUnits.length > 12 && (
+                        <span className="admin-reminder-target-chip is-more">
+                          +{resolvedUnits.length - 12} unit lainnya
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="admin-reminder-target-empty">
+                      Belum ada unit penerima pada cakupan ini. Pilih cakupan atau unit lain sebelum mengirim.
+                    </p>
+                  )}
+                  {targetAccountSummary.unregisteredUnits.length > 0 && (
+                    <p className="admin-reminder-target-warn">
+                      {targetAccountSummary.unregisteredUnits.length} unit belum memiliki akun login aktif:{" "}
+                      {targetAccountSummary.unregisteredUnits.slice(0, 5).join(", ")}
+                      {targetAccountSummary.unregisteredUnits.length > 5 ? "..." : ""}.
+                    </p>
+                  )}
                 </div>
 
                 {isMultiPickerVisible && (
@@ -773,9 +888,14 @@ export function AdminReminderModal({
               <button
                 type="submit"
                 className="admin-primary admin-reminder-send"
+                disabled={sendingReminder || resolvedUnits.length === 0}
               >
                 <Icon name="broadcast" size={16} />
-                <span>Kirim Pengingat Realtime</span>
+                <span>
+                  {sendingReminder
+                    ? "Mengirim..."
+                    : `Kirim Pengingat (${resolvedUnits.length} Unit)`}
+                </span>
               </button>
             </footer>
           </form>

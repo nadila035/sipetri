@@ -17,7 +17,7 @@ export function LoginPage({
 }: {
   onBackToPortal?: () => void
 }) {
-  const { login, sessionNotice, clearSessionNotice } = useAuth()
+  const { login, checkOtherTabActiveSession, sessionNotice, clearSessionNotice } = useAuth()
   const rootRef = useRef<HTMLDivElement>(null)
   const passwordInputRef = useRef<HTMLInputElement>(null)
   const [username, setUsername] = useState("")
@@ -28,6 +28,10 @@ export function LoginPage({
   const [accountFilter, setAccountFilter] = useState("")
   const [error, setError] = useState("")
   const [submitting, setSubmitting] = useState(false)
+  const [pendingSwitchSession, setPendingSwitchSession] = useState<{
+    username: string
+    displayName: string
+  } | null>(null)
   const [liveDirectory, setLiveDirectory] = useState<AuthAccountSummary[] | null>(
     null,
   )
@@ -155,6 +159,23 @@ export function LoginPage({
     window.requestAnimationFrame(() => passwordInputRef.current?.focus())
   }
 
+  const performLogin = async (cleanUser: string) => {
+    setSubmitting(true)
+    try {
+      const result = await login(cleanUser, password)
+      if (!result.ok) {
+        setError(result.error)
+      }
+      setPendingSwitchSession(null)
+    } catch {
+      setError(
+        "Terjadi kendala saat memeriksa akun di server. Periksa koneksi lalu coba lagi.",
+      )
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
     if (submitting) return
@@ -169,19 +190,20 @@ export function LoginPage({
       setError("Masukkan kata sandi terlebih dahulu.")
       return
     }
-    setSubmitting(true)
-    try {
-      const result = await login(cleanUser, password)
-      if (!result.ok) {
-        setError(result.error)
+    if (!pendingSwitchSession) {
+      const otherSession = await checkOtherTabActiveSession()
+      if (
+        otherSession &&
+        otherSession.username.trim().toLowerCase() !== cleanUser.toLowerCase()
+      ) {
+        setPendingSwitchSession({
+          username: otherSession.username,
+          displayName: otherSession.displayName || otherSession.username,
+        })
+        return
       }
-    } catch {
-      setError(
-        "Terjadi kendala saat memeriksa akun di server. Periksa koneksi lalu coba lagi.",
-      )
-    } finally {
-      setSubmitting(false)
     }
+    await performLogin(cleanUser)
   }
 
   return (
@@ -382,6 +404,43 @@ export function LoginPage({
             </div>
           )}
 
+          {pendingSwitchSession && (
+            <div className="login-switch-warning" role="alert">
+              <div className="login-switch-warning-copy">
+                <Icon name="alert" size={16} />
+                <div>
+                  <strong>Sesi lain sedang aktif di tab berbeda</strong>
+                  <span>
+                    Browser ini masih masuk sebagai{" "}
+                    <b>@{pendingSwitchSession.username}</b> (
+                    {pendingSwitchSession.displayName}). Karena browser berbagi
+                    1 sesi login, masuk sebagai{" "}
+                    <b>@{username.trim()}</b> akan mengganti sesi di seluruh tab
+                    lain.
+                  </span>
+                </div>
+              </div>
+              <div className="login-switch-warning-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={submitting}
+                  onClick={() => setPendingSwitchSession(null)}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={submitting}
+                  onClick={() => void performLogin(username.trim())}
+                >
+                  {submitting ? "Memeriksa..." : "Lanjutkan & Ganti Sesi"}
+                </button>
+              </div>
+            </div>
+          )}
+
           {(error || sessionNotice) && (
             <div className="login-error" role="alert">
               <span aria-hidden="true">!</span>
@@ -417,6 +476,7 @@ export function LoginPage({
                 onChange={(e) => {
                   setUsername(e.target.value)
                   if (error) setError("")
+                  if (pendingSwitchSession) setPendingSwitchSession(null)
                 }}
                 required
               />

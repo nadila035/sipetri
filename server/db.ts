@@ -678,7 +678,10 @@ export async function verifyStoredUserCredentials(
   )
 
   const dbRes = await pool.query<StoredUserRow>(
-    `SELECT * FROM sipetri_users WHERE LOWER(username) = ANY($1::text[]) OR LOWER(sub_unit) = $2 LIMIT 1`,
+    `SELECT * FROM sipetri_users
+     WHERE LOWER(username) = ANY($1::text[]) OR LOWER(sub_unit) = $2
+     ORDER BY CASE WHEN LOWER(username) = ANY($1::text[]) THEN 0 ELSE 1 END ASC
+     LIMIT 1`,
     [candidates, cleaned],
   )
   const row = dbRes.rows[0]
@@ -775,22 +778,64 @@ export async function createManagedUser(
     throw new Error("Nama tampilan unit/pengguna wajib diisi.")
   }
 
-  const staticPreview = resolveAccountPreview(username)
+  const requestedSub = (input.subUnit ?? "").trim()
+  const staticPreview =
+    (requestedSub ? resolveAccountPreview(requestedSub) : undefined) ??
+    resolveAccountPreview(username)
   const role: UserRole =
     input.role === "admin" || input.role === "pimpinan" ? input.role : "staff"
   const subUnit = (
-    input.subUnit ??
-    staticPreview?.subUnit ??
+    requestedSub ||
+    staticPreview?.subUnit ||
     (role === "admin" ? "" : username.toUpperCase())
   ).trim()
-  const parentUnit =
-    role === "admin"
-      ? ""
-      : (
-          input.parentUnit ??
-          staticPreview?.parentUnit ??
-          (subUnit || "ITPLN")
-        ).trim()
+
+  if (role !== "admin" && !subUnit) {
+    throw new Error("Kode / nama unit wajib diisi untuk akun non-Admin.")
+  }
+
+  let parentUnit = ""
+  if (role !== "admin") {
+    const rawParent = (
+      input.parentUnit ??
+      staticPreview?.parentUnit ??
+      ""
+    ).trim()
+    if (!rawParent && subUnit.toLowerCase() === "rektor") {
+      parentUnit = "Rektor"
+    } else if (!rawParent) {
+      throw new Error(
+        "Induk unit / atasan wajib dipilih agar akun terpetakan ke Dashboard, Monitoring, dan Pimpinan/Rektor.",
+      )
+    } else {
+      const parentPreview = resolveAccountPreview(rawParent)
+      const parentCanonical = parentPreview?.subUnit
+      if (parentCanonical) {
+        parentUnit = parentCanonical
+      } else {
+        const parentCheck = await pool.query<StoredUserRow>(
+          `SELECT * FROM sipetri_users WHERE active = TRUE AND role <> 'admin' AND (LOWER(sub_unit) = $1 OR LOWER(username) = $1) LIMIT 1`,
+          [rawParent.toLowerCase()],
+        )
+        const parentRow = parentCheck.rows[0]
+        if (!parentRow) {
+          throw new Error(
+            `Induk unit "${rawParent}" tidak ditemukan di struktur organisasi ITPLN. Pilih induk/atasan yang terdaftar.`,
+          )
+        }
+        parentUnit = parentRow.sub_unit || rawParent
+      }
+      if (
+        subUnit.toLowerCase() !== "rektor" &&
+        parentUnit.toLowerCase() === subUnit.toLowerCase()
+      ) {
+        throw new Error(
+          "Induk unit / atasan tidak boleh sama dengan unit itu sendiri.",
+        )
+      }
+    }
+  }
+
   const unitCode = (
     input.unitCode ??
     staticPreview?.unitCode ??
@@ -809,15 +854,28 @@ export async function createManagedUser(
       ? "Admin"
       : input.positionTitle ?? staticPreview?.positionTitle ?? "Kepala Unit"
   ).trim()
+  const parentStaticPreview =
+    role !== "admin" && parentUnit ? resolveAccountPreview(parentUnit) : undefined
+  const computedHierarchy =
+    role === "admin"
+      ? ["Admin"]
+      : staticPreview?.hierarchyPath &&
+          (!parentUnit ||
+            parentUnit.toLowerCase() ===
+              (staticPreview.parentUnit || "").toLowerCase() ||
+            subUnit.toLowerCase() === "rektor")
+        ? staticPreview.hierarchyPath
+        : parentStaticPreview?.hierarchyPath
+          ? Array.from(new Set([...parentStaticPreview.hierarchyPath, subUnit]))
+          : parentUnit && parentUnit !== subUnit
+            ? ["Rektor", parentUnit, subUnit]
+            : [subUnit || displayName]
   const hierarchyPath =
     role === "admin"
       ? ["Admin"]
       : input.hierarchyPath && input.hierarchyPath.length > 0
         ? input.hierarchyPath
-        : staticPreview?.hierarchyPath ??
-          (parentUnit && parentUnit !== subUnit
-            ? [parentUnit, subUnit]
-            : [subUnit || displayName])
+        : computedHierarchy
   const monitoredSubUnits =
     input.monitoredSubUnits && input.monitoredSubUnits.length > 0
       ? input.monitoredSubUnits
@@ -873,6 +931,8 @@ export async function updateManagedUser(
     tier?: OrgTier
     tierLabel?: string
     positionTitle?: string
+    hierarchyPath?: string[]
+    monitoredSubUnits?: string[]
     active?: boolean
     newPassword?: string
   },
@@ -900,10 +960,93 @@ export async function updateManagedUser(
   const nextActive =
     patch.active !== undefined ? patch.active : existing.active
   const nextRole = patch.role ?? existing.role
+  const nextSubUnit =
+    nextRole === "admin"
+      ? ""
+      : patch.subUnit !== undefined
+        ? patch.subUnit.trim()
+        : existing.sub_unit
+  let nextParentUnit =
+    nextRole === "admin"
+      ? ""
+      : patch.parentUnit !== undefined
+        ? patch.parentUnit.trim()
+        : existing.parent_unit
+
+  const mappingChanged =
+    nextRole !== "admin" &&
+    (patch.parentUnit !== undefined ||
+      patch.subUnit !== undefined ||
+      (patch.role !== undefined && existing.role === "admin"))
+
+  if (mappingChanged) {
+    if (!nextSubUnit) {
+      throw new Error("Kode / nama unit wajib diisi untuk akun non-Admin.")
+    }
+    if (!nextParentUnit && nextSubUnit.toLowerCase() === "rektor") {
+      nextParentUnit = "Rektor"
+    } else if (!nextParentUnit) {
+      throw new Error(
+        "Induk unit / atasan wajib dipilih agar akun terpetakan ke Dashboard, Monitoring, dan Pimpinan/Rektor.",
+      )
+    } else {
+      const parentPreview = resolveAccountPreview(nextParentUnit)
+      if (parentPreview?.subUnit) {
+        nextParentUnit = parentPreview.subUnit
+      } else {
+        const parentCheck = await pool.query<StoredUserRow>(
+          `SELECT * FROM sipetri_users WHERE active = TRUE AND role <> 'admin' AND (LOWER(sub_unit) = $1 OR LOWER(username) = $1) LIMIT 1`,
+          [nextParentUnit.toLowerCase()],
+        )
+        if (!parentCheck.rows[0]) {
+          throw new Error(
+            `Induk unit "${nextParentUnit}" tidak ditemukan di struktur organisasi ITPLN.`,
+          )
+        }
+        nextParentUnit = parentCheck.rows[0].sub_unit || nextParentUnit
+      }
+      if (
+        nextSubUnit.toLowerCase() !== "rektor" &&
+        nextParentUnit.toLowerCase() === nextSubUnit.toLowerCase()
+      ) {
+        throw new Error(
+          "Induk unit / atasan tidak boleh sama dengan unit itu sendiri.",
+        )
+      }
+    }
+  }
+
+  let nextHierarchyPath: string[] = Array.isArray(existing.hierarchy_path)
+    ? existing.hierarchy_path
+    : []
+  if (nextRole === "admin") {
+    nextHierarchyPath = ["Admin"]
+  } else if (patch.hierarchyPath && patch.hierarchyPath.length > 0) {
+    nextHierarchyPath = patch.hierarchyPath
+  } else if (mappingChanged) {
+    const parentPreview = resolveAccountPreview(nextParentUnit)
+    nextHierarchyPath = parentPreview?.hierarchyPath
+      ? Array.from(new Set([...parentPreview.hierarchyPath, nextSubUnit]))
+      : nextParentUnit && nextParentUnit !== nextSubUnit
+        ? ["Rektor", nextParentUnit, nextSubUnit]
+        : [nextSubUnit]
+  }
+
+  const nextMonitoredSubUnits: string[] =
+    nextRole === "admin"
+      ? []
+      : patch.monitoredSubUnits !== undefined
+        ? patch.monitoredSubUnits
+        : Array.isArray(existing.monitored_sub_units)
+          ? existing.monitored_sub_units
+          : []
+
   const shouldRevokeSessions =
     Boolean(patch.newPassword && patch.newPassword.length >= 6) ||
     !nextActive ||
-    nextRole !== existing.role
+    nextRole !== existing.role ||
+    nextSubUnit !== existing.sub_unit ||
+    nextParentUnit !== existing.parent_unit
 
   const res = await pool.query<StoredUserRow>(
     `
@@ -920,6 +1063,8 @@ export async function updateManagedUser(
       position_title = $10,
       active = $11,
       token_version = CASE WHEN $12::boolean THEN COALESCE(token_version, 1) + 1 ELSE COALESCE(token_version, 1) END,
+      hierarchy_path = $13::jsonb,
+      monitored_sub_units = $14::jsonb,
       updated_at = NOW()
     WHERE LOWER(username) = $1
     RETURNING *
@@ -929,16 +1074,8 @@ export async function updateManagedUser(
       nextPasswordHash,
       nextRole,
       patch.displayName?.trim() || existing.display_name,
-      nextRole === "admin"
-        ? ""
-        : patch.parentUnit !== undefined
-          ? patch.parentUnit.trim()
-          : existing.parent_unit,
-      nextRole === "admin"
-        ? ""
-        : patch.subUnit !== undefined
-          ? patch.subUnit.trim()
-          : existing.sub_unit,
+      nextParentUnit,
+      nextSubUnit,
       patch.unitCode !== undefined ? patch.unitCode.trim() : existing.unit_code,
       patch.tier ?? existing.tier ?? 3,
       nextRole === "admin"
@@ -951,6 +1088,8 @@ export async function updateManagedUser(
           : existing.position_title,
       nextActive,
       shouldRevokeSessions,
+      JSON.stringify(nextHierarchyPath),
+      JSON.stringify(nextMonitoredSubUnits),
     ],
   )
   return mapUserRowToManagedAccount(res.rows[0])

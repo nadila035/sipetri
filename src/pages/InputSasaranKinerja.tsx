@@ -65,10 +65,12 @@ import {
   recordBelongsToSession,
 } from "../utils/auth"
 import { useAuth } from "../AuthContext"
+import { getReviewRowTargets } from "../utils/review"
 import {
   appendNotifications,
   createAppNotification,
   formatRecordUnitLabel,
+  markNotificationsActedForRecord,
 } from "../utils/notifications"
 import type { CriteriaItem, HistoryRecord, NotifyFn } from "../types"
 
@@ -204,6 +206,8 @@ export function InputSasaranKinerja({
     useState<HistoryRecord | null>(null)
   const [confirmInfo, setConfirmInfo] = useState<SubmitConfirmInfo | null>(null)
   const [successInfo, setSuccessInfo] = useState<SubmitSuccessInfo | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
   const [attempted, setAttempted] = useState(false)
 
   useDialog(
@@ -245,6 +249,80 @@ export function InputSasaranKinerja({
     annualPrereq.status === "revision"
 
   const strategicGoals = data.strategicGoals ?? []
+
+  const activeRevisionInfo = useMemo(() => {
+    const revRec =
+      annualPrereq.status === "revision" ? annualPrereq.latestRecord : undefined
+    if (!revRec) return null
+    const rowTargets = getReviewRowTargets(revRec)
+    const rowNotes = new Map<number, string[]>()
+    const entries: Array<{ rowNumber?: number; label: string; note: string }> =
+      []
+    const seenAll = new Set<string>()
+    const seenNoteText = new Set<string>()
+    const pushEntry = (
+      noteRaw: string | undefined,
+      rowNumber: number | undefined,
+      label: string,
+      onlyIfNewText = false,
+    ) => {
+      const note = (noteRaw ?? "").trim().replace(/\s+/g, " ")
+      if (!note) return
+      const lower = note.toLowerCase()
+      if (onlyIfNewText && seenNoteText.has(lower)) return
+      const dedupKey = `${rowNumber ?? 0}||${lower}`
+      if (seenAll.has(dedupKey)) return
+      seenAll.add(dedupKey)
+      seenNoteText.add(lower)
+      entries.push({ rowNumber, label, note })
+      if (rowNumber !== undefined) {
+        const list = rowNotes.get(rowNumber) ?? []
+        if (!list.includes(note)) {
+          list.push(note)
+          rowNotes.set(rowNumber, list)
+        }
+      }
+    }
+
+    for (const target of rowTargets) {
+      for (const idx of target.allItemIndexes) {
+        pushEntry(
+          revRec.items[idx]?.note,
+          target.rowNumber,
+          `Baris #${target.rowNumber}${target.programName ? ` · ${target.programName}` : ""}`,
+        )
+      }
+    }
+    const latestReview = [...(revRec.reviews ?? [])]
+      .reverse()
+      .find((r) => r.action === "Revisi")
+    if (latestReview?.notes) {
+      for (const [key, val] of Object.entries(latestReview.notes)) {
+        const numMatch = key.match(/\d+/)
+        const idx = numMatch ? Number(numMatch[0]) : Number.NaN
+        const matchedTarget = Number.isFinite(idx)
+          ? rowTargets.find((t) => t.allItemIndexes.includes(idx))
+          : undefined
+        pushEntry(
+          val,
+          matchedTarget?.rowNumber,
+          matchedTarget
+            ? `Baris #${matchedTarget.rowNumber}${matchedTarget.programName ? ` · ${matchedTarget.programName}` : ""}`
+            : "Catatan Umum",
+        )
+      }
+    }
+    for (const item of revRec.items) {
+      pushEntry(item.note, undefined, item.label || "Catatan Umum", true)
+    }
+
+    return {
+      recordId: revRec.id,
+      actor: (latestReview?.actor || "Admin").replace(/\s*\(admin\)\s*/i, ""),
+      entries,
+      rowNotes,
+    }
+  }, [annualPrereq.status, annualPrereq.latestRecord])
 
   const stateRef = useRef({ criteria, draftYear, activeDraftId })
   stateRef.current = { criteria, draftYear, activeDraftId }
@@ -620,27 +698,44 @@ export function InputSasaranKinerja({
 
     const currentRows = extractFlatSasaranRows(criteria)
     const norm = (val: string) => val.trim().replace(/\s+/g, " ").toLowerCase()
+    const normOpt = (val: string) => {
+      const clean = norm(val)
+      return clean === "-" ? "" : clean
+    }
     const goalKey = norm(resolvedGoalName)
     const progKey = norm(progName)
     const targetKey = norm(sasText)
-    const notesKey = norm(ket)
+    const notesKey = normOpt(ket)
 
-    // Item 2: Reject exact duplicate of (SS + Program Kerja + Sasaran Kinerja + Keterangan) on Tambah AND Edit;
-    // same SS with any differing Program/Sasaran/Keterangan remains allowed.
+    const editIdx =
+      modalState.mode === "edit"
+        ? (() => {
+            if (modalState.sasaranId) {
+              const byId = currentRows.findIndex(
+                (r) => r.sasaranId === modalState.sasaranId,
+              )
+              if (byId >= 0) return byId
+            }
+            return typeof modalState.rowIndex === "number" &&
+              modalState.rowIndex >= 0 &&
+              modalState.rowIndex < currentRows.length
+              ? modalState.rowIndex
+              : -1
+          })()
+        : -1
+
+    // Reject exact duplicate of (SS + Program Kerja + Sasaran Kinerja + Keterangan) on Tambah AND Edit;
+    // "-" and empty Keterangan are treated as equivalent. Same SS with any differing field remains allowed.
     if (goalKey && progKey && targetKey) {
       const duplicateRow = currentRows.find((existing, idx) => {
-        if (
-          modalState.mode === "edit" &&
-          typeof modalState.rowIndex === "number" &&
-          idx === modalState.rowIndex
-        ) {
+        if (modalState.mode === "edit" && idx === editIdx) {
           return false
         }
         return (
           norm(existing.strategicGoal) === goalKey &&
           norm(existing.programName) === progKey &&
           norm(existing.sasaranText) === targetKey &&
-          norm(existing.keterangan) === notesKey
+          normOpt(existing.keterangan) === notesKey
         )
       })
       if (duplicateRow) {
@@ -651,15 +746,78 @@ export function InputSasaranKinerja({
       }
     }
 
+    const goalRank = (goalId?: string, goalLabel?: string): number => {
+      if (goalId) {
+        const byId = strategicGoals.findIndex((g) => g.id === goalId)
+        if (byId >= 0) return byId
+      }
+      const key = norm(goalLabel ?? "")
+      if (key) {
+        const byName = strategicGoals.findIndex((g) => norm(g.name) === key)
+        if (byName >= 0) return byName
+      }
+      return Number.MAX_SAFE_INTEGER
+    }
+
+    // Keep repeated SS/Program blocks contiguous and never split an existing SS block
+    // when inserting a new SS; align brand-new SS blocks to canonical master SS order.
+    const insertRowGrouped = (
+      baseRows: FlatSasaranInputRow[],
+      entry: FlatSasaranInputRow,
+    ): FlatSasaranInputRow[] => {
+      const entryGoalKey = norm(entry.strategicGoal)
+      const entryProgKey = norm(entry.programName)
+      let insertAt = baseRows.length
+      if (entryGoalKey) {
+        let lastMatchingGoalProg = -1
+        let lastMatchingGoal = -1
+        for (let i = 0; i < baseRows.length; i++) {
+          if (norm(baseRows[i].strategicGoal) === entryGoalKey) {
+            lastMatchingGoal = i
+            if (entryProgKey && norm(baseRows[i].programName) === entryProgKey) {
+              lastMatchingGoalProg = i
+            }
+          }
+        }
+        if (lastMatchingGoalProg >= 0) {
+          insertAt = lastMatchingGoalProg + 1
+          entry.criteriaId = baseRows[lastMatchingGoalProg].criteriaId
+          entry.strategyId = baseRows[lastMatchingGoalProg].strategyId
+          entry.programId = baseRows[lastMatchingGoalProg].programId
+        } else if (lastMatchingGoal >= 0) {
+          insertAt = lastMatchingGoal + 1
+          entry.criteriaId = baseRows[lastMatchingGoal].criteriaId
+          entry.strategyId = baseRows[lastMatchingGoal].strategyId
+        } else {
+          const targetRank = goalRank(entry.strategicGoalId, entry.strategicGoal)
+          let idx = 0
+          while (idx < baseRows.length) {
+            const blockKey = norm(baseRows[idx].strategicGoal)
+            const blockRank = goalRank(
+              baseRows[idx].strategicGoalId,
+              baseRows[idx].strategicGoal,
+            )
+            if (blockRank > targetRank) {
+              insertAt = idx
+              break
+            }
+            while (
+              idx < baseRows.length &&
+              norm(baseRows[idx].strategicGoal) === blockKey
+            ) {
+              idx += 1
+            }
+            insertAt = idx
+          }
+        }
+      }
+      return insertItemAt(baseRows, Math.min(insertAt, baseRows.length), entry)
+    }
+
     let nextFlatRows: FlatSasaranInputRow[]
 
-    if (
-      modalState.mode === "edit" &&
-      typeof modalState.rowIndex === "number" &&
-      modalState.rowIndex >= 0 &&
-      modalState.rowIndex < currentRows.length
-    ) {
-      const targetRow = currentRows[modalState.rowIndex]
+    if (modalState.mode === "edit" && editIdx >= 0) {
+      const targetRow = currentRows[editIdx]
       const sameGoal = norm(targetRow.strategicGoal) === goalKey
       const sameProg = norm(targetRow.programName) === progKey
       const updatedEntry: FlatSasaranInputRow = {
@@ -677,39 +835,11 @@ export function InputSasaranKinerja({
       }
       if (sameGoal && sameProg) {
         nextFlatRows = currentRows.map((item, idx) =>
-          idx === modalState.rowIndex ? updatedEntry : item,
+          idx === editIdx ? updatedEntry : item,
         )
       } else {
-        // Item 11: Keep repeated SS/Program blocks contiguous after edit so merge cells stay aligned across grid, export, and print
-        const withoutTarget = currentRows.filter(
-          (_, idx) => idx !== modalState.rowIndex,
-        )
-        let insertAt = modalState.rowIndex
-        let lastMatchingGoalProg = -1
-        let lastMatchingGoal = -1
-        for (let i = 0; i < withoutTarget.length; i++) {
-          if (norm(withoutTarget[i].strategicGoal) === goalKey) {
-            lastMatchingGoal = i
-            if (norm(withoutTarget[i].programName) === progKey) {
-              lastMatchingGoalProg = i
-            }
-          }
-        }
-        if (lastMatchingGoalProg >= 0) {
-          insertAt = lastMatchingGoalProg + 1
-          updatedEntry.criteriaId = withoutTarget[lastMatchingGoalProg].criteriaId
-          updatedEntry.strategyId = withoutTarget[lastMatchingGoalProg].strategyId
-          updatedEntry.programId = withoutTarget[lastMatchingGoalProg].programId
-        } else if (lastMatchingGoal >= 0) {
-          insertAt = lastMatchingGoal + 1
-          updatedEntry.criteriaId = withoutTarget[lastMatchingGoal].criteriaId
-          updatedEntry.strategyId = withoutTarget[lastMatchingGoal].strategyId
-        }
-        nextFlatRows = insertItemAt(
-          withoutTarget,
-          Math.min(insertAt, withoutTarget.length),
-          updatedEntry,
-        )
+        const withoutTarget = currentRows.filter((_, idx) => idx !== editIdx)
+        nextFlatRows = insertRowGrouped(withoutTarget, updatedEntry)
       }
     } else if (
       modalState.mode === "addSasaranToProgram" &&
@@ -733,8 +863,8 @@ export function InputSasaranKinerja({
         bulanSelesai: bSelesai,
         keterangan: ket,
       }
-      let insertAt = modalState.rowIndex + 1
       if (sameGoal && sameProg) {
+        let insertAt = modalState.rowIndex + 1
         while (
           insertAt < currentRows.length &&
           norm(currentRows[insertAt].strategicGoal) === goalKey &&
@@ -742,8 +872,10 @@ export function InputSasaranKinerja({
         ) {
           insertAt += 1
         }
+        nextFlatRows = insertItemAt(currentRows, insertAt, newEntry)
+      } else {
+        nextFlatRows = insertRowGrouped(currentRows, newEntry)
       }
-      nextFlatRows = insertItemAt(currentRows, insertAt, newEntry)
     } else {
       const newEntry: FlatSasaranInputRow = {
         strategicGoalId: resolvedGoalId,
@@ -755,32 +887,7 @@ export function InputSasaranKinerja({
         bulanSelesai: bSelesai,
         keterangan: ket,
       }
-
-      let insertAt = currentRows.length
-      if (goalKey && progKey) {
-        let lastMatchingGoalProg = -1
-        let lastMatchingGoal = -1
-        for (let i = 0; i < currentRows.length; i++) {
-          if (norm(currentRows[i].strategicGoal) === goalKey) {
-            lastMatchingGoal = i
-            if (norm(currentRows[i].programName) === progKey) {
-              lastMatchingGoalProg = i
-            }
-          }
-        }
-        if (lastMatchingGoalProg >= 0) {
-          insertAt = lastMatchingGoalProg + 1
-          newEntry.criteriaId = currentRows[lastMatchingGoalProg].criteriaId
-          newEntry.strategyId = currentRows[lastMatchingGoalProg].strategyId
-          newEntry.programId = currentRows[lastMatchingGoalProg].programId
-        } else if (lastMatchingGoal >= 0) {
-          insertAt = lastMatchingGoal + 1
-          newEntry.criteriaId = currentRows[lastMatchingGoal].criteriaId
-          newEntry.strategyId = currentRows[lastMatchingGoal].strategyId
-        }
-      }
-
-      nextFlatRows = insertItemAt(currentRows, insertAt, newEntry)
+      nextFlatRows = insertRowGrouped(currentRows, newEntry)
     }
 
     const nextCriteria = rebuildCriteriaFromFlatRows(nextFlatRows)
@@ -883,6 +990,34 @@ export function InputSasaranKinerja({
       return false
     }
 
+    const normSubmit = (val: string) =>
+      val.trim().replace(/\s+/g, " ").toLowerCase()
+    const normSubmitOpt = (val: string) => {
+      const clean = normSubmit(val)
+      return clean === "-" ? "" : clean
+    }
+    const seenSubmitKeys = new Map<string, number>()
+    for (const row of flatRows) {
+      const dupKey = [
+        normSubmit(row.strategicGoal),
+        normSubmit(row.programName),
+        normSubmit(row.sasaranText),
+        normSubmitOpt(row.keterangan),
+      ].join("||")
+      const prevRow = seenSubmitKeys.get(dupKey)
+      if (prevRow !== undefined) {
+        setPreviewOpen(false)
+        setPrintPreviewRecord(null)
+        notify(
+          `Baris #${row.rowNumber} duplikat persis dengan baris #${prevRow} (Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan sama). Hapus atau ubah salah satu baris terlebih dahulu.`,
+          "error",
+        )
+        window.scrollTo({ top: 0, behavior: "smooth" })
+        return false
+      }
+      seenSubmitKeys.set(dupKey, row.rowNumber)
+    }
+
     const uniqueGoals = new Set(
       flatRows.map((r) => r.strategicGoal.trim().toLowerCase()),
     ).size
@@ -908,7 +1043,9 @@ export function InputSasaranKinerja({
   }
 
   const commitSubmit = async () => {
-    setConfirmInfo(null)
+    if (submittingRef.current) return false
+    submittingRef.current = true
+    setSubmitting(true)
     setPreviewOpen(false)
     setPrintPreviewRecord(null)
 
@@ -937,6 +1074,8 @@ export function InputSasaranKinerja({
       parentUnit: unit,
       subUnit: subUnit || unit,
       sentAt,
+      submittedAt: nowIso,
+      firstSubmittedAt: priorRevisionRecord?.firstSubmittedAt ?? nowIso,
       updatedAt: nowIso,
       status: "Menunggu",
       progress: 100,
@@ -971,49 +1110,63 @@ export function InputSasaranKinerja({
       periodLabel: submittedRecord.period,
     })
 
-    const saved = await saveStateNow(
-      (current) => {
-        const removedDraftIds: Record<string, string> = {}
-        const remaining = current.records.filter((r) => {
-          const shouldDrop =
-            r.type === "Sasaran Kinerja" &&
-            (r.status === "Draf" ||
-              r.status === "Revisi" ||
-              r.id === standardizedId) &&
-            r.period === submittedRecord.period &&
-            recordMatchesUnitCode(r, subUnit)
-          if (shouldDrop && r.id !== standardizedId) {
-            removedDraftIds[r.id] = nowIso
+    let saved: { ok: boolean; error?: string }
+    try {
+      saved = await saveStateNow(
+        (current) => {
+          const removedDraftIds: Record<string, string> = {}
+          const remaining = current.records.filter((r) => {
+            const shouldDrop =
+              r.type === "Sasaran Kinerja" &&
+              (r.status === "Draf" ||
+                r.status === "Revisi" ||
+                r.id === standardizedId) &&
+              r.period === submittedRecord.period &&
+              recordMatchesUnitCode(r, subUnit)
+            if (shouldDrop && r.id !== standardizedId) {
+              removedDraftIds[r.id] = nowIso
+            }
+            return !shouldDrop
+          })
+          if (activeDraftId && activeDraftId !== standardizedId) {
+            removedDraftIds[activeDraftId] = nowIso
           }
-          return !shouldDrop
-        })
-        if (activeDraftId && activeDraftId !== standardizedId) {
-          removedDraftIds[activeDraftId] = nowIso
-        }
-        const nextDeletedRecords = {
-          ...(current.deletedRecordIds ?? {}),
-          ...removedDraftIds,
-        }
-        delete nextDeletedRecords[standardizedId]
-        return {
-          ...current,
-          targetDraft: false,
-          records: promoteDraftToSubmitted(
-            remaining,
-            activeDraftId,
-            submittedRecord,
-          ),
-          deletedRecordIds: nextDeletedRecords,
-          notifications: appendNotifications(current.notifications, adminNotif),
-        }
-      },
-      {
-        action: priorRevisionRecord ? "sk_resubmitted" : "sk_submitted",
-        entityType: "document",
-        entityId: standardizedId,
-        summary: `${unitLabel} mengirim ${submittedRecord.title} ke antrean verifikasi Admin.`,
-      },
-    )
+          const nextDeletedRecords = {
+            ...(current.deletedRecordIds ?? {}),
+            ...removedDraftIds,
+          }
+          delete nextDeletedRecords[standardizedId]
+          const clearedNotifs = markNotificationsActedForRecord(
+            current.notifications,
+            standardizedId,
+            ["revision_requested", "validation_cancelled"],
+            "staff",
+            subUnit || unit,
+          )
+          return {
+            ...current,
+            targetDraft: false,
+            records: promoteDraftToSubmitted(
+              remaining,
+              activeDraftId,
+              submittedRecord,
+            ),
+            deletedRecordIds: nextDeletedRecords,
+            notifications: appendNotifications(clearedNotifs, adminNotif),
+          }
+        },
+        {
+          action: priorRevisionRecord ? "sk_resubmitted" : "sk_submitted",
+          entityType: "document",
+          entityId: standardizedId,
+          summary: `${unitLabel} mengirim ${submittedRecord.title} ke antrean verifikasi Admin.`,
+        },
+      )
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
+      setConfirmInfo(null)
+    }
 
     if (!saved.ok) {
       notify(
@@ -1299,9 +1452,20 @@ export function InputSasaranKinerja({
               {annualPrereq.status === "approved"
                 ? "Seluruh program kerja telah disinkronisasi otomatis ke lembar kerja Laporan Triwulan unit Anda."
                 : annualPrereq.status === "revision"
-                  ? "Data sebelumnya telah dimuat ulang. Perbaiki baris terkait di bawah lalu kirim ulang dokumen, atau periksa catatan lengkap di Riwayat."
+                  ? "Data sebelumnya telah dimuat ulang. Perbaiki baris terkait di bawah lalu kirim ulang dokumen."
                   : `Dokumen (${formatDisplayDocumentCode(annualPrereq.latestRecord)}) sedang dalam antrean pemeriksaan Admin.`}
             </span>
+            {annualPrereq.status === "revision" &&
+              activeRevisionInfo &&
+              activeRevisionInfo.entries.length > 0 && (
+                <ul className="sk-revision-note-list">
+                  {activeRevisionInfo.entries.map((entry, i) => (
+                    <li key={`${entry.rowNumber ?? "g"}-${i}`}>
+                      <strong>{entry.label}:</strong> {entry.note}
+                    </li>
+                  ))}
+                </ul>
+              )}
           </div>
           <div className="prerequisite-banner-actions">
             {annualPrereq.status === "approved" && onOpenTriwulan && (
@@ -1445,12 +1609,17 @@ export function InputSasaranKinerja({
                     row.strategicGoalId,
                     row.strategicGoal,
                   )
+                  const rowRevNotes =
+                    !isShowingApprovedView && activeRevisionInfo
+                      ? (activeRevisionInfo.rowNotes.get(row.rowNumber) ?? [])
+                      : []
                   return (
                     <tr
-                      key={`${row.sasaranId}-${row.rowNumber}`}
+                      key={row.sasaranId || `row-${idx}`}
                       className={[
                         "matrix-clickable-row",
                         rowInvalid && "is-row-invalid",
+                        rowRevNotes.length > 0 && "is-row-revision",
                       ]
                         .filter(Boolean)
                         .join(" ")}
@@ -1500,6 +1669,12 @@ export function InputSasaranKinerja({
                       </td>
                       <td className="col-notes">
                         <span>{row.keterangan || "-"}</span>
+                        {rowRevNotes.length > 0 && (
+                          <div className="sk-inline-revision-note" role="note">
+                            <strong>Catatan Revisi:</strong>{" "}
+                            <span>{rowRevNotes.join(" · ")}</span>
+                          </div>
+                        )}
                       </td>
                       <td
                         className="col-actions"
@@ -1689,6 +1864,27 @@ export function InputSasaranKinerja({
                     <span>{modalError}</span>
                   </div>
                 )}
+
+                {modalState.mode === "edit" &&
+                  activeRevisionInfo &&
+                  typeof modalState.rowIndex === "number" &&
+                  (() => {
+                    const specificNotes =
+                      activeRevisionInfo.rowNotes.get(modalState.rowIndex + 1) ??
+                      []
+                    if (specificNotes.length === 0) return null
+                    return (
+                      <div className="triwulan-modal-revision-note" role="note">
+                        <Icon name="alert" size={16} />
+                        <div>
+                          <strong>
+                            Catatan Verifikator ({activeRevisionInfo.actor})
+                          </strong>
+                          <span>{specificNotes.join(" · ")}</span>
+                        </div>
+                      </div>
+                    )
+                  })()}
 
                 {modalState.mode === "addSasaranToProgram" ? (
                   <div className="locked-program-context-box">
@@ -2113,8 +2309,13 @@ export function InputSasaranKinerja({
 
       <SubmitConfirmModal
         info={confirmInfo}
-        onCancel={() => setConfirmInfo(null)}
-        onConfirm={commitSubmit}
+        busy={submitting}
+        onCancel={() => {
+          if (!submitting) setConfirmInfo(null)
+        }}
+        onConfirm={() => {
+          void commitSubmit()
+        }}
       />
       <SubmitSuccessModal
         info={successInfo}

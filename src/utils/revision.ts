@@ -301,13 +301,21 @@ export function validateRevisionEdits(
 
   if (record.type === "Sasaran Kinerja" && preview.criteriaData?.length) {
     let rowNum = 0
+    const norm = (val?: string) =>
+      (val ?? "").trim().replace(/\s+/g, " ").toLowerCase()
+    const normOpt = (val?: string) => {
+      const clean = norm(val)
+      return clean === "-" ? "" : clean
+    }
+    const seenRowKeys = new Map<string, number>()
     for (const c of preview.criteriaData) {
       for (const st of c.strategies ?? [c.strategy]) {
         for (const prog of st.programs) {
           const list = prog.sasaranList ?? []
           for (const sas of list) {
             rowNum += 1
-            if (!(st.name || c.name || "").trim()) {
+            const goalName = (st.name || c.name || "").trim()
+            if (!goalName) {
               return `Baris #${rowNum}: Sasaran Strategis wajib diisi.`
             }
             if (!prog.name.trim()) {
@@ -327,6 +335,17 @@ export function validateRevisionEdits(
             ) {
               return `Baris #${rowNum}: Bulan selesai tidak boleh lebih awal dari bulan mulai.`
             }
+            const dupKey = [
+              norm(goalName),
+              norm(prog.name),
+              norm(sas.sasaran),
+              normOpt(sas.keterangan),
+            ].join("||")
+            const firstRow = seenRowKeys.get(dupKey)
+            if (firstRow !== undefined) {
+              return `Baris #${rowNum}: Duplikat persis dengan baris #${firstRow} (Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan sama).`
+            }
+            seenRowKeys.set(dupKey, rowNum)
           }
         }
       }

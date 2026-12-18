@@ -302,6 +302,7 @@ export function parseStoredSession(raw: string | null): AuthSession | null {
           hierarchyPath: parsed.hierarchyPath,
           monitoredSubUnits: parsed.monitoredSubUnits,
           loggedInAt: parsed.loggedInAt,
+          serverAuthenticated: true,
         }
       }
     }
@@ -537,11 +538,37 @@ export function recordBelongsToMonitoredChild(
 ): boolean {
   if (!session || session.role !== "pimpinan") return false
   if (record.status === "Draf") return false
-  const monitored =
-    session.monitoredSubUnits ?? getDescendantUnitIds(session.subUnit)
-  if (monitored.length === 0) return false
+  const canonicalSession =
+    getOrganizationNode(session.subUnit)?.id.toLowerCase() ??
+    (session.subUnit || "").trim().toLowerCase()
   const recSub = resolveCanonicalRecordSubUnit(record)
-  return monitored.some((childId) => childId.toLowerCase() === recSub)
+  if (!recSub || recSub === canonicalSession) return false
+  if (canonicalSession === "rektor") return true
+
+  const monitored = Array.from(
+    new Set([
+      ...(session.monitoredSubUnits ?? []),
+      ...getDescendantUnitIds(session.subUnit),
+    ]),
+  )
+  if (monitored.length === 0) return false
+  const monitoredLower = new Set(
+    monitored.map((childId) =>
+      (getOrganizationNode(childId)?.id ?? childId).trim().toLowerCase(),
+    ),
+  )
+  if (monitoredLower.has(recSub)) return true
+  if (record.parentUnit?.trim()) {
+    const recParent = (
+      getOrganizationNode(record.parentUnit)?.id ?? record.parentUnit
+    )
+      .trim()
+      .toLowerCase()
+    if (recParent === canonicalSession || monitoredLower.has(recParent)) {
+      return true
+    }
+  }
+  return false
 }
 
 export function canEditRecordForSession(

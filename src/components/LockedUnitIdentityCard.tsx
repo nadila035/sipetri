@@ -22,7 +22,7 @@ export function formatUnitHierarchyDisplay(
       ? hierarchyParts.join(" > ")
       : unit && unit !== primaryUnit
         ? unit
-        : session?.tierLabel || "Sesi Unit Terkunci"
+        : session?.tierLabel || "Unit Terverifikasi"
   return { primaryUnit, hierarchySubtitle }
 }
 
@@ -39,9 +39,18 @@ export function getUnitBreadcrumbParts(
       ? session.hierarchyPath
       : []
   if (path.length > 0) {
+    const activeUnit = path[path.length - 1] || unitLabel || "-"
+    const seen = new Set<string>([activeUnit.toLowerCase()])
+    const ancestors: string[] = []
+    for (const part of path.slice(0, -1)) {
+      const clean = part.trim()
+      if (!clean || seen.has(clean.toLowerCase())) continue
+      seen.add(clean.toLowerCase())
+      ancestors.push(clean)
+    }
     return {
-      ancestors: path.slice(0, -1),
-      activeUnit: path[path.length - 1] || unitLabel || "-",
+      ancestors,
+      activeUnit,
     }
   }
   const active = unitLabel || "-"

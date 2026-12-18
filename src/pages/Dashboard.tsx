@@ -6,7 +6,10 @@ import {
   getDeadlineCardModel,
   getPeriodState,
 } from "../utils/workflow"
-import { summarizeQuarterRealCondition } from "../utils/statusRules"
+import {
+  realStatusCssTone,
+  summarizeQuarterRealCondition,
+} from "../utils/statusRules"
 import { extractDashboardAnnualMetrics } from "../utils/drafts"
 import {
   computeUnitQuarterAchievement,
@@ -33,6 +36,7 @@ import {
 } from "../utils/leaderMonitor"
 import {
   collectLateTriwulanItems,
+  computeMonitoringSummaryCounts,
   isQuarterClosedForUnsubmittedTrigger,
 } from "../utils/lateMonitoring"
 import { refreshScrollLayout } from "../utils/useMotion"
@@ -263,24 +267,17 @@ export function Dashboard({
     records: data.records,
     periods: data.periods,
     year,
+    activeYear: data.year,
     activeQuarter: quarter,
+    deletedYears: data.deletedYears,
     sessionSubUnit: lockedOrg.subUnit,
     nowMs,
   })
-  const overduePendingCount = lateItems.filter(
-    (item) =>
-      item.lateTrigger !== "unsubmitted_period" &&
-      (item.realStatus === "Tidak Terselesaikan" ||
-        item.realStatus === "Belum Selesai dan Terlewat"),
-  ).length
-  const unsubmittedPeriodCount = lateItems.filter(
-    (item) => item.lateTrigger === "unsubmitted_period",
-  ).length
-  const completedLateCount = lateItems.filter(
-    (item) =>
-      item.realStatus === "Selesai Terlambat" ||
-      item.lateStatus === "Pencapaian Terlambat",
-  ).length
+  const lateCounts = computeMonitoringSummaryCounts(lateItems)
+  const overduePendingCount = lateCounts.attentionCount
+  const incompleteTargetCount = lateCounts.incompleteCount
+  const unsubmittedPeriodCount = lateCounts.unsubmittedCount
+  const completedLateCount = lateCounts.completedLateCount
 
   const annualRecord = unitRecords.find(
     (record) =>
@@ -442,9 +439,10 @@ export function Dashboard({
         quarter,
         year,
         periods: data.periods,
+        strategicGoals: data.strategicGoals ?? [],
         nowMs,
       }),
-    [activeConditionRecord, quarter, year, data.periods, nowMs],
+    [activeConditionRecord, quarter, year, data.periods, data.strategicGoals, nowMs],
   )
 
   const annualRawStatus =
@@ -710,7 +708,11 @@ export function Dashboard({
             <span>
               {isPimpinan
                 ? `Pimpinan · ${lockedOrg.subUnit || lockedOrg.unitLabel}`
-                : `${lockedOrg.unit} · ${lockedOrg.subUnit || lockedOrg.unitLabel}`}
+                : lockedOrg.unit &&
+                    lockedOrg.subUnit &&
+                    lockedOrg.unit.toLowerCase() !== lockedOrg.subUnit.toLowerCase()
+                  ? `${lockedOrg.unit} · ${lockedOrg.subUnit}`
+                  : lockedOrg.subUnit || lockedOrg.unitLabel}
             </span>
             <span className="welcome-meta-divider" aria-hidden="true">
               •
@@ -836,12 +838,10 @@ export function Dashboard({
             }
           >
             {overduePendingCount > 0
-              ? `${overduePendingCount} item butuh tindak lanjut${unsubmittedPeriodCount > 0 ? ` · ${unsubmittedPeriodCount} tidak terlaporkan` : ""}`
-              : unsubmittedPeriodCount > 0
-                ? `${unsubmittedPeriodCount} periode tidak terlaporkan`
-                : completedLateCount > 0
-                  ? `${completedLateCount} selesai terlambat`
-                  : "Semua sasaran sesuai jadwal"}
+              ? `${incompleteTargetCount} tidak terselesaikan${unsubmittedPeriodCount > 0 ? ` · ${unsubmittedPeriodCount} tidak terlaporkan` : ""}`
+              : completedLateCount > 0
+                ? `${completedLateCount} selesai terlambat`
+                : "Semua sasaran sesuai jadwal"}
           </small>
         </article>
 
@@ -1167,6 +1167,48 @@ export function Dashboard({
               ))}
             </ul>
           )}
+
+          {activeConditionSummary.perSs.length > 0 && (
+            <div className="dash-real-condition-box" aria-label="Kondisi nyata per Sasaran Strategis dan Sasaran">
+              <div className="dash-real-condition-head">
+                <strong>Kondisi Nyata TW {quarter} ({activeConditionSummary.total} sasaran)</strong>
+                <span>{activeConditionSummary.summaryText}</span>
+              </div>
+              <div className="dash-ss-condition-grid">
+                {activeConditionSummary.perSs.map((ss) => (
+                  <div className="dash-ss-condition-card" key={`${ss.ssCode}-${ss.strategicGoal}`}>
+                    <div className="dash-ss-condition-top">
+                      <code>{ss.ssCode}</code>
+                      <b>
+                        {ss.selesai + ss.selesaiTerlambat}/{ss.total} selesai
+                      </b>
+                    </div>
+                    <p title={ss.strategicGoal}>{ss.strategicGoal}</p>
+                    <small>{ss.summaryText || `${ss.total} sasaran`}</small>
+                  </div>
+                ))}
+              </div>
+              {activeConditionSummary.perSasaran.length > 0 && (
+                <ul className="dash-sasaran-condition-list">
+                  {activeConditionSummary.perSasaran.map((item) => (
+                    <li key={item.id}>
+                      <code>{item.ssCode}</code>
+                      <div className="dash-sasaran-condition-copy">
+                        <strong>{item.target}</strong>
+                        <small>{item.program} · Target TW {item.targetQuarter}</small>
+                      </div>
+                      <span className="dash-sasaran-condition-pct">
+                        {formatCapaianPercent(item.percentage)}
+                      </span>
+                      <span className={`dash-real-status-pill is-${realStatusCssTone(item.realStatus)}`}>
+                        {item.realStatus}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </section>
 
         <div className="unit-side-stack">
@@ -1199,7 +1241,7 @@ export function Dashboard({
                       (activeQuarterSubmitted.status === "Menunggu" ||
                         activeQuarterSubmitted.status === "Disetujui")
                       ? `Laporan Triwulan ${quarter} berstatus ${activeQuarterSubmitted.status === "Disetujui" ? "Sudah Dilaporkan" : formatStatusLabel(activeQuarterSubmitted.status)}.`
-                      : `Masih terdapat ${Math.max(0, activeQuarterTotalRows - activeQuarterFilledRows)} baris program yang belum diisi progresnya.`}
+                      : `Masih terdapat ${Math.max(0, activeQuarterTotalRows - activeQuarterFilledRows)} baris sasaran yang belum diisi progresnya.`}
               </p>
               <button
                 type="button"
@@ -1452,8 +1494,11 @@ export function Dashboard({
                 </span>
               </div>
               <p>
-                Ringkasan progres {monitoredSubUnits.length} unit di bawah
-                naungan {session?.subUnit} · SK {monitoringYear}:{" "}
+                Ringkasan progres{" "}
+                {leaderMonitoringSummary.isInstitutionWide
+                  ? `${leaderMonitoringSummary.coverage.expected} unit pelapor (termasuk ${session?.subUnit})`
+                  : `${monitoredSubUnits.length} unit di bawah naungan ${session?.subUnit}`}{" "}
+                · SK {monitoringYear}:{" "}
                 <strong>
                   {childAnnualSubmittedUnits}/{monitoredSubUnits.length}
                 </strong>{" "}

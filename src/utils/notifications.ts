@@ -7,6 +7,7 @@ import type {
   NotificationTargetScope,
 } from "../types/index.ts"
 import {
+  getOrganizationNode,
   parseSentAtTimestamp,
   reportingCoverage,
   reportingUnits,
@@ -106,7 +107,11 @@ export type DisplayNotification = {
 
 export function formatRecordUnitLabel(record: Pick<HistoryRecord, "unit" | "parentUnit" | "subUnit">): string {
   const org = resolveOrganization(record)
-  if (org) return `${org.parentUnit} · ${org.subUnit}`
+  if (org) {
+    return org.parentUnit === org.subUnit
+      ? org.subUnit
+      : `${org.parentUnit} · ${org.subUnit}`
+  }
   return record.subUnit || record.unit || "-"
 }
 
@@ -264,13 +269,85 @@ export function acknowledgeStoredNotifications(
       }
     }
     if (item.read && item.acknowledgedAt) return item
+    const nextReadBy =
+      cleanUnit && item.category === "admin_reminder"
+        ? Array.from(new Set([...(item.readByUnits ?? []), cleanUnit]))
+        : item.readByUnits
+    const nextAckMap =
+      cleanUnit && item.category === "admin_reminder"
+        ? {
+            ...(item.acknowledgedByUnits ?? {}),
+            [cleanUnit]: item.acknowledgedByUnits?.[cleanUnit] ?? {
+              at: acknowledgedAt,
+              by: cleanActor,
+            },
+          }
+        : item.acknowledgedByUnits
     return {
       ...item,
       read: true,
       acknowledgedAt: item.acknowledgedAt ?? acknowledgedAt,
       acknowledgedBy: item.acknowledgedBy ?? cleanActor,
+      ...(nextReadBy ? { readByUnits: nextReadBy } : {}),
+      ...(nextAckMap ? { acknowledgedByUnits: nextAckMap } : {}),
     }
   })
+}
+
+export function markNotificationsActedForRecord(
+  list: AppNotification[] | undefined,
+  recordId: string,
+  categories: NotificationCategory[],
+  recipient: NotificationRecipient,
+  unitKey?: string | null,
+): AppNotification[] {
+  if (!recordId || categories.length === 0) return list ?? []
+  const catSet = new Set(categories)
+  const matchingIds = (list ?? [])
+    .filter(
+      (item) =>
+        item.recipient === recipient &&
+        item.recordId === recordId &&
+        catSet.has(item.category),
+    )
+    .map((item) => item.id)
+  if (matchingIds.length === 0) return list ?? []
+  return markStoredNotificationsRead(list, recipient, matchingIds, unitKey)
+}
+
+export function extractRevisionNotePreview(
+  recordOrNotes:
+    | Pick<HistoryRecord, "items" | "reviews">
+    | Record<string, string>,
+  maxSnippets = 2,
+): { count: number; snippet: string } {
+  const collected: string[] = []
+  const seen = new Set<string>()
+  const pushNote = (raw?: string) => {
+    const clean = (raw ?? "").trim().replace(/\s+/g, " ")
+    if (!clean || seen.has(clean.toLowerCase())) return
+    seen.add(clean.toLowerCase())
+    collected.push(clean)
+  }
+  if ("items" in recordOrNotes && Array.isArray(recordOrNotes.items)) {
+    const rec = recordOrNotes as Pick<HistoryRecord, "items" | "reviews">
+    const latestReview = rec.reviews?.[rec.reviews.length - 1]
+    if (latestReview?.notes) {
+      for (const val of Object.values(latestReview.notes)) pushNote(val)
+    }
+    for (const item of rec.items) pushNote(item.note)
+  } else {
+    for (const val of Object.values(recordOrNotes as Record<string, string>)) {
+      pushNote(val)
+    }
+  }
+  if (collected.length === 0) return { count: 0, snippet: "" }
+  const shown = collected
+    .slice(0, maxSnippets)
+    .map((txt) => (txt.length > 90 ? `${txt.slice(0, 87)}...` : txt))
+  const extra =
+    collected.length > maxSnippets ? ` (+${collected.length - maxSnippets} catatan lainnya)` : ""
+  return { count: collected.length, snippet: `"${shown.join('"; "')}"${extra}` }
 }
 
 export function resolveTargetUnitsForScope({
@@ -297,7 +374,11 @@ export function resolveTargetUnitsForScope({
       periods,
       year,
       activeQuarter: quarter,
-    })
+    }).filter(
+      (item) =>
+        item.realStatus !== "Selesai Terlambat" &&
+        item.lateStatus !== "Pencapaian Terlambat",
+    )
     return Array.from(new Set(entries.map((item) => item.subUnit)))
   }
   if (scope === "missing_report") {
@@ -306,9 +387,11 @@ export function resolveTargetUnitsForScope({
       .map((row) => row.subUnit)
   }
   if (scope === "revision_only") {
+    const yearRe = year && /^\d{4}$/.test(year) ? new RegExp(`\\b${year}\\b`) : null
     const seen = new Set<string>()
     for (const record of records) {
       if (record.status !== "Revisi") continue
+      if (yearRe && !yearRe.test(record.period)) continue
       const unitCode =
         resolveOrganization(record)?.subUnit || record.subUnit || record.unit
       if (unitCode?.trim()) {
@@ -377,7 +460,10 @@ export function createAdminReminderNotification(input: {
     return { ok: false, error: "Isi pesan pengingat wajib diisi." }
   }
   if (
-    (targetScope === "specific_units" || targetScope === "overdue_units") &&
+    (targetScope === "specific_units" ||
+      targetScope === "overdue_units" ||
+      targetScope === "missing_report" ||
+      targetScope === "revision_only") &&
     targetUnits.length === 0
   ) {
     return {
@@ -385,7 +471,11 @@ export function createAdminReminderNotification(input: {
       error:
         targetScope === "overdue_units"
           ? "Belum ada unit yang memiliki pekerjaan tidak terselesaikan pada periode ini."
-          : "Pilih minimal satu unit tujuan untuk pengingat khusus.",
+          : targetScope === "missing_report"
+            ? "Seluruh unit sudah melapor pada periode ini (0 penerima)."
+            : targetScope === "revision_only"
+              ? "Tidak ada unit berstatus Revisi pada periode ini (0 penerima)."
+              : "Pilih minimal satu unit tujuan untuk pengingat khusus.",
     }
   }
   if (expiresAt && !Number.isFinite(deadlineCutoff(expiresAt))) {
@@ -467,14 +557,42 @@ export function collectActiveStaffReminders({
   const priorityRank = (priority?: NotificationPriority) =>
     priority === "urgent" ? 2 : priority === "important" ? 1 : 0
 
+  const normalizedUnit = (
+    getOrganizationNode(unitKey ?? "")?.id ?? (unitKey ?? "")
+  )
+    .trim()
+    .toLowerCase()
+
   return (storedNotifications ?? [])
-    .filter(
-      (item) =>
-        item.recipient === "staff" &&
-        !isNotificationReadForUnit(item, unitKey) &&
-        priorityRank(item.priority) > 0 &&
-        isAdminReminderActive(item, nowMs),
-    )
+    .filter((item) => {
+      if (item.recipient !== "staff") return false
+      if (isNotificationReadForUnit(item, unitKey)) return false
+      if (priorityRank(item.priority) <= 0) return false
+      if (!isAdminReminderActive(item, nowMs)) return false
+      if (normalizedUnit) {
+        if (item.targetUnit?.trim()) {
+          const targetNorm = (
+            getOrganizationNode(item.targetUnit)?.id ?? item.targetUnit
+          )
+            .trim()
+            .toLowerCase()
+          if (targetNorm !== normalizedUnit) return false
+        }
+        if (
+          item.targetScope &&
+          item.targetScope !== "all" &&
+          Array.isArray(item.targetUnits)
+        ) {
+          if (item.targetUnits.length === 0) return false
+          const hit = item.targetUnits.some((u) => {
+            const norm = (getOrganizationNode(u)?.id ?? u).trim().toLowerCase()
+            return norm === normalizedUnit
+          })
+          if (!hit) return false
+        }
+      }
+      return true
+    })
     .sort((a, b) => {
       const rankDiff = priorityRank(b.priority) - priorityRank(a.priority)
       if (rankDiff !== 0) return rankDiff
@@ -672,7 +790,11 @@ export function collectRecipientNotifications({
   legacyReadKeys?: string[]
   nowMs?: number
 }): DisplayNotification[] {
-  const normalizedSub = sessionSubUnit?.trim().toLowerCase() ?? ""
+  const normalizedSub = (
+    getOrganizationNode(sessionSubUnit ?? "")?.id ?? (sessionSubUnit ?? "")
+  )
+    .trim()
+    .toLowerCase()
   const scopedRecords =
     recipient === "staff" && normalizedSub
       ? records.filter((r) => {
@@ -693,11 +815,13 @@ export function collectRecipientNotifications({
       return false
     }
     if (recipient === "staff" && normalizedSub) {
-      if (
-        item.targetUnit?.trim() &&
-        item.targetUnit.trim().toLowerCase() !== normalizedSub
-      ) {
-        return false
+      if (item.targetUnit?.trim()) {
+        const targetNorm = (
+          getOrganizationNode(item.targetUnit)?.id ?? item.targetUnit
+        )
+          .trim()
+          .toLowerCase()
+        if (targetNorm !== normalizedSub) return false
       }
       if (
         item.targetScope &&
@@ -705,9 +829,10 @@ export function collectRecipientNotifications({
         Array.isArray(item.targetUnits)
       ) {
         if (item.targetUnits.length === 0) return false
-        const hit = item.targetUnits.some(
-          (u) => u.trim().toLowerCase() === normalizedSub,
-        )
+        const hit = item.targetUnits.some((u) => {
+          const norm = (getOrganizationNode(u)?.id ?? u).trim().toLowerCase()
+          return norm === normalizedSub
+        })
         if (!hit) return false
       }
     }
@@ -736,8 +861,27 @@ export function collectRecipientNotifications({
 
   for (const item of explicitForRecipient) {
     const rec = item.recordId ? recordById.get(item.recordId) : undefined
+    const itemTs = Date.parse(item.createdAt || "") || 0
+    const recTs = rec
+      ? (rec.updatedAt ? Date.parse(rec.updatedAt) : 0) ||
+        parseSentAtTimestamp(rec.sentAt)
+      : 0
+    const isActedSuperseded = Boolean(
+      rec &&
+        ((recipient === "admin" &&
+          (item.category === "document_submitted" ||
+            item.category === "revision_resubmitted") &&
+          rec.status !== "Menunggu") ||
+          (recipient === "staff" &&
+            (item.category === "revision_requested" ||
+              item.category === "validation_cancelled") &&
+            (rec.status === "Disetujui" ||
+              (rec.status === "Menunggu" && recTs > itemTs)))),
+    )
     const isRead =
-      isNotificationReadForUnit(item, sessionSubUnit) || legacySet.has(item.id)
+      isNotificationReadForUnit(item, sessionSubUnit) ||
+      legacySet.has(item.id) ||
+      isActedSuperseded
     results.push({
       notification: { ...item, read: isRead },
       isRead,
@@ -765,6 +909,8 @@ export function collectRecipientNotifications({
           : record.items.filter((i) => i.needsRevision).length
       const category: NotificationCategory =
         record.status === "Revisi" ? "revision_requested" : "document_approved"
+      const notePreview =
+        record.status === "Revisi" ? extractRevisionNotePreview(record) : { count: 0, snippet: "" }
       const notification: AppNotification = {
         id: `legacy-staff-${record.id}-${record.status}`,
         recipient: "staff",
@@ -772,9 +918,11 @@ export function collectRecipientNotifications({
         title: record.title,
         message:
           record.status === "Revisi"
-            ? revisionCount > 0
-              ? `${revisionCount} catatan indikator perlu diperbaiki`
-              : "Periksa catatan indikator dari Admin"
+            ? notePreview.count > 0
+              ? `${notePreview.count} catatan revisi: ${notePreview.snippet}`
+              : revisionCount > 0
+                ? `${revisionCount} catatan indikator perlu diperbaiki`
+                : "Periksa catatan indikator dari Admin"
             : `${formatRecordUnitLabel(record)} · ${record.period} selesai diverifikasi`,
         actor: latestReview?.actor || "Admin",
         createdAt: latestReview?.at || record.sentAt,

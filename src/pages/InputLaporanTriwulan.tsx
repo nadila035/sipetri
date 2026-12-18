@@ -88,6 +88,7 @@ import {
   appendNotifications,
   createAppNotification,
   formatRecordUnitLabel,
+  markNotificationsActedForRecord,
 } from "../utils/notifications"
 import { parseSentAtTimestamp } from "../utils/organizations"
 import type {
@@ -294,6 +295,7 @@ export function InputLaporanTriwulan({
   >([])
   const [confirmClearObstaclesAt100, setConfirmClearObstaclesAt100] =
     useState(false)
+  const [confirmRemoveEvidence, setConfirmRemoveEvidence] = useState(false)
   const [evidencePreview, setEvidencePreview] =
     useState<EvidencePreviewTarget | null>(null)
   const [detailRow, setDetailRow] = useState<FlatTriwulanRow | null>(null)
@@ -304,15 +306,28 @@ export function InputLaporanTriwulan({
     useState<HistoryRecord | null>(null)
   const [confirmInfo, setConfirmInfo] = useState<SubmitConfirmInfo | null>(null)
   const [successInfo, setSuccessInfo] = useState<SubmitSuccessInfo | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
 
   const closeRowModal = () => {
     setModalState(null)
     setModalError("")
     setPendingRemovedEvidenceIds([])
     setConfirmClearObstaclesAt100(false)
+    setConfirmRemoveEvidence(false)
   }
 
-  useDialog(Boolean(modalState) && !evidencePreview, closeRowModal, ".triwulan-row-modal-overlay")
+  useDialog(
+    Boolean(modalState) && !evidencePreview && !confirmRemoveEvidence,
+    closeRowModal,
+    ".triwulan-row-modal-overlay",
+  )
+
+  useDialog(
+    confirmRemoveEvidence,
+    () => setConfirmRemoveEvidence(false),
+    ".tw-evidence-delete-overlay",
+  )
 
   const quarterDescriptions: Record<string, string> = {
     I: "Jan - Mar",
@@ -750,44 +765,78 @@ export function InputLaporanTriwulan({
     const rowTargets = getReviewRowTargets(latestSubmittedPeriodRecord)
     const rowNotes = new Map<number, string[]>()
     const allNotes: string[] = []
+    const entries: Array<{ rowNumber?: number; label: string; note: string }> =
+      []
     const seenAll = new Set<string>()
+    const seenRowNote = new Set<string>()
 
-    for (const target of rowTargets) {
-      const notes = Array.from(
-        new Set(
-          target.allItemIndexes
-            .map((idx) => latestSubmittedPeriodRecord.items[idx]?.note?.trim())
-            .filter((v): v is string => Boolean(v)),
-        ),
-      )
-      if (notes.length > 0) {
-        rowNotes.set(target.rowNumber, notes)
-        for (const n of notes) {
-          if (!seenAll.has(n)) {
-            seenAll.add(n)
-            allNotes.push(n)
-          }
+    const pushNote = (
+      raw: string | undefined,
+      rowNumber: number | undefined,
+      label: string,
+      onlyIfNewText = false,
+    ) => {
+      const n = (raw ?? "").trim().replace(/\s+/g, " ")
+      if (!n) return
+      const lower = n.toLowerCase()
+      if (onlyIfNewText && seenAll.has(lower)) return
+      const rKey = `${rowNumber ?? 0}||${lower}`
+      if (seenRowNote.has(rKey)) return
+      seenRowNote.add(rKey)
+      if (rowNumber !== undefined) {
+        const list = rowNotes.get(rowNumber) ?? []
+        if (!list.includes(n)) {
+          list.push(n)
+          rowNotes.set(rowNumber, list)
         }
       }
-    }
-
-    for (const item of latestSubmittedPeriodRecord.items) {
-      const n = item.note?.trim()
-      if (n && !seenAll.has(n)) {
-        seenAll.add(n)
+      entries.push({ rowNumber, label, note: n })
+      if (!seenAll.has(n.toLowerCase())) {
+        seenAll.add(n.toLowerCase())
         allNotes.push(n)
       }
     }
 
-    const latestReview =
-      latestSubmittedPeriodRecord.reviews?.[
-      latestSubmittedPeriodRecord.reviews.length - 1
-      ]
+    for (const target of rowTargets) {
+      for (const idx of target.allItemIndexes) {
+        pushNote(
+          latestSubmittedPeriodRecord.items[idx]?.note,
+          target.rowNumber,
+          `Baris #${target.rowNumber}${target.programName ? ` · ${target.programName}` : ""}`,
+        )
+      }
+    }
+
+    const latestReview = [...(latestSubmittedPeriodRecord.reviews ?? [])]
+      .reverse()
+      .find((r) => r.action === "Revisi")
+
+    if (latestReview?.notes) {
+      for (const [k, val] of Object.entries(latestReview.notes)) {
+        const numMatch = k.match(/\d+/)
+        const idx = numMatch ? Number(numMatch[0]) : Number.NaN
+        const matchedTarget = Number.isFinite(idx)
+          ? rowTargets.find((t) => t.allItemIndexes.includes(idx))
+          : undefined
+        pushNote(
+          val,
+          matchedTarget?.rowNumber,
+          matchedTarget
+            ? `Baris #${matchedTarget.rowNumber}${matchedTarget.programName ? ` · ${matchedTarget.programName}` : ""}`
+            : "Catatan Umum",
+        )
+      }
+    }
+
+    for (const item of latestSubmittedPeriodRecord.items) {
+      pushNote(item.note, undefined, item.label || "Catatan Umum", true)
+    }
 
     return {
       recordId: latestSubmittedPeriodRecord.id,
-      actor: latestReview?.actor || "Admin",
+      actor: (latestReview?.actor || "Admin").replace(/\s*\(admin\)\s*/i, ""),
       allNotes,
+      entries,
       rowNotes,
     }
   }, [latestSubmittedPeriodRecord])
@@ -1300,7 +1349,9 @@ export function InputLaporanTriwulan({
   }
 
   const commitSubmit = async () => {
-    setConfirmInfo(null)
+    if (submittingRef.current) return false
+    submittingRef.current = true
+    setSubmitting(true)
     setPreviewOpen(false)
     setPrintPreviewRecord(null)
 
@@ -1340,6 +1391,8 @@ export function InputLaporanTriwulan({
       parentUnit: unit,
       subUnit: subUnit || unit,
       sentAt,
+      submittedAt: nowIso,
+      firstSubmittedAt: priorRevisionRecord?.firstSubmittedAt ?? nowIso,
       updatedAt: nowIso,
       status: "Menunggu",
       progress: 100,
@@ -1377,49 +1430,63 @@ export function InputLaporanTriwulan({
       periodLabel: submittedRecord.period,
     })
 
-    const saved = await saveStateNow(
-      (current) => {
-        const droppedIds: Record<string, string> = {}
-        const remaining = current.records.filter((r) => {
-          const shouldDrop =
-            r.type === "Laporan Triwulan" &&
-            (r.status === "Draf" ||
-              r.status === "Revisi" ||
-              r.unsubmittedClosed ||
-              r.id === standardizedId) &&
-            r.period === submittedRecord.period &&
-            recordMatchesUnitCode(r, subUnit)
-          if (shouldDrop && r.id !== standardizedId) {
-            droppedIds[r.id] = nowIso
+    let saved: { ok: boolean; error?: string }
+    try {
+      saved = await saveStateNow(
+        (current) => {
+          const droppedIds: Record<string, string> = {}
+          const remaining = current.records.filter((r) => {
+            const shouldDrop =
+              r.type === "Laporan Triwulan" &&
+              (r.status === "Draf" ||
+                r.status === "Revisi" ||
+                r.unsubmittedClosed ||
+                r.id === standardizedId) &&
+              r.period === submittedRecord.period &&
+              recordMatchesUnitCode(r, subUnit)
+            if (shouldDrop && r.id !== standardizedId) {
+              droppedIds[r.id] = nowIso
+            }
+            return !shouldDrop
+          })
+          if (activeDraftId && activeDraftId !== standardizedId) {
+            droppedIds[activeDraftId] = nowIso
           }
-          return !shouldDrop
-        })
-        if (activeDraftId && activeDraftId !== standardizedId) {
-          droppedIds[activeDraftId] = nowIso
-        }
-        const nextDeleted = {
-          ...(current.deletedRecordIds ?? {}),
-          ...droppedIds,
-        }
-        delete nextDeleted[standardizedId]
-        return {
-          ...current,
-          records: promoteDraftToSubmitted(
-            remaining,
-            activeDraftId,
-            submittedRecord,
-          ),
-          deletedRecordIds: nextDeleted,
-          notifications: appendNotifications(current.notifications, adminNotif),
-        }
-      },
-      {
-        action: priorRevisionRecord ? "tw_resubmitted" : "tw_submitted",
-        entityType: "document",
-        entityId: standardizedId,
-        summary: `${unitLabel} ${priorRevisionRecord ? "mengirim ulang perbaikan" : "mengirim"} ${submittedRecord.title} (${submittedRecord.period}) ke antrean verifikasi Admin.`,
-      },
-    )
+          const nextDeleted = {
+            ...(current.deletedRecordIds ?? {}),
+            ...droppedIds,
+          }
+          delete nextDeleted[standardizedId]
+          const clearedNotifs = markNotificationsActedForRecord(
+            current.notifications,
+            standardizedId,
+            ["revision_requested", "validation_cancelled"],
+            "staff",
+            subUnit || unit,
+          )
+          return {
+            ...current,
+            records: promoteDraftToSubmitted(
+              remaining,
+              activeDraftId,
+              submittedRecord,
+            ),
+            deletedRecordIds: nextDeleted,
+            notifications: appendNotifications(clearedNotifs, adminNotif),
+          }
+        },
+        {
+          action: priorRevisionRecord ? "tw_resubmitted" : "tw_submitted",
+          entityType: "document",
+          entityId: standardizedId,
+          summary: `${unitLabel} ${priorRevisionRecord ? "mengirim ulang perbaikan" : "mengirim"} ${submittedRecord.title} (${submittedRecord.period}) ke antrean verifikasi Admin.`,
+        },
+      )
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
+      setConfirmInfo(null)
+    }
 
     if (!saved.ok) {
       notify(
@@ -1742,11 +1809,20 @@ export function InputLaporanTriwulan({
                 <strong>
                   Laporan dikembalikan untuk perbaikan ({activeRevisionInfo.actor})
                 </strong>
-                <p>
-                  {activeRevisionInfo.allNotes.length > 0
-                    ? activeRevisionInfo.allNotes.join(" · ")
-                    : "Data sebelumnya telah dimuat ulang. Perbaiki baris terkait lalu kirim ulang laporan."}
-                </p>
+                {activeRevisionInfo.entries.length > 0 ? (
+                  <ul className="sk-revision-note-list">
+                    {activeRevisionInfo.entries.map((entry, i) => (
+                      <li key={`${entry.rowNumber ?? "g"}-${i}`}>
+                        <strong>{entry.label}:</strong> {entry.note}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>
+                    Data sebelumnya telah dimuat ulang. Perbaiki baris terkait
+                    lalu kirim ulang laporan.
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -2199,6 +2275,22 @@ export function InputLaporanTriwulan({
                                           <span>{fallbackText}</span>
                                         ) : null
                                       })()}
+                                      {(() => {
+                                        const rowRevNotes =
+                                          activeRevisionInfo?.rowNotes.get(
+                                            row.rowNumber,
+                                          ) ?? []
+                                        if (rowRevNotes.length === 0) return null
+                                        return (
+                                          <div
+                                            className="tw-inline-revision-note"
+                                            role="note"
+                                          >
+                                            <strong>Revisi:</strong>{" "}
+                                            <span>{rowRevNotes.join(" · ")}</span>
+                                          </div>
+                                        )
+                                      })()}
                                     </>
                                   )}
                                 </div>
@@ -2500,10 +2592,7 @@ export function InputLaporanTriwulan({
                   type="button"
                   className="triwulan-modal-close"
                   aria-label="Tutup jendela pengisian"
-                  onClick={() => {
-                    setModalState(null)
-                    setModalError("")
-                  }}
+                  onClick={closeRowModal}
                 >
                   ×
                 </button>
@@ -2538,11 +2627,7 @@ export function InputLaporanTriwulan({
                   (() => {
                     const specificNotes =
                       activeRevisionInfo.rowNotes.get(modalState.rowNumber) ?? []
-                    const notesToShow =
-                      specificNotes.length > 0
-                        ? specificNotes
-                        : activeRevisionInfo.allNotes
-                    if (notesToShow.length === 0) return null
+                    if (specificNotes.length === 0) return null
                     return (
                       <div className="triwulan-modal-revision-note" role="note">
                         <Icon name="alert" size={16} />
@@ -2550,7 +2635,7 @@ export function InputLaporanTriwulan({
                           <strong>
                             Catatan Verifikator ({activeRevisionInfo.actor})
                           </strong>
-                          <span>{notesToShow.join(" · ")}</span>
+                          <span>{specificNotes.join(" · ")}</span>
                         </div>
                       </div>
                     )
@@ -3113,7 +3198,7 @@ export function InputLaporanTriwulan({
                               <button
                                 type="button"
                                 className="text-button is-danger-inline"
-                                onClick={() => void handleRemoveEvidenceFile()}
+                                onClick={() => setConfirmRemoveEvidence(true)}
                               >
                                 Hapus
                               </button>
@@ -3141,10 +3226,7 @@ export function InputLaporanTriwulan({
                 <button
                   type="button"
                   className="secondary-button"
-                  onClick={() => {
-                    setModalState(null)
-                    setModalError("")
-                  }}
+                  onClick={closeRowModal}
                 >
                   {modalState.isLockedCompleted ? "Tutup" : "Batal"}
                 </button>
@@ -3350,10 +3432,70 @@ export function InputLaporanTriwulan({
         onClose={() => setPrintPreviewRecord(null)}
         headerTitle={`Pratinjau Cetak - Laporan Triwulan ${quarter} ${year}`}
       />
+      {confirmRemoveEvidence && modalState?.evidenceFile && (
+        <div
+          className="submit-success-overlay tw-evidence-delete-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tw-evidence-delete-title"
+        >
+          <div className="admin-undo-dialog">
+            <header className="admin-undo-head">
+              <span className="admin-undo-icon" aria-hidden="true">
+                <Icon name="trash" size={20} />
+              </span>
+              <div>
+                <h2 id="tw-evidence-delete-title">Hapus Berkas Eviden?</h2>
+                <p>{modalState.evidenceFile.name}</p>
+              </div>
+            </header>
+            <p className="admin-undo-copy">
+              Berkas bukti{" "}
+              <strong>&quot;{modalState.evidenceFile.name}&quot;</strong> akan
+              dilepas dari baris ini dan dihapus dari server setelah Anda
+              menekan tombol <strong>Simpan Baris</strong> atau{" "}
+              <strong>Simpan Draf</strong>. Jika Anda membatalkan jendela isian,
+              berkas lama tetap aman.
+            </p>
+            <footer className="admin-undo-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setConfirmRemoveEvidence(false)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="admin-undo-confirm-btn"
+                onClick={() => {
+                  setConfirmRemoveEvidence(false)
+                  void handleRemoveEvidenceFile()
+                }}
+              >
+                <Icon name="trash" size={15} />
+                <span>Ya, Hapus Bukti</span>
+              </button>
+            </footer>
+          </div>
+          <button
+            type="button"
+            className="overlay-close"
+            aria-label="Tutup konfirmasi hapus berkas eviden"
+            onClick={() => setConfirmRemoveEvidence(false)}
+          />
+        </div>
+      )}
+
       <SubmitConfirmModal
         info={confirmInfo}
-        onCancel={() => setConfirmInfo(null)}
-        onConfirm={commitSubmit}
+        busy={submitting}
+        onCancel={() => {
+          if (!submitting) setConfirmInfo(null)
+        }}
+        onConfirm={() => {
+          void commitSubmit()
+        }}
       />
       <SubmitSuccessModal
         info={successInfo}

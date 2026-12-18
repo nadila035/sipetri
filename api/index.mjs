@@ -997,20 +997,30 @@ const ORGANIZATION_NODES = [
 		bidangId: "Rektor"
 	}
 ];
+ORGANIZATION_NODES.map((node) => ({
+	...node,
+	...node.aliases ? { aliases: [...node.aliases] } : {}
+}));
 const NODE_BY_ID = /* @__PURE__ */ new Map();
 const NODE_BY_LOOKUP = /* @__PURE__ */ new Map();
 const CHILDREN_BY_PARENT = /* @__PURE__ */ new Map();
-for (const node of ORGANIZATION_NODES) {
-	NODE_BY_ID.set(node.id, node);
-	NODE_BY_LOOKUP.set(node.id.toLowerCase(), node);
-	NODE_BY_LOOKUP.set(node.username.toLowerCase(), node);
-	for (const alias of node.aliases ?? []) NODE_BY_LOOKUP.set(alias.toLowerCase(), node);
-	if (node.parentId) {
-		const list = CHILDREN_BY_PARENT.get(node.parentId) ?? [];
-		list.push(node);
-		CHILDREN_BY_PARENT.set(node.parentId, list);
+function rebuildOrganizationIndexes() {
+	NODE_BY_ID.clear();
+	NODE_BY_LOOKUP.clear();
+	CHILDREN_BY_PARENT.clear();
+	for (const node of ORGANIZATION_NODES) {
+		NODE_BY_ID.set(node.id, node);
+		NODE_BY_LOOKUP.set(node.id.toLowerCase(), node);
+		if (node.username) NODE_BY_LOOKUP.set(node.username.toLowerCase(), node);
+		for (const alias of node.aliases ?? []) NODE_BY_LOOKUP.set(alias.toLowerCase(), node);
+		if (node.parentId) {
+			const list = CHILDREN_BY_PARENT.get(node.parentId) ?? [];
+			list.push(node);
+			CHILDREN_BY_PARENT.set(node.parentId, list);
+		}
 	}
 }
+rebuildOrganizationIndexes();
 function getOrganizationNode(idOrAlias) {
 	if (!idOrAlias) return void 0;
 	return NODE_BY_LOOKUP.get(idOrAlias.trim().toLowerCase());
@@ -1112,6 +1122,81 @@ function parseSentAtTimestamp(value) {
 		if (month !== void 0) return Date.UTC(+named[3], month, +named[1], +(named[4] || 0), +(named[5] || 0), +(named[6] || 0)) - 252e5;
 	}
 	return 0;
+}
+// src/utils/workflow.ts
+function parseJakartaDateParts(value) {
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+	const date = /* @__PURE__ */ new Date(`${value}T00:00:00Z`);
+	if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) return null;
+	return {
+		year: Number(value.slice(0, 4)),
+		month: Number(value.slice(5, 7)),
+		day: Number(value.slice(8, 10))
+	};
+}
+function startCutoff(startDate) {
+	if (!parseJakartaDateParts(startDate)) return NaN;
+	return Date.parse(`${startDate}T00:00:00.000+07:00`);
+}
+function deadlineCutoff(deadline) {
+	if (!parseJakartaDateParts(deadline)) return NaN;
+	return Date.parse(`${deadline}T23:59:59.999+07:00`);
+}
+function getPeriodState(period, now = Date.now()) {
+	if (!period) return {
+		status: "unscheduled",
+		canSubmit: false,
+		startAt: null,
+		deadlineAt: null
+	};
+	const hasStart = Boolean(period.startDate?.trim());
+	const hasDeadline = Boolean(period.deadline?.trim());
+	const parsedStart = hasStart ? startCutoff(period.startDate.trim()) : null;
+	const parsedDeadline = hasDeadline ? deadlineCutoff(period.deadline.trim()) : null;
+	if (parsedStart !== null && !Number.isFinite(parsedStart) || parsedDeadline !== null && !Number.isFinite(parsedDeadline) || parsedStart !== null && parsedDeadline !== null && parsedStart > parsedDeadline) return {
+		status: "invalid",
+		canSubmit: false,
+		startAt: Number.isFinite(parsedStart) ? parsedStart : null,
+		deadlineAt: Number.isFinite(parsedDeadline) ? parsedDeadline : null
+	};
+	if (!period.open) {
+		if (!period.closedByAdmin && !hasStart && !hasDeadline) return {
+			status: "unscheduled",
+			canSubmit: false,
+			startAt: null,
+			deadlineAt: null
+		};
+		return {
+			status: "closed",
+			canSubmit: false,
+			startAt: parsedStart,
+			deadlineAt: parsedDeadline
+		};
+	}
+	if (parsedStart !== null && now < parsedStart) return {
+		status: "upcoming",
+		canSubmit: false,
+		startAt: parsedStart,
+		deadlineAt: parsedDeadline
+	};
+	if (parsedDeadline !== null && now > parsedDeadline) return {
+		status: "expired",
+		canSubmit: false,
+		startAt: parsedStart,
+		deadlineAt: parsedDeadline
+	};
+	if (!hasStart && !hasDeadline) return {
+		status: "open",
+		canSubmit: true,
+		startAt: null,
+		deadlineAt: null
+	};
+	return {
+		status: "open",
+		canSubmit: true,
+		startAt: parsedStart,
+		deadlineAt: parsedDeadline
+	};
 }
 // src/utils/annualSources.ts
 function extractAnnualSourcesFromRecord(record, year, unitOverride) {
@@ -1700,10 +1785,11 @@ function isMultiUnitBroadcast(notif) {
 function mergeReportingStates(current, incoming) {
 	const deletedRecordIds = mergeTombstoneMap(current.deletedRecordIds, incoming.deletedRecordIds);
 	const deletedGoalIds = mergeTombstoneMap(current.deletedGoalIds, incoming.deletedGoalIds);
-	const deletedYearsSet = /* @__PURE__ */ new Set([...Array.isArray(current.deletedYears) ? current.deletedYears.filter((y) => typeof y === "string") : [], ...Array.isArray(incoming.deletedYears) ? incoming.deletedYears.filter((y) => typeof y === "string") : []]);
+	const currentDeletedYears = new Set(Array.isArray(current.deletedYears) ? current.deletedYears.filter((y) => typeof y === "string") : []);
+	const deletedYearsSet = /* @__PURE__ */ new Set([...currentDeletedYears, ...Array.isArray(incoming.deletedYears) ? incoming.deletedYears.filter((y) => typeof y === "string") : []]);
 	const incomingDeletedYears = new Set(Array.isArray(incoming.deletedYears) ? incoming.deletedYears.filter((y) => typeof y === "string") : []);
 	if (Array.isArray(incoming.availableYears)) {
-		for (const y of incoming.availableYears) if (typeof y === "string" && !incomingDeletedYears.has(y)) deletedYearsSet.delete(y);
+		for (const y of incoming.availableYears) if (typeof y === "string" && !incomingDeletedYears.has(y) && (!currentDeletedYears.has(y) || incoming.year === y)) deletedYearsSet.delete(y);
 	}
 	const currentRecords = Array.isArray(current.records) ? current.records : [];
 	const incomingRecords = Array.isArray(incoming.records) ? incoming.records : [];
@@ -1770,10 +1856,22 @@ function mergeReportingStates(current, incoming) {
 	])).filter((y) => typeof y === "string" && /^\d{4}$/.test(y) && !deletedYearsSet.has(y)).sort((a, b) => Number(b) - Number(a));
 	const currentPeriods = current.periods && typeof current.periods === "object" ? current.periods : {};
 	const incomingPeriods = incoming.periods && typeof incoming.periods === "object" ? incoming.periods : {};
-	const mergedPeriods = {
-		...currentPeriods,
-		...incomingPeriods
-	};
+	const mergedPeriods = { ...currentPeriods };
+	for (const [periodKey, incVal] of Object.entries(incomingPeriods)) {
+		const curVal = currentPeriods[periodKey];
+		if (curVal && typeof curVal === "object" && incVal && typeof incVal === "object") {
+			const curObj = curVal;
+			const incObj = incVal;
+			const preservedOriginalStart = typeof curObj.originalStartDate === "string" && curObj.originalStartDate.trim() || typeof incObj.originalStartDate === "string" && incObj.originalStartDate.trim() || (typeof curObj.startDate === "string" && curObj.startDate.trim() && !incObj.startDate ? curObj.startDate.trim() : "");
+			const preservedOriginalDeadline = typeof curObj.originalDeadline === "string" && curObj.originalDeadline.trim() || typeof incObj.originalDeadline === "string" && incObj.originalDeadline.trim() || (typeof curObj.deadline === "string" && curObj.deadline.trim() && !incObj.deadline ? curObj.deadline.trim() : "");
+			mergedPeriods[periodKey] = {
+				...curObj,
+				...incObj,
+				...preservedOriginalStart ? { originalStartDate: preservedOriginalStart } : {},
+				...preservedOriginalDeadline ? { originalDeadline: preservedOriginalDeadline } : {}
+			};
+		} else mergedPeriods[periodKey] = incVal;
+	}
 	for (const periodKey of Object.keys(mergedPeriods)) {
 		const yearMatch = periodKey.match(/^(\d{4})-/);
 		if (yearMatch && deletedYearsSet.has(yearMatch[1])) delete mergedPeriods[periodKey];
@@ -2322,7 +2420,10 @@ async function verifyStoredUserCredentials(pool, rawUsername, password) {
 	};
 	const staticPreview = resolveAccountPreview(cleaned);
 	const candidates = Array.from(/* @__PURE__ */ new Set([cleaned, ...staticPreview ? [staticPreview.username.toLowerCase()] : []]));
-	const row = (await pool.query(`SELECT * FROM sipetri_users WHERE LOWER(username) = ANY($1::text[]) OR LOWER(sub_unit) = $2 LIMIT 1`, [candidates, cleaned])).rows[0];
+	const row = (await pool.query(`SELECT * FROM sipetri_users
+     WHERE LOWER(username) = ANY($1::text[]) OR LOWER(sub_unit) = $2
+     ORDER BY CASE WHEN LOWER(username) = ANY($1::text[]) THEN 0 ELSE 1 END ASC
+     LIMIT 1`, [candidates, cleaned])).rows[0];
 	if (!row) return {
 		ok: false,
 		error: "Username atau kata sandi tidak sesuai."
@@ -2369,15 +2470,38 @@ async function createManagedUser(pool, input) {
 	if (!input.password || input.password.length < 6) throw new Error("Kata sandi wajib minimal 6 karakter.");
 	const displayName = input.displayName.trim();
 	if (!displayName) throw new Error("Nama tampilan unit/pengguna wajib diisi.");
-	const staticPreview = resolveAccountPreview(username);
+	const requestedSub = (input.subUnit ?? "").trim();
+	const staticPreview = (requestedSub ? resolveAccountPreview(requestedSub) : void 0) ?? resolveAccountPreview(username);
 	const role = input.role === "admin" || input.role === "pimpinan" ? input.role : "staff";
-	const subUnit = (input.subUnit ?? staticPreview?.subUnit ?? (role === "admin" ? "" : username.toUpperCase())).trim();
-	const parentUnit = role === "admin" ? "" : (input.parentUnit ?? staticPreview?.parentUnit ?? (subUnit || "ITPLN")).trim();
+	const subUnit = (requestedSub || staticPreview?.subUnit || (role === "admin" ? "" : username.toUpperCase())).trim();
+	if (role !== "admin" && !subUnit) throw new Error("Kode / nama unit wajib diisi untuk akun non-Admin.");
+	let parentUnit = "";
+	if (role !== "admin") {
+		const rawParent = (input.parentUnit ?? staticPreview?.parentUnit ?? "").trim();
+		if (!rawParent && subUnit.toLowerCase() === "rektor") parentUnit = "Rektor";
+		else if (!rawParent) throw new Error("Induk unit / atasan wajib dipilih agar akun terpetakan ke Dashboard, Monitoring, dan Pimpinan/Rektor.");
+		else {
+			const parentCanonical = resolveAccountPreview(rawParent)?.subUnit;
+			if (parentCanonical) parentUnit = parentCanonical;
+			else {
+				const parentRow = (await pool.query(`SELECT * FROM sipetri_users WHERE active = TRUE AND role <> 'admin' AND (LOWER(sub_unit) = $1 OR LOWER(username) = $1) LIMIT 1`, [rawParent.toLowerCase()])).rows[0];
+				if (!parentRow) throw new Error(`Induk unit "${rawParent}" tidak ditemukan di struktur organisasi ITPLN. Pilih induk/atasan yang terdaftar.`);
+				parentUnit = parentRow.sub_unit || rawParent;
+			}
+			if (subUnit.toLowerCase() !== "rektor" && parentUnit.toLowerCase() === subUnit.toLowerCase()) throw new Error("Induk unit / atasan tidak boleh sama dengan unit itu sendiri.");
+		}
+	}
 	const unitCode = (input.unitCode ?? staticPreview?.unitCode ?? (role === "admin" ? "ADM" : "-")).trim();
 	const tier = input.tier ?? staticPreview?.tier ?? (role === "pimpinan" ? 2 : 3);
 	const tierLabel = role === "admin" ? "Admin" : input.tierLabel?.trim() || staticPreview?.tierLabel || (tier === 1 ? "Pimpinan" : tier === 2 ? "Manajemen Atas" : "Unit Kerja");
 	const positionTitle = (role === "admin" ? "Admin" : input.positionTitle ?? staticPreview?.positionTitle ?? "Kepala Unit").trim();
-	const hierarchyPath = role === "admin" ? ["Admin"] : input.hierarchyPath && input.hierarchyPath.length > 0 ? input.hierarchyPath : staticPreview?.hierarchyPath ?? (parentUnit && parentUnit !== subUnit ? [parentUnit, subUnit] : [subUnit || displayName]);
+	const parentStaticPreview = role !== "admin" && parentUnit ? resolveAccountPreview(parentUnit) : void 0;
+	const computedHierarchy = role === "admin" ? ["Admin"] : staticPreview?.hierarchyPath && (!parentUnit || parentUnit.toLowerCase() === (staticPreview.parentUnit || "").toLowerCase() || subUnit.toLowerCase() === "rektor") ? staticPreview.hierarchyPath : parentStaticPreview?.hierarchyPath ? Array.from(/* @__PURE__ */ new Set([...parentStaticPreview.hierarchyPath, subUnit])) : parentUnit && parentUnit !== subUnit ? [
+		"Rektor",
+		parentUnit,
+		subUnit
+	] : [subUnit || displayName];
+	const hierarchyPath = role === "admin" ? ["Admin"] : input.hierarchyPath && input.hierarchyPath.length > 0 ? input.hierarchyPath : computedHierarchy;
 	const monitoredSubUnits = input.monitoredSubUnits && input.monitoredSubUnits.length > 0 ? input.monitoredSubUnits : staticPreview?.monitoredSubUnits ?? [];
 	if (((await pool.query("SELECT 1 FROM sipetri_users WHERE LOWER(username) = $1", [username])).rowCount ?? 0) > 0) throw new Error(`Username "${username}" sudah terdaftar.`);
 	const passwordHash = hashPassword(input.password);
@@ -2415,7 +2539,37 @@ async function updateManagedUser(pool, rawUsername, patch) {
 	const nextPasswordHash = patch.newPassword && patch.newPassword.length >= 6 ? hashPassword(patch.newPassword) : existing.password_hash;
 	const nextActive = patch.active !== void 0 ? patch.active : existing.active;
 	const nextRole = patch.role ?? existing.role;
-	const shouldRevokeSessions = Boolean(patch.newPassword && patch.newPassword.length >= 6) || !nextActive || nextRole !== existing.role;
+	const nextSubUnit = nextRole === "admin" ? "" : patch.subUnit !== void 0 ? patch.subUnit.trim() : existing.sub_unit;
+	let nextParentUnit = nextRole === "admin" ? "" : patch.parentUnit !== void 0 ? patch.parentUnit.trim() : existing.parent_unit;
+	const mappingChanged = nextRole !== "admin" && (patch.parentUnit !== void 0 || patch.subUnit !== void 0 || patch.role !== void 0 && existing.role === "admin");
+	if (mappingChanged) {
+		if (!nextSubUnit) throw new Error("Kode / nama unit wajib diisi untuk akun non-Admin.");
+		if (!nextParentUnit && nextSubUnit.toLowerCase() === "rektor") nextParentUnit = "Rektor";
+		else if (!nextParentUnit) throw new Error("Induk unit / atasan wajib dipilih agar akun terpetakan ke Dashboard, Monitoring, dan Pimpinan/Rektor.");
+		else {
+			const parentPreview = resolveAccountPreview(nextParentUnit);
+			if (parentPreview?.subUnit) nextParentUnit = parentPreview.subUnit;
+			else {
+				const parentCheck = await pool.query(`SELECT * FROM sipetri_users WHERE active = TRUE AND role <> 'admin' AND (LOWER(sub_unit) = $1 OR LOWER(username) = $1) LIMIT 1`, [nextParentUnit.toLowerCase()]);
+				if (!parentCheck.rows[0]) throw new Error(`Induk unit "${nextParentUnit}" tidak ditemukan di struktur organisasi ITPLN.`);
+				nextParentUnit = parentCheck.rows[0].sub_unit || nextParentUnit;
+			}
+			if (nextSubUnit.toLowerCase() !== "rektor" && nextParentUnit.toLowerCase() === nextSubUnit.toLowerCase()) throw new Error("Induk unit / atasan tidak boleh sama dengan unit itu sendiri.");
+		}
+	}
+	let nextHierarchyPath = Array.isArray(existing.hierarchy_path) ? existing.hierarchy_path : [];
+	if (nextRole === "admin") nextHierarchyPath = ["Admin"];
+	else if (patch.hierarchyPath && patch.hierarchyPath.length > 0) nextHierarchyPath = patch.hierarchyPath;
+	else if (mappingChanged) {
+		const parentPreview = resolveAccountPreview(nextParentUnit);
+		nextHierarchyPath = parentPreview?.hierarchyPath ? Array.from(/* @__PURE__ */ new Set([...parentPreview.hierarchyPath, nextSubUnit])) : nextParentUnit && nextParentUnit !== nextSubUnit ? [
+			"Rektor",
+			nextParentUnit,
+			nextSubUnit
+		] : [nextSubUnit];
+	}
+	const nextMonitoredSubUnits = nextRole === "admin" ? [] : patch.monitoredSubUnits !== void 0 ? patch.monitoredSubUnits : Array.isArray(existing.monitored_sub_units) ? existing.monitored_sub_units : [];
+	const shouldRevokeSessions = Boolean(patch.newPassword && patch.newPassword.length >= 6) || !nextActive || nextRole !== existing.role || nextSubUnit !== existing.sub_unit || nextParentUnit !== existing.parent_unit;
 	return mapUserRowToManagedAccount((await pool.query(`
     UPDATE sipetri_users
     SET
@@ -2430,6 +2584,8 @@ async function updateManagedUser(pool, rawUsername, patch) {
       position_title = $10,
       active = $11,
       token_version = CASE WHEN $12::boolean THEN COALESCE(token_version, 1) + 1 ELSE COALESCE(token_version, 1) END,
+      hierarchy_path = $13::jsonb,
+      monitored_sub_units = $14::jsonb,
       updated_at = NOW()
     WHERE LOWER(username) = $1
     RETURNING *
@@ -2438,14 +2594,16 @@ async function updateManagedUser(pool, rawUsername, patch) {
 		nextPasswordHash,
 		nextRole,
 		patch.displayName?.trim() || existing.display_name,
-		nextRole === "admin" ? "" : patch.parentUnit !== void 0 ? patch.parentUnit.trim() : existing.parent_unit,
-		nextRole === "admin" ? "" : patch.subUnit !== void 0 ? patch.subUnit.trim() : existing.sub_unit,
+		nextParentUnit,
+		nextSubUnit,
 		patch.unitCode !== void 0 ? patch.unitCode.trim() : existing.unit_code,
 		patch.tier ?? existing.tier ?? 3,
 		nextRole === "admin" ? "Admin" : patch.tierLabel?.trim() || existing.tier_label,
 		nextRole === "admin" ? "Admin" : patch.positionTitle !== void 0 ? patch.positionTitle.trim() : existing.position_title,
 		nextActive,
-		shouldRevokeSessions
+		shouldRevokeSessions,
+		JSON.stringify(nextHierarchyPath),
+		JSON.stringify(nextMonitoredSubUnits)
 	])).rows[0]);
 }
 async function changeOwnPassword(pool, rawUsername, currentPassword, newPassword) {
@@ -3739,7 +3897,371 @@ async function handleAdminIntegrationRoutes(req, res, method, pathname, url, ctx
 	}
 	return false;
 }
+// server/routes/userRoutes.ts
+function computeDynamicDescendantMap(users) {
+	const childrenByParent = /* @__PURE__ */ new Map();
+	const canonicalByLower = /* @__PURE__ */ new Map();
+	for (const node of ORGANIZATION_NODES) {
+		canonicalByLower.set(node.id.toLowerCase(), node.id);
+		for (const alias of node.aliases ?? []) canonicalByLower.set(alias.toLowerCase(), node.id);
+	}
+	for (const u of users) {
+		if (u.role === "admin" || !u.active) continue;
+		const sub = (u.subUnit || "").trim();
+		if (sub && !canonicalByLower.has(sub.toLowerCase())) canonicalByLower.set(sub.toLowerCase(), sub);
+	}
+	const addEdge = (parentRaw, childRaw) => {
+		const child = canonicalByLower.get(childRaw.trim().toLowerCase()) ?? childRaw.trim();
+		const parent = parentRaw ? canonicalByLower.get(parentRaw.trim().toLowerCase()) ?? parentRaw.trim() : "";
+		if (!child || !parent || parent.toLowerCase() === child.toLowerCase()) return;
+		const key = parent.toLowerCase();
+		const set = childrenByParent.get(key) ?? /* @__PURE__ */ new Set();
+		set.add(child);
+		childrenByParent.set(key, set);
+	};
+	for (const node of ORGANIZATION_NODES) addEdge(node.parentId, node.id);
+	for (const u of users) {
+		if (u.role === "admin" || !u.active) continue;
+		const sub = (u.subUnit || "").trim();
+		if (!sub) continue;
+		addEdge(u.parentUnit, sub);
+	}
+	const result = /* @__PURE__ */ new Map();
+	const allParents = /* @__PURE__ */ new Set([...childrenByParent.keys(), "rektor"]);
+	for (const rootLower of allParents) {
+		const visited = /* @__PURE__ */ new Set([rootLower]);
+		const queue = [rootLower];
+		const descendants = [];
+		while (queue.length > 0) {
+			const cur = queue.shift();
+			for (const child of childrenByParent.get(cur) ?? []) {
+				const cLower = child.toLowerCase();
+				if (visited.has(cLower)) continue;
+				visited.add(cLower);
+				descendants.push(child);
+				queue.push(cLower);
+			}
+		}
+		if (rootLower === "rektor") for (const u of users) {
+			if (u.role === "admin" || !u.active) continue;
+			const sub = (u.subUnit || "").trim();
+			const canonical = canonicalByLower.get(sub.toLowerCase()) ?? sub;
+			if (!canonical) continue;
+			const cLower = canonical.toLowerCase();
+			if (!visited.has(cLower)) {
+				visited.add(cLower);
+				descendants.push(canonical);
+			}
+		}
+		result.set(rootLower, descendants);
+	}
+	return result;
+}
+function enrichUsersWithDynamicMonitored(users) {
+	const descMap = computeDynamicDescendantMap(users);
+	return users.map((u) => {
+		if (u.role !== "pimpinan" || !u.subUnit?.trim()) return u;
+		const dynamicSubs = descMap.get(u.subUnit.trim().toLowerCase()) ?? [];
+		if (dynamicSubs.length === 0) return u;
+		const merged = Array.from(/* @__PURE__ */ new Set([...dynamicSubs, ...u.monitoredSubUnits ?? []]));
+		return {
+			...u,
+			monitoredSubUnits: merged
+		};
+	});
+}
+async function handleUserRoutes(req, res, method, pathname, url, ctx) {
+	if (method === "GET" && pathname === "/api/users/directory") {
+		await ctx.ensureReady();
+		const users = enrichUsersWithDynamicMonitored(await listManagedUsers(ctx.pool, { activeOnly: true }));
+		sendJson(res, 200, {
+			ok: true,
+			total: users.length,
+			users: users.map((u) => ({
+				userId: u.userId,
+				username: u.username,
+				displayName: u.displayName,
+				role: u.role,
+				parentUnit: u.parentUnit,
+				subUnit: u.subUnit,
+				unitCode: u.unitCode,
+				tier: u.tier,
+				tierLabel: u.tierLabel,
+				positionTitle: u.positionTitle,
+				hierarchyPath: u.hierarchyPath,
+				monitoredSubUnits: u.monitoredSubUnits
+			}))
+		});
+		return true;
+	}
+	if (method === "POST" && pathname === "/api/auth/change-password") {
+		const session = await requireVerifiedSession(req, res, ctx, { unauthenticatedMessage: "Sesi login diperlukan untuk mengganti kata sandi." });
+		if (!session) return true;
+		const body = await readJsonBody(req);
+		const currentPassword = typeof body?.currentPassword === "string" ? body.currentPassword : "";
+		const newPassword = typeof body?.newPassword === "string" ? body.newPassword : "";
+		const result = await changeOwnPassword(ctx.pool, session.username, currentPassword, newPassword);
+		if (!result.ok) {
+			sendJson(res, 400, {
+				ok: false,
+				error: result.error
+			});
+			return true;
+		}
+		const rotatedSession = {
+			...session,
+			tokenVersion: result.tokenVersion
+		};
+		const rotatedToken = signSessionToken(rotatedSession, ctx.config.auth.sessionSecret, void 0, result.tokenVersion);
+		res.setHeader("Set-Cookie", formatSessionCookie(rotatedToken, ctx.config.auth.cookieSecure));
+		await appendAuditLog(ctx.pool, {
+			action: "password_changed",
+			entityType: "user",
+			entityId: session.username,
+			actorUsername: session.username,
+			actorName: session.displayName,
+			actorRole: session.role,
+			summary: `Akun @${session.username} (${session.displayName}) memperbarui kata sandi dan mencabut sesi perangkat lain.`,
+			details: {
+				revokedOtherSessions: true,
+				tokenVersion: result.tokenVersion
+			}
+		}).catch(() => {});
+		sendJson(res, 200, {
+			ok: true,
+			session: rotatedSession,
+			token: rotatedToken,
+			tokenVersion: result.tokenVersion,
+			revokedOtherSessions: true,
+			message: "Kata sandi berhasil diperbarui. Sesi login di perangkat atau browser lain telah dicabut."
+		});
+		return true;
+	}
+	if (pathname === "/api/admin/audit-logs") {
+		const session = await requireVerifiedSession(req, res, ctx, {
+			requireAdmin: true,
+			forbiddenMessage: "Akses ditolak. Log audit hanya dapat diakses oleh Admin."
+		});
+		if (!session) return true;
+		if (method === "GET") {
+			const rawLimit = Number.parseInt(url.searchParams.get("limit") || "100", 10);
+			const logs = await listAuditLogs(ctx.pool, Number.isFinite(rawLimit) ? rawLimit : 100);
+			sendJson(res, 200, {
+				ok: true,
+				total: logs.length,
+				logs
+			});
+			return true;
+		}
+		if (method === "POST") {
+			const body = await readJsonBody(req);
+			const action = typeof body?.action === "string" ? body.action.trim() : "";
+			const entityType = typeof body?.entityType === "string" ? body.entityType.trim() : "system";
+			const entityId = typeof body?.entityId === "string" ? body.entityId.trim() : "";
+			const summary = typeof body?.summary === "string" ? body.summary.trim() : "";
+			if (!action || !summary) {
+				sendJson(res, 400, {
+					ok: false,
+					error: "Data audit tidak lengkap."
+				});
+				return true;
+			}
+			sendJson(res, 201, {
+				ok: true,
+				log: await appendAuditLog(ctx.pool, {
+					action,
+					entityType,
+					entityId,
+					actorUsername: session.username,
+					actorName: session.displayName,
+					actorRole: session.role,
+					summary,
+					details: body?.details && typeof body.details === "object" ? body.details : {}
+				})
+			});
+			return true;
+		}
+	}
+	if (pathname === "/api/admin/users" || pathname.startsWith("/api/admin/users/")) {
+		const session = await requireVerifiedSession(req, res, ctx, {
+			requireAdmin: true,
+			forbiddenMessage: "Akses ditolak. Manajemen akun hanya dapat diakses oleh Admin."
+		});
+		if (!session) return true;
+		if (method === "GET" && pathname === "/api/admin/users") {
+			const users = enrichUsersWithDynamicMonitored(await listManagedUsers(ctx.pool));
+			sendJson(res, 200, {
+				ok: true,
+				total: users.length,
+				users
+			});
+			return true;
+		}
+		if (method === "POST" && pathname === "/api/admin/users") {
+			const body = await readJsonBody(req);
+			try {
+				const created = await createManagedUser(ctx.pool, {
+					username: typeof body?.username === "string" ? body.username : "",
+					password: typeof body?.password === "string" ? body.password : "",
+					role: body?.role === "admin" || body?.role === "pimpinan" ? body.role : "staff",
+					displayName: typeof body?.displayName === "string" ? body.displayName : "",
+					parentUnit: typeof body?.parentUnit === "string" ? body.parentUnit : void 0,
+					subUnit: typeof body?.subUnit === "string" ? body.subUnit : void 0,
+					unitCode: typeof body?.unitCode === "string" ? body.unitCode : void 0,
+					tier: body?.tier === 1 || body?.tier === 2 || body?.tier === 3 ? body.tier : void 0,
+					tierLabel: typeof body?.tierLabel === "string" ? body.tierLabel : void 0,
+					positionTitle: typeof body?.positionTitle === "string" ? body.positionTitle : void 0,
+					hierarchyPath: Array.isArray(body?.hierarchyPath) ? body.hierarchyPath.filter((v) => typeof v === "string") : void 0,
+					monitoredSubUnits: Array.isArray(body?.monitoredSubUnits) ? body.monitoredSubUnits.filter((v) => typeof v === "string") : void 0,
+					active: typeof body?.active === "boolean" ? body.active : true
+				});
+				await appendAuditLog(ctx.pool, {
+					action: "user_created",
+					entityType: "user",
+					entityId: created.username,
+					actorUsername: session.username,
+					actorName: session.displayName,
+					actorRole: session.role,
+					summary: `Admin membuat akun @${created.username} (${created.displayName}, peran ${created.role}, unit ${created.subUnit || "-"}).`,
+					details: {
+						role: created.role,
+						subUnit: created.subUnit
+					}
+				}).catch(() => {});
+				sendJson(res, 201, {
+					ok: true,
+					user: created
+				});
+			} catch (err) {
+				sendJson(res, 400, {
+					ok: false,
+					error: err instanceof Error ? err.message : String(err)
+				});
+			}
+			return true;
+		}
+		let decodedUsername = "";
+		try {
+			decodedUsername = decodeURIComponent(pathname.slice(17));
+		} catch {
+			sendJson(res, 400, {
+				ok: false,
+				error: "Username akun tidak valid."
+			});
+			return true;
+		}
+		const targetUsername = decodedUsername.trim().toLowerCase();
+		if (!targetUsername) {
+			sendJson(res, 400, {
+				ok: false,
+				error: "Username akun tidak valid."
+			});
+			return true;
+		}
+		if (method === "PUT") {
+			const body = await readJsonBody(req);
+			if (targetUsername === session.username.toLowerCase() && body?.active === false) {
+				sendJson(res, 400, {
+					ok: false,
+					error: "Anda tidak dapat menonaktifkan akun Admin yang sedang digunakan."
+				});
+				return true;
+			}
+			try {
+				const updated = await updateManagedUser(ctx.pool, targetUsername, {
+					displayName: typeof body?.displayName === "string" ? body.displayName : void 0,
+					role: body?.role === "admin" || body?.role === "pimpinan" || body?.role === "staff" ? body.role : void 0,
+					parentUnit: typeof body?.parentUnit === "string" ? body.parentUnit : void 0,
+					subUnit: typeof body?.subUnit === "string" ? body.subUnit : void 0,
+					unitCode: typeof body?.unitCode === "string" ? body.unitCode : void 0,
+					tier: body?.tier === 1 || body?.tier === 2 || body?.tier === 3 ? body.tier : void 0,
+					tierLabel: typeof body?.tierLabel === "string" ? body.tierLabel : void 0,
+					positionTitle: typeof body?.positionTitle === "string" ? body.positionTitle : void 0,
+					hierarchyPath: Array.isArray(body?.hierarchyPath) ? body.hierarchyPath.filter((v) => typeof v === "string") : void 0,
+					monitoredSubUnits: Array.isArray(body?.monitoredSubUnits) ? body.monitoredSubUnits.filter((v) => typeof v === "string") : void 0,
+					active: typeof body?.active === "boolean" ? body.active : void 0,
+					newPassword: typeof body?.newPassword === "string" ? body.newPassword : void 0
+				});
+				const resetFlag = typeof body?.newPassword === "string" && body.newPassword.length >= 6;
+				await appendAuditLog(ctx.pool, {
+					action: resetFlag ? "user_password_reset" : "user_updated",
+					entityType: "user",
+					entityId: updated.username,
+					actorUsername: session.username,
+					actorName: session.displayName,
+					actorRole: session.role,
+					summary: resetFlag ? `Admin mereset kata sandi dan memperbarui akun @${updated.username} (${updated.displayName}).` : `Admin memperbarui akun @${updated.username} (${updated.displayName}, status ${updated.active ? "Aktif" : "Nonaktif"}).`,
+					details: {
+						active: updated.active,
+						role: updated.role
+					}
+				}).catch(() => {});
+				sendJson(res, 200, {
+					ok: true,
+					user: updated
+				});
+			} catch (err) {
+				sendJson(res, 400, {
+					ok: false,
+					error: err instanceof Error ? err.message : String(err)
+				});
+			}
+			return true;
+		}
+		if (method === "DELETE") {
+			if (targetUsername === session.username.toLowerCase()) {
+				sendJson(res, 400, {
+					ok: false,
+					error: "Akun Admin yang sedang login tidak dapat dihapus."
+				});
+				return true;
+			}
+			const result = await deleteManagedUser(ctx.pool, targetUsername);
+			if (!result.deleted) {
+				sendJson(res, 404, {
+					ok: false,
+					error: `Akun "@${targetUsername}" tidak ditemukan.`
+				});
+				return true;
+			}
+			await appendAuditLog(ctx.pool, {
+				action: "user_deleted",
+				entityType: "user",
+				entityId: targetUsername,
+				actorUsername: session.username,
+				actorName: session.displayName,
+				actorRole: session.role,
+				summary: `Admin menghapus akun @${targetUsername} (${result.account?.displayName || targetUsername}).`,
+				details: {
+					subUnit: result.account?.subUnit ?? "",
+					role: result.account?.role ?? ""
+				}
+			}).catch(() => {});
+			sendJson(res, 200, {
+				ok: true,
+				deleted: true,
+				username: targetUsername
+			});
+			return true;
+		}
+	}
+	return false;
+}
 // server/routes/authRoutes.ts
+async function attachDynamicMonitoredScope(ctx, session) {
+	if (session.role !== "pimpinan" || !session.subUnit?.trim()) return session;
+	try {
+		const dynamicSubs = computeDynamicDescendantMap(await listManagedUsers(ctx.pool, { activeOnly: true })).get(session.subUnit.trim().toLowerCase()) ?? [];
+		if (dynamicSubs.length === 0) return session;
+		const merged = Array.from(/* @__PURE__ */ new Set([...dynamicSubs, ...session.monitoredSubUnits ?? []]));
+		return {
+			...session,
+			monitoredSubUnits: merged
+		};
+	} catch {
+		return session;
+	}
+}
 async function requireVerifiedSession(req, res, ctx, options) {
 	const tokenSession = getAuthenticatedSession(req, ctx.config);
 	if (!tokenSession) {
@@ -3772,11 +4294,12 @@ async function requireVerifiedSession(req, res, ctx, options) {
 		return null;
 	}
 	const { active: _a, isCustom: _c, updatedAt: _u, ...summary } = liveAccount;
-	const freshSession = {
+	const freshSession = await attachDynamicMonitoredScope(ctx, {
 		...summary,
 		tokenVersion: liveVersion,
-		loggedInAt: tokenSession.loggedInAt
-	};
+		loggedInAt: tokenSession.loggedInAt,
+		serverAuthenticated: true
+	});
 	if (options?.requireAdmin && freshSession.role !== "admin") {
 		sendJson(res, 403, {
 			ok: false,
@@ -3808,7 +4331,10 @@ async function handleAuthRoutes(req, res, method, pathname, ctx) {
 			});
 			return true;
 		}
-		const session = verified.session;
+		const session = await attachDynamicMonitoredScope(ctx, {
+			...verified.session,
+			serverAuthenticated: true
+		});
 		const token = signSessionToken(session, ctx.config.auth.sessionSecret, void 0, session.tokenVersion ?? 1);
 		res.setHeader("Set-Cookie", formatSessionCookie(token, ctx.config.auth.cookieSecure));
 		sendJson(res, 200, {
@@ -3874,13 +4400,33 @@ const WINDOWS_RESERVED_BASENAMES = /* @__PURE__ */ new Set([
 	"lpt8",
 	"lpt9"
 ]);
+function safeDecodeUriSegment(raw) {
+	try {
+		return decodeURIComponent(raw);
+	} catch {
+		return null;
+	}
+}
+function isValidEvidenceFileId(fileId) {
+	return /^[a-zA-Z0-9_-]{4,80}$/.test(fileId);
+}
 function sanitizeEvidenceFilename(rawName) {
-	let cleaned = ((rawName || "").replace(/\\/g, "/").trim().split("/").pop() || "").replace(/\.\.+/g, ".").replace(/[<>:"/\\|?*\u0000-\u001f\u007f]+/g, "_").replace(/\s+/g, " ").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, 140);
+	let decoded = String(rawName || "");
+	for (let i = 0; i < 3; i += 1) try {
+		const next = decodeURIComponent(decoded);
+		if (next === decoded) break;
+		decoded = next;
+	} catch {
+		decoded = decoded.replace(/%00/gi, "").replace(/%2f/gi, "/").replace(/%5c/gi, "\\").replace(/%2e/gi, ".");
+		break;
+	}
+	const segments = decoded.replace(/\u0000/g, "").replace(/[\u0001-\u001f\u007f]+/g, "").replace(/[\\\uFF0F\uFF3C\u2215\u29F5]/g, "/").replace(/^[a-zA-Z]:+/g, "").trim().split("/").map((seg) => seg.trim()).filter((seg) => seg.length > 0 && seg !== "." && seg !== "..");
+	let cleaned = (segments[segments.length - 1] || "").replace(/^[a-zA-Z]:+/g, "").replace(/\.\.+/g, ".").replace(/[<>:"/\\|?*;\u0000-\u001f\u007f]+/g, "_").replace(/\s+/g, " ").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, 140);
 	if (!cleaned) return "";
-	const dotIdx = cleaned.lastIndexOf(".");
-	const stem = (dotIdx > 0 ? cleaned.slice(0, dotIdx) : cleaned).trim();
-	const ext = dotIdx > 0 ? cleaned.slice(dotIdx) : "";
-	if (WINDOWS_RESERVED_BASENAMES.has(stem.toLowerCase())) cleaned = `berkas_${stem}${ext}`;
+	const firstDotIdx = cleaned.indexOf(".");
+	const firstStem = (firstDotIdx > 0 ? cleaned.slice(0, firstDotIdx) : cleaned).trim();
+	if (firstDotIdx === 0 || !firstStem) return "";
+	if (WINDOWS_RESERVED_BASENAMES.has(firstStem.toLowerCase())) cleaned = `berkas_${cleaned}`.slice(0, 140);
 	return cleaned;
 }
 function startsWithBytes(buf, bytes, offset = 0) {
@@ -3889,30 +4435,51 @@ function startsWithBytes(buf, bytes, offset = 0) {
 	return true;
 }
 function isValidZipOoxml(buf, requiredDirMarker) {
+	if (buf.length < 30) return false;
 	if (!startsWithBytes(buf, [
 		80,
 		75,
 		3,
 		4
 	])) return false;
+	const hasEocd = buf.includes(Buffer.from([
+		80,
+		75,
+		5,
+		6
+	]));
 	const hasContentTypes = buf.includes(Buffer.from("[Content_Types].xml", "ascii"));
 	const hasPayloadDir = buf.includes(Buffer.from(requiredDirMarker, "ascii"));
-	return hasContentTypes && hasPayloadDir;
+	const hasMacroPayload = buf.includes(Buffer.from("vbaProject.bin", "ascii"));
+	return hasEocd && hasContentTypes && hasPayloadDir && !hasMacroPayload;
 }
 function verifyEvidenceMagicBytes(buf, mimeType) {
 	switch (mimeType) {
 		case "application/pdf": {
-			const head = buf.subarray(0, Math.min(buf.length, 32));
-			const pdfMarker = Buffer.from("%PDF-", "ascii");
-			const idx = head.indexOf(pdfMarker);
-			if (idx < 0 || idx > 16) return {
+			let offset = 0;
+			if (startsWithBytes(buf, [
+				239,
+				187,
+				191
+			], 0)) offset = 3;
+			while (offset < buf.length && offset < 16 && (buf[offset] === 32 || buf[offset] === 9 || buf[offset] === 10 || buf[offset] === 13)) offset += 1;
+			const hasPrefix = startsWithBytes(buf, [
+				37,
+				80,
+				68,
+				70,
+				45
+			], offset);
+			const majorByte = buf[offset + 5];
+			const dotByte = buf[offset + 6];
+			if (!hasPrefix || !((majorByte === 49 || majorByte === 50) && dotByte === 46) || buf.length < offset + 8) return {
 				ok: false,
-				error: "Isi berkas bukan PDF yang valid (signature %PDF- tidak ditemukan). Unggah berkas PDF asli."
+				error: "Isi berkas bukan PDF yang valid (header %PDF-1.x/%PDF-2.x tidak sesuai). Unggah berkas PDF asli."
 			};
 			return { ok: true };
 		}
-		case "image/png":
-			if (!startsWithBytes(buf, [
+		case "image/png": {
+			const hasSig = startsWithBytes(buf, [
 				137,
 				80,
 				78,
@@ -3921,17 +4488,25 @@ function verifyEvidenceMagicBytes(buf, mimeType) {
 				10,
 				26,
 				10
-			])) return {
+			]);
+			const hasIhdr = startsWithBytes(buf, [
+				73,
+				72,
+				68,
+				82
+			], 12);
+			if (!hasSig || !hasIhdr || buf.length < 24) return {
 				ok: false,
 				error: "Isi berkas bukan gambar PNG yang valid. Unggah gambar PNG asli."
 			};
 			return { ok: true };
+		}
 		case "image/jpeg":
 			if (!startsWithBytes(buf, [
 				255,
 				216,
 				255
-			])) return {
+			]) || buf.length < 4 || buf[3] < 192) return {
 				ok: false,
 				error: "Isi berkas bukan gambar JPG/JPEG yang valid. Unggah gambar JPG asli."
 			};
@@ -3949,7 +4524,7 @@ function verifyEvidenceMagicBytes(buf, mimeType) {
 				66,
 				80
 			], 8);
-			if (!hasRiff || !hasWebp) return {
+			if (!hasRiff || !hasWebp || buf.length < 16) return {
 				ok: false,
 				error: "Isi berkas bukan gambar WEBP yang valid. Unggah gambar WEBP asli."
 			};
@@ -3957,7 +4532,7 @@ function verifyEvidenceMagicBytes(buf, mimeType) {
 		}
 		case "application/msword":
 		case "application/vnd.ms-excel":
-			if (!startsWithBytes(buf, [
+			if (buf.length < 64 || !startsWithBytes(buf, [
 				208,
 				207,
 				17,
@@ -3974,13 +4549,13 @@ function verifyEvidenceMagicBytes(buf, mimeType) {
 		case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
 			if (!isValidZipOoxml(buf, "word/")) return {
 				ok: false,
-				error: "Isi berkas bukan dokumen DOCX yang valid. Unggah berkas Word (.docx) asli."
+				error: "Isi berkas bukan dokumen DOCX yang valid (atau mengandung makro). Unggah berkas Word (.docx) asli."
 			};
 			return { ok: true };
 		case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
 			if (!isValidZipOoxml(buf, "xl/")) return {
 				ok: false,
-				error: "Isi berkas bukan dokumen XLSX yang valid. Unggah berkas Excel (.xlsx) asli."
+				error: "Isi berkas bukan dokumen XLSX yang valid (atau mengandung makro). Unggah berkas Excel (.xlsx) asli."
 			};
 			return { ok: true };
 		default: return {
@@ -4004,10 +4579,23 @@ function validateEvidenceUploadPayload(input) {
 		ok: false,
 		error: "Tipe berkas tidak diizinkan. Gunakan PDF, PNG, JPG, WEBP, DOC/DOCX, atau XLS/XLSX."
 	};
-	const stripped = (input.dataBase64 || "").replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
-	if (!stripped || !/^[A-Za-z0-9+/]+={0,2}$/.test(stripped)) return {
+	const rawData = input.dataBase64 || "";
+	const dataUriMatch = rawData.match(/^data:([^;]+);base64,/i);
+	if (dataUriMatch) {
+		const uriMime = dataUriMatch[1].trim().toLowerCase();
+		if (uriMime && uriMime !== mimeType) return {
+			ok: false,
+			error: "Tipe MIME pada data berkas tidak cocok dengan ekstensi yang dipilih."
+		};
+	}
+	const stripped = rawData.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "");
+	if (!stripped || stripped.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(stripped)) return {
 		ok: false,
 		error: "Data berkas bukti (base64) tidak valid."
+	};
+	if (Math.floor(stripped.length * 3 / 4) > 2097156) return {
+		ok: false,
+		error: "Ukuran berkas melebihi batas maksimum 2 MB. Kompres berkas atau gunakan tautan Cloud Storage (https://)."
 	};
 	let buf;
 	try {
@@ -4039,7 +4627,7 @@ function validateEvidenceUploadPayload(input) {
 function canSessionReadEvidence(session, ownerUnitCode) {
 	if (session.role === "admin") return true;
 	const target = (ownerUnitCode || "").trim().toLowerCase();
-	if (!target) return true;
+	if (!target) return false;
 	if (new Set([session.subUnit, session.username].map((s) => (s || "").trim().toLowerCase()).filter(Boolean)).has(target)) return true;
 	if (session.role === "pimpinan") {
 		const allowedUnits = new Set([...session.monitoredSubUnits ?? [], ...session.subUnit ? getDescendantUnitIds(session.subUnit) : []].map((s) => (s || "").trim().toLowerCase()).filter(Boolean));
@@ -4096,7 +4684,14 @@ async function handleEvidenceRoutes(req, res, method, pathname, url, ctx) {
 			forbiddenMessage: "Hanya Admin yang dapat memverifikasi berkas bukti."
 		});
 		if (!session) return true;
-		const fileId = decodeURIComponent(verifyMatch[1]);
+		const fileId = safeDecodeUriSegment(verifyMatch[1]);
+		if (!fileId || !isValidEvidenceFileId(fileId)) {
+			sendJson(res, 400, {
+				ok: false,
+				error: "ID berkas bukti tidak valid."
+			});
+			return true;
+		}
 		const verified = (await readJsonBody(req))?.verified !== false;
 		const updated = await verifyEvidenceFile(ctx.pool, fileId, verified, session.displayName || "Admin");
 		if (!updated) {
@@ -4123,7 +4718,14 @@ async function handleEvidenceRoutes(req, res, method, pathname, url, ctx) {
 	}
 	const singleMatch = pathname.match(/^\/api\/evidence\/([^/]+)$/);
 	if (!singleMatch) return false;
-	const fileId = decodeURIComponent(singleMatch[1]);
+	const fileId = safeDecodeUriSegment(singleMatch[1]);
+	if (!fileId || !isValidEvidenceFileId(fileId)) {
+		sendJson(res, 400, {
+			ok: false,
+			error: "ID berkas bukti tidak valid."
+		});
+		return true;
+	}
 	if (method === "GET") {
 		const session = await requireVerifiedSession(req, res, ctx, { unauthenticatedMessage: "Sesi login diperlukan untuk melihat atau mengunduh berkas bukti." });
 		if (!session) return true;
@@ -4143,17 +4745,21 @@ async function handleEvidenceRoutes(req, res, method, pathname, url, ctx) {
 			return true;
 		}
 		const buf = Buffer.from(file.dataBase64, "base64");
-		const disposition = !(url.searchParams.get("download") === "1" || url.searchParams.get("download") === "true") && PREVIEWABLE_MIME.has(file.mimeType) ? "inline" : "attachment";
-		const safeFilename = sanitizeEvidenceFilename(file.filename) || `${fileId}.bin`;
-		const asciiFallback = safeFilename.replace(/["\\\r\n]/g, "_");
+		const forceDownload = url.searchParams.get("download") === "1" || url.searchParams.get("download") === "true";
+		const isAllowedMime = Object.prototype.hasOwnProperty.call(ALLOWED_EVIDENCE_MIME, file.mimeType);
+		const responseMime = isAllowedMime ? file.mimeType : "application/octet-stream";
+		const disposition = !forceDownload && isAllowedMime && PREVIEWABLE_MIME.has(file.mimeType) ? "inline" : "attachment";
+		const safeFilename = sanitizeEvidenceFilename(file.filename) || `berkas_${fileId.replace(/[^a-zA-Z0-9_-]/g, "")}.bin`;
+		const asciiFallback = safeFilename.replace(/[^\x20-\x7e]|["\\;\r\n]/g, "_");
 		const encodedName = encodeURIComponent(safeFilename);
 		res.statusCode = 200;
-		res.setHeader("Content-Type", file.mimeType);
+		res.setHeader("Content-Type", responseMime);
 		res.setHeader("Content-Length", String(buf.length));
+		res.setHeader("X-Content-Type-Options", "nosniff");
 		res.setHeader("X-Frame-Options", "SAMEORIGIN");
-		res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
+		res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; frame-ancestors 'self'");
 		res.setHeader("Content-Disposition", `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}`);
-		res.setHeader("Cache-Control", "private, max-age=300");
+		res.setHeader("Cache-Control", "private, no-store");
 		res.end(buf);
 		return true;
 	}
@@ -4173,6 +4779,13 @@ async function handleEvidenceRoutes(req, res, method, pathname, url, ctx) {
 			sendJson(res, 403, {
 				ok: false,
 				error: "Anda tidak berhak menghapus berkas bukti milik unit lain."
+			});
+			return true;
+		}
+		if (session.role !== "admin" && existing.verified) {
+			sendJson(res, 403, {
+				ok: false,
+				error: "Berkas bukti yang sudah diverifikasi Admin tidak dapat dihapus oleh unit."
 			});
 			return true;
 		}
@@ -4486,6 +5099,68 @@ function waitWithTimeout(promise, timeoutMs) {
 		});
 	});
 }
+function isSafeEvidenceUrlValue(raw) {
+	const trimmed = raw.trim();
+	if (!trimmed) return { ok: true };
+	if (/\s/.test(trimmed)) return {
+		ok: false,
+		error: "Tautan evidence tidak boleh mengandung spasi."
+	};
+	if (trimmed.startsWith("/api/evidence/")) {
+		if (!/^\/api\/evidence\/[a-zA-Z0-9_-]{4,80}$/.test(trimmed)) return {
+			ok: false,
+			error: `Tautan berkas bukti "${trimmed}" tidak valid.`
+		};
+		return { ok: true };
+	}
+	let parsedUrl = null;
+	try {
+		parsedUrl = new URL(trimmed);
+	} catch {
+		parsedUrl = null;
+	}
+	if (!parsedUrl || parsedUrl.protocol !== "https:" || !parsedUrl.hostname) return {
+		ok: false,
+		error: "Tautan evidence wajib menggunakan protokol https:// yang valid (bukan http:// atau tautan tidak aman)."
+	};
+	if (parsedUrl.username || parsedUrl.password) return {
+		ok: false,
+		error: "Tautan evidence tidak boleh menyertakan kredensial pengguna/sandi."
+	};
+	const host = parsedUrl.hostname.toLowerCase();
+	if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0" || host.endsWith(".local") || !host.includes(".")) return {
+		ok: false,
+		error: "Tautan evidence harus mengarah ke domain publik yang valid (bukan localhost/alamat internal)."
+	};
+	return { ok: true };
+}
+function isProtectedProductionYear(yearStr, state, nowMs = Date.now()) {
+	if (!/^\d{4}$/.test(yearStr)) return {
+		protected: true,
+		reason: "Format tahun harus 4 digit angka (contoh: 2099)."
+	};
+	if (state?.year && yearStr === state.year) return {
+		protected: true,
+		reason: `Tahun ${yearStr} sedang menjadi tahun aktif unit. Pindahkan periode aktif terlebih dahulu.`
+	};
+	const currentJakartaYear = Number(new Intl.DateTimeFormat("en-CA", {
+		timeZone: "Asia/Jakarta",
+		year: "numeric"
+	}).format(new Date(nowMs)));
+	if (Number(yearStr) <= currentJakartaYear + 1) return {
+		protected: true,
+		reason: `Tahun ${yearStr} termasuk tahun produksi/operasional yang dilindungi (hanya tahun uji coba QA > ${currentJakartaYear + 1} yang boleh dibersihkan).`
+	};
+	const periods = state?.periods && typeof state.periods === "object" ? state.periods : {};
+	for (const [key, period] of Object.entries(periods)) {
+		if (!key.startsWith(`${yearStr}-`)) continue;
+		if (getPeriodState(period, nowMs).canSubmit) return {
+			protected: true,
+			reason: `Tahun ${yearStr} masih memiliki periode yang sedang dibuka (${key}). Tutup periode terlebih dahulu.`
+		};
+	}
+	return { protected: false };
+}
 function validateIncomingReportingPayload(payload, existingState) {
 	const records = Array.isArray(payload.records) ? payload.records : [];
 	const existingRecordMap = /* @__PURE__ */ new Map();
@@ -4493,12 +5168,17 @@ function validateIncomingReportingPayload(payload, existingState) {
 	for (const record of records) {
 		if (record.type !== "Laporan Triwulan" || !Array.isArray(record.triwulanPrograms)) continue;
 		const prevRecord = existingRecordMap.get(record.id);
-		const prevEvidenceSet = /* @__PURE__ */ new Set();
+		const prevEvidenceByRow = /* @__PURE__ */ new Map();
+		const prevFileUrlByRow = /* @__PURE__ */ new Map();
 		for (const pProg of prevRecord?.triwulanPrograms ?? []) for (const pSas of pProg.sasaranList ?? []) {
+			const key = `${pProg.id || pProg.program}::${pSas.id || pSas.target}`;
 			const prevEv = (pSas.evidence ?? "").trim();
-			if (prevEv) prevEvidenceSet.add(prevEv);
+			if (prevEv) prevEvidenceByRow.set(key, prevEv);
+			const prevFileUrl = (pSas.evidenceFile?.url ?? "").trim();
+			if (prevFileUrl) prevFileUrlByRow.set(key, prevFileUrl);
 		}
 		for (const prog of record.triwulanPrograms) for (const sas of prog.sasaranList ?? []) {
+			const rowKey = `${prog.id || prog.program}::${sas.id || sas.target}`;
 			const rawPct = (sas.percentage ?? "").trim();
 			if (rawPct) {
 				if (rawPct.startsWith("-")) return `Capaian persentase (${rawPct}%) pada "${prog.program || record.title}" tidak boleh negatif. Masukkan rentang 0 sampai 100.`;
@@ -4506,18 +5186,14 @@ function validateIncomingReportingPayload(payload, existingState) {
 				if (parsed === null || parsed < 0 || parsed > 100) return `Capaian persentase (${rawPct}%) pada "${prog.program || record.title}" di luar rentang valid 0 sampai 100.`;
 			}
 			const rawEv = (sas.evidence ?? "").trim();
-			if (rawEv && !prevEvidenceSet.has(rawEv)) {
-				if (rawEv.startsWith("/api/evidence/")) {
-					if (!/^\/api\/evidence\/[a-zA-Z0-9_-]{4,80}$/.test(rawEv)) return `Tautan berkas bukti "${rawEv}" tidak valid.`;
-				} else {
-					let parsedUrl = null;
-					try {
-						parsedUrl = new URL(rawEv);
-					} catch {
-						parsedUrl = null;
-					}
-					if (!parsedUrl || parsedUrl.protocol !== "https:" || !parsedUrl.hostname) return `Tautan evidence pada "${prog.program || record.title}" wajib menggunakan protokol https:// yang valid (bukan http:// atau tautan tidak aman).`;
-				}
+			if (rawEv && prevEvidenceByRow.get(rowKey) !== rawEv) {
+				const check = isSafeEvidenceUrlValue(rawEv);
+				if (!check.ok) return `${check.error} (${prog.program || record.title})`;
+			}
+			const rawFileUrl = (sas.evidenceFile?.url ?? "").trim();
+			if (rawFileUrl && prevFileUrlByRow.get(rowKey) !== rawFileUrl) {
+				const check = isSafeEvidenceUrlValue(rawFileUrl);
+				if (!check.ok) return `URL berkas lampiran tidak valid pada "${prog.program || record.title}": ${check.error}`;
 			}
 		}
 	}
@@ -4540,6 +5216,36 @@ function validateIncomingReportingPayload(payload, existingState) {
 					const validById = goalId ? activeById.has(goalId) : false;
 					const validByName = goalName ? activeByName.has(goalName.toLowerCase()) : false;
 					if (!validById && !validByName) return `Sasaran Strategis "${goalName || goalId}" sudah dihapus atau dinonaktifkan oleh Admin. Pilih Sasaran Strategis aktif sebelum mengirim.`;
+				}
+			}
+			const seenSkRows = /* @__PURE__ */ new Set();
+			const normText = (v) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+			const normOpt = (v) => {
+				const n = normText(v);
+				return n === "-" ? "" : n;
+			};
+			for (const criteria of record.criteriaData) {
+				const strategies = criteria.strategies?.length ? criteria.strategies : criteria.strategy ? [criteria.strategy] : [];
+				for (const strat of strategies) {
+					const gKey = normText(strat.name || criteria.name);
+					for (const prog of strat.programs ?? []) {
+						const pKey = normText(prog.name);
+						const sList = Array.isArray(prog.sasaranList) && prog.sasaranList.length > 0 ? prog.sasaranList.map((s) => ({
+							text: s.sasaran,
+							note: s.keterangan
+						})) : (prog.targets ?? []).map((t) => ({
+							text: t.target,
+							note: t.notes
+						}));
+						for (const s of sList) {
+							const tKey = normText(s.text);
+							const nKey = normOpt(s.note);
+							if (!gKey || !pKey || !tKey) continue;
+							const sig = `${gKey}||${pKey}||${tKey}||${nKey}`;
+							if (seenSkRows.has(sig)) return `Baris duplikat terdeteksi pada "${record.title}": kombinasi Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan tidak boleh persis sama.`;
+							seenSkRows.add(sig);
+						}
+					}
 				}
 			}
 		}
@@ -4603,10 +5309,24 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 		const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
 		const targetYear = typeof body?.year === "string" ? body.year.trim() : "";
 		const targetRecordIds = Array.isArray(body?.recordIds) ? body.recordIds.filter((id) => typeof id === "string" && id.trim().length > 0).map((id) => id.trim()) : [];
-		if (confirmPhrase !== "HAPUS QA") {
+		if (!targetYear && targetRecordIds.length === 0) {
 			sendJson(res, 400, {
 				ok: false,
-				error: "Ketik frasa konfirmasi persis \"HAPUS QA\" untuk melanjutkan pembersihan terkendali."
+				error: "Pilih minimal satu tahun QA yang akan dibersihkan."
+			});
+			return true;
+		}
+		if (targetYear && !/^\d{4}$/.test(targetYear)) {
+			sendJson(res, 400, {
+				ok: false,
+				error: "Format tahun QA tidak valid. Gunakan 4 digit tahun (contoh: 2099)."
+			});
+			return true;
+		}
+		if (confirmPhrase !== (targetYear || "HAPUS QA")) {
+			sendJson(res, 400, {
+				ok: false,
+				error: targetYear ? `Ketik tahun konfirmasi persis "${targetYear}" untuk melanjutkan pembersihan QA.` : "Ketik frasa konfirmasi persis \"HAPUS QA\" untuk melanjutkan pembersihan terkendali."
 			});
 			return true;
 		}
@@ -4614,13 +5334,6 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			sendJson(res, 400, {
 				ok: false,
 				error: "Alasan pembersihan QA wajib diisi minimal 5 karakter untuk catatan audit."
-			});
-			return true;
-		}
-		if (!targetYear && targetRecordIds.length === 0) {
-			sendJson(res, 400, {
-				ok: false,
-				error: "Pilih minimal satu tahun QA atau dokumen QA yang akan dibersihkan."
 			});
 			return true;
 		}
@@ -4633,34 +5346,58 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			return true;
 		}
 		const currentState = loaded.state;
+		if (targetYear) {
+			const guard = isProtectedProductionYear(targetYear, currentState);
+			if (guard.protected) {
+				sendJson(res, 400, {
+					ok: false,
+					error: guard.reason || `Tahun ${targetYear} dilindungi dan tidak dapat dihapus.`
+				});
+				return true;
+			}
+		}
 		const existingRecords = Array.isArray(currentState.records) ? currentState.records : [];
 		const nowIso = (/* @__PURE__ */ new Date()).toISOString();
 		const targetIdSet = new Set(targetRecordIds);
+		const yearWordRe = targetYear ? new RegExp(`\\b${targetYear}\\b`) : null;
 		const deletedIds = [];
+		let deletedDraftCount = 0;
+		let deletedSubmittedCount = 0;
 		const remainingRecords = existingRecords.filter((rec) => {
-			const matched = (targetYear ? (rec.period || "").includes(targetYear) : false) || targetIdSet.has(rec.id);
-			if (matched) deletedIds.push(rec.id);
+			const matched = (yearWordRe ? yearWordRe.test(rec.period || "") : false) || targetIdSet.has(rec.id);
+			if (matched) {
+				deletedIds.push(rec.id);
+				if (rec.status === "Draf") deletedDraftCount += 1;
+				else deletedSubmittedCount += 1;
+			}
 			return !matched;
 		});
+		const deletedIdSet = new Set(deletedIds);
 		const nextDeletedRecordIds = { ...currentState.deletedRecordIds ?? {} };
 		for (const id of deletedIds) nextDeletedRecordIds[id] = nowIso;
 		const nextAvailableYears = Array.isArray(currentState.availableYears) ? currentState.availableYears.filter((y) => y !== targetYear) : [];
 		const nextDeletedYears = Array.from(/* @__PURE__ */ new Set([...Array.isArray(currentState.deletedYears) ? currentState.deletedYears : [], ...targetYear ? [targetYear] : []]));
 		const currentPeriods = currentState.periods && typeof currentState.periods === "object" ? { ...currentState.periods } : {};
 		if (targetYear) {
-			for (const key of Object.keys(currentPeriods)) if (key === targetYear || key.endsWith(`_${targetYear}`) || key.includes(targetYear)) delete currentPeriods[key];
+			for (const key of Object.keys(currentPeriods)) if (key === targetYear || key.startsWith(`${targetYear}-`) || key.endsWith(`_${targetYear}`)) delete currentPeriods[key];
 		}
-		const safeNextYear = targetYear && currentState.year === targetYear ? nextAvailableYears[0] || String((/* @__PURE__ */ new Date()).getFullYear()) : currentState.year;
+		const nextNotifications = (Array.isArray(currentState.notifications) ? currentState.notifications : []).filter((n) => {
+			if (n.recordId && deletedIdSet.has(n.recordId)) return false;
+			if (yearWordRe && n.periodLabel && yearWordRe.test(n.periodLabel)) return false;
+			return true;
+		});
 		const nextState = {
 			...currentState,
-			year: safeNextYear,
-			availableYears: nextAvailableYears.length > 0 ? nextAvailableYears : [safeNextYear],
+			year: currentState.year,
+			availableYears: nextAvailableYears.length > 0 ? nextAvailableYears : [currentState.year],
 			records: remainingRecords,
+			notifications: nextNotifications,
 			periods: currentPeriods,
 			deletedRecordIds: nextDeletedRecordIds,
 			deletedYears: nextDeletedYears
 		};
 		const saved = await saveReportingState(ctx.pool, nextState, loaded.version);
+		let auditRecorded = true;
 		await appendAuditLog(ctx.pool, {
 			action: "qa_cleanup",
 			entityType: targetYear ? "year" : "record",
@@ -4668,14 +5405,18 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			actorUsername: session.username,
 			actorName: session.displayName || "Admin",
 			actorRole: session.role,
-			summary: targetYear ? `Admin melakukan pembersihan terkendali tahun QA ${targetYear} (${deletedIds.length} dokumen dihapus). Alasan: ${reason}` : `Admin membersihkan ${deletedIds.length} dokumen QA terkendali. Alasan: ${reason}`,
+			summary: targetYear ? `Admin melakukan pembersihan terkendali tahun QA ${targetYear} (${deletedIds.length} dokumen: ${deletedSubmittedCount} terkirim, ${deletedDraftCount} draf). Alasan: ${reason}` : `Admin membersihkan ${deletedIds.length} dokumen QA terkendali. Alasan: ${reason}`,
 			details: {
 				targetYear: targetYear || null,
 				deletedCount: deletedIds.length,
+				deletedSubmittedCount,
+				deletedDraftCount,
 				deletedRecordIds: deletedIds.slice(0, 100),
 				reason
 			}
-		}).catch(() => {});
+		}).catch(() => {
+			auditRecorded = false;
+		});
 		ctx.eventHub.broadcastAppStateUpdate({
 			version: saved.version,
 			updatedAt: saved.updatedAt
@@ -4683,9 +5424,12 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 		sendJson(res, 200, {
 			ok: true,
 			deletedRecordsCount: deletedIds.length,
+			deletedSubmittedCount,
+			deletedDraftCount,
 			removedCount: deletedIds.length,
 			deletedYear: targetYear || null,
-			message: targetYear ? `Pembersihan QA Tahun ${targetYear} berhasil (${deletedIds.length} dokumen dihapus dan tercatat di log audit).` : `Pembersihan ${deletedIds.length} dokumen QA berhasil dan tercatat di log audit.`,
+			auditRecorded,
+			message: targetYear ? `Pembersihan QA Tahun ${targetYear} berhasil (${deletedIds.length} dokumen dihapus${auditRecorded ? " dan tercatat di log audit" : ""}).` : `Pembersihan ${deletedIds.length} dokumen QA berhasil${auditRecorded ? " dan tercatat di log audit" : ""}.`,
 			version: saved.version,
 			updatedAt: saved.updatedAt,
 			data: saved.state
@@ -4760,272 +5504,6 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			integrationNotified: saved.strategicGoalsChanged || saved.sasaranKinerjaChanged
 		});
 		return true;
-	}
-	return false;
-}
-// server/routes/userRoutes.ts
-async function handleUserRoutes(req, res, method, pathname, url, ctx) {
-	if (method === "GET" && pathname === "/api/users/directory") {
-		await ctx.ensureReady();
-		const users = await listManagedUsers(ctx.pool, { activeOnly: true });
-		sendJson(res, 200, {
-			ok: true,
-			total: users.length,
-			users: users.map((u) => ({
-				userId: u.userId,
-				username: u.username,
-				displayName: u.displayName,
-				role: u.role,
-				parentUnit: u.parentUnit,
-				subUnit: u.subUnit,
-				unitCode: u.unitCode,
-				tier: u.tier,
-				tierLabel: u.tierLabel,
-				positionTitle: u.positionTitle,
-				hierarchyPath: u.hierarchyPath,
-				monitoredSubUnits: u.monitoredSubUnits
-			}))
-		});
-		return true;
-	}
-	if (method === "POST" && pathname === "/api/auth/change-password") {
-		const session = await requireVerifiedSession(req, res, ctx, { unauthenticatedMessage: "Sesi login diperlukan untuk mengganti kata sandi." });
-		if (!session) return true;
-		const body = await readJsonBody(req);
-		const currentPassword = typeof body?.currentPassword === "string" ? body.currentPassword : "";
-		const newPassword = typeof body?.newPassword === "string" ? body.newPassword : "";
-		const result = await changeOwnPassword(ctx.pool, session.username, currentPassword, newPassword);
-		if (!result.ok) {
-			sendJson(res, 400, {
-				ok: false,
-				error: result.error
-			});
-			return true;
-		}
-		const rotatedSession = {
-			...session,
-			tokenVersion: result.tokenVersion
-		};
-		const rotatedToken = signSessionToken(rotatedSession, ctx.config.auth.sessionSecret, void 0, result.tokenVersion);
-		res.setHeader("Set-Cookie", formatSessionCookie(rotatedToken, ctx.config.auth.cookieSecure));
-		await appendAuditLog(ctx.pool, {
-			action: "password_changed",
-			entityType: "user",
-			entityId: session.username,
-			actorUsername: session.username,
-			actorName: session.displayName,
-			actorRole: session.role,
-			summary: `Akun @${session.username} (${session.displayName}) memperbarui kata sandi dan mencabut sesi perangkat lain.`,
-			details: {
-				revokedOtherSessions: true,
-				tokenVersion: result.tokenVersion
-			}
-		}).catch(() => {});
-		sendJson(res, 200, {
-			ok: true,
-			session: rotatedSession,
-			token: rotatedToken,
-			tokenVersion: result.tokenVersion,
-			revokedOtherSessions: true,
-			message: "Kata sandi berhasil diperbarui. Sesi login di perangkat atau browser lain telah dicabut."
-		});
-		return true;
-	}
-	if (pathname === "/api/admin/audit-logs") {
-		const session = await requireVerifiedSession(req, res, ctx, {
-			requireAdmin: true,
-			forbiddenMessage: "Akses ditolak. Log audit hanya dapat diakses oleh Admin."
-		});
-		if (!session) return true;
-		if (method === "GET") {
-			const rawLimit = Number.parseInt(url.searchParams.get("limit") || "100", 10);
-			const logs = await listAuditLogs(ctx.pool, Number.isFinite(rawLimit) ? rawLimit : 100);
-			sendJson(res, 200, {
-				ok: true,
-				total: logs.length,
-				logs
-			});
-			return true;
-		}
-		if (method === "POST") {
-			const body = await readJsonBody(req);
-			const action = typeof body?.action === "string" ? body.action.trim() : "";
-			const entityType = typeof body?.entityType === "string" ? body.entityType.trim() : "system";
-			const entityId = typeof body?.entityId === "string" ? body.entityId.trim() : "";
-			const summary = typeof body?.summary === "string" ? body.summary.trim() : "";
-			if (!action || !summary) {
-				sendJson(res, 400, {
-					ok: false,
-					error: "Data audit tidak lengkap."
-				});
-				return true;
-			}
-			sendJson(res, 201, {
-				ok: true,
-				log: await appendAuditLog(ctx.pool, {
-					action,
-					entityType,
-					entityId,
-					actorUsername: session.username,
-					actorName: session.displayName,
-					actorRole: session.role,
-					summary,
-					details: body?.details && typeof body.details === "object" ? body.details : {}
-				})
-			});
-			return true;
-		}
-	}
-	if (pathname === "/api/admin/users" || pathname.startsWith("/api/admin/users/")) {
-		const session = await requireVerifiedSession(req, res, ctx, {
-			requireAdmin: true,
-			forbiddenMessage: "Akses ditolak. Manajemen akun hanya dapat diakses oleh Admin."
-		});
-		if (!session) return true;
-		if (method === "GET" && pathname === "/api/admin/users") {
-			const users = await listManagedUsers(ctx.pool);
-			sendJson(res, 200, {
-				ok: true,
-				total: users.length,
-				users
-			});
-			return true;
-		}
-		if (method === "POST" && pathname === "/api/admin/users") {
-			const body = await readJsonBody(req);
-			try {
-				const created = await createManagedUser(ctx.pool, {
-					username: typeof body?.username === "string" ? body.username : "",
-					password: typeof body?.password === "string" ? body.password : "",
-					role: body?.role === "admin" || body?.role === "pimpinan" ? body.role : "staff",
-					displayName: typeof body?.displayName === "string" ? body.displayName : "",
-					parentUnit: typeof body?.parentUnit === "string" ? body.parentUnit : void 0,
-					subUnit: typeof body?.subUnit === "string" ? body.subUnit : void 0,
-					unitCode: typeof body?.unitCode === "string" ? body.unitCode : void 0,
-					tier: body?.tier === 1 || body?.tier === 2 || body?.tier === 3 ? body.tier : void 0,
-					tierLabel: typeof body?.tierLabel === "string" ? body.tierLabel : void 0,
-					positionTitle: typeof body?.positionTitle === "string" ? body.positionTitle : void 0,
-					hierarchyPath: Array.isArray(body?.hierarchyPath) ? body.hierarchyPath.filter((v) => typeof v === "string") : void 0,
-					monitoredSubUnits: Array.isArray(body?.monitoredSubUnits) ? body.monitoredSubUnits.filter((v) => typeof v === "string") : void 0,
-					active: typeof body?.active === "boolean" ? body.active : true
-				});
-				await appendAuditLog(ctx.pool, {
-					action: "user_created",
-					entityType: "user",
-					entityId: created.username,
-					actorUsername: session.username,
-					actorName: session.displayName,
-					actorRole: session.role,
-					summary: `Admin membuat akun @${created.username} (${created.displayName}, peran ${created.role}, unit ${created.subUnit || "-"}).`,
-					details: {
-						role: created.role,
-						subUnit: created.subUnit
-					}
-				}).catch(() => {});
-				sendJson(res, 201, {
-					ok: true,
-					user: created
-				});
-			} catch (err) {
-				sendJson(res, 400, {
-					ok: false,
-					error: err instanceof Error ? err.message : String(err)
-				});
-			}
-			return true;
-		}
-		const targetUsername = decodeURIComponent(pathname.slice(17)).trim().toLowerCase();
-		if (!targetUsername) {
-			sendJson(res, 400, {
-				ok: false,
-				error: "Username akun tidak valid."
-			});
-			return true;
-		}
-		if (method === "PUT") {
-			const body = await readJsonBody(req);
-			if (targetUsername === session.username.toLowerCase() && body?.active === false) {
-				sendJson(res, 400, {
-					ok: false,
-					error: "Anda tidak dapat menonaktifkan akun Admin yang sedang digunakan."
-				});
-				return true;
-			}
-			try {
-				const updated = await updateManagedUser(ctx.pool, targetUsername, {
-					displayName: typeof body?.displayName === "string" ? body.displayName : void 0,
-					role: body?.role === "admin" || body?.role === "pimpinan" || body?.role === "staff" ? body.role : void 0,
-					parentUnit: typeof body?.parentUnit === "string" ? body.parentUnit : void 0,
-					subUnit: typeof body?.subUnit === "string" ? body.subUnit : void 0,
-					unitCode: typeof body?.unitCode === "string" ? body.unitCode : void 0,
-					tier: body?.tier === 1 || body?.tier === 2 || body?.tier === 3 ? body.tier : void 0,
-					tierLabel: typeof body?.tierLabel === "string" ? body.tierLabel : void 0,
-					positionTitle: typeof body?.positionTitle === "string" ? body.positionTitle : void 0,
-					active: typeof body?.active === "boolean" ? body.active : void 0,
-					newPassword: typeof body?.newPassword === "string" ? body.newPassword : void 0
-				});
-				const resetFlag = typeof body?.newPassword === "string" && body.newPassword.length >= 6;
-				await appendAuditLog(ctx.pool, {
-					action: resetFlag ? "user_password_reset" : "user_updated",
-					entityType: "user",
-					entityId: updated.username,
-					actorUsername: session.username,
-					actorName: session.displayName,
-					actorRole: session.role,
-					summary: resetFlag ? `Admin mereset kata sandi dan memperbarui akun @${updated.username} (${updated.displayName}).` : `Admin memperbarui akun @${updated.username} (${updated.displayName}, status ${updated.active ? "Aktif" : "Nonaktif"}).`,
-					details: {
-						active: updated.active,
-						role: updated.role
-					}
-				}).catch(() => {});
-				sendJson(res, 200, {
-					ok: true,
-					user: updated
-				});
-			} catch (err) {
-				sendJson(res, 400, {
-					ok: false,
-					error: err instanceof Error ? err.message : String(err)
-				});
-			}
-			return true;
-		}
-		if (method === "DELETE") {
-			if (targetUsername === session.username.toLowerCase()) {
-				sendJson(res, 400, {
-					ok: false,
-					error: "Akun Admin yang sedang login tidak dapat dihapus."
-				});
-				return true;
-			}
-			const result = await deleteManagedUser(ctx.pool, targetUsername);
-			if (!result.deleted) {
-				sendJson(res, 404, {
-					ok: false,
-					error: `Akun "@${targetUsername}" tidak ditemukan.`
-				});
-				return true;
-			}
-			await appendAuditLog(ctx.pool, {
-				action: "user_deleted",
-				entityType: "user",
-				entityId: targetUsername,
-				actorUsername: session.username,
-				actorName: session.displayName,
-				actorRole: session.role,
-				summary: `Admin menghapus akun @${targetUsername} (${result.account?.displayName || targetUsername}).`,
-				details: {
-					subUnit: result.account?.subUnit ?? "",
-					role: result.account?.role ?? ""
-				}
-			}).catch(() => {});
-			sendJson(res, 200, {
-				ok: true,
-				deleted: true,
-				username: targetUsername
-			});
-			return true;
-		}
 	}
 	return false;
 }

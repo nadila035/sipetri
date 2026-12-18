@@ -475,13 +475,18 @@ export function resolveEffectiveTriwulanLateStatus(
   return sas.lateStatus
 }
 
+const LEGACY_STATUS_PREFIX = /^\s*\[(?:Tidak Terselesaikan|Terlambat|Pencapaian Terlambat|Selesai Terlambat)\]\s*/gi
+
 /** Keterangan text for print/Excel: completion label, late tag, then unit notes. */
 export function buildTriwulanNotesText(sas: {
   notes?: string
   lateStatus?: LateStatus
   completionLabel?: string
 }): string {
-  const base = (sas.notes ?? "").replace(LEGACY_COMPLETION_NOTE, "").trim()
+  const base = (sas.notes ?? "")
+    .replace(LEGACY_COMPLETION_NOTE, "")
+    .replace(LEGACY_STATUS_PREFIX, "")
+    .trim()
   const parts = [
     sas.completionLabel,
     sas.lateStatus && sas.lateStatus !== "Tepat Waktu" ? `[${sas.lateStatus}]` : "",

@@ -1,8 +1,38 @@
 export type Period = {
   startDate?: string
   deadline: string
+  originalStartDate?: string
+  originalDeadline?: string
   open: boolean
   closedByAdmin?: boolean
+}
+
+export function resolveEffectiveOriginalDeadline(period?: Period): string {
+  if (!period) return ""
+  return (period.originalDeadline?.trim() || period.deadline?.trim() || "")
+}
+
+export function preserveOriginalPeriodDates(
+  existing: Period | undefined,
+  next: Period,
+): Period {
+  const originalStartDate =
+    existing?.originalStartDate?.trim() ||
+    existing?.startDate?.trim() ||
+    next.originalStartDate?.trim() ||
+    next.startDate?.trim() ||
+    ""
+  const originalDeadline =
+    existing?.originalDeadline?.trim() ||
+    existing?.deadline?.trim() ||
+    next.originalDeadline?.trim() ||
+    next.deadline?.trim() ||
+    ""
+  return {
+    ...next,
+    ...(originalStartDate ? { originalStartDate } : {}),
+    ...(originalDeadline ? { originalDeadline } : {}),
+  }
 }
 
 export function formatStatusLabel(status?: string): string {
@@ -301,7 +331,7 @@ export function formatPeriodCardStatusNote(
   }
   if (state.status === "expired") {
     return deadlineStr
-      ? `Lewat tenggat · ${formatJakartaDate(deadlineStr)}`
+      ? `Lewat Tenggat · ${formatJakartaDate(deadlineStr)}`
       : "Lewat Tenggat"
   }
   if (state.status === "invalid") {

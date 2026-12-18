@@ -97,15 +97,18 @@ export function mergeReportingStates(
     current.deletedGoalIds,
     incoming.deletedGoalIds,
   )
-  const deletedYearsSet = new Set<string>([
-    ...(Array.isArray(current.deletedYears)
+  const currentDeletedYears = new Set<string>(
+    Array.isArray(current.deletedYears)
       ? current.deletedYears.filter((y): y is string => typeof y === "string")
-      : []),
+      : [],
+  )
+  const deletedYearsSet = new Set<string>([
+    ...currentDeletedYears,
     ...(Array.isArray(incoming.deletedYears)
       ? incoming.deletedYears.filter((y): y is string => typeof y === "string")
       : []),
   ])
-  // If a year is explicitly present in incoming.availableYears while absent in incoming.deletedYears, allow re-adding it.
+  // Prevent stale clients from resurrecting a deleted/QA-cleaned year; allow re-adding only when explicitly chosen as active year or when absent from server deletedYears.
   const incomingDeletedYears = new Set<string>(
     Array.isArray(incoming.deletedYears)
       ? incoming.deletedYears.filter((y): y is string => typeof y === "string")
@@ -113,7 +116,11 @@ export function mergeReportingStates(
   )
   if (Array.isArray(incoming.availableYears)) {
     for (const y of incoming.availableYears) {
-      if (typeof y === "string" && !incomingDeletedYears.has(y)) {
+      if (
+        typeof y === "string" &&
+        !incomingDeletedYears.has(y) &&
+        (!currentDeletedYears.has(y) || incoming.year === y)
+      ) {
         deletedYearsSet.delete(y)
       }
     }
@@ -240,7 +247,42 @@ export function mergeReportingStates(
       : {}
   const mergedPeriods: Record<string, unknown> = {
     ...currentPeriods,
-    ...incomingPeriods,
+  }
+  for (const [periodKey, incVal] of Object.entries(incomingPeriods)) {
+    const curVal = currentPeriods[periodKey]
+    if (
+      curVal &&
+      typeof curVal === "object" &&
+      incVal &&
+      typeof incVal === "object"
+    ) {
+      const curObj = curVal as Record<string, unknown>
+      const incObj = incVal as Record<string, unknown>
+      const preservedOriginalStart =
+        (typeof curObj.originalStartDate === "string" && curObj.originalStartDate.trim()) ||
+        (typeof incObj.originalStartDate === "string" && incObj.originalStartDate.trim()) ||
+        (typeof curObj.startDate === "string" && curObj.startDate.trim() && !incObj.startDate
+          ? curObj.startDate.trim()
+          : "")
+      const preservedOriginalDeadline =
+        (typeof curObj.originalDeadline === "string" && curObj.originalDeadline.trim()) ||
+        (typeof incObj.originalDeadline === "string" && incObj.originalDeadline.trim()) ||
+        (typeof curObj.deadline === "string" && curObj.deadline.trim() && !incObj.deadline
+          ? curObj.deadline.trim()
+          : "")
+      mergedPeriods[periodKey] = {
+        ...curObj,
+        ...incObj,
+        ...(preservedOriginalStart
+          ? { originalStartDate: preservedOriginalStart }
+          : {}),
+        ...(preservedOriginalDeadline
+          ? { originalDeadline: preservedOriginalDeadline }
+          : {}),
+      }
+    } else {
+      mergedPeriods[periodKey] = incVal
+    }
   }
   for (const periodKey of Object.keys(mergedPeriods)) {
     const yearMatch = periodKey.match(/^(\d{4})-/)

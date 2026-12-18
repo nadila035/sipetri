@@ -1,4 +1,5 @@
-import type { HistoryRecord } from "../types/index.ts"
+import type { HistoryRecord, MasterStrategicGoal } from "../types/index.ts"
+import { DEFAULT_STRATEGIC_GOALS } from "./strategicGoals.ts"
 import {
   buildTriwulanNotesText,
   computeTableMergeSpans,
@@ -22,6 +23,22 @@ function triggerBlobDownload(filename: string, blob: Blob) {
   link.download = filename
   link.click()
   URL.revokeObjectURL(url)
+}
+
+function formatExcelGoalWithCode(
+  goalName: string,
+  goals: MasterStrategicGoal[] = DEFAULT_STRATEGIC_GOALS,
+): string {
+  const clean = (goalName || "").trim()
+  if (!clean || clean === "-") return clean || "-"
+  if (/^SS[\s_-]*0*\d+/i.test(clean)) return clean
+  const matched = goals.find(
+    (g) => g.name.trim().toLowerCase() === clean.toLowerCase(),
+  )
+  if (!matched) return clean
+  const m = matched.code.trim().toUpperCase().match(/^SS[\s_-]*0*(\d+)$/)
+  const compact = m ? `SS${m[1].padStart(2, "0")}` : matched.code.trim()
+  return `${compact} - ${clean}`
 }
 
 export function buildRecordRows(record: HistoryRecord): (string | number)[][] {
@@ -50,7 +67,7 @@ export function buildRecordRows(record: HistoryRecord): (string | number)[][] {
       const span = spans[idx]
       rows.push([
         span.noSpan > 0 ? span.groupNumber : "",
-        span.goalSpan > 0 ? row.strategicGoal : "",
+        span.goalSpan > 0 ? formatExcelGoalWithCode(row.strategicGoal) : "",
         span.programSpan > 0 ? row.programName : "",
         row.sasaran,
         row.bulanFormatted,
@@ -939,7 +956,7 @@ export function buildMasterWorkbookBytes(
         idx === 0 ? (org?.subUnit ?? rec.subUnit ?? rec.unit) : "",
         idx === 0 ? formatStatusLabel(rec.status) : "",
         span.noSpan > 0 ? span.groupNumber : "",
-        span.goalSpan > 0 ? row.strategicGoal : "",
+        span.goalSpan > 0 ? formatExcelGoalWithCode(row.strategicGoal) : "",
         span.programSpan > 0 ? row.programName : "",
         sas.target,
         sas.month,
@@ -1022,7 +1039,7 @@ export function buildMasterWorkbookBytes(
         idx === 0 ? (org?.subUnit ?? rec.subUnit ?? rec.unit) : "",
         idx === 0 ? formatStatusLabel(rec.status) : "",
         span.noSpan > 0 ? span.groupNumber : "",
-        span.goalSpan > 0 ? row.strategicGoal : "",
+        span.goalSpan > 0 ? formatExcelGoalWithCode(row.strategicGoal) : "",
         span.programSpan > 0 ? row.programName : "",
         row.sasaran,
         row.bulanFormatted,

@@ -16,6 +16,8 @@ import {
   getDeadlineCardModel,
   canReview,
   resolveActivePeriodAfterChange,
+  preserveOriginalPeriodDates,
+  resolveEffectiveOriginalDeadline,
 } from "./src/utils/workflow.ts"
 
 import {
@@ -64,6 +66,7 @@ import {
 import {
   collectVerifiedEvidenceArchive,
   summarizeEvidenceArchiveCounts,
+  summarizeEvidenceCountsByStatus,
 } from "./src/utils/archive.ts"
 import {
   buildAdminRecapPdfHtml,
@@ -130,6 +133,7 @@ import {
 
 import {
   collectLateTriwulanItems,
+  computeMonitoringSummaryCounts,
   computeOverallCompletionSummary,
   filterLateMonitoringEntries,
 } from "./src/utils/lateMonitoring.ts"
@@ -3789,5 +3793,256 @@ test("P0-P3 & Revisi 1-3: tombstones, negative percent rejection, per-unit read 
   assert.equal(menuToUrlPath("Manajemen Akun", "admin"), "/admin/manajemen-akun")
   assert.equal(parseWorkspaceLocation("/admin/manajemen-akun", "", "admin").menu, "Manajemen Akun")
   assert.equal(parseWorkspaceLocation("/dokumen/LTW-I-2026-BPTI-PMA", "", "staff").docId, "LTW-I-2026-BPTI-PMA")
+})
+
+test("QA 17-point revision: original deadline, per-SS condition, monitoring parity, completion vs capaian, evidence counts, SK dup, merge safety, and notes prefix", () => {
+  // 1. Original deadline preserved across reopen / extension
+  const prevPeriod = { startDate: "2026-01-01", deadline: "2026-03-31", open: false }
+  const extended = preserveOriginalPeriodDates(prevPeriod, {
+    startDate: "2026-04-02",
+    deadline: "2026-04-15",
+    open: true,
+  })
+  assert.equal(extended.originalDeadline, "2026-03-31")
+  assert.equal(resolveEffectiveOriginalDeadline(extended), "2026-03-31")
+  const origCutoff = deadlineCutoff("2026-03-31")
+
+  // On-time 100% stays Selesai even after period closes
+  const onTimeStatus = deriveTargetRealStatus({
+    percentage: 100,
+    targetQuarter: "I",
+    currentQuarter: "I",
+    periodClosed: true,
+    submittedAtMs: origCutoff - 60_000,
+    originalDeadline: "2026-03-31",
+  })
+  assert.equal(onTimeStatus, "Selesai")
+
+  // Late 100% (past original deadline) becomes Selesai Terlambat
+  const lateStatus = deriveTargetRealStatus({
+    percentage: 100,
+    targetQuarter: "I",
+    currentQuarter: "I",
+    periodClosed: false,
+    submittedAtMs: origCutoff + 60_000,
+    originalDeadline: "2026-03-31",
+  })
+  assert.equal(lateStatus, "Selesai Terlambat")
+
+  // 3. summarizeQuarterRealCondition includes perSs and perSasaran breakdowns
+  const cond = summarizeQuarterRealCondition({
+    quarter: "I",
+    record: {
+      id: "LTW-I-2026-BPTI-PMA",
+      type: "Laporan Triwulan",
+      title: "Laporan Realisasi Triwulan I",
+      period: "Triwulan I · 2026",
+      unit: "BPTI",
+      status: "Disetujui",
+      items: [],
+      triwulanPrograms: [
+        {
+          id: "p1",
+          strategicGoal: "Meningkatkan Mutu",
+          program: "Program A",
+          sasaranList: [
+            { ...createEmptyTriwulanSasaran("s1"), target: "T1", monthStart: "2026-01", monthEnd: "2026-03", percentage: "100" },
+            { ...createEmptyTriwulanSasaran("s2"), target: "T2", monthStart: "2026-04", monthEnd: "2026-06", percentage: "50" },
+          ],
+        },
+      ],
+    },
+  })
+  assert.equal(cond.perSs.length, 1)
+  assert.equal(cond.perSasaran.length, 2)
+  assert.equal(cond.perSs[0].selesai, 1)
+
+  // 2 & 15. Monitoring counts parity + completionPercent vs capaianPercent
+  const counts = computeMonitoringSummaryCounts([
+    { id: "1", lateTrigger: "unsubmitted_period", realStatus: "Tidak Terlaporkan", unmappedOrg: false },
+    { id: "2", lateTrigger: "incomplete_target", realStatus: "Tidak Terselesaikan", unmappedOrg: false },
+    { id: "3", lateTrigger: "completed_late", realStatus: "Selesai Terlambat", unmappedOrg: false },
+  ])
+  assert.equal(counts.unsubmittedCount, 1)
+  assert.equal(counts.incompleteCount, 1)
+  assert.equal(counts.completedLateCount, 1)
+  assert.equal(counts.attentionCount, 2)
+
+  const skRec = {
+    id: "SK-2026-BPTI-PMA",
+    type: "Sasaran Kinerja",
+    period: "Tahun 2026",
+    unit: "BPTI",
+    subUnit: "BPTI",
+    parentUnit: "PMA",
+    status: "Disetujui",
+    items: [],
+    criteriaData: [
+      {
+        id: "c1",
+        name: "SS",
+        strategy: {
+          id: "st1",
+          name: "SS",
+          programs: [
+            {
+              id: "p1",
+              name: "P1",
+              sasaranList: [
+                { id: "s1", sasaran: "T1", bulan_mulai: "2026-01", bulan_selesai: "2026-03" },
+                { id: "s2", sasaran: "T2", bulan_mulai: "2026-01", bulan_selesai: "2026-03" },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  }
+  const syncedPrograms = syncTriwulanFromApprovedAnnual({
+    existingPrograms: [],
+    approvedRecord: skRec,
+    allRecords: [skRec],
+    year: "2026",
+    quarter: "I",
+    unitCode: "BPTI",
+  })
+  syncedPrograms[0].sasaranList[0].percentage = "100"
+  syncedPrograms[0].sasaranList[1].percentage = "50"
+  const overall = computeOverallCompletionSummary({
+    records: [
+      skRec,
+      {
+        id: "LTW-I-2026-BPTI-PMA",
+        type: "Laporan Triwulan",
+        period: "Triwulan I · 2026",
+        unit: "BPTI",
+        subUnit: "BPTI",
+        parentUnit: "PMA",
+        status: "Disetujui",
+        items: [],
+        triwulanPrograms: syncedPrograms,
+      },
+    ],
+    year: "2026",
+    activeQuarter: "I",
+    unitFilter: "BPTI",
+  })
+  assert.equal(overall.completionPercent, 50)
+  assert.equal(overall.capaianPercent, 75)
+
+  // 10. Evidence counts by status (approved / waiting / revision)
+  const evCounts = summarizeEvidenceCountsByStatus(
+    [
+      {
+        id: "LTW-I-2026-BPTI-PMA",
+        type: "Laporan Triwulan",
+        period: "Triwulan I · 2026",
+        unit: "BPTI",
+        status: "Disetujui",
+        items: [],
+        triwulanPrograms: [
+          { id: "p1", strategicGoal: "SS", program: "P1", sasaranList: [{ ...createEmptyTriwulanSasaran("s1"), evidence: "https://drive.google.com/a" }] },
+        ],
+      },
+      {
+        id: "LTW-I-2026-BPAA-PMA",
+        type: "Laporan Triwulan",
+        period: "Triwulan I · 2026",
+        unit: "BPAA",
+        status: "Menunggu",
+        items: [],
+        triwulanPrograms: [
+          { id: "p2", strategicGoal: "SS", program: "P2", sasaranList: [{ ...createEmptyTriwulanSasaran("s2"), evidence: "https://drive.google.com/b" }] },
+        ],
+      },
+      {
+        id: "LTW-I-2026-BPAS-PMA",
+        type: "Laporan Triwulan",
+        period: "Triwulan I · 2026",
+        unit: "BPAS",
+        status: "Revisi",
+        items: [],
+        triwulanPrograms: [
+          { id: "p3", strategicGoal: "SS", program: "P3", sasaranList: [{ ...createEmptyTriwulanSasaran("s3"), evidence: "https://drive.google.com/c" }] },
+        ],
+      },
+    ],
+    "2026",
+  )
+  assert.equal(evCounts.approved.total, 1)
+  assert.equal(evCounts.waiting.total, 1)
+  assert.equal(evCounts.revision.total, 1)
+  assert.equal(evCounts.total.total, 3)
+
+  // 5. validateRevisionEdits rejects exact duplicate SK rows ("-" == "")
+  const dupSkErr = validateRevisionEdits(
+    {
+      id: "SK-2026-BPTI-PMA",
+      type: "Sasaran Kinerja",
+      title: "SK",
+      period: "Tahun 2026",
+      unit: "BPTI",
+      status: "Revisi",
+      items: [],
+      criteriaData: [
+        {
+          id: "c1",
+          name: "SS 1",
+          strategy: {
+            id: "st1",
+            name: "SS 1",
+            programs: [
+              {
+                id: "p1",
+                name: "Prog A",
+                sasaranList: [
+                  { id: "s1", sasaran: "Target A", bulan_mulai: "2026-01", bulan_selesai: "2026-03", keterangan: "" },
+                  { id: "s2", sasaran: "Target A", bulan_mulai: "2026-01", bulan_selesai: "2026-03", keterangan: "-" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    },
+    {},
+  )
+  assert.ok(dupSkErr && dupSkErr.includes("Duplikat"))
+
+  // 1 & 6. mergeReportingStates preserves originalDeadline and does not resurrect deleted years
+  const merged = mergeReportingStates(
+    {
+      year: "2026",
+      quarter: "I",
+      availableYears: ["2026"],
+      deletedYears: ["2099"],
+      periods: {
+        "2026-I": { startDate: "2026-04-02", deadline: "2026-04-15", originalDeadline: "2026-03-31", open: true },
+      },
+      records: [],
+    },
+    {
+      year: "2026",
+      quarter: "I",
+      availableYears: ["2026", "2099"],
+      periods: {
+        "2026-I": { startDate: "2026-04-02", deadline: "2026-04-20", open: true },
+      },
+      records: [],
+    },
+  )
+  assert.equal(merged.periods["2026-I"].originalDeadline, "2026-03-31")
+  assert.equal((merged.availableYears ?? []).includes("2099"), false)
+
+  // 17. TW IV note prefix not duplicated
+  const noteTxt = buildTriwulanNotesText({
+    lateStatus: "Tidak Terselesaikan",
+    notes: "[Tidak Terselesaikan] Sudah dicatat",
+  })
+  assert.equal((noteTxt.match(/Tidak Terselesaikan/g) ?? []).length, 1)
+
+  // 17. PRODI superior/position label has no duplicate phrase
+  const superior = resolveUnitSuperiorLabel("Prodi S1-TI", "FTEN")
+  assert.equal(/Program Studi\s+Program Studi/i.test(superior), false)
 })
 
