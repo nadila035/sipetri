@@ -1131,9 +1131,9 @@ export function AdminUserManagement({
                               <strong className="aum-display-name">
                                 {shownName}
                               </strong>
-                              {(u.isCustom || u.unitCode) && (
+                              {(u.isCustom || (u.role !== "admin" && u.unitCode)) && (
                                 <span className="aum-sub-meta">
-                                  {u.unitCode ? (
+                                  {u.role !== "admin" && u.unitCode ? (
                                     <code className="aum-code-chip">
                                       {u.unitCode}
                                     </code>

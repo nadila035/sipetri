@@ -11934,18 +11934,22 @@ footer {
 }
 
 #root .app-shell .admin-user-mgmt .aum-filter-group {
-  display: flex;
+  display: inline-flex;
   flex-direction: row;
   align-items: center;
+  flex: 0 0 auto;
   gap: 8px;
   flex-wrap: wrap;
 }
 
 #root .app-shell .admin-user-mgmt .aum-select {
+  width: auto;
+  flex: 0 0 auto;
   height: 38px;
-  min-width: 142px;
-  padding: 0 12px;
-  background: #ffffff;
+  min-width: 146px;
+  padding: 0 30px 0 12px;
+  margin: 0;
+  background-color: #ffffff;
   border: 1px solid #cbd5e1;
   border-radius: 9px;
   font-size: 13px;
@@ -12815,6 +12819,12 @@ footer {
   color: #991b1b;
   font-size: 12.5px;
   line-height: 1.45;
+}
+
+#root .app-shell .admin-qa-preview-box.is-blocked {
+  background: #fef3c7;
+  border-color: #fde68a;
+  color: #92400e;
 }
 
 #root .app-shell .admin-evidence-status-bar,

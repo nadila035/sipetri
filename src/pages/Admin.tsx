@@ -1923,18 +1923,35 @@ export function Admin({
       year: "numeric",
     }).format(new Date(nowMs)),
   )
-  const cleanableQaYears = useMemo(
+  const candidateQaYears = useMemo(
     () =>
       allYears.filter((y) => {
         if (y === data.year) return false
         const num = Number(y)
-        if (!Number.isFinite(num) || num <= currentCalendarYear + 1) return false
-        const hasOpenSlot = Object.entries(data.periods).some(
-          ([k, p]) => k.startsWith(`${y}-`) && getPeriodState(p, nowMs).canSubmit,
-        )
-        return !hasOpenSlot
+        return Number.isFinite(num) && num > currentCalendarYear + 1
       }),
-    [allYears, data.year, data.periods, currentCalendarYear, nowMs],
+    [allYears, data.year, currentCalendarYear],
+  )
+  const getOpenPeriodSlotsForYear = (yr: string): string[] => {
+    const slotNames: Record<string, string> = {
+      annual: "Sasaran Kinerja Tahunan",
+      I: "Triwulan I",
+      II: "Triwulan II",
+      III: "Triwulan III",
+      IV: "Triwulan IV",
+    }
+    return Object.entries(data.periods)
+      .filter(([k, p]) => k.startsWith(`${yr}-`) && getPeriodState(p, nowMs).canSubmit)
+      .map(([k]) => slotNames[k.slice(yr.length + 1)] ?? k)
+  }
+  const cleanableQaYears = useMemo(
+    () =>
+      candidateQaYears.filter((y) => getOpenPeriodSlotsForYear(y).length === 0),
+    [candidateQaYears, data.periods, nowMs],
+  )
+  const selectedQaOpenSlots = useMemo(
+    () => (qaCleanupYear ? getOpenPeriodSlotsForYear(qaCleanupYear) : []),
+    [qaCleanupYear, data.periods, nowMs],
   )
   const qaCleanupPreviewCounts = useMemo(() => {
     const targetYr = qaCleanupYear.trim()
@@ -2922,7 +2939,7 @@ export function Admin({
                     <span>Hapus Tahun {periodYear}</span>
                   </button>
                 )}
-                {cleanableQaYears.length > 0 && (
+                {candidateQaYears.length > 0 && (
                   <button
                     type="button"
                     className="admin-secondary-btn is-danger-inline"
@@ -2930,7 +2947,10 @@ export function Admin({
                     onClick={() => {
                       const candidate = cleanableQaYears.includes(periodYear)
                         ? periodYear
-                        : (cleanableQaYears[0] ?? "")
+                        : cleanableQaYears[0] ??
+                          (candidateQaYears.includes(periodYear)
+                            ? periodYear
+                            : (candidateQaYears[0] ?? ""))
                       setQaCleanupYear(candidate)
                       setQaCleanupReason("")
                       setQaCleanupPhrase("")
@@ -4981,11 +5001,15 @@ export function Admin({
                   setQaCleanupError("")
                 }}
               >
-                {cleanableQaYears.map((y) => (
-                  <option key={y} value={y}>
-                    Tahun {y}
-                  </option>
-                ))}
+                {candidateQaYears.map((y) => {
+                  const hasOpen = !cleanableQaYears.includes(y)
+                  return (
+                    <option key={y} value={y}>
+                      Tahun {y}
+                      {hasOpen ? " (tutup periode terbuka dulu)" : ""}
+                    </option>
+                  )
+                })}
               </select>
             </label>
             <div className="admin-qa-preview-box" role="status">
@@ -4999,6 +5023,17 @@ export function Admin({
                 periode tahun tersebut akan dihapus permanen.
               </span>
             </div>
+            {selectedQaOpenSlots.length > 0 && (
+              <div className="admin-qa-preview-box is-blocked" role="alert">
+                <strong>Periode masih dibuka:</strong>{" "}
+                <span>
+                  Tutup terlebih dahulu {selectedQaOpenSlots.join(", ")} pada
+                  Tahun {qaCleanupYear} sebelum menjalankan pembersihan QA.
+                  Tahun aktif ({data.year}) dan tahun produksi (hingga{" "}
+                  {currentCalendarYear + 1}) dikecualikan otomatis.
+                </span>
+              </div>
+            )}
             <label className="modal-form-field" htmlFor="qa-cleanup-reason">
               <span>Alasan Pembersihan (wajib, min. 5 karakter)</span>
               <input
@@ -5044,7 +5079,7 @@ export function Admin({
               <button
                 type="submit"
                 className="admin-undo-confirm-btn"
-                disabled={qaCleanupBusy}
+                disabled={qaCleanupBusy || selectedQaOpenSlots.length > 0}
               >
                 <Icon name="trash" size={15} />
                 <span>{qaCleanupBusy ? "Membersihkan..." : "Bersihkan Data QA"}</span>
