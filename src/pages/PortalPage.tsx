@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion, useScroll, useSpring } from "motion/react"
 import { PortalBrandMark } from "../components/PortalBrandMark"
+import { DIRECTORY_SYNC_CHANNEL, useReporting } from "../ReportingContext"
 import { getUniqueUnitFilterGroups } from "../utils/organizations"
 import { useDialog } from "../utils/useDialog"
 import {
@@ -139,10 +140,12 @@ function PortalUnitsModal({
   open,
   onClose,
   onEnterLogin,
+  directoryVersion,
 }: {
   open: boolean
   onClose: () => void
   onEnterLogin: () => void
+  directoryVersion: number
 }) {
   const [query, setQuery] = useState("")
   useEffect(() => {
@@ -151,6 +154,7 @@ function PortalUnitsModal({
   useDialog(open, onClose, ".portal-units-modal", { animate: false })
 
   const groups = useMemo(() => {
+    void directoryVersion
     const q = query.trim().toLowerCase()
     return getUniqueUnitFilterGroups()
       .map((group) => {
@@ -165,7 +169,7 @@ function PortalUnitsModal({
         return { parent: group.label, units: matchingUnits }
       })
       .filter((group) => group.units.length > 0)
-  }, [query])
+  }, [query, directoryVersion])
 
   const matchedUnitCount = useMemo(
     () => groups.reduce((sum, group) => sum + group.units.length, 0),
@@ -287,12 +291,45 @@ function PortalUnitsModal({
 }
 
 export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
+  const { directoryUsers, directoryVersion, refreshDirectory } = useReporting()
   const rootRef = useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = useState(false)
   const [activeNav, setActiveNav] = useState("beranda")
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [openFaqId, setOpenFaqId] = useState<string | null>(null)
   const [unitsModalOpen, setUnitsModalOpen] = useState(false)
+
+  useEffect(() => {
+    void refreshDirectory()
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === DIRECTORY_SYNC_CHANNEL) void refreshDirectory()
+    }
+    window.addEventListener("storage", onStorage)
+    let ch: BroadcastChannel | null = null
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        ch = new BroadcastChannel(DIRECTORY_SYNC_CHANNEL)
+        ch.addEventListener("message", () => void refreshDirectory())
+      } catch {
+        ch = null
+      }
+    }
+    return () => {
+      window.removeEventListener("storage", onStorage)
+      ch?.close()
+    }
+  }, [refreshDirectory])
+
+  useEffect(() => {
+    if (unitsModalOpen) void refreshDirectory()
+  }, [unitsModalOpen, refreshDirectory])
+
+  const liveUnitCount = useMemo(() => {
+    if (directoryVersion > 0) {
+      return directoryUsers.filter((u) => u.role !== "admin").length
+    }
+    return PORTAL_UNIT_COUNT
+  }, [directoryUsers, directoryVersion])
 
   const { scrollYProgress } = useScroll()
   const smoothScrollProgress = useSpring(scrollYProgress, {
@@ -536,7 +573,7 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
                 className="portal-mobile-link"
                 onClick={openUnitsModal}
               >
-                Daftar {PORTAL_UNIT_COUNT} Unit Kerja
+                Daftar {liveUnitCount} Unit Kerja
               </button>
 
               <button
@@ -610,7 +647,7 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
                   onClick={openUnitsModal}
                 >
                   <PortalGlyph name="grid" size={17} />
-                  <span>Daftar {PORTAL_UNIT_COUNT} Unit</span>
+                  <span>Daftar {liveUnitCount} Unit</span>
                 </motion.button>
 
                 <motion.a
@@ -719,7 +756,7 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
                   onClick={openUnitsModal}
                 >
                   <PortalGlyph name="grid" size={16} />
-                  <span>Daftar {PORTAL_UNIT_COUNT} Unit</span>
+                  <span>Daftar {liveUnitCount} Unit</span>
                 </button>
                 <a
                   href={`mailto:${PORTAL_INSTITUTION.email}?subject=${encodeURIComponent("Koordinasi Akun atau Jadwal SIPETRI")}`}
@@ -1029,6 +1066,7 @@ export function PortalPage({ onEnterLogin }: { onEnterLogin: () => void }) {
         open={unitsModalOpen}
         onClose={() => setUnitsModalOpen(false)}
         onEnterLogin={onEnterLogin}
+        directoryVersion={directoryVersion}
       />
     </div>
   )

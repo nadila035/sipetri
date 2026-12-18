@@ -118,6 +118,14 @@ export function AdminReminderModal({
   >("Semua")
   const [lastPresetSeq, setLastPresetSeq] = useState(0)
   const [actionBusy, setActionBusy] = useState(false)
+  const formBodyRef = useRef<HTMLDivElement | null>(null)
+
+  const showFormError = (msg: string) => {
+    setFormError(msg)
+    if (formBodyRef.current) {
+      formBodyRef.current.scrollTop = 0
+    }
+  }
 
   useDialog(
     open,
@@ -185,13 +193,21 @@ export function AdminReminderModal({
       setMessage(presetRequest.message ?? "")
       setAppliedTemplateLabel(presetRequest.templateLabel ?? "")
     } else if (presetRequest.scope === "overdue_units") {
+      const yr = presetRequest.year || data.year
+      const q = presetRequest.quarter || data.quarter
       setRecipientSelectValue("overdue_units")
       setTargetScope("overdue_units")
       setPriority(presetRequest.priority ?? "urgent")
       setTargetMenu(presetRequest.targetMenu ?? "Isi Laporan Triwulan")
-      setTitle(presetRequest.title ?? "")
-      setMessage(presetRequest.message ?? "")
-      setAppliedTemplateLabel(presetRequest.templateLabel ?? "")
+      setTitle(
+        presetRequest.title ??
+          `Tindak Lanjut Laporan Belum Selesai / Terlambat TW ${q} ${yr}`,
+      )
+      setMessage(
+        presetRequest.message ??
+          `Mohon segera menindaklanjuti dan melengkapi Laporan Realisasi Triwulan ${q} Tahun ${yr} yang masih belum tuntas atau melewati tenggat waktu beserta bukti dukungnya.`,
+      )
+      setAppliedTemplateLabel(presetRequest.templateLabel ?? "Tindak Lanjut Terlambat")
     } else if (presetRequest.scope === "missing_report") {
       const tpl = ADMIN_REMINDER_TEMPLATES[0]
       setRecipientSelectValue("missing_report")
@@ -211,12 +227,24 @@ export function AdminReminderModal({
       setMessage(tpl.message)
       setAppliedTemplateLabel(tpl.label)
     } else {
+      const yr = presetRequest.year || data.year
+      const q = presetRequest.quarter || data.quarter
       setRecipientSelectValue(presetRequest.scope)
       setTargetScope(presetRequest.scope)
       setPriority(presetRequest.priority ?? "urgent")
       setTargetMenu(presetRequest.targetMenu ?? "Isi Laporan Triwulan")
-      setTitle(presetRequest.title ?? "")
-      setMessage(presetRequest.message ?? "")
+      setTitle(
+        presetRequest.title ??
+          (presetRequest.scope === "all"
+            ? `Pengingat Pelaporan Triwulan ${q} Tahun ${yr}`
+            : ""),
+      )
+      setMessage(
+        presetRequest.message ??
+          (presetRequest.scope === "all"
+            ? `Yth. seluruh unit pelapor, mohon memastikan Sasaran Kinerja dan Laporan Realisasi Triwulan ${q} Tahun ${yr} diisi lengkap dan dikirim tepat waktu.`
+            : ""),
+      )
       setAppliedTemplateLabel(presetRequest.templateLabel ?? "")
     }
   }
@@ -236,7 +264,7 @@ export function AdminReminderModal({
         deletedYears: data.deletedYears,
         nowMs,
       }),
-    [data.records, effectiveYear, effectiveQuarter, data.periods, data.year, data.deletedYears, nowMs],
+    [data.records, effectiveYear, effectiveQuarter, data.periods, data.year, data.deletedYears, nowMs, directoryVersion],
   )
 
   const missingUnits = useMemo(
@@ -247,7 +275,7 @@ export function AdminReminderModal({
         year: effectiveYear,
         quarter: effectiveQuarter,
       }),
-    [data.records, effectiveYear, effectiveQuarter],
+    [data.records, effectiveYear, effectiveQuarter, directoryVersion],
   )
 
   const revisionUnits = useMemo(
@@ -258,7 +286,7 @@ export function AdminReminderModal({
         year: effectiveYear,
         quarter: effectiveQuarter,
       }),
-    [data.records, effectiveYear, effectiveQuarter],
+    [data.records, effectiveYear, effectiveQuarter, directoryVersion],
   )
 
   const resolvedUnits = useMemo(
@@ -284,6 +312,7 @@ export function AdminReminderModal({
       data.year,
       data.deletedYears,
       nowMs,
+      directoryVersion,
     ],
   )
 
@@ -433,7 +462,7 @@ export function AdminReminderModal({
     })
 
     if (!result.ok) {
-      setFormError(result.error)
+      showFormError(result.error)
       return
     }
 
@@ -464,7 +493,7 @@ export function AdminReminderModal({
     }
 
     if (!saved.ok) {
-      setFormError(
+      showFormError(
         saved.error || "Gagal menyimpan siaran pengingat ke server.",
       )
       notify(
@@ -484,6 +513,7 @@ export function AdminReminderModal({
     setMessage("")
     setExpiresAt("")
     setAppliedTemplateLabel("")
+    setModalTab("history")
     notify(`Pengingat terkirim ke ${result.notification.unitLabel || "unit"}.`)
   }
 
@@ -648,7 +678,7 @@ export function AdminReminderModal({
             onSubmit={handleSubmit}
             noValidate
           >
-            <div className="admin-reminder-modal-body">
+            <div ref={formBodyRef} className="admin-reminder-modal-body">
               <div className="admin-reminder-templates">
                 <span className="admin-reminder-field-kicker">
                   TEMPLATE CEPAT (1-KLIK)

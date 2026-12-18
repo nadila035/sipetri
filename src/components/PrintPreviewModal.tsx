@@ -296,6 +296,7 @@ export function PrintPreviewModal({
         : (() => {
           const displayRows = getTriwulanDisplayRows(record, {
             periods: data.periods,
+            allRecords: data.records,
             nowMs,
           })
           const spans = computeTableMergeSpans(displayRows)

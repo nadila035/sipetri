@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAuth } from "../AuthContext"
-import { useReporting } from "../ReportingContext"
+import { DIRECTORY_SYNC_CHANNEL, useReporting } from "../ReportingContext"
 import type {
   AuditLogEntry,
   ManagedUserAccount,
@@ -30,6 +30,23 @@ type UserFormState = {
   subUnit: string
   unitCode: string
   active: boolean
+}
+
+function broadcastDirectoryChanged() {
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      const ch = new BroadcastChannel(DIRECTORY_SYNC_CHANNEL)
+      ch.postMessage({ type: "directory_changed", at: Date.now() })
+      ch.close()
+    } catch {
+      // Ignore BroadcastChannel restrictions.
+    }
+  }
+  try {
+    localStorage.setItem(DIRECTORY_SYNC_CHANNEL, String(Date.now()))
+  } catch {
+    // Ignore storage restrictions.
+  }
 }
 
 const EMPTY_FORM: UserFormState = {
@@ -215,6 +232,8 @@ export function AdminUserManagement({
   const [activeTab, setActiveTab] = useState<ManagementTab>("users")
 
   const [users, setUsers] = useState<ManagedUserAccount[]>([])
+  const usersRef = useRef<ManagedUserAccount[]>(users)
+  usersRef.current = users
   const [usersLoading, setUsersLoading] = useState(true)
   const [usersError, setUsersError] = useState("")
   const [userQuery, setUserQuery] = useState("")
@@ -776,22 +795,23 @@ export function AdminUserManagement({
 
       if (payload.user) {
         const savedUser = payload.user
-        setUsers((prev) => {
-          const exists = prev.some(
-            (u) => u.username.toLowerCase() === savedUser.username.toLowerCase(),
-          )
-          const reconciled = exists
-            ? prev.map((u) =>
-                u.username.toLowerCase() === savedUser.username.toLowerCase()
-                  ? savedUser
-                  : u,
-              )
-            : [...prev, savedUser]
-          syncDynamicOrganizationNodes(reconciled)
-          onUsersChangedRef.current?.(reconciled)
-          return reconciled
-        })
+        const prevList = usersRef.current
+        const exists = prevList.some(
+          (u) => u.username.toLowerCase() === savedUser.username.toLowerCase(),
+        )
+        const reconciled = exists
+          ? prevList.map((u) =>
+              u.username.toLowerCase() === savedUser.username.toLowerCase()
+                ? savedUser
+                : u,
+            )
+          : [...prevList, savedUser]
+        usersRef.current = reconciled
+        setUsers(reconciled)
+        syncDynamicOrganizationNodes(reconciled)
+        onUsersChangedRef.current?.(reconciled)
       }
+      broadcastDirectoryChanged()
       setModalMode(null)
       notify(
         modalMode === "create"
@@ -844,16 +864,16 @@ export function AdminUserManagement({
           payload?.error || `Gagal memperbarui status (HTTP ${res.status}).`,
         )
       }
-      setUsers((prev) => {
-        const reconciled = prev.map((u) =>
-          u.username.toLowerCase() === target.username.toLowerCase()
-            ? payload.user ?? { ...u, active: !target.active }
-            : u,
-        )
-        syncDynamicOrganizationNodes(reconciled)
-        onUsersChangedRef.current?.(reconciled)
-        return reconciled
-      })
+      const reconciled = usersRef.current.map((u) =>
+        u.username.toLowerCase() === target.username.toLowerCase()
+          ? payload.user ?? { ...u, active: !target.active }
+          : u,
+      )
+      usersRef.current = reconciled
+      setUsers(reconciled)
+      syncDynamicOrganizationNodes(reconciled)
+      onUsersChangedRef.current?.(reconciled)
+      broadcastDirectoryChanged()
       notify(
         `Akun @${target.username} ${!target.active ? "diaktifkan kembali" : "dinonaktifkan dan seluruh sesinya dicabut"}.`,
       )
@@ -903,14 +923,14 @@ export function AdminUserManagement({
           payload?.error || `Gagal menghapus akun (HTTP ${res.status}).`,
         )
       }
-      setUsers((prev) => {
-        const reconciled = prev.filter(
-          (u) => u.username.toLowerCase() !== removedUsername.toLowerCase(),
-        )
-        syncDynamicOrganizationNodes(reconciled)
-        onUsersChangedRef.current?.(reconciled)
-        return reconciled
-      })
+      const reconciled = usersRef.current.filter(
+        (u) => u.username.toLowerCase() !== removedUsername.toLowerCase(),
+      )
+      usersRef.current = reconciled
+      setUsers(reconciled)
+      syncDynamicOrganizationNodes(reconciled)
+      onUsersChangedRef.current?.(reconciled)
+      broadcastDirectoryChanged()
       notify(
         `Akun @${removedUsername} (${removedDisplayName}) dihapus permanen dari server dan tercatat di log audit.`,
         "info",

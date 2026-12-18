@@ -363,7 +363,14 @@ export function RiwayatLaporan({
         : `Dokumen "${openRecordRequest.id}" tidak ditemukan atau telah dihapus.`,
       "error",
     )
-  }, [openRecordRequest, lastRecordSeq, visibleRecords, data.records, session, notify])
+  }, [openRecordRequest, lastRecordSeq, visibleRecords, data.records, session, notify, initialStateLoaded])
+
+  useEffect(() => {
+    if (editing && (!selected || selected.status !== "Revisi")) {
+      setEditing(false)
+      setConfirmInfo(null)
+    }
+  }, [editing, selected])
 
   const exportExcel = (record: HistoryRecord) => {
     notify(exportRecordExcel(record, { periods: data.periods, nowMs }))

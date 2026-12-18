@@ -81,6 +81,10 @@ export async function emitRealtimeIntegrationUpdates(
       options.sasaranKinerjaChanged && settings.exposeSasaranKinerja
     if (!pushGoals && !pushTargets) return
 
+    const hasWebhook = Boolean(settings.webhookEnabled && settings.webhookUrl)
+    const hasIntegrationSubscribers = deps.eventHub.count("integration") > 0
+    if (!hasWebhook && !hasIntegrationSubscribers) return
+
     const { strategicGoals, sasaranKinerja } =
       await fetchPolicyFilteredDatasets(deps.pool, {
         exposeStrategicGoals: pushGoals,

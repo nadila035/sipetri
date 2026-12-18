@@ -79,7 +79,7 @@ export function DetailModal({
     ".detail-overlay",
   )
   if (!record) return null
-  const canEdit = editing && !revisionLocked
+  const canEdit = editing && !revisionLocked && record.status === "Revisi"
   const isUnsavedTemp = isDraftPreview && record.id === "PRATINJAU-SEMENTARA"
   const updatedAtLabel = formatUpdatedAtLabel(record.updatedAt)
   const docYear = record.period.match(/\b(\d{4})\b/)?.[1] ?? data.year
@@ -537,6 +537,7 @@ export function DetailModal({
               const displayRows = getTriwulanDisplayRows(record, {
                 periods: data.periods,
                 nowMs,
+                allRecords: data.records,
               })
               const spans = computeTableMergeSpans(displayRows)
               const cols = getTriwulanColumnHeaders(docYear)

@@ -313,21 +313,20 @@ export function collectLateTriwulanItems({
     const recQ = qMatch?.[1]?.toUpperCase() ?? ""
     const existingResidual = residualEntryByKey.get(key)
     if (existingResidual) {
-      if (rec.type === "Sasaran Kinerja" && rec.status === "Disetujui") {
-        existingResidual.residualRecordQuarters = undefined
-      } else if (recQ && existingResidual.residualRecordQuarters) {
+      if (recQ && existingResidual.residualRecordQuarters) {
         existingResidual.residualRecordQuarters.add(recQ)
       }
       continue
     }
     if (knownSubUnits.has(key)) continue
     knownSubUnits.add(key)
-    const hasApprovedAnnual = rec.type === "Sasaran Kinerja" && rec.status === "Disetujui"
+    // Keep residual deleted/unmapped units scoped strictly to quarters that actually have records
+    // so deleted QA accounts never generate phantom Tidak Terlaporkan rows in other closed quarters.
     const entry: (typeof combinedUnits)[number] = {
       subUnit: sub,
       parentUnit: (rec.parentUnit || sub).trim(),
       unmapped: true,
-      ...(hasApprovedAnnual ? {} : { residualRecordQuarters: new Set(recQ ? [recQ] : []) }),
+      residualRecordQuarters: new Set(recQ ? [recQ] : []),
     }
     combinedUnits.push(entry)
     residualEntryByKey.set(key, entry)
@@ -373,6 +372,8 @@ export function collectLateTriwulanItems({
       monthEnd: string
       targetQuarter: string
       latestQuarter: string
+      latestSubmittedQuarter?: string
+      latestSubmittedPastReportingDeadline?: boolean
       percentage: number
       firstCompletedQuarter?: string
       firstCompletedAtMs?: number | null
@@ -432,11 +433,12 @@ export function collectLateTriwulanItems({
     const autoClosedRecordByQuarter = new Map<string, HistoryRecord>()
 
     for (const q of QUARTER_ORDER) {
+      const qPeriodRe = new RegExp(`^Triwulan\\s+${q}\\b.*\\b${year}\\b`, "i")
       const autoClosedDoc = records.find(
         (r) =>
           r.type === "Laporan Triwulan" &&
           Boolean(r.unsubmittedClosed) &&
-          r.period === `Triwulan ${q} · ${year}` &&
+          qPeriodRe.test((r.period ?? "").trim()) &&
           recordMatchesUnitCode(r, unitCode),
       )
       if (autoClosedDoc) {
@@ -448,7 +450,7 @@ export function collectLateTriwulanItems({
           r.type === "Laporan Triwulan" &&
           r.status !== "Draf" &&
           !r.unsubmittedClosed &&
-          r.period === `Triwulan ${q} · ${year}` &&
+          qPeriodRe.test((r.period ?? "").trim()) &&
           recordMatchesUnitCode(r, unitCode),
       )
       if (hasManualSubmittedQuarterDoc) {
@@ -460,7 +462,7 @@ export function collectLateTriwulanItems({
           (r) =>
             r.type === "Laporan Triwulan" &&
             !r.unsubmittedClosed &&
-            r.period === `Triwulan ${q} · ${year}` &&
+            qPeriodRe.test((r.period ?? "").trim()) &&
             (!hideDraftsForUnit || r.status !== "Draf") &&
             recordMatchesUnitCode(r, unitCode),
         )
@@ -515,12 +517,33 @@ export function collectLateTriwulanItems({
             quarterFromMonth(sas.monthEnd || sas.monthStart) ||
             startQ
 
-          const key = logicalTargetKey({
+          const rawKey = logicalTargetKey({
             strategicGoal,
             program: prog.program,
             target: sas.target,
             targetId: sas.annualSource?.targetId,
           })
+          // Legacy items-only TW records lack annualSource.targetId; match existing SK targetMap entry by name to prevent doubling.
+          let key = rawKey
+          if (!sas.annualSource?.targetId && !targetMap.has(rawKey)) {
+            const nameMatchKey = logicalTargetKey({
+              strategicGoal,
+              program: prog.program,
+              target: sas.target,
+            })
+            for (const [candKey, cand] of targetMap.entries()) {
+              if (
+                logicalTargetKey({
+                  strategicGoal: cand.strategicGoal,
+                  program: cand.program,
+                  target: cand.target,
+                }) === nameMatchKey
+              ) {
+                key = candKey
+                break
+              }
+            }
+          }
 
           const parsedPct = parsePercentValue(sas.percentage) ?? 0
           const pct = sas.isLockedCompleted
@@ -561,18 +584,38 @@ export function collectLateTriwulanItems({
               ? pct
               : (existing?.percentage ?? 0)
 
-          const explicitRowLate =
-            rec.lateNotes?.[sas.id] ??
-            (sas.adminLateNote ? sas.lateStatus : undefined) ??
-            (sas.lateStatus && sas.lateStatus !== "Tepat Waktu"
-              ? sas.lateStatus
-              : undefined)
+          const isExplicitManualAdmin = Boolean(
+            sas.adminLateNote && sas.adminLateNote.startsWith("Ditetapkan Admin:"),
+          )
+          const rawRecNote = rec.lateNotes?.[sas.id]
+          const explicitRowLate = isExplicitManualAdmin
+            ? rawRecNote ?? sas.lateStatus
+            : rawRecNote && rawRecNote !== "Tepat Waktu"
+              ? rawRecNote
+              : sas.lateStatus && sas.lateStatus !== "Tepat Waktu"
+                ? sas.lateStatus
+                : undefined
           const verifiedAdminOverride =
             rec.status === "Disetujui" && explicitRowLate
               ? explicitRowLate
               : existing?.adminOverride
 
-          const effectiveTargetQ = existing?.targetQuarter || targetQ
+          const effectiveTargetQ = (targetQ || existing?.targetQuarter || "I")
+            .trim()
+            .toUpperCase()
+          const qReportingOrigStr = resolveEffectiveOriginalDeadline(
+            periods[`${year}-${q}`],
+          )
+          const qReportingOrigMs = qReportingOrigStr
+            ? deadlineCutoff(qReportingOrigStr)
+            : NaN
+          const isRowActiveInQ = compareQuarters(q, startQ) >= 0 || rowHasInput
+          const qSubmittedLateForReporting =
+            rec.status !== "Draf" &&
+            isRowActiveInQ &&
+            recSubmittedMs !== null &&
+            Number.isFinite(qReportingOrigMs) &&
+            recSubmittedMs > qReportingOrigMs
           const nextSnapshots: Record<string, LateQuarterSnapshot> = {
             ...(existing?.quarterSnapshots ?? {}),
             [q]: {
@@ -609,6 +652,12 @@ export function collectLateTriwulanItems({
             monthEnd: sas.monthEnd || existing?.monthEnd || "",
             targetQuarter: effectiveTargetQ,
             latestQuarter: q,
+            latestSubmittedQuarter:
+              rec.status !== "Draf" ? q : existing?.latestSubmittedQuarter,
+            latestSubmittedPastReportingDeadline:
+              rec.status !== "Draf"
+                ? qSubmittedLateForReporting
+                : existing?.latestSubmittedPastReportingDeadline,
             percentage: bestPct,
             firstCompletedQuarter,
             firstCompletedAtMs,
@@ -646,7 +695,6 @@ export function collectLateTriwulanItems({
       const autoClosedDoc = autoClosedRecordByQuarter.get(q)
       if (
         orgUnit.residualRecordQuarters &&
-        !approvedAnnual &&
         !autoClosedDoc &&
         !orgUnit.residualRecordQuarters.has(q)
       ) {
@@ -732,7 +780,7 @@ export function collectLateTriwulanItems({
       const isTw4PastOrigDeadline = Number.isFinite(tw4OrigMs) && nowMs > tw4OrigMs
       const isYearEndReached =
         isTw4Closed ||
-        item.latestQuarter === "IV" ||
+        item.latestSubmittedQuarter === "IV" ||
         (effectiveYearActiveQuarter === "IV" && isTw4PastOrigDeadline)
 
       let resolvedStatus:
@@ -752,6 +800,20 @@ export function collectLateTriwulanItems({
         hasValidOrigDeadline &&
         completedSubmittedMs !== null &&
         completedSubmittedMs > origDeadlineMs
+      const completedQuarterKey = item.firstCompletedQuarter || item.latestSubmittedQuarter
+      const completedReportingOrigStr = completedQuarterKey
+        ? resolveEffectiveOriginalDeadline(periods[`${year}-${completedQuarterKey}`])
+        : ""
+      const completedReportingOrigMs = completedReportingOrigStr
+        ? deadlineCutoff(completedReportingOrigStr)
+        : NaN
+      const completedAfterReportingOrigDeadline =
+        Number.isFinite(completedReportingOrigMs) &&
+        completedSubmittedMs !== null &&
+        completedSubmittedMs > completedReportingOrigMs
+      const isSubmittedPastActiveReporting = Boolean(
+        item.latestSubmittedPastReportingDeadline,
+      )
 
       if (item.adminOverride === "Tepat Waktu") {
         resolvedStatus = null
@@ -763,22 +825,33 @@ export function collectLateTriwulanItems({
           compareQuarters(item.firstCompletedQuarter, item.targetQuarter) > 0
         ) {
           resolvedStatus = "Pencapaian Terlambat"
+        } else if (completedAfterReportingOrigDeadline) {
+          resolvedStatus = "Pencapaian Terlambat"
         } else if (
           (!item.firstCompletedQuarter ||
             compareQuarters(item.firstCompletedQuarter, item.targetQuarter) === 0) &&
           completedAfterOrigDeadline
         ) {
           resolvedStatus = "Pencapaian Terlambat"
-        } else if (item.adminOverride === "Pencapaian Terlambat") {
+        } else if (
+          item.adminOverride === "Pencapaian Terlambat" &&
+          !(
+            Number.isFinite(completedReportingOrigMs) &&
+            completedSubmittedMs !== null &&
+            completedSubmittedMs <= completedReportingOrigMs &&
+            !item.adminLateNote?.startsWith("Ditetapkan Admin:")
+          )
+        ) {
           resolvedStatus = "Pencapaian Terlambat"
         } else {
           resolvedStatus = null
         }
       } else if (
         item.adminOverride === "Terlambat" ||
+        isSubmittedPastActiveReporting ||
         (item.percentage < 100 &&
           (isPastTargetQuarter ||
-            (item.targetQuarter === "IV" && item.latestQuarter === "IV")))
+            (item.targetQuarter === "IV" && item.latestSubmittedQuarter === "IV")))
       ) {
         resolvedStatus = isYearEndReached ? "Tidak Terselesaikan" : "Terlambat"
       }
@@ -808,8 +881,13 @@ export function collectLateTriwulanItems({
         isTargetPeriodClosed: isPastTargetQuarter,
         isTw4Ended: isYearEndReached,
         adminLateStatus: resolvedStatus,
+        hasExplicitAdminOverride: Boolean(
+          item.adminLateNote && item.adminLateNote.startsWith("Ditetapkan Admin:"),
+        ),
+        isSubmitted: Boolean(item.latestSubmittedQuarter || item.firstCompletedQuarter),
         submittedAtMs: completedSubmittedMs,
         originalDeadline: origDeadlineStr,
+        reportingOriginalDeadline: completedReportingOrigStr,
         nowMs,
       })
 

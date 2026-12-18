@@ -27,6 +27,7 @@ import { getUnitAnnualPrerequisiteState } from "../utils/annualSources"
 import {
   getGroupedMonitoredUnitOptions,
   getOrganizationNode,
+  parseSentAtTimestamp,
 } from "../utils/organizations"
 import {
   buildLeaderMonitoringCsv,
@@ -351,13 +352,31 @@ export function Dashboard({
   const isAnnualSubmittedLocked =
     prereq.status === "approved" || prereq.status === "waiting"
 
-  const activeQuarterSubmitted = unitRecords.find(
-    (record) =>
-      record.type === "Laporan Triwulan" &&
-      !record.unsubmittedClosed &&
-      record.period === `Triwulan ${quarter} · ${year}` &&
-      record.status !== "Draf",
-  )
+  const activeQuarterSubmitted = useMemo(() => {
+    const matches = unitRecords.filter(
+      (record) =>
+        record.type === "Laporan Triwulan" &&
+        !record.unsubmittedClosed &&
+        record.period === `Triwulan ${quarter} · ${year}` &&
+        record.status !== "Draf",
+    )
+    if (matches.length <= 1) return matches[0]
+    const rank = (s: string) =>
+      s === "Disetujui" ? 3 : s === "Menunggu" ? 2 : s === "Revisi" ? 1 : 0
+    return [...matches].sort((a, b) => {
+      const rDiff = rank(b.status) - rank(a.status)
+      if (rDiff !== 0) return rDiff
+      const tB =
+        Date.parse(b.updatedAt || b.submittedAt || "") ||
+        parseSentAtTimestamp(b.sentAt) ||
+        0
+      const tA =
+        Date.parse(a.updatedAt || a.submittedAt || "") ||
+        parseSentAtTimestamp(a.sentAt) ||
+        0
+      return tB - tA
+    })[0]
+  }, [unitRecords, quarter, year])
   const activeQuarterDraft = unitRecords.find(
     (record) =>
       record.type === "Laporan Triwulan" &&
@@ -529,6 +548,7 @@ export function Dashboard({
         year,
         periods: data.periods,
         strategicGoals: data.strategicGoals ?? [],
+        allRecords: data.records,
         nowMs,
       }),
     [
@@ -541,6 +561,7 @@ export function Dashboard({
       year,
       data.periods,
       data.strategicGoals,
+      data.records,
       nowMs,
     ],
   )
@@ -642,6 +663,7 @@ export function Dashboard({
               year,
               periods: data.periods,
               strategicGoals: data.strategicGoals ?? [],
+              allRecords: data.records,
               nowMs,
             }).summaryText
           : ""
@@ -1562,7 +1584,9 @@ export function Dashboard({
                 className="admin-dash-kpi-link"
                 onClick={handleOpenLeaderWaitingDocs}
               >
-                <span>Menunggu tinjauan SK &amp; TW</span>
+                <span>
+                  Menunggu tinjauan SK &amp; TW I-IV · Tahun {monitoringYear}
+                </span>
                 <Icon name="arrow" size={13} />
               </button>
             </article>
@@ -1579,8 +1603,8 @@ export function Dashboard({
               </strong>
               <small className="admin-dash-kpi-note is-green">
                 {leaderMonitoringSummary.approvedPct}% dari{" "}
-                {leaderMonitoringSummary.yearDocs.length} dokumen masuk (
-                {monitoringYear})
+                {leaderMonitoringSummary.yearDocs.length} dokumen masuk (SK &amp;
+                TW I-IV · {monitoringYear})
               </small>
             </article>
 
@@ -1600,7 +1624,7 @@ export function Dashboard({
               <small className="admin-dash-kpi-note">
                 {leaderMonitoringSummary.revisionCount} revisi ·{" "}
                 {leaderMonitoringSummary.activeCarryOverCount} perlu tindak
-                lanjut
+                lanjut (SK &amp; TW I-IV · {monitoringYear})
               </small>
             </article>
           </div>

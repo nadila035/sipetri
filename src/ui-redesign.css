@@ -12973,6 +12973,7 @@ footer {
   z-index: 1015;
 }
 
+#root .app-shell .account-info-overlay,
 #root .app-shell .account-modal-overlay {
   z-index: 1025;
 }

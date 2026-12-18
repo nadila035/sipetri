@@ -9,6 +9,7 @@ import { resolveOrganization } from "./organizations.ts"
 import { getSasaranKinerjaReviewCriteria } from "./review.ts"
 import {
   deriveTargetRealStatus,
+  findUnitQuarterSubmittedTimestamp,
   isTw4PeriodFinalized,
   mapRealStatusToLegacyLateStatus,
   parseLegacyMonthRange,
@@ -481,38 +482,59 @@ export function resolveEffectiveTriwulanLateStatus(
   recordQuarter: string,
   options?: {
     explicitOverride?: LateStatus
+    hasExplicitAdminOverride?: boolean
     isSubmitted?: boolean
+    isActiveInQuarter?: boolean
     originalDeadline?: string | null
+    reportingOriginalDeadline?: string | null
     submittedAtMs?: number | null
     nowMs?: number
     isTargetPeriodClosed?: boolean
   },
 ): LateStatus | undefined {
-  if (options?.explicitOverride) return options.explicitOverride
+  if (
+    options?.explicitOverride &&
+    (options.hasExplicitAdminOverride || options.explicitOverride !== "Tepat Waktu")
+  ) {
+    return options.explicitOverride
+  }
   const qNorm = recordQuarter.trim().toUpperCase()
   const pct = Number.parseFloat(
     (sas.percentage ?? "").replace("%", "").replace(",", "."),
   )
   const isDone =
     Boolean(sas.isLockedCompleted) || (Number.isFinite(pct) && pct >= 100)
-  const targetQ =
+  const targetQ = (
     sas.targetQuarter ||
     quarterFromMonth(sas.monthEnd || sas.monthStart) ||
     qNorm
+  ).trim().toUpperCase()
   const origStr = options?.originalDeadline?.trim() ?? ""
   const origCutoff = origStr ? deadlineCutoff(origStr) : NaN
   const hasOrig = Number.isFinite(origCutoff)
+  const repOrigStr = options?.reportingOriginalDeadline?.trim() ?? ""
+  const repOrigCutoff = repOrigStr ? deadlineCutoff(repOrigStr) : NaN
+  const hasRepOrig = Number.isFinite(repOrigCutoff)
   const isReachedOrPastTarget =
     !qNorm || !targetQ || compareQuarters(qNorm, targetQ) >= 0
-  const evalTs =
+  const hasSubMs =
     typeof options?.submittedAtMs === "number" &&
     Number.isFinite(options.submittedAtMs) &&
     options.submittedAtMs > 0
-      ? options.submittedAtMs
-      : typeof options?.nowMs === "number" && Number.isFinite(options.nowMs)
-        ? options.nowMs
-        : null
+  const isSubmitted = Boolean(options?.isSubmitted) || hasSubMs
+  const isActive = options?.isActiveInQuarter ?? true
+  const evalTs = hasSubMs
+    ? options!.submittedAtMs!
+    : !isSubmitted && typeof options?.nowMs === "number" && Number.isFinite(options.nowMs)
+      ? options.nowMs
+      : null
+  const isSubmittedOnTimeRep =
+    hasRepOrig && hasSubMs && options!.submittedAtMs! <= repOrigCutoff
+  const isSubmittedOnTimeOrig =
+    isReachedOrPastTarget && hasOrig && hasSubMs && options!.submittedAtMs! <= origCutoff
   const isPastOrig = isReachedOrPastTarget && hasOrig && evalTs !== null && evalTs > origCutoff
+  const isPastRepOrig =
+    isActive && hasRepOrig && evalTs !== null && evalTs > repOrigCutoff
   const hasRealInput = Boolean(
     options?.isSubmitted ||
       sas.stage?.trim() ||
@@ -530,6 +552,9 @@ export function resolveEffectiveTriwulanLateStatus(
   if (isDone) {
     const completedQ = sas.completedInQuarter?.trim().toUpperCase()
     if (completedQ && compareQuarters(completedQ, targetQ) > 0) {
+      return "Pencapaian Terlambat"
+    }
+    if (isPastRepOrig) {
       return "Pencapaian Terlambat"
     }
     if (
@@ -553,17 +578,29 @@ export function resolveEffectiveTriwulanLateStatus(
       !completedQ &&
       isReachedOrPastTarget &&
       Boolean(options?.isTargetPeriodClosed) &&
+      hasOrig &&
+      !isSubmitted &&
       (options?.submittedAtMs === null || options?.submittedAtMs === undefined)
     ) {
       return "Pencapaian Terlambat"
     }
+    if (
+      (isSubmittedOnTimeOrig || isSubmittedOnTimeRep) &&
+      !options?.hasExplicitAdminOverride
+    ) {
+      return "Tepat Waktu"
+    }
   } else if (
     hasRealInput &&
     (isPastOrig ||
+      isPastRepOrig ||
       (isReachedOrPastTarget && Boolean(options?.isTargetPeriodClosed)) ||
       (qNorm && targetQ && compareQuarters(qNorm, targetQ) > 0))
   ) {
     return "Terlambat"
+  }
+  if (isSubmittedOnTimeRep && !isReachedOrPastTarget && !options?.hasExplicitAdminOverride) {
+    return "Tepat Waktu"
   }
   return sas.lateStatus
 }
@@ -595,16 +632,19 @@ export function getTriwulanData(
   options?: {
     periods?: Record<string, Period>
     nowMs?: number
+    allRecords?: HistoryRecord[]
   },
 ): TriwulanDisplayProgram[] {
   const stride = detectTriwulanItemStride(record)
-  const recordQuarter = resolveRecordQuarter(record)
+  const recordQuarter = resolveRecordQuarter(record).trim().toUpperCase()
   const recordYear = record.period?.match(/\b(\d{4})\b/)?.[1] ?? ""
+  const recordUnitCode =
+    resolveOrganization(record)?.subUnit || record.subUnit || record.unit || ""
   const evalNowMs = options?.nowMs ?? Date.now()
-  const submittedAtMs =
-    record.status !== "Draf" && !record.unsubmittedClosed
-      ? resolveRecordSubmittedTimestamp(record)
-      : null
+  const isRecordSubmitted = record.status !== "Draf" && !record.unsubmittedClosed
+  const submittedAtMs = isRecordSubmitted
+    ? resolveRecordSubmittedTimestamp(record)
+    : null
   const tw4Period = recordYear && options?.periods ? options.periods[`${recordYear}-IV`] : undefined
   const tw4OrigStr = resolveEffectiveOriginalDeadline(tw4Period)
   const tw4OrigCutoff = tw4OrigStr ? deadlineCutoff(tw4OrigStr) : NaN
@@ -638,11 +678,17 @@ export function getTriwulanData(
             ? `${sas.percentage.replace("%", "")}%`
             : "0%"
           const sasId = sas.id || `sas-${pIdx}-${sIdx}`
-          const targetQ =
+          const startQ = (
+            sas.startQuarter ||
+            quarterFromMonth(sas.monthStart) ||
+            "I"
+          ).trim().toUpperCase()
+          const targetQ = (
             sas.targetQuarter ||
             quarterFromMonth(sas.monthEnd || sas.monthStart) ||
             recordQuarter ||
             "I"
+          ).trim().toUpperCase()
           const targetPeriod =
             recordYear && options?.periods
               ? options.periods[`${recordYear}-${targetQ}`]
@@ -653,26 +699,60 @@ export function getTriwulanData(
             isPeriodClosedForOverdue(targetPeriod, evalNowMs) &&
             compareQuarters(recordQuarter || "I", targetQ) >= 0
           const completedQ = sas.completedInQuarter?.trim().toUpperCase()
-          const rowSubmittedAtMs =
-            recordQuarter === targetQ && (!completedQ || completedQ === targetQ)
-              ? submittedAtMs
-              : null
-          const explicitOverride = record.lateNotes?.[sasId]
+          const isPriorLocked = Boolean(
+            sas.isLockedCompleted && completedQ && completedQ !== recordQuarter,
+          )
+          const evalReportingQ = isPriorLocked ? completedQ! : recordQuarter || "I"
+          const reportingPeriod =
+            recordYear && options?.periods
+              ? options.periods[`${recordYear}-${evalReportingQ}`]
+              : undefined
+          const reportingOriginalDeadline = resolveEffectiveOriginalDeadline(reportingPeriod)
+          const rowSubmittedAtMs = isPriorLocked
+            ? findUnitQuarterSubmittedTimestamp(
+                options?.allRecords,
+                recordYear,
+                completedQ!,
+                recordUnitCode,
+              )
+            : submittedAtMs
+          const isRowSubmitted = isPriorLocked ? true : isRecordSubmitted
+          const pctNumeric = sas.isLockedCompleted
+            ? 100
+            : Number.parseFloat((sas.percentage ?? "").replace("%", "").replace(",", ".")) || 0
+          const hasRowInput = Boolean(
+            sas.stage?.trim() ||
+              sas.realization?.trim() ||
+              sas.evidence?.trim() ||
+              pctNumeric > 0,
+          )
+          const isActiveInQuarter =
+            compareQuarters(recordQuarter || "I", startQ) >= 0 || hasRowInput
+          const hasExplicitAdminOverride = Boolean(
+            sas.adminLateNote && sas.adminLateNote.startsWith("Ditetapkan Admin:"),
+          )
+          const rawLateNote = record.lateNotes?.[sasId]
+          const explicitOverride =
+            hasExplicitAdminOverride
+              ? rawLateNote ?? sas.lateStatus
+              : rawLateNote && rawLateNote !== "Tepat Waktu"
+                ? rawLateNote
+                : undefined
           const resolvedLateStatus = resolveEffectiveTriwulanLateStatus(
             sas,
             recordQuarter,
             {
               explicitOverride,
-              isSubmitted: record.status !== "Draf",
+              hasExplicitAdminOverride,
+              isSubmitted: isRowSubmitted,
+              isActiveInQuarter,
               originalDeadline,
+              reportingOriginalDeadline,
               submittedAtMs: rowSubmittedAtMs,
               nowMs: evalNowMs,
               isTargetPeriodClosed,
             },
           )
-          const pctNumeric = sas.isLockedCompleted
-            ? 100
-            : Number.parseFloat((sas.percentage ?? "").replace("%", "").replace(",", ".")) || 0
           const resolvedRealStatus = deriveTargetRealStatus({
             percentage: pctNumeric,
             targetQuarter: targetQ,
@@ -682,8 +762,12 @@ export function getTriwulanData(
             isTw4Ended,
             isUnsubmittedClosed: Boolean(record.unsubmittedClosed),
             adminLateStatus: resolvedLateStatus,
+            hasExplicitAdminOverride,
+            isSubmitted: isRowSubmitted,
+            isActiveInQuarter,
             submittedAtMs: rowSubmittedAtMs,
             originalDeadline,
+            reportingOriginalDeadline,
             nowMs: evalNowMs,
           })
           const derivedLateFromReal =
@@ -774,19 +858,36 @@ export function getTriwulanData(
       recordYear,
       recordQuarter || "I",
     )
-    const legacyTargetQ = parsedLegacyMonth.targetQuarter || recordQuarter || "I"
+    const legacyStartQ = (quarterFromMonth(parsedLegacyMonth.monthStart) || "I").trim().toUpperCase()
+    const legacyTargetQ = (parsedLegacyMonth.targetQuarter || recordQuarter || "I").trim().toUpperCase()
     const legacyTargetPeriod =
       recordYear && options?.periods
         ? options.periods[`${recordYear}-${legacyTargetQ}`]
         : undefined
+    const legacyReportingPeriod =
+      recordYear && options?.periods
+        ? options.periods[`${recordYear}-${recordQuarter || "I"}`]
+        : undefined
     const legacyOrigDeadline = resolveEffectiveOriginalDeadline(legacyTargetPeriod)
+    const legacyRepOrigDeadline = resolveEffectiveOriginalDeadline(legacyReportingPeriod)
     const legacyTargetClosed =
       Boolean(legacyTargetPeriod) &&
       isPeriodClosedForOverdue(legacyTargetPeriod, evalNowMs) &&
       compareQuarters(recordQuarter || "I", legacyTargetQ) >= 0
-    const legacyRowSubmittedMs =
-      recordQuarter === legacyTargetQ ? submittedAtMs : null
-    const legacyExplicit = record.lateNotes?.[`sas-${i}`]
+    const legacyPctNum =
+      Number.parseFloat((pctVal ?? "").replace("%", "").replace(",", ".")) || 0
+    const legacyHasInput = Boolean(
+      (stageVal && stageVal !== "-") ||
+        (realVal && realVal !== "-") ||
+        (evVal && evVal !== "-") ||
+        legacyPctNum > 0,
+    )
+    const legacyIsActive =
+      compareQuarters(recordQuarter || "I", legacyStartQ) >= 0 || legacyHasInput
+    const legacyRowSubmittedMs = submittedAtMs
+    const legacyRawNote = record.lateNotes?.[`sas-${i}`]
+    const legacyExplicit =
+      legacyRawNote && legacyRawNote !== "Tepat Waktu" ? legacyRawNote : undefined
     const legacyResolvedLate = resolveEffectiveTriwulanLateStatus(
       {
         percentage: pctVal,
@@ -803,15 +904,15 @@ export function getTriwulanData(
       recordQuarter,
       {
         explicitOverride: legacyExplicit,
-        isSubmitted: record.status !== "Draf",
+        isSubmitted: isRecordSubmitted,
+        isActiveInQuarter: legacyIsActive,
         originalDeadline: legacyOrigDeadline,
+        reportingOriginalDeadline: legacyRepOrigDeadline,
         submittedAtMs: legacyRowSubmittedMs,
         nowMs: evalNowMs,
         isTargetPeriodClosed: legacyTargetClosed,
       },
     )
-    const legacyPctNum =
-      Number.parseFloat((pctVal ?? "").replace("%", "").replace(",", ".")) || 0
     const legacyRealStatus = deriveTargetRealStatus({
       percentage: legacyPctNum,
       targetQuarter: legacyTargetQ,
@@ -820,8 +921,11 @@ export function getTriwulanData(
       isTw4Ended,
       isUnsubmittedClosed: Boolean(record.unsubmittedClosed),
       adminLateStatus: legacyResolvedLate,
+      isSubmitted: isRecordSubmitted,
+      isActiveInQuarter: legacyIsActive,
       submittedAtMs: legacyRowSubmittedMs,
       originalDeadline: legacyOrigDeadline,
+      reportingOriginalDeadline: legacyRepOrigDeadline,
       nowMs: evalNowMs,
     })
     const legacyDerivedLate =
@@ -910,6 +1014,7 @@ export function getTriwulanDisplayRows(
   options?: {
     periods?: Record<string, Period>
     nowMs?: number
+    allRecords?: HistoryRecord[]
   },
 ): TriwulanFlatDisplayRow[] {
   const programs = getTriwulanData(record, options)

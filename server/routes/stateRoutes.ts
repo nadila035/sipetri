@@ -1,9 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { HistoryRecord, MasterStrategicGoal } from "../../src/types/index.ts"
 import {
-  normalizeOptionalNoteKey,
+  areSasaranNotesConflicting,
   normalizeStrategicGoalMatchKey,
 } from "../../src/utils/strategicGoals.ts"
+import {
+  canonicalJson,
+  isValidReportingStatePatch,
+  type ReportingStatePatch,
+} from "../../src/utils/statePatch.ts"
 import { parsePercentValue } from "../../src/utils/triwulanInput.ts"
 import { getPeriodState, type Period } from "../../src/utils/workflow.ts"
 import {
@@ -163,8 +168,13 @@ export function validateIncomingReportingPayload(
   payload: PersistedReportingState,
   existingState: PersistedReportingState | null,
   caller?: { role?: string; subUnit?: string },
+  changedRecordIds?: Set<string>,
 ): string | null {
-  const records = Array.isArray(payload.records) ? payload.records : []
+  const allRecords = Array.isArray(payload.records) ? payload.records : []
+  const records = changedRecordIds
+    ? allRecords.filter((r) => r && changedRecordIds.has(r.id))
+    : allRecords
+  if (records.length === 0) return null
   const isNonAdmin = Boolean(caller?.role && caller.role !== "admin")
 
   // P2.9 & Item 24: Strictly reject negative/out-of-range percentage & non-HTTPS evidence links on server.
@@ -182,11 +192,11 @@ export function validateIncomingReportingPayload(
         return `Dokumen "${prev.title || prev.id}" sudah berstatus Sudah Dilaporkan dan tidak dapat diubah statusnya oleh akun unit.`
       }
       if (prev.status === "Disetujui") {
-        const prevBody = JSON.stringify({
+        const prevBody = canonicalJson({
           c: prev.criteriaData ?? null,
           t: prev.triwulanPrograms ?? null,
         })
-        const nextBody = JSON.stringify({
+        const nextBody = canonicalJson({
           c: record.criteriaData ?? null,
           t: record.triwulanPrograms ?? null,
         })
@@ -344,15 +354,37 @@ export function validateIncomingReportingPayload(
     }
   }
 
-  // Item 5: Reject exact duplicate rows (SS + Program + Sasaran + Keterangan) on any new/modified SK (independent of activeGoalsSource, including Draf/Revisi/Menunggu and items-only legacy records)
+  // Item 5: Reject exact duplicate rows (SS + Program + Sasaran, plus identical or empty optional Keterangan)
+  // on any new/modified SK (including newly created/edited Disetujui, Draf/Revisi/Menunggu, and items-only legacy records).
   const normText = (v?: string) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase()
+  const hasSkDuplicateNote = (seen: Map<string, string[]>, baseKey: string, note?: string): boolean => {
+    const rawNote = note ?? ""
+    const prevNotes = seen.get(baseKey)
+    if (prevNotes) {
+      if (prevNotes.some((existingNote) => areSasaranNotesConflicting(existingNote, rawNote))) {
+        return true
+      }
+      prevNotes.push(rawNote)
+      return false
+    }
+    seen.set(baseKey, [rawNote])
+    return false
+  }
   for (const record of records) {
-    if (record.type !== "Sasaran Kinerja" || record.status === "Disetujui") continue
+    if (record.type !== "Sasaran Kinerja") continue
     const prev = existingById.get(record.id)
+    if (
+      record.status === "Disetujui" &&
+      prev &&
+      prev.status === "Disetujui" &&
+      !hasSkContentChanged(record, prev)
+    ) {
+      continue
+    }
     if (prev && !hasSkContentChanged(record, prev) && prev.status === record.status) {
       continue
     }
-    const seenSkRows = new Set<string>()
+    const seenSkNotes = new Map<string, string[]>()
     if (Array.isArray(record.criteriaData) && record.criteriaData.length > 0) {
       for (const criteria of record.criteriaData) {
         const strategies = criteria.strategies?.length
@@ -382,13 +414,11 @@ export function validateIncomingReportingPayload(
                 : (prog.targets ?? []).map((t) => ({ text: t.target, note: t.notes }))
             for (const s of sList) {
               const tKey = normText(s.text)
-              const nKey = normalizeOptionalNoteKey(s.note)
               if (!gKey || !pKey || !tKey) continue
-              const sig = `${gKey}||${pKey}||${tKey}||${nKey}`
-              if (seenSkRows.has(sig)) {
-                return `Baris duplikat terdeteksi pada "${record.title}": kombinasi Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan tidak boleh persis sama.`
+              const baseKey = `${gKey}||${pKey}||${tKey}`
+              if (hasSkDuplicateNote(seenSkNotes, baseKey, s.note)) {
+                return `Baris duplikat terdeteksi pada "${record.title}": kombinasi Sasaran Strategis, Program Kerja, dan Sasaran Kinerja tidak boleh sama (isi Keterangan berbeda jika memang target terpisah).`
               }
-              seenSkRows.add(sig)
             }
           }
         }
@@ -403,15 +433,14 @@ export function validateIncomingReportingPayload(
         const gKey = normalizeStrategicGoalMatchKey(curGoal, undefined, activeGoalsSource)
         const pKey = normText(curProg)
         const tKey = normText(curSas)
-        const nKey = normalizeOptionalNoteKey(curKet)
+        const rawKet = curKet
         curSas = ""
         curKet = ""
         if (!gKey || !pKey || !tKey) return null
-        const sig = `${gKey}||${pKey}||${tKey}||${nKey}`
-        if (seenSkRows.has(sig)) {
-          return `Baris duplikat terdeteksi pada "${record.title}": kombinasi Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan tidak boleh persis sama.`
+        const baseKey = `${gKey}||${pKey}||${tKey}`
+        if (hasSkDuplicateNote(seenSkNotes, baseKey, rawKet)) {
+          return `Baris duplikat terdeteksi pada "${record.title}": kombinasi Sasaran Strategis, Program Kerja, dan Sasaran Kinerja tidak boleh sama (isi Keterangan berbeda jika memang target terpisah).`
         }
-        seenSkRows.add(sig)
         return null
       }
       for (const it of record.items) {
@@ -822,6 +851,7 @@ export async function handleStateRoutes(
       body && typeof body === "object"
         ? (body as {
             data?: unknown
+            patch?: unknown
             baseVersion?: unknown
             writeId?: unknown
             audit?: {
@@ -832,6 +862,10 @@ export async function handleStateRoutes(
               details?: Record<string, unknown>
             }
           })
+        : null
+    const incomingPatch: ReportingStatePatch | null =
+      wrapped && "patch" in wrapped && isValidReportingStatePatch(wrapped.patch)
+        ? wrapped.patch
         : null
     const payload = wrapped && "data" in wrapped ? wrapped.data : body
     const baseVersion =
@@ -869,7 +903,7 @@ export async function handleStateRoutes(
       return true
     }
 
-    if (!isValidReportingState(payload)) {
+    if (!incomingPatch && !isValidReportingState(payload)) {
       sendJson(res, 400, {
         ok: false,
         error: "Data state SIPETRI tidak lengkap atau tidak valid.",
@@ -895,19 +929,21 @@ export async function handleStateRoutes(
     try {
       saved = await saveReportingState(
         ctx.pool,
-        payload,
+        incomingPatch ? null : (payload as PersistedReportingState),
         baseVersion,
-        (incoming, existing) =>
+        (incoming, existing, changedRecordIds) =>
           validateIncomingReportingPayload(
             incoming,
             existing,
             session ? { role: session.role, subUnit: session.subUnit } : undefined,
+            changedRecordIds,
           ),
         {
           actorRole: session?.role,
           actorUnit: session?.subUnit || session?.username,
           writeId,
           audit: auditEntry,
+          patch: incomingPatch,
         },
       )
     } catch (error) {
@@ -915,6 +951,16 @@ export async function handleStateRoutes(
         sendJson(res, 400, {
           ok: false,
           error: error.message,
+        })
+        return true
+      }
+      if (error instanceof StateConflictError) {
+        sendJson(res, 409, {
+          ok: false,
+          code: error.message.startsWith("FULL_SYNC_REQUIRED")
+            ? "FULL_SYNC_REQUIRED"
+            : "STATE_CONFLICT",
+          error: error.message.replace(/^FULL_SYNC_REQUIRED:\s*/, ""),
         })
         return true
       }

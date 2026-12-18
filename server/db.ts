@@ -24,6 +24,11 @@ import {
   generateWebhookSecret,
 } from "./integration.ts"
 import { mergeReportingStates } from "./stateMerge.ts"
+import {
+  applyReportingStatePatch,
+  canonicalJson,
+  type ReportingStatePatch,
+} from "../src/utils/statePatch.ts"
 import type { ServerConfig } from "./config.ts"
 import {
   DEFAULT_RISK_INTEGRATION_SETTINGS,
@@ -151,6 +156,8 @@ export function createDbPool(config: ServerConfig): pg.Pool {
         max: config.db.maxPoolSize,
         idleTimeoutMillis: config.db.idleTimeoutMs,
         connectionTimeoutMillis: config.db.connectionTimeoutMs,
+        statement_timeout: 12_000,
+        query_timeout: 15_000,
         allowExitOnIdle: config.runtime.isServerless,
       })
     : new Pool({
@@ -163,6 +170,8 @@ export function createDbPool(config: ServerConfig): pg.Pool {
         max: config.db.maxPoolSize,
         idleTimeoutMillis: config.db.idleTimeoutMs,
         connectionTimeoutMillis: config.db.connectionTimeoutMs,
+        statement_timeout: 12_000,
+        query_timeout: 15_000,
         allowExitOnIdle: config.runtime.isServerless,
       })
 
@@ -1343,6 +1352,7 @@ export type AuditLogInput = {
 export async function appendAuditLog(
   pool: pg.Pool | pg.PoolClient,
   input: AuditLogInput,
+  options?: { skipPrune?: boolean },
 ): Promise<AuditLogEntry> {
   const id = `aud_${randomUUID().replace(/-/g, "").slice(0, 16)}`
   const res = await pool.query<{
@@ -1376,18 +1386,20 @@ export async function appendAuditLog(
       JSON.stringify(input.details ?? {}),
     ],
   )
-  await pool
-    .query(
-      `
-      DELETE FROM sipetri_audit_logs
-      WHERE id IN (
-        SELECT id FROM sipetri_audit_logs
-        ORDER BY created_at DESC
-        OFFSET 500
+  if (!options?.skipPrune) {
+    await pool
+      .query(
+        `
+        DELETE FROM sipetri_audit_logs
+        WHERE id IN (
+          SELECT id FROM sipetri_audit_logs
+          ORDER BY created_at DESC
+          OFFSET 500
+        )
+        `,
       )
-      `,
-    )
-    .catch(() => {})
+      .catch(() => {})
+  }
   const row = res.rows[0]
   return {
     id: row.id,
@@ -1492,55 +1504,109 @@ type ExtractedAnnualTargetRow = {
   capturedAt: string
 }
 
-function extractNormalizedStateRows(state: PersistedReportingState): {
-  goals: MasterStrategicGoal[]
-  goalJsonById: Map<string, string>
-  records: HistoryRecord[]
-  recordJsonById: Map<string, string>
-  targetRows: ExtractedAnnualTargetRow[]
-  targetJsonByKey: Map<string, string>
-  goalsFp: string
-  targetsFp: string
-} {
-  const rawGoals = Array.isArray(state.strategicGoals)
-    ? state.strategicGoals
-    : []
-  const uniqueGoalMap = new Map<string, MasterStrategicGoal>()
-  for (const goal of rawGoals) {
-    if (goal && typeof goal.id === "string" && goal.id.trim()) {
-      uniqueGoalMap.set(goal.id, goal)
+function buildNonDraftPeriodSlots(records: HistoryRecord[]): Set<string> {
+  const slots = new Set<string>()
+  for (const r of records) {
+    if (!r || r.status === "Draf" || r.unsubmittedClosed) continue
+    const periodText = String(r.period ?? "").trim()
+    if (!periodText) continue
+    if (r.type === "Sasaran Kinerja") {
+      const m = periodText.match(/^Tahun\s+(\d{4})\b/i)
+      if (m) slots.add(`${m[1]}-annual`)
+    } else if (r.type === "Laporan Triwulan") {
+      const m = periodText.match(/^Triwulan\s+(IV|III|II|I)\b.*\b(\d{4})\b/i)
+      if (m) slots.add(`${m[2]}-${m[1].toUpperCase()}`)
     }
   }
-  const goals = Array.from(uniqueGoalMap.values())
+  return slots
+}
+
+const ISO_YMD_RE = /^\d{4}-\d{2}-\d{2}$/
+
+function preserveOriginalDatesOnPeriods(
+  curPeriodsRaw: Record<string, unknown>,
+  nextPeriodsRaw: Record<string, unknown>,
+  nonDraftSlots: Set<string>,
+): { periods: Record<string, unknown>; adjusted: boolean } {
+  const nextPeriods: Record<string, unknown> = { ...nextPeriodsRaw }
+  let adjusted = false
+  for (const [key, incVal] of Object.entries(nextPeriods)) {
+    const curVal = curPeriodsRaw[key]
+    if (
+      !curVal ||
+      typeof curVal !== "object" ||
+      !incVal ||
+      typeof incVal !== "object"
+    ) {
+      continue
+    }
+    const curObj = curVal as Record<string, unknown>
+    const incObj = incVal as Record<string, unknown>
+    const incStart = String(incObj.startDate ?? "").trim()
+    const incDeadline = String(incObj.deadline ?? "").trim()
+    const incOrigStart = String(incObj.originalStartDate ?? "").trim()
+    const incOrigDeadline = String(incObj.originalDeadline ?? "").trim()
+    const curStart = String(curObj.startDate ?? "").trim()
+    const curDeadline = String(curObj.deadline ?? "").trim()
+    const curOrigStart = String(curObj.originalStartDate ?? "").trim()
+    const curOrigDeadline = String(curObj.originalDeadline ?? "").trim()
+
+    const isFullyBlanked =
+      !incObj.open && !incObj.closedByAdmin && !incStart && !incDeadline
+    if (isFullyBlanked && !nonDraftSlots.has(key)) continue
+
+    const baseOrigStart = curOrigStart || curStart || incOrigStart
+    const baseOrigDeadline = curOrigDeadline || curDeadline || incOrigDeadline
+    const origStart =
+      incStart &&
+      baseOrigStart &&
+      ISO_YMD_RE.test(incStart) &&
+      ISO_YMD_RE.test(baseOrigStart) &&
+      incStart < baseOrigStart
+        ? incStart
+        : baseOrigStart || incStart
+    const origDeadline =
+      incDeadline &&
+      baseOrigDeadline &&
+      ISO_YMD_RE.test(incDeadline) &&
+      ISO_YMD_RE.test(baseOrigDeadline) &&
+      incDeadline < baseOrigDeadline
+        ? incDeadline
+        : baseOrigDeadline || incDeadline
+
+    if (
+      (origStart && origStart !== incOrigStart) ||
+      (origDeadline && origDeadline !== incOrigDeadline)
+    ) {
+      nextPeriods[key] = {
+        ...incObj,
+        ...(origStart ? { originalStartDate: origStart } : {}),
+        ...(origDeadline ? { originalDeadline: origDeadline } : {}),
+      }
+      adjusted = true
+    }
+  }
+  return { periods: nextPeriods, adjusted }
+}
+
+function extractAnnualTargetRowsForRecords(
+  records: HistoryRecord[],
+  goals: MasterStrategicGoal[],
+  fallbackYear: string,
+): { targetRows: ExtractedAnnualTargetRow[]; targetJsonByKey: Map<string, string> } {
   const goalById = new Map<string, MasterStrategicGoal>()
   const goalByName = new Map<string, MasterStrategicGoal>()
-  const goalJsonById = new Map<string, string>()
   for (const goal of goals) {
+    if (!goal || typeof goal.id !== "string" || !goal.id.trim()) continue
     goalById.set(goal.id, goal)
     goalByName.set(goal.name.trim().toLowerCase(), goal)
-    goalJsonById.set(goal.id, JSON.stringify(goal))
   }
-
-  const rawRecords = Array.isArray(state.records) ? state.records : []
-  const uniqueRecordMap = new Map<string, HistoryRecord>()
-  for (const record of rawRecords) {
-    if (record && typeof record.id === "string" && record.id.trim()) {
-      uniqueRecordMap.set(record.id, record)
-    }
-  }
-  const records = Array.from(uniqueRecordMap.values())
-  const recordJsonById = new Map<string, string>()
-  for (const record of records) {
-    recordJsonById.set(record.id, JSON.stringify(record))
-  }
-
-  const fallbackYear = typeof state.year === "string" ? state.year : "2026"
-  const annualRecords = records.filter((r) => r.type === "Sasaran Kinerja")
   const seenTargetKeys = new Set<string>()
   const targetRows: ExtractedAnnualTargetRow[] = []
   const targetJsonByKey = new Map<string, string>()
 
-  for (const record of annualRecords) {
+  for (const record of records) {
+    if (!record || record.type !== "Sasaran Kinerja") continue
     const org = resolveOrganization(record)
     const docYear = extractRecordYear(record.period || "", fallbackYear)
     const unitCode = org?.subUnit ?? record.subUnit ?? record.unit
@@ -1556,21 +1622,15 @@ function extractNormalizedStateRows(state: PersistedReportingState): {
     const extracted = extractAnnualSourcesFromRecord(record, docYear, unitCode)
     extracted.forEach((item, index) => {
       const strategicGoalName = (item.strategicGoal ?? "").trim()
-      if (
-        !strategicGoalName &&
-        !item.program.trim() &&
-        !item.target.trim()
-      ) {
+      if (!strategicGoalName && !item.program.trim() && !item.target.trim()) {
         return
       }
       const matchedGoal =
-        (item.strategicGoalId ? goalById.get(item.strategicGoalId) : undefined) ??
-        goalByName.get(strategicGoalName.toLowerCase())
+        goalByName.get(strategicGoalName.toLowerCase()) ??
+        (item.strategicGoalId ? goalById.get(item.strategicGoalId) : undefined)
 
       const baseKey = `${record.id}:${item.criteriaId || "c"}:${item.strategyId || "s"}:${item.programId || "p"}:${item.targetId || index}`
-      const targetKey = seenTargetKeys.has(baseKey)
-        ? `${baseKey}#${index}`
-        : baseKey
+      const targetKey = seenTargetKeys.has(baseKey) ? `${baseKey}#${index}` : baseKey
       seenTargetKeys.add(targetKey)
 
       const row: ExtractedAnnualTargetRow = {
@@ -1600,9 +1660,75 @@ function extractNormalizedStateRows(state: PersistedReportingState): {
         capturedAt: item.capturedAt,
       }
       targetRows.push(row)
-      targetJsonByKey.set(targetKey, JSON.stringify(row))
+      targetJsonByKey.set(targetKey, canonicalJson(row))
     })
   }
+  return { targetRows, targetJsonByKey }
+}
+
+function pruneAuditLogsAsync(pool: pg.Pool): void {
+  void pool
+    .query(
+      `
+      DELETE FROM sipetri_audit_logs
+      WHERE id IN (
+        SELECT id FROM sipetri_audit_logs
+        ORDER BY created_at DESC
+        OFFSET 500
+      )
+      `,
+    )
+    .catch(() => {})
+}
+
+function extractNormalizedStateRows(state: PersistedReportingState): {
+  goals: MasterStrategicGoal[]
+  goalJsonById: Map<string, string>
+  records: HistoryRecord[]
+  recordJsonById: Map<string, string>
+  targetRows: ExtractedAnnualTargetRow[]
+  targetJsonByKey: Map<string, string>
+  goalsFp: string
+  targetsFp: string
+} {
+  const rawGoals = Array.isArray(state.strategicGoals)
+    ? state.strategicGoals
+    : []
+  const uniqueGoalMap = new Map<string, MasterStrategicGoal>()
+  for (const goal of rawGoals) {
+    if (goal && typeof goal.id === "string" && goal.id.trim()) {
+      uniqueGoalMap.set(goal.id, goal)
+    }
+  }
+  const goals = Array.from(uniqueGoalMap.values())
+  const goalById = new Map<string, MasterStrategicGoal>()
+  const goalByName = new Map<string, MasterStrategicGoal>()
+  const goalJsonById = new Map<string, string>()
+  for (const goal of goals) {
+    goalById.set(goal.id, goal)
+    goalByName.set(goal.name.trim().toLowerCase(), goal)
+    goalJsonById.set(goal.id, canonicalJson(goal))
+  }
+
+  const rawRecords = Array.isArray(state.records) ? state.records : []
+  const uniqueRecordMap = new Map<string, HistoryRecord>()
+  for (const record of rawRecords) {
+    if (record && typeof record.id === "string" && record.id.trim()) {
+      uniqueRecordMap.set(record.id, record)
+    }
+  }
+  const records = Array.from(uniqueRecordMap.values())
+  const recordJsonById = new Map<string, string>()
+  for (const record of records) {
+    recordJsonById.set(record.id, canonicalJson(record))
+  }
+
+  const fallbackYear = typeof state.year === "string" ? state.year : "2026"
+  const { targetRows, targetJsonByKey } = extractAnnualTargetRowsForRecords(
+    records,
+    goals,
+    fallbackYear,
+  )
 
   const goalsFp = computeDatasetFingerprint(
     [...goals]
@@ -1657,16 +1783,221 @@ export class StateConflictError extends Error {
 
 function serializeStateWithoutWriteIds(state: PersistedReportingState): string {
   const { _lastWriteIds: _ignored, ...rest } = state
-  return JSON.stringify(rest)
+  return canonicalJson(rest)
+}
+
+async function upsertGoalsBatch(
+  client: pg.PoolClient,
+  changedGoals: MasterStrategicGoal[],
+  goalJsonById?: Map<string, string>,
+): Promise<void> {
+  if (changedGoals.length === 0) return
+  await client.query(
+    `
+    INSERT INTO sipetri_strategic_goals (id, code, name, description, active, payload, updated_at)
+    SELECT v.id, v.code, v.name, v.description, v.active, v.payload::jsonb, NOW()
+    FROM UNNEST(
+      $1::text[], $2::text[], $3::text[], $4::text[], $5::boolean[], $6::text[]
+    ) AS v(id, code, name, description, active, payload)
+    ON CONFLICT (id) DO UPDATE SET
+      code = EXCLUDED.code,
+      name = EXCLUDED.name,
+      description = EXCLUDED.description,
+      active = EXCLUDED.active,
+      payload = EXCLUDED.payload,
+      updated_at = NOW()
+    `,
+    [
+      changedGoals.map((g) => g.id),
+      changedGoals.map((g) => g.code),
+      changedGoals.map((g) => g.name),
+      changedGoals.map((g) => g.description ?? ""),
+      changedGoals.map((g) => g.active !== false),
+      changedGoals.map((g) => goalJsonById?.get(g.id) ?? JSON.stringify(g)),
+    ],
+  )
+}
+
+async function upsertDocumentsBatch(
+  client: pg.PoolClient,
+  changedRecords: HistoryRecord[],
+  fallbackYear: string,
+  recordJsonById?: Map<string, string>,
+): Promise<void> {
+  if (changedRecords.length === 0) return
+  const docIds: string[] = []
+  const docTypes: string[] = []
+  const docYears: string[] = []
+  const docPeriods: string[] = []
+  const docUnits: string[] = []
+  const docParentUnits: string[] = []
+  const docSubUnits: string[] = []
+  const docStatuses: string[] = []
+  const docProgresses: number[] = []
+  const docSentAts: string[] = []
+  const docPayloads: string[] = []
+
+  for (const record of changedRecords) {
+    const org = resolveOrganization(record)
+    const docYear = extractRecordYear(record.period || "", fallbackYear)
+    const rawProgress = Number(record.progress)
+    const numericProgress = Number.isFinite(rawProgress)
+      ? Math.max(-9999.99, Math.min(9999.99, Math.round(rawProgress * 100) / 100))
+      : 0
+    docIds.push(record.id)
+    docTypes.push(record.type)
+    docYears.push(docYear)
+    docPeriods.push(record.period)
+    docUnits.push(record.unit)
+    docParentUnits.push(org?.parentUnit ?? record.parentUnit ?? "")
+    docSubUnits.push(org?.subUnit ?? record.subUnit ?? record.unit)
+    docStatuses.push(record.status)
+    docProgresses.push(numericProgress)
+    docSentAts.push(record.sentAt ?? "")
+    docPayloads.push(recordJsonById?.get(record.id) ?? JSON.stringify(record))
+  }
+
+  await client.query(
+    `
+    INSERT INTO sipetri_documents (
+      id, doc_type, year, period, unit, parent_unit, sub_unit,
+      status, progress, sent_at, payload, updated_at
+    )
+    SELECT
+      v.id, v.doc_type, v.year, v.period, v.unit, v.parent_unit, v.sub_unit,
+      v.status, v.progress, v.sent_at, v.payload::jsonb, NOW()
+    FROM UNNEST(
+      $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[],
+      $8::text[], $9::numeric[], $10::text[], $11::text[]
+    ) AS v(
+      id, doc_type, year, period, unit, parent_unit, sub_unit,
+      status, progress, sent_at, payload
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      doc_type = EXCLUDED.doc_type,
+      year = EXCLUDED.year,
+      period = EXCLUDED.period,
+      unit = EXCLUDED.unit,
+      parent_unit = EXCLUDED.parent_unit,
+      sub_unit = EXCLUDED.sub_unit,
+      status = EXCLUDED.status,
+      progress = EXCLUDED.progress,
+      sent_at = EXCLUDED.sent_at,
+      payload = EXCLUDED.payload,
+      updated_at = NOW()
+    `,
+    [
+      docIds,
+      docTypes,
+      docYears,
+      docPeriods,
+      docUnits,
+      docParentUnits,
+      docSubUnits,
+      docStatuses,
+      docProgresses,
+      docSentAts,
+      docPayloads,
+    ],
+  )
+}
+
+async function upsertAnnualTargetsBatch(
+  client: pg.PoolClient,
+  changedTargets: ExtractedAnnualTargetRow[],
+): Promise<void> {
+  if (changedTargets.length === 0) return
+  await client.query(
+    `
+    INSERT INTO sipetri_annual_targets (
+      target_key, record_id, year, unit_code, unit_name, official_unit_code,
+      parent_unit, bidang_id, tier, tier_label, is_leader, author,
+      status, strategic_goal_id, strategic_goal_code, strategic_goal,
+      program_id, program_kerja, target_id, sasaran_kinerja,
+      month_start, month_end, notes, captured_at, updated_at
+    )
+    SELECT
+      v.target_key, v.record_id, v.year, v.unit_code, v.unit_name, v.official_unit_code,
+      v.parent_unit, v.bidang_id, v.tier, v.tier_label, v.is_leader, v.author,
+      v.status, v.strategic_goal_id, v.strategic_goal_code, v.strategic_goal,
+      v.program_id, v.program_kerja, v.target_id, v.sasaran_kinerja,
+      v.month_start, v.month_end, v.notes, v.captured_at, NOW()
+    FROM UNNEST(
+      $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
+      $7::text[], $8::text[], $9::smallint[], $10::text[], $11::boolean[], $12::text[],
+      $13::text[], $14::text[], $15::text[], $16::text[],
+      $17::text[], $18::text[], $19::text[], $20::text[],
+      $21::text[], $22::text[], $23::text[], $24::text[]
+    ) AS v(
+      target_key, record_id, year, unit_code, unit_name, official_unit_code,
+      parent_unit, bidang_id, tier, tier_label, is_leader, author,
+      status, strategic_goal_id, strategic_goal_code, strategic_goal,
+      program_id, program_kerja, target_id, sasaran_kinerja,
+      month_start, month_end, notes, captured_at
+    )
+    ON CONFLICT (target_key) DO UPDATE SET
+      record_id = EXCLUDED.record_id,
+      year = EXCLUDED.year,
+      unit_code = EXCLUDED.unit_code,
+      unit_name = EXCLUDED.unit_name,
+      official_unit_code = EXCLUDED.official_unit_code,
+      parent_unit = EXCLUDED.parent_unit,
+      bidang_id = EXCLUDED.bidang_id,
+      tier = EXCLUDED.tier,
+      tier_label = EXCLUDED.tier_label,
+      is_leader = EXCLUDED.is_leader,
+      author = EXCLUDED.author,
+      status = EXCLUDED.status,
+      strategic_goal_id = EXCLUDED.strategic_goal_id,
+      strategic_goal_code = EXCLUDED.strategic_goal_code,
+      strategic_goal = EXCLUDED.strategic_goal,
+      program_id = EXCLUDED.program_id,
+      program_kerja = EXCLUDED.program_kerja,
+      target_id = EXCLUDED.target_id,
+      sasaran_kinerja = EXCLUDED.sasaran_kiner,
+      month_start = EXCLUDED.month_start,
+      month_end = EXCLUDED.month_end,
+      notes = EXCLUDED.notes,
+      captured_at = EXCLUDED.captured_at,
+      updated_at = NOW()
+    `,
+    [
+      changedTargets.map((row) => row.targetKey),
+      changedTargets.map((row) => row.recordId),
+      changedTargets.map((row) => row.year),
+      changedTargets.map((row) => row.unitCode),
+      changedTargets.map((row) => row.unitName),
+      changedTargets.map((row) => row.officialUnitCode),
+      changedTargets.map((row) => row.parentUnit),
+      changedTargets.map((row) => row.bidangId),
+      changedTargets.map((row) => row.tier),
+      changedTargets.map((row) => row.tierLabel),
+      changedTargets.map((row) => row.isLeader),
+      changedTargets.map((row) => row.author),
+      changedTargets.map((row) => row.status),
+      changedTargets.map((row) => row.strategicGoalId),
+      changedTargets.map((row) => row.strategicGoalCode),
+      changedTargets.map((row) => row.strategicGoal),
+      changedTargets.map((row) => row.programId),
+      changedTargets.map((row) => row.programKerja),
+      changedTargets.map((row) => row.targetId),
+      changedTargets.map((row) => row.sasaranKinerja),
+      changedTargets.map((row) => row.monthStart),
+      changedTargets.map((row) => row.monthEnd),
+      changedTargets.map((row) => row.notes),
+      changedTargets.map((row) => row.capturedAt),
+    ],
+  )
 }
 
 export async function saveReportingState(
   pool: pg.Pool,
-  incomingState: PersistedReportingState,
+  incomingState: PersistedReportingState | null,
   baseVersion?: number | null,
   validateBeforeWrite?: (
     incoming: PersistedReportingState,
     existing: PersistedReportingState | null,
+    changedRecordIds?: Set<string>,
   ) => string | null,
   options?: {
     actorRole?: string
@@ -1674,6 +2005,7 @@ export async function saveReportingState(
     writeId?: string
     audit?: AuditLogInput | null
     rejectStaleConflict?: boolean
+    patch?: ReportingStatePatch | null
   },
 ): Promise<{
   updatedAt: string
@@ -1718,7 +2050,9 @@ export async function saveReportingState(
         existingRow.updated_at instanceof Date
           ? existingRow.updated_at.toISOString()
           : new Date().toISOString()
-      const existingCounts = extractNormalizedStateRows(existingRow.state_json)
+      const docCount = Array.isArray(existingRow.state_json.records)
+        ? existingRow.state_json.records.length
+        : 0
       return {
         updatedAt: existingUpdatedAt,
         version: currentVersion,
@@ -1727,20 +2061,10 @@ export async function saveReportingState(
         serverAdjusted: false,
         auditRecorded: false,
         state: existingRow.state_json,
-        syncedTargets: existingCounts.targetRows.length,
-        syncedDocuments: existingCounts.records.length,
+        syncedTargets: 0,
+        syncedDocuments: docCount,
         strategicGoalsChanged: false,
         sasaranKinerjaChanged: false,
-      }
-    }
-
-    if (validateBeforeWrite) {
-      const validationError = validateBeforeWrite(
-        incomingState,
-        existingRow?.state_json ?? null,
-      )
-      if (validationError) {
-        throw new StateValidationError(validationError)
       }
     }
 
@@ -1759,7 +2083,232 @@ export async function saveReportingState(
       )
     }
 
-    const incomingCoreSerialized = serializeStateWithoutWriteIds(incomingState)
+    // Fast O(k) delta_v1 patch path: applies only changed keys onto the locked server state.
+    if (options?.patch) {
+      if (!existingRow) {
+        throw new StateConflictError(
+          "FULL_SYNC_REQUIRED: State awal belum tersedia di server.",
+        )
+      }
+      const existingState = existingRow.state_json
+      const applied = applyReportingStatePatch(existingState, options.patch, {
+        isNonAdminCaller,
+        actorUnit: options?.actorUnit,
+      })
+      let state: PersistedReportingState = applied.state
+      let serverAdjusted = applied.serverAdjusted
+      let periodAdjusted = false
+
+      if (
+        !isNonAdminCaller &&
+        applied.periodsChanged &&
+        existingState.periods &&
+        state.periods
+      ) {
+        const recs = Array.isArray(state.records) ? state.records : []
+        const preserved = preserveOriginalDatesOnPeriods(
+          existingState.periods as Record<string, unknown>,
+          state.periods as Record<string, unknown>,
+          buildNonDraftPeriodSlots(recs),
+        )
+        if (preserved.adjusted) {
+          state = { ...state, periods: preserved.periods }
+          serverAdjusted = true
+          periodAdjusted = true
+        }
+      }
+
+      if (validateBeforeWrite && (applied.changedRecordIds.size > 0 || applied.changed)) {
+        const validationError = validateBeforeWrite(
+          state,
+          existingState,
+          applied.changedRecordIds,
+        )
+        if (validationError) {
+          throw new StateValidationError(validationError)
+        }
+      }
+
+      if (!applied.changed && !periodAdjusted) {
+        await client.query("COMMIT")
+        const existingUpdatedAt =
+          existingRow.updated_at instanceof Date
+            ? existingRow.updated_at.toISOString()
+            : new Date().toISOString()
+        const docCount = Array.isArray(existingState.records)
+          ? existingState.records.length
+          : 0
+        return {
+          updatedAt: existingUpdatedAt,
+          version: currentVersion,
+          merged: isStaleWrite,
+          unchanged: true,
+          serverAdjusted,
+          auditRecorded: false,
+          state: existingState,
+          syncedTargets: 0,
+          syncedDocuments: docCount,
+          strategicGoalsChanged: false,
+          sasaranKinerjaChanged: false,
+        }
+      }
+
+      const nextWriteIds = incomingWriteId
+        ? Array.from(new Set([...prevWriteIds, incomingWriteId])).slice(-20)
+        : prevWriteIds.slice(-20)
+      if (nextWriteIds.length > 0) {
+        state = { ...state, _lastWriteIds: nextWriteIds }
+      }
+      const nextVersion = currentVersion + 1
+      const stateRes = await client.query<{
+        updated_at: Date
+        version: string | number
+      }>(
+        `
+        INSERT INTO sipetri_app_state (id, state_json, version, updated_at)
+        VALUES ('primary', $1::jsonb, $2, NOW())
+        ON CONFLICT (id)
+        DO UPDATE SET state_json = EXCLUDED.state_json, version = EXCLUDED.version, updated_at = NOW()
+        RETURNING updated_at, version
+        `,
+        [JSON.stringify(state), nextVersion],
+      )
+      if (incomingWriteId) {
+        await client.query(
+          `
+          INSERT INTO sipetri_app_meta (key, value, updated_at)
+          VALUES ($1, $2::jsonb, NOW())
+          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+          `,
+          ["state_write_ids", JSON.stringify(nextWriteIds)],
+        )
+      }
+
+      const fallbackYear = typeof state.year === "string" ? state.year : "2026"
+      const goalsList = Array.isArray(state.strategicGoals) ? state.strategicGoals : []
+      const recordsList = Array.isArray(state.records) ? state.records : []
+      const goalsChanged =
+        applied.changedGoalIds.size > 0 || applied.removedGoalIds.size > 0
+      const docsChanged =
+        applied.changedRecordIds.size > 0 || applied.removedRecordIds.size > 0
+
+      if (applied.removedGoalIds.size > 0) {
+        await client.query(
+          "DELETE FROM sipetri_strategic_goals WHERE id = ANY($1::text[])",
+          [Array.from(applied.removedGoalIds)],
+        )
+      }
+      if (applied.changedGoalIds.size > 0) {
+        const changedGoals = goalsList.filter((g) => applied.changedGoalIds.has(g.id))
+        await upsertGoalsBatch(client, changedGoals)
+      }
+
+      const prevRecordsList = Array.isArray(existingState.records)
+        ? existingState.records
+        : []
+      const changedRecords =
+        applied.changedRecordIds.size > 0
+          ? recordsList.filter((r) => applied.changedRecordIds.has(r.id))
+          : []
+      if (applied.removedRecordIds.size > 0) {
+        await client.query(
+          "DELETE FROM sipetri_documents WHERE id = ANY($1::text[])",
+          [Array.from(applied.removedRecordIds)],
+        )
+      }
+      if (changedRecords.length > 0) {
+        await upsertDocumentsBatch(client, changedRecords, fallbackYear)
+      }
+
+      const touchedSkRecordIds = new Set<string>()
+      for (const r of changedRecords) {
+        if (r.type === "Sasaran Kinerja") touchedSkRecordIds.add(r.id)
+      }
+      if (applied.removedRecordIds.size > 0 || applied.changedRecordIds.size > 0) {
+        for (const r of prevRecordsList) {
+          if (
+            r.type === "Sasaran Kinerja" &&
+            (applied.removedRecordIds.has(r.id) || applied.changedRecordIds.has(r.id))
+          ) {
+            touchedSkRecordIds.add(r.id)
+          }
+        }
+      }
+
+      let syncedTargets = 0
+      const sasaranKinerjaChanged = goalsChanged || touchedSkRecordIds.size > 0
+      if (goalsChanged) {
+        const extracted = extractAnnualTargetRowsForRecords(
+          recordsList,
+          goalsList,
+          fallbackYear,
+        )
+        syncedTargets = extracted.targetRows.length
+        if (extracted.targetRows.length === 0) {
+          await client.query("DELETE FROM sipetri_annual_targets")
+        } else {
+          await client.query(
+            "DELETE FROM sipetri_annual_targets WHERE NOT (target_key = ANY($1::text[]))",
+            [extracted.targetRows.map((row) => row.targetKey)],
+          )
+          await upsertAnnualTargetsBatch(client, extracted.targetRows)
+        }
+      } else if (touchedSkRecordIds.size > 0) {
+        await client.query(
+          "DELETE FROM sipetri_annual_targets WHERE record_id = ANY($1::text[])",
+          [Array.from(touchedSkRecordIds)],
+        )
+        const changedSkRecords = changedRecords.filter(
+          (r) => r.type === "Sasaran Kinerja",
+        )
+        if (changedSkRecords.length > 0) {
+          const extracted = extractAnnualTargetRowsForRecords(
+            changedSkRecords,
+            goalsList,
+            fallbackYear,
+          )
+          syncedTargets = extracted.targetRows.length
+          await upsertAnnualTargetsBatch(client, extracted.targetRows)
+        }
+      }
+
+      let auditRecorded = false
+      if (options?.audit?.action && options.audit.summary) {
+        await appendAuditLog(client, options.audit, { skipPrune: true })
+        auditRecorded = true
+      }
+
+      await client.query("COMMIT")
+      if (auditRecorded) pruneAuditLogsAsync(pool)
+      return {
+        updatedAt: stateRes.rows[0].updated_at.toISOString(),
+        version: Number(stateRes.rows[0].version ?? nextVersion),
+        merged: isStaleWrite,
+        unchanged: false,
+        serverAdjusted,
+        auditRecorded,
+        state,
+        syncedTargets,
+        syncedDocuments: docsChanged ? changedRecords.length : recordsList.length,
+        strategicGoalsChanged: goalsChanged,
+        sasaranKinerjaChanged,
+      }
+    }
+
+    if (!incomingState) {
+      throw new StateValidationError("Payload state SIPETRI kosong.")
+    }
+
+    if (validateBeforeWrite) {
+      const validationError = validateBeforeWrite(
+        incomingState,
+        existingRow?.state_json ?? null,
+      )
+      if (validationError) {
+        throw new StateValidationError(validationError)
+      }
+    }
+
     let state: PersistedReportingState = isStaleWrite
       ? mergeReportingStates(existingRow.state_json, incomingState, {
           isNonAdminCaller,
@@ -1767,12 +2316,14 @@ export async function saveReportingState(
         })
       : { ...incomingState }
 
+    let serverAdjusted = false
     // Non-stale safety: non-admin writers may never overwrite admin-managed schedule/master fields,
     // and existing originalStartDate/originalDeadline are preserved whenever a period stays configured
-    // or still has non-draft records for that slot.
+    // or still has non-draft records for that slot (while honoring explicit admin shortening).
     if (existingRow) {
       const existingState = existingRow.state_json
       if (isNonAdminCaller && !isStaleWrite) {
+        const prevCore = serializeStateWithoutWriteIds(state)
         state = {
           ...state,
           year: existingState.year,
@@ -1782,60 +2333,18 @@ export async function saveReportingState(
           periods: existingState.periods ?? state.periods,
           strategicGoals: existingState.strategicGoals ?? state.strategicGoals,
         }
+        serverAdjusted = serializeStateWithoutWriteIds(state) !== prevCore
       } else if (!isStaleWrite && existingState.periods && state.periods) {
-        const curPeriods = existingState.periods as Record<string, unknown>
-        const nextPeriods: Record<string, unknown> = {
-          ...(state.periods as Record<string, unknown>),
-        }
         const recs = Array.isArray(state.records) ? state.records : []
-        for (const [key, incVal] of Object.entries(nextPeriods)) {
-          const curVal = curPeriods[key]
-          if (
-            !curVal ||
-            typeof curVal !== "object" ||
-            !incVal ||
-            typeof incVal !== "object"
-          ) {
-            continue
-          }
-          const curObj = curVal as Record<string, unknown>
-          const incObj = incVal as Record<string, unknown>
-          const isFullyBlanked =
-            !incObj.open &&
-            !incObj.closedByAdmin &&
-            !String(incObj.startDate ?? "").trim() &&
-            !String(incObj.deadline ?? "").trim()
-          const match = key.match(/^(\d{4})-(annual|I|II|III|IV)$/)
-          const hasSlotRecords =
-            Boolean(match) &&
-            recs.some((r) => {
-              if (!r || r.status === "Draf") return false
-              if (match![2] === "annual") {
-                return r.type === "Sasaran Kinerja" && r.period === `Tahun ${match![1]}`
-              }
-              return (
-                r.type === "Laporan Triwulan" &&
-                r.period === `Triwulan ${match![2]} · ${match![1]}`
-              )
-            })
-          if (isFullyBlanked && !hasSlotRecords) continue
-          const origStart =
-            String(curObj.originalStartDate ?? "").trim() ||
-            String(curObj.startDate ?? "").trim() ||
-            String(incObj.originalStartDate ?? "").trim()
-          const origDeadline =
-            String(curObj.originalDeadline ?? "").trim() ||
-            String(curObj.deadline ?? "").trim() ||
-            String(incObj.originalDeadline ?? "").trim()
-          if (origStart || origDeadline) {
-            nextPeriods[key] = {
-              ...incObj,
-              ...(origStart ? { originalStartDate: origStart } : {}),
-              ...(origDeadline ? { originalDeadline: origDeadline } : {}),
-            }
-          }
+        const preserved = preserveOriginalDatesOnPeriods(
+          existingState.periods as Record<string, unknown>,
+          state.periods as Record<string, unknown>,
+          buildNonDraftPeriodSlots(recs),
+        )
+        if (preserved.adjusted) {
+          state = { ...state, periods: preserved.periods }
+          serverAdjusted = true
         }
-        state = { ...state, periods: nextPeriods }
       }
     }
 
@@ -1843,16 +2352,17 @@ export async function saveReportingState(
     const prevCoreSerialized = existingRow
       ? serializeStateWithoutWriteIds(existingRow.state_json)
       : null
-    const serverAdjusted = !isStaleWrite && nextCoreSerialized !== incomingCoreSerialized
 
-    // Skip all DB writes and audit logs when state content is identical (ignoring _lastWriteIds)
+    // Skip all DB writes and audit logs when state content is identical (ignoring _lastWriteIds and JSONB key order)
     if (existingRow && !isStaleWrite && prevCoreSerialized === nextCoreSerialized) {
       await client.query("COMMIT")
       const existingUpdatedAt =
         existingRow.updated_at instanceof Date
           ? existingRow.updated_at.toISOString()
           : new Date().toISOString()
-      const existingCounts = extractNormalizedStateRows(existingRow.state_json)
+      const docCount = Array.isArray(existingRow.state_json.records)
+        ? existingRow.state_json.records.length
+        : 0
       return {
         updatedAt: existingUpdatedAt,
         version: currentVersion,
@@ -1861,8 +2371,8 @@ export async function saveReportingState(
         serverAdjusted,
         auditRecorded: false,
         state: existingRow.state_json,
-        syncedTargets: existingCounts.targetRows.length,
-        syncedDocuments: existingCounts.records.length,
+        syncedTargets: 0,
+        syncedDocuments: docCount,
         strategicGoalsChanged: false,
         sasaranKinerjaChanged: false,
       }
@@ -1896,6 +2406,16 @@ export async function saveReportingState(
       `,
       [nextSerialized, nextVersion],
     )
+    if (incomingWriteId) {
+      await client.query(
+        `
+        INSERT INTO sipetri_app_meta (key, value, updated_at)
+        VALUES ($1, $2::jsonb, NOW())
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+        `,
+        ["state_write_ids", JSON.stringify(nextWriteIds)],
+      )
+    }
 
     const fallbackYear = typeof state.year === "string" ? state.year : "2026"
     const syncOps: Promise<unknown>[] = []
@@ -2208,11 +2728,12 @@ export async function saveReportingState(
 
     let auditRecorded = false
     if (options?.audit?.action && options.audit.summary) {
-      await appendAuditLog(client, options.audit)
+      await appendAuditLog(client, options.audit, { skipPrune: true })
       auditRecorded = true
     }
 
     await client.query("COMMIT")
+    if (auditRecorded) pruneAuditLogsAsync(pool)
     return {
       updatedAt: stateRes.rows[0].updated_at.toISOString(),
       version: Number(stateRes.rows[0].version ?? nextVersion),
@@ -2831,20 +3352,34 @@ export async function queryStateVersionMeta(pool: pg.Pool): Promise<{
     version: string | number
     updated_at: Date
     last_write_ids?: unknown
-    state_json?: PersistedReportingState
   }>(
-    "SELECT version, updated_at, state_json->'_lastWriteIds' AS last_write_ids FROM sipetri_app_state WHERE id = 'primary'",
+    "SELECT version, updated_at FROM sipetri_app_state WHERE id = 'primary'",
   )
   const row = res.rows[0]
   if (!row) return { version: 0, updatedAt: null, lastWriteIds: [] }
-  const rawIds = Array.isArray(row.last_write_ids)
-    ? row.last_write_ids
-    : Array.isArray(row.state_json?._lastWriteIds)
-      ? row.state_json._lastWriteIds
-      : []
+  let rawIds: unknown = Array.isArray(row.last_write_ids) ? row.last_write_ids : []
+  if (!Array.isArray(rawIds) || rawIds.length === 0) {
+    try {
+      const metaRes = await pool.query<{ value: unknown }>(
+        "SELECT value FROM sipetri_app_meta WHERE key = $1",
+        ["state_write_ids"],
+      )
+      const val = metaRes.rows[0]?.value
+      if (Array.isArray(val)) {
+        rawIds = val
+      } else if (typeof val === "string") {
+        const parsed: unknown = JSON.parse(val)
+        if (Array.isArray(parsed)) rawIds = parsed
+      }
+    } catch {
+      rawIds = []
+    }
+  }
   return {
     version: Number(row.version ?? 0),
     updatedAt: row.updated_at.toISOString(),
-    lastWriteIds: rawIds.filter((v): v is string => typeof v === "string"),
+    lastWriteIds: Array.isArray(rawIds)
+      ? rawIds.filter((v): v is string => typeof v === "string")
+      : [],
   }
 }

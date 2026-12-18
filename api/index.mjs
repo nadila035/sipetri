@@ -1102,13 +1102,22 @@ const monthNumbers = {
 	maret: 2,
 	april: 3,
 	mei: 4,
+	may: 4,
 	juni: 5,
+	june: 5,
 	juli: 6,
+	july: 6,
 	agustus: 7,
+	august: 7,
 	september: 8,
 	oktober: 9,
+	october: 9,
 	november: 10,
 	desember: 11,
+	december: 11,
+	january: 0,
+	february: 1,
+	march: 2,
 	jan: 0,
 	feb: 1,
 	mar: 2,
@@ -1140,8 +1149,8 @@ function parseSentAtTimestamp(value) {
 		return Number.isFinite(parsed) ? parsed : 0;
 	}
 	const offsetMs = resolveJakartaTzOffsetHours(trimmed) * 36e5;
-	const noWeekday = trimmed.replace(/^(?:senin|selasa|rabu|kamis|jumat|sabtu|minggu|mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+/i, "");
-	const isoSpace = noWeekday.match(/^(\d{4})-(\d{2})-(\d{2})(?:[,\s]+(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?)?/);
+	const noWeekday = trimmed.replace(/^(?:senin|selasa|rabu|kamis|jum['’]?at|jum|sabtu|minggu|mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+/i, "");
+	const isoSpace = noWeekday.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:[,\s·]+(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?)?/);
 	if (isoSpace) {
 		const y = +isoSpace[1];
 		const m = +isoSpace[2];
@@ -1149,13 +1158,14 @@ function parseSentAtTimestamp(value) {
 		if (m >= 1 && m <= 12 && d >= 1 && d <= 31) return Date.UTC(y, m - 1, d, +(isoSpace[4] || 0), +(isoSpace[5] || 0), +(isoSpace[6] || 0)) - offsetMs;
 		return 0;
 	}
-	const numeric = noWeekday.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?:,?\s*(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?\s*(AM|PM)?)?/i);
+	const numeric = noWeekday.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})(?:[,\s·]*(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?\s*(AM|PM)?)?/i);
 	if (numeric) {
 		let day = +numeric[1];
 		let month = +numeric[2];
-		const year = +numeric[3];
+		const rawYear = +numeric[3];
+		const year = numeric[3].length === 2 ? rawYear >= 70 ? 1900 + rawYear : 2e3 + rawYear : rawYear;
 		const ampm = numeric[7]?.toUpperCase();
-		if (ampm || month > 12 && day <= 12) {
+		if (month > 12 && day <= 12) {
 			const tmp = day;
 			day = month;
 			month = tmp;
@@ -1166,7 +1176,7 @@ function parseSentAtTimestamp(value) {
 		if (ampm === "AM" && hour === 12) hour = 0;
 		return Date.UTC(year, month - 1, day, hour, +(numeric[5] || 0), +(numeric[6] || 0)) - offsetMs;
 	}
-	const named = noWeekday.match(/^(\d{1,2})\s+([A-Za-z]+)\.?\s+(\d{4})(?:,?\s*(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?\s*(AM|PM)?)?/i);
+	const named = noWeekday.match(/^(\d{1,2})\s+([A-Za-z]+)\.?\s+(\d{4})(?:[,\s·]*(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?\s*(AM|PM)?)?/i);
 	if (named) {
 		const month = monthNumbers[named[2].toLowerCase()];
 		const day = +named[1];
@@ -1176,6 +1186,18 @@ function parseSentAtTimestamp(value) {
 			if (ampm === "PM" && hour < 12) hour += 12;
 			if (ampm === "AM" && hour === 12) hour = 0;
 			return Date.UTC(+named[3], month, day, hour, +(named[5] || 0), +(named[6] || 0)) - offsetMs;
+		}
+	}
+	const mdyNamed = noWeekday.match(/^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})(?:[,\s·]*(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?\s*(AM|PM)?)?/i);
+	if (mdyNamed) {
+		const month = monthNumbers[mdyNamed[1].toLowerCase()];
+		const day = +mdyNamed[2];
+		if (month !== void 0 && day >= 1 && day <= 31) {
+			let hour = +(mdyNamed[4] || 0);
+			const ampm = mdyNamed[7]?.toUpperCase();
+			if (ampm === "PM" && hour < 12) hour += 12;
+			if (ampm === "AM" && hour === 12) hour = 0;
+			return Date.UTC(+mdyNamed[3], month, day, hour, +(mdyNamed[5] || 0), +(mdyNamed[6] || 0)) - offsetMs;
 		}
 	}
 	return 0;
@@ -1196,6 +1218,7 @@ function formatStrategicGoalCode(rawCode, fallbackIndex = 1) {
 	return `SS${String(Math.max(1, fallbackIndex)).padStart(2, "0")}`;
 }
 const GOAL_PREFIX_RE = /^\[?(SS[\s_-]*0*\d+)\]?\s*(?:[-:·\u2013\u2014]\s*|\s+)(.+)$/i;
+const BARE_SS_CODE_RE = /^\[?(SS[\s_-]*0*\d+)\]?$/i;
 /** Extracts optional leading SSxx prefix and strips it from a strategic goal label. */
 function extractStrategicGoalCodePrefix(raw) {
 	const collapsed = (raw ?? "").trim().replace(/\s+/g, " ");
@@ -1205,29 +1228,70 @@ function extractStrategicGoalCodePrefix(raw) {
 		code: formatStrategicGoalCode(m[1]),
 		stripped: m[2].trim().replace(/\s+/g, " ")
 	};
+	const bare = collapsed.match(BARE_SS_CODE_RE);
+	if (bare) return {
+		code: formatStrategicGoalCode(bare[1]),
+		stripped: ""
+	};
 	return { stripped: collapsed };
 }
-/** Canonical comparison key for strategic goal text (resolving master ID, stripping SSxx prefix, collapsing whitespace). */
+/** Strips any known non-SS master code prefix such as "QA1 - Name" or "[QA1] Name". */
+function stripCustomMasterCodePrefix(raw, strategicGoals) {
+	const collapsed = raw.trim().replace(/\s+/g, " ");
+	if (!collapsed || strategicGoals.length === 0) return { stripped: collapsed };
+	const sepMatch = collapsed.match(/^\[?([A-Za-z0-9_-]{2,20})\]?\s*(?:[-:·\u2013\u2014]\s*|\s+)(.+)$/);
+	if (sepMatch) {
+		const candidateCode = formatStrategicGoalCode(sepMatch[1]);
+		if (strategicGoals.find((g) => formatStrategicGoalCode(g.code) === candidateCode)) return {
+			code: candidateCode,
+			stripped: sepMatch[2].trim().replace(/\s+/g, " ")
+		};
+	}
+	return { stripped: collapsed };
+}
+/** Canonical comparison key for strategic goal text (resolving master ID when consistent, stripping SSxx/custom prefixes, collapsing whitespace). */
 function normalizeStrategicGoalMatchKey(rawName, goalId, strategicGoals = []) {
+	const rawCollapsed = (rawName ?? "").trim().replace(/\s+/g, " ");
+	const parsedSs = extractStrategicGoalCodePrefix(rawCollapsed);
+	const parsedCustom = !parsedSs.code && rawCollapsed ? stripCustomMasterCodePrefix(rawCollapsed, strategicGoals) : parsedSs;
+	const code = parsedSs.code ?? parsedCustom.code;
+	const strippedLower = (parsedSs.code ? parsedSs.stripped : parsedCustom.stripped).trim().toLowerCase();
 	if (goalId && strategicGoals.length > 0) {
 		const byId = strategicGoals.find((g) => g.id === goalId);
-		if (byId?.name) return extractStrategicGoalCodePrefix(byId.name).stripped.toLowerCase();
+		if (byId?.name) {
+			const byIdLower = extractStrategicGoalCodePrefix(byId.name).stripped.toLowerCase();
+			const byIdCode = formatStrategicGoalCode(byId.code);
+			if (!rawCollapsed || strippedLower && strippedLower === byIdLower || !strippedLower && code && code === byIdCode || rawCollapsed.toLowerCase() === byId.name.trim().replace(/\s+/g, " ").toLowerCase()) return byIdLower || byIdCode.toLowerCase();
+		}
 	}
-	const { code, stripped } = extractStrategicGoalCodePrefix(rawName);
 	if (code && strategicGoals.length > 0) {
 		const byCode = strategicGoals.find((g) => g.active !== false && formatStrategicGoalCode(g.code) === code) ?? strategicGoals.find((g) => formatStrategicGoalCode(g.code) === code);
 		if (byCode?.name) {
-			const strippedLower = stripped.toLowerCase();
 			const masterLower = extractStrategicGoalCodePrefix(byCode.name).stripped.toLowerCase();
-			if (!strippedLower || strippedLower === masterLower) return masterLower;
+			if (!strippedLower || strippedLower === masterLower) return masterLower || code.toLowerCase();
 		}
 	}
-	return stripped.toLowerCase();
+	return strippedLower || (code ? code.toLowerCase() : "");
 }
-/** Canonical comparison key for optional SK notes/keterangan (treats "-", en-dash, em-dash as empty). */
+/** Canonical comparison key for optional SK notes/keterangan (treats dashes, minus, nihil, n/a as empty). */
 function normalizeOptionalNoteKey(raw) {
-	const s = (raw ?? "").trim().replace(/\s+/g, " ").toLowerCase();
-	return !s || s === "-" || s === "–" || s === "—" ? "" : s;
+	const clean = (raw ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+	if (!clean) return "";
+	if (/^[-\u2012-\u2015\u2212\s]+$/.test(clean)) return "";
+	if (clean === "n/a" || clean === "na" || clean === "nihil" || clean === "tidak ada") return "";
+	return clean;
+}
+/**
+* Returns true when two optional SK Keterangan values should be treated as duplicate-conflicting
+* for rows that already share identical (SS, Program Kerja, Sasaran Kinerja):
+* - both normalize to the same text (including both empty/dash), OR
+* - either side is empty/dash (prevents bypassing duplicate detection by leaving optional Keterangan blank).
+* Two distinct non-empty Keterangan values remain allowed.
+*/
+function areSasaranNotesConflicting(a, b) {
+	const na = normalizeOptionalNoteKey(a);
+	const nb = normalizeOptionalNoteKey(b);
+	return na === nb || na === "" || nb === "";
 }
 const DEFAULT_STRATEGIC_GOALS = [
 	{
@@ -1861,7 +1925,14 @@ function recordFreshnessTs(record) {
 }
 function pickNewerRecord(existing, incoming) {
 	const withPreservedFirst = (winner, other) => {
-		const first = winner.firstSubmittedAt || other.firstSubmittedAt;
+		const a = winner.firstSubmittedAt?.trim() || "";
+		const b = other.firstSubmittedAt?.trim() || "";
+		let first = a || b;
+		if (a && b) {
+			const aMs = Date.parse(a);
+			const bMs = Date.parse(b);
+			if (Number.isFinite(aMs) && Number.isFinite(bMs)) first = bMs < aMs ? b : a;
+		}
 		return first && winner.firstSubmittedAt !== first ? {
 			...winner,
 			firstSubmittedAt: first
@@ -2031,12 +2102,16 @@ function mergeReportingStates(current, incoming, options) {
 			const isFullyBlanked = !isNonAdmin && !incObj.open && !incObj.closedByAdmin && !String(incObj.startDate ?? "").trim() && !String(incObj.deadline ?? "").trim();
 			const slotMatch = periodKey.match(/^(\d{4})-(annual|I|II|III|IV)$/);
 			const hasSlotRecords = Boolean(slotMatch) && mergedRecords.some((r) => {
-				if (!r || r.status === "Draf") return false;
+				if (!r || r.status === "Draf" || r.unsubmittedClosed) return false;
 				if (slotMatch[2] === "annual") return r.type === "Sasaran Kinerja" && r.period === `Tahun ${slotMatch[1]}`;
-				return r.type === "Laporan Triwulan" && r.period === `Triwulan ${slotMatch[2]} · ${slotMatch[1]}`;
+				return r.type === "Laporan Triwulan" && new RegExp(`^Triwulan\\s+${slotMatch[2]}\\b.*\\b${slotMatch[1]}\\b`, "i").test((r.period ?? "").trim());
 			});
-			const preservedOriginalStart = isFullyBlanked && !hasSlotRecords ? "" : typeof curObj.originalStartDate === "string" && curObj.originalStartDate.trim() || typeof curObj.startDate === "string" && curObj.startDate.trim() || typeof incObj.originalStartDate === "string" && incObj.originalStartDate.trim() || "";
-			const preservedOriginalDeadline = isFullyBlanked && !hasSlotRecords ? "" : typeof curObj.originalDeadline === "string" && curObj.originalDeadline.trim() || typeof curObj.deadline === "string" && curObj.deadline.trim() || typeof incObj.originalDeadline === "string" && incObj.originalDeadline.trim() || "";
+			const curOrigStart = typeof curObj.originalStartDate === "string" && curObj.originalStartDate.trim() || typeof curObj.startDate === "string" && curObj.startDate.trim() || "";
+			const incStartStr = typeof incObj.startDate === "string" ? incObj.startDate.trim() : "";
+			const preservedOriginalStart = isFullyBlanked && !hasSlotRecords ? "" : !isNonAdmin && curOrigStart && incStartStr && incStartStr < curOrigStart ? incStartStr : curOrigStart || typeof incObj.originalStartDate === "string" && incObj.originalStartDate.trim() || "";
+			const curOrigDeadline = typeof curObj.originalDeadline === "string" && curObj.originalDeadline.trim() || typeof curObj.deadline === "string" && curObj.deadline.trim() || "";
+			const incDeadlineStr = typeof incObj.deadline === "string" ? incObj.deadline.trim() : "";
+			const preservedOriginalDeadline = isFullyBlanked && !hasSlotRecords ? "" : !isNonAdmin && curOrigDeadline && incDeadlineStr && incDeadlineStr < curOrigDeadline ? incDeadlineStr : curOrigDeadline || typeof incObj.originalDeadline === "string" && incObj.originalDeadline.trim() || "";
 			const nextPeriodEntry = {
 				...isFullyBlanked && !hasSlotRecords ? {} : curObj,
 				...incObj,
@@ -2075,6 +2150,345 @@ function mergeReportingStates(current, incoming, options) {
 		deletedRecordIds,
 		deletedGoalIds,
 		deletedNotificationIds
+	};
+}
+// src/utils/statePatch.ts
+/** Deterministic key-sorted JSON stringify for comparing objects returned by PostgreSQL JSONB vs JS insertion order. */
+function canonicalJson(value) {
+	if (value === null || typeof value !== "object") return JSON.stringify(value);
+	if (Array.isArray(value)) return `[${value.map((item) => item === void 0 ? "null" : canonicalJson(item)).join(",")}]`;
+	const obj = value;
+	const keys = Object.keys(obj).sort();
+	const parts = [];
+	for (const key of keys) {
+		const v = obj[key];
+		if (v === void 0) continue;
+		parts.push(`${JSON.stringify(key)}:${canonicalJson(v)}`);
+	}
+	return `{${parts.join(",")}}`;
+}
+function stringArraysEqual(a, b) {
+	const la = a ?? [];
+	const lb = b ?? [];
+	if (la.length !== lb.length) return false;
+	for (let i = 0; i < la.length; i += 1) if (la[i] !== lb[i]) return false;
+	return true;
+}
+function isValidReportingStatePatch(value) {
+	if (!value || typeof value !== "object") return false;
+	return value.kind === "delta_v1";
+}
+function recordMatchesActorUnit(rec, actorUnitLower) {
+	return [rec.subUnit, rec.unit].filter((v) => typeof v === "string" && v.trim().length > 0).map((v) => v.trim().toLowerCase()).includes(actorUnitLower);
+}
+/**
+* Applies a delta_v1 patch onto the latest locked server state, preserving all untouched records/goals
+* by reference and enforcing non-admin isolation (cannot alter admin schedules, master goals, or other units' records).
+*/
+function applyReportingStatePatch(base, patch, options) {
+	const isNonAdmin = Boolean(options?.isNonAdminCaller);
+	const actorUnitLower = (options?.actorUnit ?? "").trim().toLowerCase();
+	const next = { ...base };
+	const changedRecordIds = /* @__PURE__ */ new Set();
+	const removedRecordIds = /* @__PURE__ */ new Set();
+	const changedGoalIds = /* @__PURE__ */ new Set();
+	const removedGoalIds = /* @__PURE__ */ new Set();
+	let periodsChanged = false;
+	let changed = false;
+	let serverAdjusted = false;
+	if (patch.year !== void 0) {
+		if (isNonAdmin) {
+			if (patch.year !== base.year) serverAdjusted = true;
+		} else if (patch.year !== base.year) {
+			next.year = patch.year;
+			changed = true;
+		}
+	}
+	if (patch.quarter !== void 0) {
+		if (isNonAdmin) {
+			if (patch.quarter !== base.quarter) serverAdjusted = true;
+		} else if (patch.quarter !== base.quarter) {
+			next.quarter = patch.quarter;
+			changed = true;
+		}
+	}
+	if (patch.targetDraft !== void 0 && patch.targetDraft !== base.targetDraft) {
+		next.targetDraft = patch.targetDraft;
+		changed = true;
+	}
+	if (patch.availableYears !== void 0) {
+		if (isNonAdmin) {
+			if (!stringArraysEqual(patch.availableYears, base.availableYears)) serverAdjusted = true;
+		} else if (!stringArraysEqual(patch.availableYears, base.availableYears)) {
+			next.availableYears = patch.availableYears;
+			changed = true;
+		}
+	}
+	if (patch.deletedYears !== void 0) {
+		if (isNonAdmin) {
+			if (!stringArraysEqual(patch.deletedYears, base.deletedYears)) serverAdjusted = true;
+		} else if (!stringArraysEqual(patch.deletedYears, base.deletedYears)) {
+			next.deletedYears = patch.deletedYears;
+			changed = true;
+		}
+	}
+	if (patch.periodsSet || patch.periodsDelete) {
+		if (isNonAdmin) serverAdjusted = true;
+		else {
+			const nextPeriods = { ...base.periods ?? {} };
+			let pDirty = false;
+			if (patch.periodsDelete) {
+				for (const k of patch.periodsDelete) if (k in nextPeriods) {
+					delete nextPeriods[k];
+					pDirty = true;
+				}
+			}
+			if (patch.periodsSet) for (const [k, v] of Object.entries(patch.periodsSet)) {
+				if (!v || typeof v !== "object") continue;
+				if (canonicalJson(nextPeriods[k]) !== canonicalJson(v)) {
+					nextPeriods[k] = v;
+					pDirty = true;
+				}
+			}
+			if (pDirty) {
+				next.periods = nextPeriods;
+				periodsChanged = true;
+				changed = true;
+			}
+		}
+	}
+	if (patch.recordsUpsert || patch.recordsDelete) {
+		const baseRecords = Array.isArray(base.records) ? base.records : [];
+		const byId = /* @__PURE__ */ new Map();
+		for (const r of baseRecords) byId.set(r.id, r);
+		const deletedSet = /* @__PURE__ */ new Set();
+		if (patch.recordsDelete) for (const id of patch.recordsDelete) {
+			const existing = byId.get(id);
+			if (!existing) continue;
+			if (isNonAdmin && actorUnitLower && !recordMatchesActorUnit(existing, actorUnitLower)) {
+				serverAdjusted = true;
+				continue;
+			}
+			deletedSet.add(id);
+			removedRecordIds.add(id);
+			byId.delete(id);
+		}
+		const appended = [];
+		if (patch.recordsUpsert) for (const rec of patch.recordsUpsert) {
+			if (!rec || typeof rec.id !== "string") continue;
+			if (isNonAdmin && actorUnitLower && !recordMatchesActorUnit(rec, actorUnitLower)) {
+				serverAdjusted = true;
+				continue;
+			}
+			const existing = byId.get(rec.id);
+			if (existing) {
+				let nextRec = rec;
+				const existingFirst = typeof existing.firstSubmittedAt === "string" ? Date.parse(existing.firstSubmittedAt) : NaN;
+				const incomingFirst = typeof rec.firstSubmittedAt === "string" ? Date.parse(rec.firstSubmittedAt) : NaN;
+				if (Number.isFinite(existingFirst) && (!Number.isFinite(incomingFirst) || existingFirst < incomingFirst)) {
+					nextRec = {
+						...rec,
+						firstSubmittedAt: existing.firstSubmittedAt
+					};
+					serverAdjusted = true;
+				}
+				if (canonicalJson(existing) !== canonicalJson(nextRec)) {
+					byId.set(rec.id, nextRec);
+					changedRecordIds.add(rec.id);
+				}
+			} else {
+				byId.set(rec.id, rec);
+				appended.push(rec);
+				changedRecordIds.add(rec.id);
+			}
+		}
+		if (changedRecordIds.size > 0 || removedRecordIds.size > 0) {
+			const updatedExisting = baseRecords.filter((r) => !deletedSet.has(r.id)).map((r) => byId.get(r.id) ?? r);
+			next.records = [...appended, ...updatedExisting];
+			changed = true;
+		}
+	}
+	if (patch.deletedRecordIdsSet || patch.deletedRecordIdsDelete) {
+		const nextDel = { ...base.deletedRecordIds ?? {} };
+		const baseRecords = Array.isArray(base.records) ? base.records : [];
+		const baseById = new Map(baseRecords.map((r) => [r.id, r]));
+		let dDirty = false;
+		if (patch.deletedRecordIdsDelete) {
+			for (const id of patch.deletedRecordIdsDelete) if (id in nextDel) {
+				delete nextDel[id];
+				dDirty = true;
+			}
+		}
+		if (patch.deletedRecordIdsSet) for (const [id, ts] of Object.entries(patch.deletedRecordIdsSet)) {
+			const existing = baseById.get(id);
+			if (isNonAdmin && actorUnitLower && existing && !recordMatchesActorUnit(existing, actorUnitLower)) {
+				serverAdjusted = true;
+				continue;
+			}
+			if (nextDel[id] !== ts) {
+				nextDel[id] = ts;
+				dDirty = true;
+			}
+		}
+		if (dDirty) {
+			next.deletedRecordIds = nextDel;
+			changed = true;
+		}
+	}
+	if (patch.goalsUpsert || patch.goalsDelete) {
+		if (isNonAdmin) serverAdjusted = true;
+		else {
+			const baseGoals = Array.isArray(base.strategicGoals) ? base.strategicGoals : [];
+			const byId = new Map(baseGoals.map((g) => [g.id, g]));
+			const delSet = /* @__PURE__ */ new Set();
+			if (patch.goalsDelete) {
+				for (const id of patch.goalsDelete) if (byId.has(id)) {
+					delSet.add(id);
+					removedGoalIds.add(id);
+					byId.delete(id);
+				}
+			}
+			const appended = [];
+			if (patch.goalsUpsert) for (const g of patch.goalsUpsert) {
+				if (!g || typeof g.id !== "string") continue;
+				const old = byId.get(g.id);
+				if (old) {
+					if (canonicalJson(old) !== canonicalJson(g)) {
+						byId.set(g.id, g);
+						changedGoalIds.add(g.id);
+					}
+				} else {
+					byId.set(g.id, g);
+					appended.push(g);
+					changedGoalIds.add(g.id);
+				}
+			}
+			if (changedGoalIds.size > 0 || removedGoalIds.size > 0) {
+				next.strategicGoals = [...baseGoals.filter((g) => !delSet.has(g.id)).map((g) => byId.get(g.id) ?? g), ...appended];
+				changed = true;
+			}
+		}
+	}
+	if (patch.deletedGoalIdsSet || patch.deletedGoalIdsDelete) {
+		if (isNonAdmin) serverAdjusted = true;
+		else {
+			const nextDel = { ...base.deletedGoalIds ?? {} };
+			let dDirty = false;
+			if (patch.deletedGoalIdsDelete) {
+				for (const id of patch.deletedGoalIdsDelete) if (id in nextDel) {
+					delete nextDel[id];
+					dDirty = true;
+				}
+			}
+			if (patch.deletedGoalIdsSet) {
+				for (const [id, ts] of Object.entries(patch.deletedGoalIdsSet)) if (nextDel[id] !== ts) {
+					nextDel[id] = ts;
+					dDirty = true;
+				}
+			}
+			if (dDirty) {
+				next.deletedGoalIds = nextDel;
+				changed = true;
+			}
+		}
+	}
+	if (patch.notifications !== void 0) {
+		if (isNonAdmin) serverAdjusted = true;
+		else {
+			next.notifications = patch.notifications;
+			changed = true;
+		}
+	} else if (patch.notificationsUpsert || patch.notificationsDelete) {
+		const baseNotifs = Array.isArray(base.notifications) ? base.notifications : [];
+		const byId = new Map(baseNotifs.map((n) => [n.id, n]));
+		const delSet = /* @__PURE__ */ new Set();
+		let nDirty = false;
+		if (patch.notificationsDelete && !isNonAdmin) {
+			for (const id of patch.notificationsDelete) if (byId.has(id)) {
+				delSet.add(id);
+				byId.delete(id);
+				nDirty = true;
+			}
+		}
+		const appended = [];
+		if (patch.notificationsUpsert) for (const n of patch.notificationsUpsert) {
+			if (!n || typeof n.id !== "string") continue;
+			const old = byId.get(n.id);
+			if (old) {
+				if (canonicalJson(old) !== canonicalJson(n)) {
+					const mergedReadByUnits = Array.isArray(old.readByUnits) || Array.isArray(n.readByUnits) ? Array.from(/* @__PURE__ */ new Set([...old.readByUnits ?? [], ...n.readByUnits ?? []])) : void 0;
+					byId.set(n.id, {
+						...n,
+						...mergedReadByUnits ? { readByUnits: mergedReadByUnits } : {}
+					});
+					nDirty = true;
+				}
+			} else {
+				byId.set(n.id, n);
+				appended.push(n);
+				nDirty = true;
+			}
+		}
+		if (nDirty) {
+			next.notifications = [...appended, ...baseNotifs.filter((n) => !delSet.has(n.id)).map((n) => byId.get(n.id) ?? n)];
+			changed = true;
+		}
+	}
+	if (patch.deletedNotificationIdsSet || patch.deletedNotificationIdsDelete) {
+		if (!isNonAdmin) {
+			const nextDel = { ...base.deletedNotificationIds ?? {} };
+			let dDirty = false;
+			if (patch.deletedNotificationIdsDelete) {
+				for (const id of patch.deletedNotificationIdsDelete) if (id in nextDel) {
+					delete nextDel[id];
+					dDirty = true;
+				}
+			}
+			if (patch.deletedNotificationIdsSet) {
+				for (const [id, ts] of Object.entries(patch.deletedNotificationIdsSet)) if (nextDel[id] !== ts) {
+					nextDel[id] = ts;
+					dDirty = true;
+				}
+			}
+			if (dDirty) {
+				next.deletedNotificationIds = nextDel;
+				changed = true;
+			}
+		}
+	}
+	if (patch.criteria !== void 0) {
+		next.criteria = patch.criteria;
+		changed = true;
+	}
+	if (patch.drafts !== void 0) {
+		next.drafts = patch.drafts;
+		changed = true;
+	}
+	if (patch.draftUpdatedAt !== void 0) {
+		next.draftUpdatedAt = patch.draftUpdatedAt;
+		changed = true;
+	}
+	if (patch.draftUnits !== void 0) {
+		next.draftUnits = patch.draftUnits;
+		changed = true;
+	}
+	if (next.deletedRecordIds) {
+		const entries = Object.entries(next.deletedRecordIds);
+		if (entries.length > 2e3) {
+			entries.sort((a, b) => Date.parse(b[1] || "") - Date.parse(a[1] || ""));
+			next.deletedRecordIds = Object.fromEntries(entries.slice(0, 1500));
+			changed = true;
+		}
+	}
+	return {
+		state: next,
+		changedRecordIds,
+		removedRecordIds,
+		changedGoalIds,
+		removedGoalIds,
+		periodsChanged,
+		changed,
+		serverAdjusted
 	};
 }
 // src/utils/riskIntegration.ts
@@ -2195,6 +2609,8 @@ function createDbPool(config) {
 		max: config.db.maxPoolSize,
 		idleTimeoutMillis: config.db.idleTimeoutMs,
 		connectionTimeoutMillis: config.db.connectionTimeoutMs,
+		statement_timeout: 12e3,
+		query_timeout: 15e3,
 		allowExitOnIdle: config.runtime.isServerless
 	}) : new Pool({
 		host: config.db.host,
@@ -2206,6 +2622,8 @@ function createDbPool(config) {
 		max: config.db.maxPoolSize,
 		idleTimeoutMillis: config.db.idleTimeoutMs,
 		connectionTimeoutMillis: config.db.connectionTimeoutMs,
+		statement_timeout: 12e3,
+		query_timeout: 15e3,
 		allowExitOnIdle: config.runtime.isServerless
 	});
 	pool.on("error", (err) => {
@@ -2916,7 +3334,7 @@ async function verifyEvidenceFile(pool, id, verified, actorName) {
 async function deleteEvidenceFile(pool, id) {
 	return ((await pool.query("DELETE FROM sipetri_evidence_files WHERE id = $1", [id])).rowCount ?? 0) > 0;
 }
-async function appendAuditLog(pool, input) {
+async function appendAuditLog(pool, input, options) {
 	const id = `aud_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
 	const res = await pool.query(`
     INSERT INTO sipetri_audit_logs (
@@ -2935,14 +3353,14 @@ async function appendAuditLog(pool, input) {
 		input.summary,
 		JSON.stringify(input.details ?? {})
 	]);
-	await pool.query(`
-      DELETE FROM sipetri_audit_logs
-      WHERE id IN (
-        SELECT id FROM sipetri_audit_logs
-        ORDER BY created_at DESC
-        OFFSET 500
-      )
-      `).catch(() => {});
+	if (!options?.skipPrune) await pool.query(`
+        DELETE FROM sipetri_audit_logs
+        WHERE id IN (
+          SELECT id FROM sipetri_audit_logs
+          ORDER BY created_at DESC
+          OFFSET 500
+        )
+        `).catch(() => {});
 	const row = res.rows[0];
 	return {
 		id: row.id,
@@ -2990,31 +3408,71 @@ async function loadReportingState(pool) {
 		updatedAt: row.updated_at.toISOString()
 	};
 }
-function extractNormalizedStateRows(state) {
-	const rawGoals = Array.isArray(state.strategicGoals) ? state.strategicGoals : [];
-	const uniqueGoalMap = /* @__PURE__ */ new Map();
-	for (const goal of rawGoals) if (goal && typeof goal.id === "string" && goal.id.trim()) uniqueGoalMap.set(goal.id, goal);
-	const goals = Array.from(uniqueGoalMap.values());
+function buildNonDraftPeriodSlots(records) {
+	const slots = /* @__PURE__ */ new Set();
+	for (const r of records) {
+		if (!r || r.status === "Draf" || r.unsubmittedClosed) continue;
+		const periodText = String(r.period ?? "").trim();
+		if (!periodText) continue;
+		if (r.type === "Sasaran Kinerja") {
+			const m = periodText.match(/^Tahun\s+(\d{4})\b/i);
+			if (m) slots.add(`${m[1]}-annual`);
+		} else if (r.type === "Laporan Triwulan") {
+			const m = periodText.match(/^Triwulan\s+(IV|III|II|I)\b.*\b(\d{4})\b/i);
+			if (m) slots.add(`${m[2]}-${m[1].toUpperCase()}`);
+		}
+	}
+	return slots;
+}
+const ISO_YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
+function preserveOriginalDatesOnPeriods(curPeriodsRaw, nextPeriodsRaw, nonDraftSlots) {
+	const nextPeriods = { ...nextPeriodsRaw };
+	let adjusted = false;
+	for (const [key, incVal] of Object.entries(nextPeriods)) {
+		const curVal = curPeriodsRaw[key];
+		if (!curVal || typeof curVal !== "object" || !incVal || typeof incVal !== "object") continue;
+		const curObj = curVal;
+		const incObj = incVal;
+		const incStart = String(incObj.startDate ?? "").trim();
+		const incDeadline = String(incObj.deadline ?? "").trim();
+		const incOrigStart = String(incObj.originalStartDate ?? "").trim();
+		const incOrigDeadline = String(incObj.originalDeadline ?? "").trim();
+		const curStart = String(curObj.startDate ?? "").trim();
+		const curDeadline = String(curObj.deadline ?? "").trim();
+		const curOrigStart = String(curObj.originalStartDate ?? "").trim();
+		const curOrigDeadline = String(curObj.originalDeadline ?? "").trim();
+		if (!incObj.open && !incObj.closedByAdmin && !incStart && !incDeadline && !nonDraftSlots.has(key)) continue;
+		const baseOrigStart = curOrigStart || curStart || incOrigStart;
+		const baseOrigDeadline = curOrigDeadline || curDeadline || incOrigDeadline;
+		const origStart = incStart && baseOrigStart && ISO_YMD_RE.test(incStart) && ISO_YMD_RE.test(baseOrigStart) && incStart < baseOrigStart ? incStart : baseOrigStart || incStart;
+		const origDeadline = incDeadline && baseOrigDeadline && ISO_YMD_RE.test(incDeadline) && ISO_YMD_RE.test(baseOrigDeadline) && incDeadline < baseOrigDeadline ? incDeadline : baseOrigDeadline || incDeadline;
+		if (origStart && origStart !== incOrigStart || origDeadline && origDeadline !== incOrigDeadline) {
+			nextPeriods[key] = {
+				...incObj,
+				...origStart ? { originalStartDate: origStart } : {},
+				...origDeadline ? { originalDeadline: origDeadline } : {}
+			};
+			adjusted = true;
+		}
+	}
+	return {
+		periods: nextPeriods,
+		adjusted
+	};
+}
+function extractAnnualTargetRowsForRecords(records, goals, fallbackYear) {
 	const goalById = /* @__PURE__ */ new Map();
 	const goalByName = /* @__PURE__ */ new Map();
-	const goalJsonById = /* @__PURE__ */ new Map();
 	for (const goal of goals) {
+		if (!goal || typeof goal.id !== "string" || !goal.id.trim()) continue;
 		goalById.set(goal.id, goal);
 		goalByName.set(goal.name.trim().toLowerCase(), goal);
-		goalJsonById.set(goal.id, JSON.stringify(goal));
 	}
-	const rawRecords = Array.isArray(state.records) ? state.records : [];
-	const uniqueRecordMap = /* @__PURE__ */ new Map();
-	for (const record of rawRecords) if (record && typeof record.id === "string" && record.id.trim()) uniqueRecordMap.set(record.id, record);
-	const records = Array.from(uniqueRecordMap.values());
-	const recordJsonById = /* @__PURE__ */ new Map();
-	for (const record of records) recordJsonById.set(record.id, JSON.stringify(record));
-	const fallbackYear = typeof state.year === "string" ? state.year : "2026";
-	const annualRecords = records.filter((r) => r.type === "Sasaran Kinerja");
 	const seenTargetKeys = /* @__PURE__ */ new Set();
 	const targetRows = [];
 	const targetJsonByKey = /* @__PURE__ */ new Map();
-	for (const record of annualRecords) {
+	for (const record of records) {
+		if (!record || record.type !== "Sasaran Kinerja") continue;
 		const org = resolveOrganization(record);
 		const docYear = extractRecordYear(record.period || "", fallbackYear);
 		const unitCode = org?.subUnit ?? record.subUnit ?? record.unit;
@@ -3029,7 +3487,7 @@ function extractNormalizedStateRows(state) {
 		extractAnnualSourcesFromRecord(record, docYear, unitCode).forEach((item, index) => {
 			const strategicGoalName = (item.strategicGoal ?? "").trim();
 			if (!strategicGoalName && !item.program.trim() && !item.target.trim()) return;
-			const matchedGoal = (item.strategicGoalId ? goalById.get(item.strategicGoalId) : void 0) ?? goalByName.get(strategicGoalName.toLowerCase());
+			const matchedGoal = goalByName.get(strategicGoalName.toLowerCase()) ?? (item.strategicGoalId ? goalById.get(item.strategicGoalId) : void 0);
 			const baseKey = `${record.id}:${item.criteriaId || "c"}:${item.strategyId || "s"}:${item.programId || "p"}:${item.targetId || index}`;
 			const targetKey = seenTargetKeys.has(baseKey) ? `${baseKey}#${index}` : baseKey;
 			seenTargetKeys.add(targetKey);
@@ -3060,9 +3518,44 @@ function extractNormalizedStateRows(state) {
 				capturedAt: item.capturedAt
 			};
 			targetRows.push(row);
-			targetJsonByKey.set(targetKey, JSON.stringify(row));
+			targetJsonByKey.set(targetKey, canonicalJson(row));
 		});
 	}
+	return {
+		targetRows,
+		targetJsonByKey
+	};
+}
+function pruneAuditLogsAsync(pool) {
+	pool.query(`
+      DELETE FROM sipetri_audit_logs
+      WHERE id IN (
+        SELECT id FROM sipetri_audit_logs
+        ORDER BY created_at DESC
+        OFFSET 500
+      )
+      `).catch(() => {});
+}
+function extractNormalizedStateRows(state) {
+	const rawGoals = Array.isArray(state.strategicGoals) ? state.strategicGoals : [];
+	const uniqueGoalMap = /* @__PURE__ */ new Map();
+	for (const goal of rawGoals) if (goal && typeof goal.id === "string" && goal.id.trim()) uniqueGoalMap.set(goal.id, goal);
+	const goals = Array.from(uniqueGoalMap.values());
+	const goalById = /* @__PURE__ */ new Map();
+	const goalByName = /* @__PURE__ */ new Map();
+	const goalJsonById = /* @__PURE__ */ new Map();
+	for (const goal of goals) {
+		goalById.set(goal.id, goal);
+		goalByName.set(goal.name.trim().toLowerCase(), goal);
+		goalJsonById.set(goal.id, canonicalJson(goal));
+	}
+	const rawRecords = Array.isArray(state.records) ? state.records : [];
+	const uniqueRecordMap = /* @__PURE__ */ new Map();
+	for (const record of rawRecords) if (record && typeof record.id === "string" && record.id.trim()) uniqueRecordMap.set(record.id, record);
+	const records = Array.from(uniqueRecordMap.values());
+	const recordJsonById = /* @__PURE__ */ new Map();
+	for (const record of records) recordJsonById.set(record.id, canonicalJson(record));
+	const { targetRows, targetJsonByKey } = extractAnnualTargetRowsForRecords(records, goals, typeof state.year === "string" ? state.year : "2026");
 	return {
 		goals,
 		goalJsonById,
@@ -3102,7 +3595,183 @@ var StateConflictError = class extends Error {
 };
 function serializeStateWithoutWriteIds(state) {
 	const { _lastWriteIds: _ignored, ...rest } = state;
-	return JSON.stringify(rest);
+	return canonicalJson(rest);
+}
+async function upsertGoalsBatch(client, changedGoals, goalJsonById) {
+	if (changedGoals.length === 0) return;
+	await client.query(`
+    INSERT INTO sipetri_strategic_goals (id, code, name, description, active, payload, updated_at)
+    SELECT v.id, v.code, v.name, v.description, v.active, v.payload::jsonb, NOW()
+    FROM UNNEST(
+      $1::text[], $2::text[], $3::text[], $4::text[], $5::boolean[], $6::text[]
+    ) AS v(id, code, name, description, active, payload)
+    ON CONFLICT (id) DO UPDATE SET
+      code = EXCLUDED.code,
+      name = EXCLUDED.name,
+      description = EXCLUDED.description,
+      active = EXCLUDED.active,
+      payload = EXCLUDED.payload,
+      updated_at = NOW()
+    `, [
+		changedGoals.map((g) => g.id),
+		changedGoals.map((g) => g.code),
+		changedGoals.map((g) => g.name),
+		changedGoals.map((g) => g.description ?? ""),
+		changedGoals.map((g) => g.active !== false),
+		changedGoals.map((g) => goalJsonById?.get(g.id) ?? JSON.stringify(g))
+	]);
+}
+async function upsertDocumentsBatch(client, changedRecords, fallbackYear, recordJsonById) {
+	if (changedRecords.length === 0) return;
+	const docIds = [];
+	const docTypes = [];
+	const docYears = [];
+	const docPeriods = [];
+	const docUnits = [];
+	const docParentUnits = [];
+	const docSubUnits = [];
+	const docStatuses = [];
+	const docProgresses = [];
+	const docSentAts = [];
+	const docPayloads = [];
+	for (const record of changedRecords) {
+		const org = resolveOrganization(record);
+		const docYear = extractRecordYear(record.period || "", fallbackYear);
+		const rawProgress = Number(record.progress);
+		const numericProgress = Number.isFinite(rawProgress) ? Math.max(-9999.99, Math.min(9999.99, Math.round(rawProgress * 100) / 100)) : 0;
+		docIds.push(record.id);
+		docTypes.push(record.type);
+		docYears.push(docYear);
+		docPeriods.push(record.period);
+		docUnits.push(record.unit);
+		docParentUnits.push(org?.parentUnit ?? record.parentUnit ?? "");
+		docSubUnits.push(org?.subUnit ?? record.subUnit ?? record.unit);
+		docStatuses.push(record.status);
+		docProgresses.push(numericProgress);
+		docSentAts.push(record.sentAt ?? "");
+		docPayloads.push(recordJsonById?.get(record.id) ?? JSON.stringify(record));
+	}
+	await client.query(`
+    INSERT INTO sipetri_documents (
+      id, doc_type, year, period, unit, parent_unit, sub_unit,
+      status, progress, sent_at, payload, updated_at
+    )
+    SELECT
+      v.id, v.doc_type, v.year, v.period, v.unit, v.parent_unit, v.sub_unit,
+      v.status, v.progress, v.sent_at, v.payload::jsonb, NOW()
+    FROM UNNEST(
+      $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[],
+      $8::text[], $9::numeric[], $10::text[], $11::text[]
+    ) AS v(
+      id, doc_type, year, period, unit, parent_unit, sub_unit,
+      status, progress, sent_at, payload
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      doc_type = EXCLUDED.doc_type,
+      year = EXCLUDED.year,
+      period = EXCLUDED.period,
+      unit = EXCLUDED.unit,
+      parent_unit = EXCLUDED.parent_unit,
+      sub_unit = EXCLUDED.sub_unit,
+      status = EXCLUDED.status,
+      progress = EXCLUDED.progress,
+      sent_at = EXCLUDED.sent_at,
+      payload = EXCLUDED.payload,
+      updated_at = NOW()
+    `, [
+		docIds,
+		docTypes,
+		docYears,
+		docPeriods,
+		docUnits,
+		docParentUnits,
+		docSubUnits,
+		docStatuses,
+		docProgresses,
+		docSentAts,
+		docPayloads
+	]);
+}
+async function upsertAnnualTargetsBatch(client, changedTargets) {
+	if (changedTargets.length === 0) return;
+	await client.query(`
+    INSERT INTO sipetri_annual_targets (
+      target_key, record_id, year, unit_code, unit_name, official_unit_code,
+      parent_unit, bidang_id, tier, tier_label, is_leader, author,
+      status, strategic_goal_id, strategic_goal_code, strategic_goal,
+      program_id, program_kerja, target_id, sasaran_kinerja,
+      month_start, month_end, notes, captured_at, updated_at
+    )
+    SELECT
+      v.target_key, v.record_id, v.year, v.unit_code, v.unit_name, v.official_unit_code,
+      v.parent_unit, v.bidang_id, v.tier, v.tier_label, v.is_leader, v.author,
+      v.status, v.strategic_goal_id, v.strategic_goal_code, v.strategic_goal,
+      v.program_id, v.program_kerja, v.target_id, v.sasaran_kinerja,
+      v.month_start, v.month_end, v.notes, v.captured_at, NOW()
+    FROM UNNEST(
+      $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
+      $7::text[], $8::text[], $9::smallint[], $10::text[], $11::boolean[], $12::text[],
+      $13::text[], $14::text[], $15::text[], $16::text[],
+      $17::text[], $18::text[], $19::text[], $20::text[],
+      $21::text[], $22::text[], $23::text[], $24::text[]
+    ) AS v(
+      target_key, record_id, year, unit_code, unit_name, official_unit_code,
+      parent_unit, bidang_id, tier, tier_label, is_leader, author,
+      status, strategic_goal_id, strategic_goal_code, strategic_goal,
+      program_id, program_kerja, target_id, sasaran_kinerja,
+      month_start, month_end, notes, captured_at
+    )
+    ON CONFLICT (target_key) DO UPDATE SET
+      record_id = EXCLUDED.record_id,
+      year = EXCLUDED.year,
+      unit_code = EXCLUDED.unit_code,
+      unit_name = EXCLUDED.unit_name,
+      official_unit_code = EXCLUDED.official_unit_code,
+      parent_unit = EXCLUDED.parent_unit,
+      bidang_id = EXCLUDED.bidang_id,
+      tier = EXCLUDED.tier,
+      tier_label = EXCLUDED.tier_label,
+      is_leader = EXCLUDED.is_leader,
+      author = EXCLUDED.author,
+      status = EXCLUDED.status,
+      strategic_goal_id = EXCLUDED.strategic_goal_id,
+      strategic_goal_code = EXCLUDED.strategic_goal_code,
+      strategic_goal = EXCLUDED.strategic_goal,
+      program_id = EXCLUDED.program_id,
+      program_kerja = EXCLUDED.program_kerja,
+      target_id = EXCLUDED.target_id,
+      sasaran_kinerja = EXCLUDED.sasaran_kiner,
+      month_start = EXCLUDED.month_start,
+      month_end = EXCLUDED.month_end,
+      notes = EXCLUDED.notes,
+      captured_at = EXCLUDED.captured_at,
+      updated_at = NOW()
+    `, [
+		changedTargets.map((row) => row.targetKey),
+		changedTargets.map((row) => row.recordId),
+		changedTargets.map((row) => row.year),
+		changedTargets.map((row) => row.unitCode),
+		changedTargets.map((row) => row.unitName),
+		changedTargets.map((row) => row.officialUnitCode),
+		changedTargets.map((row) => row.parentUnit),
+		changedTargets.map((row) => row.bidangId),
+		changedTargets.map((row) => row.tier),
+		changedTargets.map((row) => row.tierLabel),
+		changedTargets.map((row) => row.isLeader),
+		changedTargets.map((row) => row.author),
+		changedTargets.map((row) => row.status),
+		changedTargets.map((row) => row.strategicGoalId),
+		changedTargets.map((row) => row.strategicGoalCode),
+		changedTargets.map((row) => row.strategicGoal),
+		changedTargets.map((row) => row.programId),
+		changedTargets.map((row) => row.programKerja),
+		changedTargets.map((row) => row.targetId),
+		changedTargets.map((row) => row.sasaranKinerja),
+		changedTargets.map((row) => row.monthStart),
+		changedTargets.map((row) => row.monthEnd),
+		changedTargets.map((row) => row.notes),
+		changedTargets.map((row) => row.capturedAt)
+	]);
 }
 async function saveReportingState(pool, incomingState, baseVersion, validateBeforeWrite, options) {
 	const client = await pool.connect();
@@ -3116,7 +3785,7 @@ async function saveReportingState(pool, incomingState, baseVersion, validateBefo
 		if (existingRow && incomingWriteId && prevWriteIds.includes(incomingWriteId)) {
 			await client.query("COMMIT");
 			const existingUpdatedAt = existingRow.updated_at instanceof Date ? existingRow.updated_at.toISOString() : (/* @__PURE__ */ new Date()).toISOString();
-			const existingCounts = extractNormalizedStateRows(existingRow.state_json);
+			const docCount = Array.isArray(existingRow.state_json.records) ? existingRow.state_json.records.length : 0;
 			return {
 				updatedAt: existingUpdatedAt,
 				version: currentVersion,
@@ -3125,73 +3794,175 @@ async function saveReportingState(pool, incomingState, baseVersion, validateBefo
 				serverAdjusted: false,
 				auditRecorded: false,
 				state: existingRow.state_json,
-				syncedTargets: existingCounts.targetRows.length,
-				syncedDocuments: existingCounts.records.length,
+				syncedTargets: 0,
+				syncedDocuments: docCount,
 				strategicGoalsChanged: false,
 				sasaranKinerjaChanged: false
 			};
 		}
+		const isNonAdminCaller = Boolean(options?.actorRole && options.actorRole !== "admin");
+		const isStaleWrite = Boolean(existingRow) && (!(typeof baseVersion === "number" && Number.isFinite(baseVersion)) || baseVersion < currentVersion);
+		if (isStaleWrite && options?.rejectStaleConflict) throw new StateConflictError("Data di server berubah bersamaan dengan permintaan ini. Muat ulang halaman lalu coba kembali.");
+		if (options?.patch) {
+			if (!existingRow) throw new StateConflictError("FULL_SYNC_REQUIRED: State awal belum tersedia di server.");
+			const existingState = existingRow.state_json;
+			const applied = applyReportingStatePatch(existingState, options.patch, {
+				isNonAdminCaller,
+				actorUnit: options?.actorUnit
+			});
+			let state = applied.state;
+			let serverAdjusted = applied.serverAdjusted;
+			let periodAdjusted = false;
+			if (!isNonAdminCaller && applied.periodsChanged && existingState.periods && state.periods) {
+				const recs = Array.isArray(state.records) ? state.records : [];
+				const preserved = preserveOriginalDatesOnPeriods(existingState.periods, state.periods, buildNonDraftPeriodSlots(recs));
+				if (preserved.adjusted) {
+					state = {
+						...state,
+						periods: preserved.periods
+					};
+					serverAdjusted = true;
+					periodAdjusted = true;
+				}
+			}
+			if (validateBeforeWrite && (applied.changedRecordIds.size > 0 || applied.changed)) {
+				const validationError = validateBeforeWrite(state, existingState, applied.changedRecordIds);
+				if (validationError) throw new StateValidationError(validationError);
+			}
+			if (!applied.changed && !periodAdjusted) {
+				await client.query("COMMIT");
+				const existingUpdatedAt = existingRow.updated_at instanceof Date ? existingRow.updated_at.toISOString() : (/* @__PURE__ */ new Date()).toISOString();
+				const docCount = Array.isArray(existingState.records) ? existingState.records.length : 0;
+				return {
+					updatedAt: existingUpdatedAt,
+					version: currentVersion,
+					merged: isStaleWrite,
+					unchanged: true,
+					serverAdjusted,
+					auditRecorded: false,
+					state: existingState,
+					syncedTargets: 0,
+					syncedDocuments: docCount,
+					strategicGoalsChanged: false,
+					sasaranKinerjaChanged: false
+				};
+			}
+			const nextWriteIds = incomingWriteId ? Array.from(/* @__PURE__ */ new Set([...prevWriteIds, incomingWriteId])).slice(-20) : prevWriteIds.slice(-20);
+			if (nextWriteIds.length > 0) state = {
+				...state,
+				_lastWriteIds: nextWriteIds
+			};
+			const nextVersion = currentVersion + 1;
+			const stateRes = await client.query(`
+        INSERT INTO sipetri_app_state (id, state_json, version, updated_at)
+        VALUES ('primary', $1::jsonb, $2, NOW())
+        ON CONFLICT (id)
+        DO UPDATE SET state_json = EXCLUDED.state_json, version = EXCLUDED.version, updated_at = NOW()
+        RETURNING updated_at, version
+        `, [JSON.stringify(state), nextVersion]);
+			if (incomingWriteId) await client.query(`
+          INSERT INTO sipetri_app_meta (key, value, updated_at)
+          VALUES ($1, $2::jsonb, NOW())
+          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+          `, ["state_write_ids", JSON.stringify(nextWriteIds)]);
+			const fallbackYear = typeof state.year === "string" ? state.year : "2026";
+			const goalsList = Array.isArray(state.strategicGoals) ? state.strategicGoals : [];
+			const recordsList = Array.isArray(state.records) ? state.records : [];
+			const goalsChanged = applied.changedGoalIds.size > 0 || applied.removedGoalIds.size > 0;
+			const docsChanged = applied.changedRecordIds.size > 0 || applied.removedRecordIds.size > 0;
+			if (applied.removedGoalIds.size > 0) await client.query("DELETE FROM sipetri_strategic_goals WHERE id = ANY($1::text[])", [Array.from(applied.removedGoalIds)]);
+			if (applied.changedGoalIds.size > 0) await upsertGoalsBatch(client, goalsList.filter((g) => applied.changedGoalIds.has(g.id)));
+			const prevRecordsList = Array.isArray(existingState.records) ? existingState.records : [];
+			const changedRecords = applied.changedRecordIds.size > 0 ? recordsList.filter((r) => applied.changedRecordIds.has(r.id)) : [];
+			if (applied.removedRecordIds.size > 0) await client.query("DELETE FROM sipetri_documents WHERE id = ANY($1::text[])", [Array.from(applied.removedRecordIds)]);
+			if (changedRecords.length > 0) await upsertDocumentsBatch(client, changedRecords, fallbackYear);
+			const touchedSkRecordIds = /* @__PURE__ */ new Set();
+			for (const r of changedRecords) if (r.type === "Sasaran Kinerja") touchedSkRecordIds.add(r.id);
+			if (applied.removedRecordIds.size > 0 || applied.changedRecordIds.size > 0) {
+				for (const r of prevRecordsList) if (r.type === "Sasaran Kinerja" && (applied.removedRecordIds.has(r.id) || applied.changedRecordIds.has(r.id))) touchedSkRecordIds.add(r.id);
+			}
+			let syncedTargets = 0;
+			const sasaranKinerjaChanged = goalsChanged || touchedSkRecordIds.size > 0;
+			if (goalsChanged) {
+				const extracted = extractAnnualTargetRowsForRecords(recordsList, goalsList, fallbackYear);
+				syncedTargets = extracted.targetRows.length;
+				if (extracted.targetRows.length === 0) await client.query("DELETE FROM sipetri_annual_targets");
+				else {
+					await client.query("DELETE FROM sipetri_annual_targets WHERE NOT (target_key = ANY($1::text[]))", [extracted.targetRows.map((row) => row.targetKey)]);
+					await upsertAnnualTargetsBatch(client, extracted.targetRows);
+				}
+			} else if (touchedSkRecordIds.size > 0) {
+				await client.query("DELETE FROM sipetri_annual_targets WHERE record_id = ANY($1::text[])", [Array.from(touchedSkRecordIds)]);
+				const changedSkRecords = changedRecords.filter((r) => r.type === "Sasaran Kinerja");
+				if (changedSkRecords.length > 0) {
+					const extracted = extractAnnualTargetRowsForRecords(changedSkRecords, goalsList, fallbackYear);
+					syncedTargets = extracted.targetRows.length;
+					await upsertAnnualTargetsBatch(client, extracted.targetRows);
+				}
+			}
+			let auditRecorded = false;
+			if (options?.audit?.action && options.audit.summary) {
+				await appendAuditLog(client, options.audit, { skipPrune: true });
+				auditRecorded = true;
+			}
+			await client.query("COMMIT");
+			if (auditRecorded) pruneAuditLogsAsync(pool);
+			return {
+				updatedAt: stateRes.rows[0].updated_at.toISOString(),
+				version: Number(stateRes.rows[0].version ?? nextVersion),
+				merged: isStaleWrite,
+				unchanged: false,
+				serverAdjusted,
+				auditRecorded,
+				state,
+				syncedTargets,
+				syncedDocuments: docsChanged ? changedRecords.length : recordsList.length,
+				strategicGoalsChanged: goalsChanged,
+				sasaranKinerjaChanged
+			};
+		}
+		if (!incomingState) throw new StateValidationError("Payload state SIPETRI kosong.");
 		if (validateBeforeWrite) {
 			const validationError = validateBeforeWrite(incomingState, existingRow?.state_json ?? null);
 			if (validationError) throw new StateValidationError(validationError);
 		}
-		const isNonAdminCaller = Boolean(options?.actorRole && options.actorRole !== "admin");
-		const isStaleWrite = Boolean(existingRow) && (!(typeof baseVersion === "number" && Number.isFinite(baseVersion)) || baseVersion < currentVersion);
-		if (isStaleWrite && options?.rejectStaleConflict) throw new StateConflictError("Data di server berubah bersamaan dengan permintaan ini. Muat ulang halaman lalu coba kembali.");
-		const incomingCoreSerialized = serializeStateWithoutWriteIds(incomingState);
 		let state = isStaleWrite ? mergeReportingStates(existingRow.state_json, incomingState, {
 			isNonAdminCaller,
 			actorUnit: options?.actorUnit
 		}) : { ...incomingState };
+		let serverAdjusted = false;
 		if (existingRow) {
 			const existingState = existingRow.state_json;
-			if (isNonAdminCaller && !isStaleWrite) state = {
-				...state,
-				year: existingState.year,
-				quarter: existingState.quarter,
-				availableYears: existingState.availableYears ?? state.availableYears,
-				deletedYears: existingState.deletedYears ?? state.deletedYears,
-				periods: existingState.periods ?? state.periods,
-				strategicGoals: existingState.strategicGoals ?? state.strategicGoals
-			};
-			else if (!isStaleWrite && existingState.periods && state.periods) {
-				const curPeriods = existingState.periods;
-				const nextPeriods = { ...state.periods };
-				const recs = Array.isArray(state.records) ? state.records : [];
-				for (const [key, incVal] of Object.entries(nextPeriods)) {
-					const curVal = curPeriods[key];
-					if (!curVal || typeof curVal !== "object" || !incVal || typeof incVal !== "object") continue;
-					const curObj = curVal;
-					const incObj = incVal;
-					const isFullyBlanked = !incObj.open && !incObj.closedByAdmin && !String(incObj.startDate ?? "").trim() && !String(incObj.deadline ?? "").trim();
-					const match = key.match(/^(\d{4})-(annual|I|II|III|IV)$/);
-					const hasSlotRecords = Boolean(match) && recs.some((r) => {
-						if (!r || r.status === "Draf") return false;
-						if (match[2] === "annual") return r.type === "Sasaran Kinerja" && r.period === `Tahun ${match[1]}`;
-						return r.type === "Laporan Triwulan" && r.period === `Triwulan ${match[2]} · ${match[1]}`;
-					});
-					if (isFullyBlanked && !hasSlotRecords) continue;
-					const origStart = String(curObj.originalStartDate ?? "").trim() || String(curObj.startDate ?? "").trim() || String(incObj.originalStartDate ?? "").trim();
-					const origDeadline = String(curObj.originalDeadline ?? "").trim() || String(curObj.deadline ?? "").trim() || String(incObj.originalDeadline ?? "").trim();
-					if (origStart || origDeadline) nextPeriods[key] = {
-						...incObj,
-						...origStart ? { originalStartDate: origStart } : {},
-						...origDeadline ? { originalDeadline: origDeadline } : {}
-					};
-				}
+			if (isNonAdminCaller && !isStaleWrite) {
+				const prevCore = serializeStateWithoutWriteIds(state);
 				state = {
 					...state,
-					periods: nextPeriods
+					year: existingState.year,
+					quarter: existingState.quarter,
+					availableYears: existingState.availableYears ?? state.availableYears,
+					deletedYears: existingState.deletedYears ?? state.deletedYears,
+					periods: existingState.periods ?? state.periods,
+					strategicGoals: existingState.strategicGoals ?? state.strategicGoals
 				};
+				serverAdjusted = serializeStateWithoutWriteIds(state) !== prevCore;
+			} else if (!isStaleWrite && existingState.periods && state.periods) {
+				const recs = Array.isArray(state.records) ? state.records : [];
+				const preserved = preserveOriginalDatesOnPeriods(existingState.periods, state.periods, buildNonDraftPeriodSlots(recs));
+				if (preserved.adjusted) {
+					state = {
+						...state,
+						periods: preserved.periods
+					};
+					serverAdjusted = true;
+				}
 			}
 		}
 		const nextCoreSerialized = serializeStateWithoutWriteIds(state);
 		const prevCoreSerialized = existingRow ? serializeStateWithoutWriteIds(existingRow.state_json) : null;
-		const serverAdjusted = !isStaleWrite && nextCoreSerialized !== incomingCoreSerialized;
 		if (existingRow && !isStaleWrite && prevCoreSerialized === nextCoreSerialized) {
 			await client.query("COMMIT");
 			const existingUpdatedAt = existingRow.updated_at instanceof Date ? existingRow.updated_at.toISOString() : (/* @__PURE__ */ new Date()).toISOString();
-			const existingCounts = extractNormalizedStateRows(existingRow.state_json);
+			const docCount = Array.isArray(existingRow.state_json.records) ? existingRow.state_json.records.length : 0;
 			return {
 				updatedAt: existingUpdatedAt,
 				version: currentVersion,
@@ -3200,8 +3971,8 @@ async function saveReportingState(pool, incomingState, baseVersion, validateBefo
 				serverAdjusted,
 				auditRecorded: false,
 				state: existingRow.state_json,
-				syncedTargets: existingCounts.targetRows.length,
-				syncedDocuments: existingCounts.records.length,
+				syncedTargets: 0,
+				syncedDocuments: docCount,
 				strategicGoalsChanged: false,
 				sasaranKinerjaChanged: false
 			};
@@ -3222,6 +3993,11 @@ async function saveReportingState(pool, incomingState, baseVersion, validateBefo
       DO UPDATE SET state_json = EXCLUDED.state_json, version = EXCLUDED.version, updated_at = NOW()
       RETURNING updated_at, version
       `, [nextSerialized, nextVersion]);
+		if (incomingWriteId) await client.query(`
+        INSERT INTO sipetri_app_meta (key, value, updated_at)
+        VALUES ($1, $2::jsonb, NOW())
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+        `, ["state_write_ids", JSON.stringify(nextWriteIds)]);
 		const fallbackYear = typeof state.year === "string" ? state.year : "2026";
 		const syncOps = [];
 		if (next.goals.length === 0) {
@@ -3420,10 +4196,11 @@ async function saveReportingState(pool, incomingState, baseVersion, validateBefo
 		if (syncOps.length > 0) await Promise.all(syncOps);
 		let auditRecorded = false;
 		if (options?.audit?.action && options.audit.summary) {
-			await appendAuditLog(client, options.audit);
+			await appendAuditLog(client, options.audit, { skipPrune: true });
 			auditRecorded = true;
 		}
 		await client.query("COMMIT");
+		if (auditRecorded) pruneAuditLogsAsync(pool);
 		return {
 			updatedAt: stateRes.rows[0].updated_at.toISOString(),
 			version: Number(stateRes.rows[0].version ?? nextVersion),
@@ -3787,17 +4564,27 @@ async function listWebhookDeliveries(pool, limit = 15) {
 	}));
 }
 async function queryStateVersionMeta(pool) {
-	const row = (await pool.query("SELECT version, updated_at, state_json->'_lastWriteIds' AS last_write_ids FROM sipetri_app_state WHERE id = 'primary'")).rows[0];
+	const row = (await pool.query("SELECT version, updated_at FROM sipetri_app_state WHERE id = 'primary'")).rows[0];
 	if (!row) return {
 		version: 0,
 		updatedAt: null,
 		lastWriteIds: []
 	};
-	const rawIds = Array.isArray(row.last_write_ids) ? row.last_write_ids : Array.isArray(row.state_json?._lastWriteIds) ? row.state_json._lastWriteIds : [];
+	let rawIds = Array.isArray(row.last_write_ids) ? row.last_write_ids : [];
+	if (!Array.isArray(rawIds) || rawIds.length === 0) try {
+		const val = (await pool.query("SELECT value FROM sipetri_app_meta WHERE key = $1", ["state_write_ids"])).rows[0]?.value;
+		if (Array.isArray(val)) rawIds = val;
+		else if (typeof val === "string") {
+			const parsed = JSON.parse(val);
+			if (Array.isArray(parsed)) rawIds = parsed;
+		}
+	} catch {
+		rawIds = [];
+	}
 	return {
 		version: Number(row.version ?? 0),
 		updatedAt: row.updated_at.toISOString(),
-		lastWriteIds: rawIds.filter((v) => typeof v === "string")
+		lastWriteIds: Array.isArray(rawIds) ? rawIds.filter((v) => typeof v === "string") : []
 	};
 }
 // server/middleware/http.ts
@@ -3946,7 +4733,7 @@ function sendJson(res, statusCode, payload, extraHeaders) {
 	res.setHeader("Content-Type", "application/json; charset=utf-8");
 	res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
 	if (extraHeaders) for (const [k, v] of Object.entries(extraHeaders)) res.setHeader(k, v);
-	res.end(JSON.stringify(payload, null, 2));
+	res.end(JSON.stringify(payload));
 }
 function sendServerlessSseSnapshot(res, eventName, payload, retryMs = 5e3) {
 	if (res.writableEnded) return;
@@ -4039,6 +4826,9 @@ async function emitRealtimeIntegrationUpdates(deps, options) {
 		const pushGoals = options.strategicGoalsChanged && settings.exposeStrategicGoals;
 		const pushTargets = options.sasaranKinerjaChanged && settings.exposeSasaranKinerja;
 		if (!pushGoals && !pushTargets) return;
+		const hasWebhook = Boolean(settings.webhookEnabled && settings.webhookUrl);
+		const hasIntegrationSubscribers = deps.eventHub.count("integration") > 0;
+		if (!hasWebhook && !hasIntegrationSubscribers) return;
 		const { strategicGoals, sasaranKinerja } = await fetchPolicyFilteredDatasets(deps.pool, {
 			exposeStrategicGoals: pushGoals,
 			exposeSasaranKinerja: pushTargets,
@@ -5821,8 +6611,10 @@ function isProtectedProductionYear(yearStr, state, nowMs = Date.now()) {
 	}
 	return { protected: false };
 }
-function validateIncomingReportingPayload(payload, existingState, caller) {
-	const records = Array.isArray(payload.records) ? payload.records : [];
+function validateIncomingReportingPayload(payload, existingState, caller, changedRecordIds) {
+	const allRecords = Array.isArray(payload.records) ? payload.records : [];
+	const records = changedRecordIds ? allRecords.filter((r) => r && changedRecordIds.has(r.id)) : allRecords;
+	if (records.length === 0) return null;
 	const isNonAdmin = Boolean(caller?.role && caller.role !== "admin");
 	const existingRecordMap = /* @__PURE__ */ new Map();
 	for (const prev of existingState?.records ?? []) existingRecordMap.set(prev.id, prev);
@@ -5831,10 +6623,10 @@ function validateIncomingReportingPayload(payload, existingState, caller) {
 		if (!prev) continue;
 		if (prev.status === "Disetujui" && record.status !== "Disetujui") return `Dokumen "${prev.title || prev.id}" sudah berstatus Sudah Dilaporkan dan tidak dapat diubah statusnya oleh akun unit.`;
 		if (prev.status === "Disetujui") {
-			if (JSON.stringify({
+			if (canonicalJson({
 				c: prev.criteriaData ?? null,
 				t: prev.triwulanPrograms ?? null
-			}) !== JSON.stringify({
+			}) !== canonicalJson({
 				c: record.criteriaData ?? null,
 				t: record.triwulanPrograms ?? null
 			})) return `Dokumen "${prev.title || prev.id}" sudah disahkan dan tidak dapat dimodifikasi oleh akun unit.`;
@@ -5910,11 +6702,23 @@ function validateIncomingReportingPayload(payload, existingState, caller) {
 		}
 	}
 	const normText = (v) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+	const hasSkDuplicateNote = (seen, baseKey, note) => {
+		const rawNote = note ?? "";
+		const prevNotes = seen.get(baseKey);
+		if (prevNotes) {
+			if (prevNotes.some((existingNote) => areSasaranNotesConflicting(existingNote, rawNote))) return true;
+			prevNotes.push(rawNote);
+			return false;
+		}
+		seen.set(baseKey, [rawNote]);
+		return false;
+	};
 	for (const record of records) {
-		if (record.type !== "Sasaran Kinerja" || record.status === "Disetujui") continue;
+		if (record.type !== "Sasaran Kinerja") continue;
 		const prev = existingById.get(record.id);
+		if (record.status === "Disetujui" && prev && prev.status === "Disetujui" && !hasSkContentChanged(record, prev)) continue;
 		if (prev && !hasSkContentChanged(record, prev) && prev.status === record.status) continue;
-		const seenSkRows = /* @__PURE__ */ new Set();
+		const seenSkNotes = /* @__PURE__ */ new Map();
 		if (Array.isArray(record.criteriaData) && record.criteriaData.length > 0) for (const criteria of record.criteriaData) {
 			const strategies = criteria.strategies?.length ? criteria.strategies : criteria.strategy ? [criteria.strategy] : [];
 			for (const strat of strategies) {
@@ -5934,11 +6738,8 @@ function validateIncomingReportingPayload(payload, existingState, caller) {
 					}));
 					for (const s of sList) {
 						const tKey = normText(s.text);
-						const nKey = normalizeOptionalNoteKey(s.note);
 						if (!gKey || !pKey || !tKey) continue;
-						const sig = `${gKey}||${pKey}||${tKey}||${nKey}`;
-						if (seenSkRows.has(sig)) return `Baris duplikat terdeteksi pada "${record.title}": kombinasi Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan tidak boleh persis sama.`;
-						seenSkRows.add(sig);
+						if (hasSkDuplicateNote(seenSkNotes, `${gKey}||${pKey}||${tKey}`, s.note)) return `Baris duplikat terdeteksi pada "${record.title}": kombinasi Sasaran Strategis, Program Kerja, dan Sasaran Kinerja tidak boleh sama (isi Keterangan berbeda jika memang target terpisah).`;
 					}
 				}
 			}
@@ -5953,13 +6754,12 @@ function validateIncomingReportingPayload(payload, existingState, caller) {
 				const gKey = normalizeStrategicGoalMatchKey(curGoal, void 0, activeGoalsSource);
 				const pKey = normText(curProg);
 				const tKey = normText(curSas);
-				const nKey = normalizeOptionalNoteKey(curKet);
+				const rawKet = curKet;
 				curSas = "";
 				curKet = "";
 				if (!gKey || !pKey || !tKey) return null;
-				const sig = `${gKey}||${pKey}||${tKey}||${nKey}`;
-				if (seenSkRows.has(sig)) return `Baris duplikat terdeteksi pada "${record.title}": kombinasi Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan tidak boleh persis sama.`;
-				seenSkRows.add(sig);
+				const baseKey = `${gKey}||${pKey}||${tKey}`;
+				if (hasSkDuplicateNote(seenSkNotes, baseKey, rawKet)) return `Baris duplikat terdeteksi pada "${record.title}": kombinasi Sasaran Strategis, Program Kerja, dan Sasaran Kinerja tidak boleh sama (isi Keterangan berbeda jika memang target terpisah).`;
 				return null;
 			};
 			for (const it of record.items) if (it.label === "Sasaran Strategis" || it.label === "Strategi") {
@@ -6243,6 +7043,7 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 		}
 		const body = await readJsonBody(req);
 		const wrapped = body && typeof body === "object" ? body : null;
+		const incomingPatch = wrapped && "patch" in wrapped && isValidReportingStatePatch(wrapped.patch) ? wrapped.patch : null;
 		const payload = wrapped && "data" in wrapped ? wrapped.data : body;
 		const baseVersion = wrapped && typeof wrapped.baseVersion === "number" ? wrapped.baseVersion : null;
 		const writeId = wrapped && typeof wrapped.writeId === "string" ? wrapped.writeId : void 0;
@@ -6268,7 +7069,7 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			});
 			return true;
 		}
-		if (!isValidReportingState(payload)) {
+		if (!incomingPatch && !isValidReportingState(payload)) {
 			sendJson(res, 400, {
 				ok: false,
 				error: "Data state SIPETRI tidak lengkap atau tidak valid."
@@ -6287,20 +7088,29 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 		} : null;
 		let saved;
 		try {
-			saved = await saveReportingState(ctx.pool, payload, baseVersion, (incoming, existing) => validateIncomingReportingPayload(incoming, existing, session ? {
+			saved = await saveReportingState(ctx.pool, incomingPatch ? null : payload, baseVersion, (incoming, existing, changedRecordIds) => validateIncomingReportingPayload(incoming, existing, session ? {
 				role: session.role,
 				subUnit: session.subUnit
-			} : void 0), {
+			} : void 0, changedRecordIds), {
 				actorRole: session?.role,
 				actorUnit: session?.subUnit || session?.username,
 				writeId,
-				audit: auditEntry
+				audit: auditEntry,
+				patch: incomingPatch
 			});
 		} catch (error) {
 			if (error instanceof StateValidationError) {
 				sendJson(res, 400, {
 					ok: false,
 					error: error.message
+				});
+				return true;
+			}
+			if (error instanceof StateConflictError) {
+				sendJson(res, 409, {
+					ok: false,
+					code: error.message.startsWith("FULL_SYNC_REQUIRED") ? "FULL_SYNC_REQUIRED" : "STATE_CONFLICT",
+					error: error.message.replace(/^FULL_SYNC_REQUIRED:\s*/, "")
 				});
 				return true;
 			}

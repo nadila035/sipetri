@@ -178,6 +178,7 @@ function AppWorkspace({
   const [broadcastOpen, setBroadcastOpen] = useState(false)
   const [broadcastPreset, setBroadcastPreset] =
     useState<ReminderPresetRequest>(null)
+  const broadcastPresetSeqRef = useRef(0)
   const [viewportMode, setViewportMode] =
     useState<ViewportMode>(readViewportMode)
   const [desktopCollapsed, setDesktopCollapsed] = useState(
@@ -432,6 +433,7 @@ function AppWorkspace({
         userReadKey,
         JSON.stringify([...new Set([...list, id])]),
       )
+      window.dispatchEvent(new Event("sipetri-read-ids-changed"))
     } catch {
       // Abaikan jika penyimpanan baca lokal tidak tersedia.
     }
@@ -577,10 +579,12 @@ function AppWorkspace({
     if (preset) {
       const normalized: BroadcastPresetOptions =
         typeof preset === "string" ? { scope: preset } : preset
-      setBroadcastPreset((current) => ({
+      broadcastPresetSeqRef.current += 1
+      const nextSeq = broadcastPresetSeqRef.current
+      setBroadcastPreset({
         ...normalized,
-        seq: (current?.seq ?? 0) + 1,
-      }))
+        seq: nextSeq,
+      })
     } else {
       setBroadcastPreset(null)
     }

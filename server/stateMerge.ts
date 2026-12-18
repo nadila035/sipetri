@@ -28,7 +28,16 @@ function pickNewerRecord(
   incoming: HistoryRecord,
 ): HistoryRecord {
   const withPreservedFirst = (winner: HistoryRecord, other: HistoryRecord): HistoryRecord => {
-    const first = winner.firstSubmittedAt || other.firstSubmittedAt
+    const a = winner.firstSubmittedAt?.trim() || ""
+    const b = other.firstSubmittedAt?.trim() || ""
+    let first = a || b
+    if (a && b) {
+      const aMs = Date.parse(a)
+      const bMs = Date.parse(b)
+      if (Number.isFinite(aMs) && Number.isFinite(bMs)) {
+        first = bMs < aMs ? b : a
+      }
+    }
     return first && winner.firstSubmittedAt !== first
       ? { ...winner, firstSubmittedAt: first }
       : winner
@@ -333,29 +342,43 @@ export function mergeReportingStates(
       const hasSlotRecords =
         Boolean(slotMatch) &&
         mergedRecords.some((r) => {
-          if (!r || r.status === "Draf") return false
+          if (!r || r.status === "Draf" || r.unsubmittedClosed) return false
           if (slotMatch![2] === "annual") {
             return r.type === "Sasaran Kinerja" && r.period === `Tahun ${slotMatch![1]}`
           }
           return (
             r.type === "Laporan Triwulan" &&
-            r.period === `Triwulan ${slotMatch![2]} · ${slotMatch![1]}`
+            new RegExp(`^Triwulan\\s+${slotMatch![2]}\\b.*\\b${slotMatch![1]}\\b`, "i").test(
+              (r.period ?? "").trim(),
+            )
           )
         })
+      const curOrigStart =
+        (typeof curObj.originalStartDate === "string" && curObj.originalStartDate.trim()) ||
+        (typeof curObj.startDate === "string" && curObj.startDate.trim()) ||
+        ""
+      const incStartStr = typeof incObj.startDate === "string" ? incObj.startDate.trim() : ""
       const preservedOriginalStart =
         isFullyBlanked && !hasSlotRecords
           ? ""
-          : (typeof curObj.originalStartDate === "string" && curObj.originalStartDate.trim()) ||
-            (typeof curObj.startDate === "string" && curObj.startDate.trim()) ||
-            (typeof incObj.originalStartDate === "string" && incObj.originalStartDate.trim()) ||
-            ""
+          : !isNonAdmin && curOrigStart && incStartStr && incStartStr < curOrigStart
+            ? incStartStr
+            : curOrigStart ||
+              (typeof incObj.originalStartDate === "string" && incObj.originalStartDate.trim()) ||
+              ""
+      const curOrigDeadline =
+        (typeof curObj.originalDeadline === "string" && curObj.originalDeadline.trim()) ||
+        (typeof curObj.deadline === "string" && curObj.deadline.trim()) ||
+        ""
+      const incDeadlineStr = typeof incObj.deadline === "string" ? incObj.deadline.trim() : ""
       const preservedOriginalDeadline =
         isFullyBlanked && !hasSlotRecords
           ? ""
-          : (typeof curObj.originalDeadline === "string" && curObj.originalDeadline.trim()) ||
-            (typeof curObj.deadline === "string" && curObj.deadline.trim()) ||
-            (typeof incObj.originalDeadline === "string" && incObj.originalDeadline.trim()) ||
-            ""
+          : !isNonAdmin && curOrigDeadline && incDeadlineStr && incDeadlineStr < curOrigDeadline
+            ? incDeadlineStr
+            : curOrigDeadline ||
+              (typeof incObj.originalDeadline === "string" && incObj.originalDeadline.trim()) ||
+              ""
       const nextPeriodEntry: Record<string, unknown> = {
         ...(isFullyBlanked && !hasSlotRecords ? {} : curObj),
         ...incObj,

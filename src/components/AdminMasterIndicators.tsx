@@ -735,7 +735,9 @@ export function AdminMasterSasaranStrategis({
                 type="button"
                 className="triwulan-modal-close"
                 aria-label="Tutup modal"
+                disabled={busy}
                 onClick={() => {
+                  if (busy) return
                   setModalState(null)
                   setModalError("")
                 }}

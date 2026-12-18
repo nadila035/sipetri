@@ -272,6 +272,9 @@ export function computeLateStatus({
   hasRealInput = false,
   isTw4Ended = false,
   originalDeadline,
+  reportingOriginalDeadline,
+  isSubmitted,
+  isActiveInQuarter = true,
   submittedAtMs,
   nowMs,
   isTargetPeriodClosed = false,
@@ -284,6 +287,9 @@ export function computeLateStatus({
   hasRealInput?: boolean
   isTw4Ended?: boolean
   originalDeadline?: string | null
+  reportingOriginalDeadline?: string | null
+  isSubmitted?: boolean
+  isActiveInQuarter?: boolean
   submittedAtMs?: number | null
   nowMs?: number
   isTargetPeriodClosed?: boolean
@@ -292,34 +298,47 @@ export function computeLateStatus({
   const origStr = originalDeadline?.trim() ?? ""
   const origCutoff = origStr ? deadlineCutoff(origStr) : NaN
   const hasOrig = Number.isFinite(origCutoff)
+  const repOrigStr = reportingOriginalDeadline?.trim() ?? ""
+  const repOrigCutoff = repOrigStr ? deadlineCutoff(repOrigStr) : NaN
+  const hasRepOrig = Number.isFinite(repOrigCutoff)
   const qNorm = currentQuarter.trim().toUpperCase()
-  const isReachedOrPastTarget = compareQuarters(qNorm, targetQuarter) >= 0
-  const evalTs =
-    typeof submittedAtMs === "number" && Number.isFinite(submittedAtMs) && submittedAtMs > 0
-      ? submittedAtMs
-      : typeof nowMs === "number" && Number.isFinite(nowMs)
-        ? nowMs
-        : null
+  const targetNorm = targetQuarter.trim().toUpperCase()
+  const isReachedOrPastTarget = compareQuarters(qNorm, targetNorm) >= 0
+  const hasSubMs =
+    typeof submittedAtMs === "number" &&
+    Number.isFinite(submittedAtMs) &&
+    submittedAtMs > 0
+  const submittedFlag = isSubmitted ?? hasSubMs
+  const evalTs = hasSubMs
+    ? submittedAtMs!
+    : typeof nowMs === "number" && Number.isFinite(nowMs)
+      ? nowMs
+      : null
   const isPastOrigDeadline =
     isReachedOrPastTarget && hasOrig && evalTs !== null && evalTs > origCutoff
+  const isSubmittedPastRepOrig =
+    isActiveInQuarter && hasRepOrig && hasSubMs && submittedAtMs! > repOrigCutoff
+  const isNowPastRepOrig =
+    isActiveInQuarter &&
+    hasRepOrig &&
+    !submittedFlag &&
+    typeof nowMs === "number" &&
+    nowMs > repOrigCutoff
 
   if (completedInQuarter) {
-    const cmp = compareQuarters(completedInQuarter, targetQuarter)
+    const cmp = compareQuarters(completedInQuarter, targetNorm)
     if (cmp > 0) return "Pencapaian Terlambat"
-    if (
-      cmp === 0 &&
-      hasOrig &&
-      typeof submittedAtMs === "number" &&
-      Number.isFinite(submittedAtMs) &&
-      submittedAtMs > origCutoff
-    ) {
+    if (isSubmittedPastRepOrig) return "Pencapaian Terlambat"
+    if (cmp === 0 && hasOrig && hasSubMs && submittedAtMs! > origCutoff) {
       return "Pencapaian Terlambat"
     }
     return "Tepat Waktu"
   }
   const isPastTarget =
-    compareQuarters(qNorm, targetQuarter) > 0 ||
+    compareQuarters(qNorm, targetNorm) > 0 ||
     isPastOrigDeadline ||
+    isSubmittedPastRepOrig ||
+    isNowPastRepOrig ||
     (isReachedOrPastTarget && isTargetPeriodClosed)
   if (isPastTarget) {
     if (percentage >= 100) return "Pencapaian Terlambat"
@@ -591,25 +610,29 @@ export function syncTriwulanFromApprovedAnnual({
       const completion = findCompletionEntry(timeline)
 
       if (completion) {
-        const doneQuarter =
+        const doneQuarter = (
           completion.sasaran.completedInQuarter || completion.quarter
+        ).trim().toUpperCase()
         const done = completion.sasaran
         const targetPeriod = periods?.[`${year}-${targetQ}`]
+        const donePeriod = periods?.[`${year}-${doneQuarter}`]
         const lateStatus = computeLateStatus({
           currentQuarter: quarter,
           targetQuarter: targetQ,
           percentage: 100,
           completedInQuarter: doneQuarter,
           explicitOverride:
-            completion.lateStatus === "Pencapaian Terlambat" ||
-            completion.lateStatus === "Terlambat"
-              ? "Pencapaian Terlambat"
-              : undefined,
+            done.adminLateNote?.startsWith("Ditetapkan Admin:") &&
+            done.lateStatus
+              ? done.lateStatus
+              : completion.lateStatus === "Pencapaian Terlambat" ||
+                  completion.lateStatus === "Terlambat"
+                ? "Pencapaian Terlambat"
+                : undefined,
           originalDeadline: resolveEffectiveOriginalDeadline(targetPeriod),
-          submittedAtMs:
-            compareQuarters(doneQuarter, targetQ) === 0
-              ? (completion.submittedAtMs ?? null)
-              : null,
+          reportingOriginalDeadline: resolveEffectiveOriginalDeadline(donePeriod),
+          isSubmitted: true,
+          submittedAtMs: completion.submittedAtMs ?? null,
           nowMs,
         })
         return {
@@ -689,13 +712,19 @@ export function syncTriwulanFromApprovedAnnual({
       )
 
       const activeTargetPeriod = periods?.[`${year}-${targetQ}`]
+      const activeReportingPeriod = periods?.[`${year}-${quarter}`]
       const lateStatus = computeLateStatus({
         currentQuarter: quarter,
         targetQuarter: targetQ,
         percentage: currentPct ?? priorPct,
-        explicitOverride: working.adminLateNote ? working.lateStatus : undefined,
+        explicitOverride: working.adminLateNote?.startsWith("Ditetapkan Admin:")
+          ? working.lateStatus
+          : undefined,
         hasRealInput: hasCurrentInput,
+        isSubmitted: false,
+        isActiveInQuarter: compareQuarters(quarter, startQ) >= 0 || hasCurrentInput,
         originalDeadline: resolveEffectiveOriginalDeadline(activeTargetPeriod),
+        reportingOriginalDeadline: resolveEffectiveOriginalDeadline(activeReportingPeriod),
         nowMs,
         isTargetPeriodClosed:
           Boolean(activeTargetPeriod) &&

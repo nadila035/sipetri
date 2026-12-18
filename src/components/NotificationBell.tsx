@@ -55,12 +55,17 @@ export function NotificationBell({
   }, [userReadKey, legacyStorageKey])
 
   useEffect(() => {
+    const syncRead = () => setReadIds(loadStoredStringArray(userReadKey))
     const handleStorage = (event: StorageEvent) => {
       if (event.key !== userReadKey) return
-      setReadIds(loadStoredStringArray(userReadKey))
+      syncRead()
     }
     window.addEventListener("storage", handleStorage)
-    return () => window.removeEventListener("storage", handleStorage)
+    window.addEventListener("sipetri-read-ids-changed", syncRead)
+    return () => {
+      window.removeEventListener("storage", handleStorage)
+      window.removeEventListener("sipetri-read-ids-changed", syncRead)
+    }
   }, [userReadKey])
 
   useDialog(allOpen, () => setAllOpen(false), ".notification-all-overlay")

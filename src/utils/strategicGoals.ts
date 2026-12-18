@@ -26,6 +26,7 @@ export function formatStrategicGoalCode(
 }
 
 const GOAL_PREFIX_RE = /^\[?(SS[\s_-]*0*\d+)\]?\s*(?:[-:·\u2013\u2014]\s*|\s+)(.+)$/i
+const BARE_SS_CODE_RE = /^\[?(SS[\s_-]*0*\d+)\]?$/i
 
 /** Extracts optional leading SSxx prefix and strips it from a strategic goal label. */
 export function extractStrategicGoalCodePrefix(raw?: string | null): {
@@ -41,40 +42,112 @@ export function extractStrategicGoalCodePrefix(raw?: string | null): {
       stripped: m[2].trim().replace(/\s+/g, " "),
     }
   }
+  const bare = collapsed.match(BARE_SS_CODE_RE)
+  if (bare) {
+    return {
+      code: formatStrategicGoalCode(bare[1]),
+      stripped: "",
+    }
+  }
   return { stripped: collapsed }
 }
 
-/** Canonical comparison key for strategic goal text (resolving master ID, stripping SSxx prefix, collapsing whitespace). */
+/** Strips any known non-SS master code prefix such as "QA1 - Name" or "[QA1] Name". */
+function stripCustomMasterCodePrefix(
+  raw: string,
+  strategicGoals: MasterStrategicGoal[],
+): { code?: string; stripped: string } {
+  const collapsed = raw.trim().replace(/\s+/g, " ")
+  if (!collapsed || strategicGoals.length === 0) return { stripped: collapsed }
+  const sepMatch = collapsed.match(/^\[?([A-Za-z0-9_-]{2,20})\]?\s*(?:[-:·\u2013\u2014]\s*|\s+)(.+)$/)
+  if (sepMatch) {
+    const candidateCode = formatStrategicGoalCode(sepMatch[1])
+    const matched = strategicGoals.find(
+      (g) => formatStrategicGoalCode(g.code) === candidateCode,
+    )
+    if (matched) {
+      return {
+        code: candidateCode,
+        stripped: sepMatch[2].trim().replace(/\s+/g, " "),
+      }
+    }
+  }
+  return { stripped: collapsed }
+}
+
+/** Canonical comparison key for strategic goal text (resolving master ID when consistent, stripping SSxx/custom prefixes, collapsing whitespace). */
 export function normalizeStrategicGoalMatchKey(
   rawName?: string | null,
   goalId?: string | null,
   strategicGoals: MasterStrategicGoal[] = [],
 ): string {
+  const rawCollapsed = (rawName ?? "").trim().replace(/\s+/g, " ")
+  const parsedSs = extractStrategicGoalCodePrefix(rawCollapsed)
+  const parsedCustom =
+    !parsedSs.code && rawCollapsed
+      ? stripCustomMasterCodePrefix(rawCollapsed, strategicGoals)
+      : parsedSs
+  const code = parsedSs.code ?? parsedCustom.code
+  const stripped = (parsedSs.code ? parsedSs.stripped : parsedCustom.stripped).trim()
+  const strippedLower = stripped.toLowerCase()
+
   if (goalId && strategicGoals.length > 0) {
     const byId = strategicGoals.find((g) => g.id === goalId)
     if (byId?.name) {
-      return extractStrategicGoalCodePrefix(byId.name).stripped.toLowerCase()
+      const byIdLower = extractStrategicGoalCodePrefix(byId.name).stripped.toLowerCase()
+      const byIdCode = formatStrategicGoalCode(byId.code)
+      // Prefer goalId only when rawName is empty or agrees with byId (prevents stale goalId after reviseRecord).
+      if (
+        !rawCollapsed ||
+        (strippedLower && strippedLower === byIdLower) ||
+        (!strippedLower && code && code === byIdCode) ||
+        rawCollapsed.toLowerCase() === byId.name.trim().replace(/\s+/g, " ").toLowerCase()
+      ) {
+        return byIdLower || byIdCode.toLowerCase()
+      }
     }
   }
-  const { code, stripped } = extractStrategicGoalCodePrefix(rawName)
+
   if (code && strategicGoals.length > 0) {
     const byCode =
       strategicGoals.find(
         (g) => g.active !== false && formatStrategicGoalCode(g.code) === code,
       ) ?? strategicGoals.find((g) => formatStrategicGoalCode(g.code) === code)
     if (byCode?.name) {
-      const strippedLower = stripped.toLowerCase()
       const masterLower = extractStrategicGoalCodePrefix(byCode.name).stripped.toLowerCase()
-      if (!strippedLower || strippedLower === masterLower) return masterLower
+      if (!strippedLower || strippedLower === masterLower) {
+        return masterLower || code.toLowerCase()
+      }
     }
   }
-  return stripped.toLowerCase()
+  return strippedLower || (code ? code.toLowerCase() : "")
 }
 
-/** Canonical comparison key for optional SK notes/keterangan (treats "-", en-dash, em-dash as empty). */
+/** Canonical comparison key for optional SK notes/keterangan (treats dashes, minus, nihil, n/a as empty). */
 export function normalizeOptionalNoteKey(raw?: string | null): string {
-  const s = (raw ?? "").trim().replace(/\s+/g, " ").toLowerCase()
-  return !s || s === "-" || s === "\u2013" || s === "\u2014" ? "" : s
+  const clean = (raw ?? "").trim().replace(/\s+/g, " ").toLowerCase()
+  if (!clean) return ""
+  if (/^[-\u2012-\u2015\u2212\s]+$/.test(clean)) return ""
+  if (clean === "n/a" || clean === "na" || clean === "nihil" || clean === "tidak ada") {
+    return ""
+  }
+  return clean
+}
+
+/**
+ * Returns true when two optional SK Keterangan values should be treated as duplicate-conflicting
+ * for rows that already share identical (SS, Program Kerja, Sasaran Kinerja):
+ * - both normalize to the same text (including both empty/dash), OR
+ * - either side is empty/dash (prevents bypassing duplicate detection by leaving optional Keterangan blank).
+ * Two distinct non-empty Keterangan values remain allowed.
+ */
+export function areSasaranNotesConflicting(
+  a?: string | null,
+  b?: string | null,
+): boolean {
+  const na = normalizeOptionalNoteKey(a)
+  const nb = normalizeOptionalNoteKey(b)
+  return na === nb || na === "" || nb === ""
 }
 
 export const DEFAULT_STRATEGIC_GOALS: MasterStrategicGoal[] = [

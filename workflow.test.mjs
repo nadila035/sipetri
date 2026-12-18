@@ -131,10 +131,17 @@ import {
 import {
   DEFAULT_STRATEGIC_GOALS,
   addMasterStrategicGoal,
+  areSasaranNotesConflicting,
+  normalizeStrategicGoalMatchKey,
   propagateStrategicGoalRename,
   removeMasterStrategicGoal,
   updateMasterStrategicGoal,
 } from "./src/utils/strategicGoals.ts"
+import {
+  applyReportingStatePatch,
+  computeReportingStatePatch,
+  isEmptyReportingStatePatch,
+} from "./src/utils/statePatch.ts"
 
 import {
   collectLateTriwulanItems,
@@ -2670,7 +2677,9 @@ test("Req 21: Late monitoring fires both Trigger 1 (unsubmitted on closed period
   )
   fillRow(tw1Progs[0].sasaranList[0], { percentage: "80", obstacle: "K", solution: "R", solutionTime: "Apr" })
   fillRow(tw1Progs[1].sasaranList[0], { percentage: "40", obstacle: "K", solution: "R", solutionTime: "Nov" })
-  const submittedTw1 = buildQuarterRecord("I", "Menunggu", tw1Progs)
+  const submittedTw1 = buildQuarterRecord("I", "Menunggu", tw1Progs, {
+    sentAt: "14/03/2026, 10.00.00",
+  })
 
   const trigger2Only = collectLateTriwulanItems({
     records: [sk, submittedTw1],
@@ -4552,5 +4561,300 @@ test("QA round-2 (7 items): timestamp parsing, reset expired deadline, legacy it
     { code: "SS02", name: "Mutu   A", active: true },
   )
   assert.equal(dupName.ok, false)
+})
+
+test("QA round-3 (6 remaining items): reporting-deadline lateness, shortening, carryover, timestamp, SK dup notes, stale goalId, delta_v1 patch, legacy dedup, and per-SS unreported", () => {
+  // 1. TW I late submission with default bulanSelesai = 2096-12 (targetQ = IV)
+  const latePeriods = {
+    "2096-I": {
+      startDate: "2026-12-01",
+      deadline: "2026-12-25",
+      originalStartDate: "2026-12-01",
+      originalDeadline: "2026-12-10",
+      open: true,
+      closedByAdmin: false,
+    },
+    "2096-II": { startDate: "2027-01-01", deadline: "2027-03-31", open: false, closedByAdmin: false },
+    "2096-IV": { startDate: "2096-10-01", deadline: "2096-12-31", open: false, closedByAdmin: false },
+  }
+  const lateSubmitMs = Date.parse("2026-12-18T10:00:00+07:00")
+  const sk2096 = {
+    id: "SK-2096-BPTI-PMA",
+    type: "Sasaran Kinerja",
+    title: "Sasaran Kinerja 2096",
+    period: "Tahun 2096",
+    unit: "BPTI",
+    parentUnit: "PMA",
+    subUnit: "BPTI",
+    sentAt: "01/12/2026, 09.00.00",
+    status: "Disetujui",
+    progress: 100,
+    items: [],
+    criteriaData: [
+      {
+        id: "c1",
+        name: "Mutu",
+        strategy: { id: "s1", name: "Mutu", programs: [] },
+        strategies: [
+          {
+            id: "s1",
+            strategicGoalId: "ss-itpln-01",
+            name: "Mutu",
+            programs: [
+              {
+                id: "p1",
+                name: "Program 100",
+                sasaranList: [
+                  { id: "t1", sasaran: "Target 100", bulan_mulai: "2096-01", bulan_selesai: "2096-12", keterangan: "" },
+                ],
+              },
+              {
+                id: "p2",
+                name: "Program 50",
+                sasaranList: [
+                  { id: "t2", sasaran: "Target 50", bulan_mulai: "2096-01", bulan_selesai: "2096-12", keterangan: "" },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  }
+  const tw1LateProgs = structuredClone(
+    syncTriwulanFromApprovedAnnual({
+      existingPrograms: [],
+      approvedRecord: sk2096,
+      allRecords: [sk2096],
+      year: "2096",
+      quarter: "I",
+      unitCode: "BPTI",
+      periods: latePeriods,
+      nowMs: lateSubmitMs,
+    }),
+  )
+  fillRow(tw1LateProgs[0].sasaranList[0], { percentage: "100" })
+  fillRow(tw1LateProgs[1].sasaranList[0], { percentage: "50", obstacle: "K", solution: "R", solutionTime: "Jan" })
+  const tw1LateRec = {
+    id: "LTW-I-2096-BPTI-PMA",
+    type: "Laporan Triwulan",
+    title: "Laporan Realisasi Triwulan I",
+    period: "Triwulan I · 2096",
+    unit: "BPTI",
+    parentUnit: "PMA",
+    subUnit: "BPTI",
+    sentAt: "18/12/2026, 10.00.00",
+    submittedAt: "2026-12-18T10:00:00+07:00",
+    firstSubmittedAt: "2026-12-18T10:00:00+07:00",
+    status: "Disetujui",
+    progress: 100,
+    items: [],
+    triwulanPrograms: tw1LateProgs,
+  }
+  const condTw1 = summarizeQuarterRealCondition({
+    record: tw1LateRec,
+    quarter: "I",
+    year: "2096",
+    periods: latePeriods,
+    strategicGoals: DEFAULT_STRATEGIC_GOALS,
+    allRecords: [sk2096, tw1LateRec],
+    nowMs: lateSubmitMs,
+  })
+  assert.equal(condTw1.selesaiTerlambat, 1)
+  assert.equal(condTw1.belumSelesaiTerlewat, 1)
+
+  const lateItems = collectLateTriwulanItems({
+    records: [sk2096, tw1LateRec],
+    periods: latePeriods,
+    year: "2096",
+    activeQuarter: "I",
+    sessionSubUnit: "BPTI",
+    nowMs: lateSubmitMs,
+  })
+  const lateCounts = computeMonitoringSummaryCounts(lateItems)
+  assert.equal(lateCounts.completedLateCount, 1)
+  assert.equal(lateCounts.incompleteCount, 1)
+
+  // 2. Shortening originalDeadline is honored; extending later keeps the shorter originalDeadline
+  const shortened = preserveOriginalPeriodDates(
+    { startDate: "2026-12-01", deadline: "2026-12-31", originalDeadline: "2026-12-31", open: true },
+    { startDate: "2026-12-01", deadline: "2026-12-10", open: true },
+  )
+  assert.equal(shortened.originalDeadline, "2026-12-10")
+  const extended = preserveOriginalPeriodDates(shortened, {
+    startDate: "2026-12-01",
+    deadline: "2026-12-25",
+    open: true,
+  })
+  assert.equal(extended.originalDeadline, "2026-12-10")
+
+  // 3. Locked carryover 100% row from late TW I viewed in TW II recomputes to Selesai Terlambat when allRecords passed
+  const tw2CarryProgs = structuredClone(
+    syncTriwulanFromApprovedAnnual({
+      existingPrograms: [],
+      approvedRecord: sk2096,
+      allRecords: [sk2096, tw1LateRec],
+      year: "2096",
+      quarter: "II",
+      unitCode: "BPTI",
+      periods: latePeriods,
+      nowMs: Date.parse("2027-01-15T10:00:00+07:00"),
+    }),
+  )
+  const tw2Rec = {
+    id: "LTW-II-2096-BPTI-PMA",
+    type: "Laporan Triwulan",
+    title: "Laporan Realisasi Triwulan II",
+    period: "Triwulan II · 2096",
+    unit: "BPTI",
+    parentUnit: "PMA",
+    subUnit: "BPTI",
+    sentAt: "15/01/2027, 10.00.00",
+    submittedAt: "2027-01-15T10:00:00+07:00",
+    status: "Menunggu",
+    progress: 100,
+    items: [],
+    triwulanPrograms: tw2CarryProgs,
+  }
+  const tw2Rows = getTriwulanDisplayRows(tw2Rec, {
+    periods: latePeriods,
+    allRecords: [sk2096, tw1LateRec, tw2Rec],
+    nowMs: Date.parse("2027-01-15T10:00:00+07:00"),
+  })
+  assert.equal(tw2Rows[0].sasaran.lateStatus, "Pencapaian Terlambat")
+
+  // 4. parseSentAtTimestamp handles DD/MM/YYYY with 12-hour AM/PM and dot time separator
+  const parsedPm = parseSentAtTimestamp("18/12/2026, 11.36.25 PM")
+  assert.ok(parsedPm > 0)
+  const pmDate = new Date(parsedPm)
+  assert.equal(pmDate.getUTCFullYear(), 2026)
+  assert.equal(pmDate.getUTCMonth(), 11)
+  assert.equal(pmDate.getUTCDate(), 18)
+
+  // 5. areSasaranNotesConflicting rejects identical or empty optional notes, allows two distinct non-empty notes
+  assert.equal(areSasaranNotesConflicting("QA A", ""), true)
+  assert.equal(areSasaranNotesConflicting("", "QA A"), true)
+  assert.equal(areSasaranNotesConflicting("QA A", "--"), true)
+  assert.equal(areSasaranNotesConflicting("QA A", "QA A"), true)
+  assert.equal(areSasaranNotesConflicting("QA A", "QA B"), false)
+
+  // 6. normalizeStrategicGoalMatchKey ignores stale strategicGoalId when rawName disagrees
+  const goals = [
+    { id: "ss-itpln-01", code: "SS01", name: "Mutu Pendidikan", active: true },
+    { id: "ss-itpln-02", code: "SS02", name: "Penguatan Riset", active: true },
+  ]
+  assert.equal(
+    normalizeStrategicGoalMatchKey("Penguatan Riset", "ss-itpln-01", goals),
+    "penguatan riset",
+  )
+
+  // 7. reviseRecord clears strategicGoalId when Sasaran Strategis name changes
+  const skItems = buildSasaranKinerjaItems(sk2096.criteriaData)
+  const ssIdx = skItems.findIndex((it) => it.label === "Sasaran Strategis")
+  const revisedSk = reviseRecord(
+    { ...sk2096, status: "Revisi", items: skItems },
+    { [ssIdx]: "Penguatan Riset" },
+    { actor: "BPTI" },
+  )
+  assert.equal(revisedSk.criteriaData[0].strategies[0].strategicGoalId, undefined)
+
+  // 8. computeReportingStatePatch + applyReportingStatePatch round-trip, non-admin isolation & tombstone cap
+  const baseState = {
+    year: "2026",
+    quarter: "I",
+    availableYears: ["2026"],
+    periods: { "2026-I": { startDate: "2026-01-01", deadline: "2026-03-31", open: true } },
+    records: [tw1LateRec],
+    strategicGoals: goals,
+    deletedRecordIds: {},
+    notifications: [],
+  }
+  assert.equal(isEmptyReportingStatePatch(computeReportingStatePatch(baseState, baseState)), true)
+  const nextYearState = { ...baseState, availableYears: ["2098", "2026"] }
+  const yearPatch = computeReportingStatePatch(baseState, nextYearState)
+  assert.deepEqual(yearPatch.availableYears, ["2098", "2026"])
+  assert.equal(yearPatch.recordsUpsert, undefined)
+  const appliedYear = applyReportingStatePatch(baseState, yearPatch)
+  assert.equal(appliedYear.changed, true)
+  assert.deepEqual(appliedYear.state.availableYears, ["2098", "2026"])
+  const blockedNonAdmin = applyReportingStatePatch(baseState, {
+    kind: "delta_v1",
+    periodsSet: { "2026-I": { startDate: "2026-01-01", deadline: "2026-12-31", open: false } },
+  }, { isNonAdminCaller: true, actorUnit: "BPTI" })
+  assert.equal(blockedNonAdmin.serverAdjusted, true)
+  assert.equal(blockedNonAdmin.changed, false)
+  assert.equal(blockedNonAdmin.state.periods["2026-I"].deadline, "2026-03-31")
+  const hugeTombstones = {}
+  for (let i = 0; i < 2050; i += 1) {
+    hugeTombstones[`DRAF-${i}`] = new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString()
+  }
+  const capped = applyReportingStatePatch(
+    { ...baseState, deletedRecordIds: hugeTombstones },
+    { kind: "delta_v1", deletedRecordIdsSet: { "DRAF-NEW": "2027-01-01T00:00:00.000Z" } },
+  )
+  assert.equal(Object.keys(capped.state.deletedRecordIds).length, 1500)
+  assert.ok(capped.state.deletedRecordIds["DRAF-NEW"])
+
+  // 9. Deleted residual unit does not emit phantom Tidak Terlaporkan in empty closed quarters
+  const closedTwoQ = {
+    "2091-I": { startDate: "2026-01-01", deadline: "2026-01-15", open: false, closedByAdmin: true },
+    "2091-II": { startDate: "2026-02-01", deadline: "2026-02-15", open: false, closedByAdmin: true },
+  }
+  const deletedQaSk = {
+    ...sk2096,
+    id: "SK-2091-QAGHOST-FTEN",
+    period: "Tahun 2091",
+    unit: "QAGHOST",
+    subUnit: "QAGHOST",
+    parentUnit: "FTEN",
+  }
+  const deletedQaTw1 = {
+    ...tw1LateRec,
+    id: "LTW-I-2091-QAGHOST-FTEN",
+    period: "Triwulan I · 2091",
+    unit: "QAGHOST",
+    subUnit: "QAGHOST",
+    parentUnit: "FTEN",
+    sentAt: "10/01/2026, 09.00.00",
+    submittedAt: "2026-01-10T09:00:00+07:00",
+    firstSubmittedAt: "2026-01-10T09:00:00+07:00",
+    triwulanPrograms: tw1LateProgs.map((p) => ({
+      ...p,
+      sasaranList: p.sasaranList.map((s) => ({ ...s, percentage: "100" })),
+    })),
+  }
+  const ghostItems = collectLateTriwulanItems({
+    records: [deletedQaSk, deletedQaTw1],
+    periods: closedTwoQ,
+    year: "2091",
+    activeQuarter: "II",
+    nowMs: Date.parse("2026-03-01T00:00:00Z"),
+  }).filter((e) => e.unit === "QAGHOST" || e.subUnit === "QAGHOST")
+  assert.equal(ghostItems.some((e) => e.lateTrigger === "unsubmitted_period" && e.targetQuarter === "II"), false)
+
+  // 10. aggregateQuarterRealCondition counts tidakTerlaporkan for missing allowedSubUnits on closed period
+  const agg = aggregateQuarterRealCondition({
+    records: [sk2096],
+    quarter: "I",
+    year: "2091",
+    periods: closedTwoQ,
+    strategicGoals: goals,
+    allowedSubUnits: ["BPTI", "BAUM"],
+    nowMs: Date.parse("2026-03-01T00:00:00Z"),
+  })
+  assert.equal(agg.tidakTerlaporkan, 2)
+
+  // 11. Closed period without originalDeadline does not falsely mark on-quarter 100% row as Selesai Terlambat
+  const noOrigRes = deriveTargetRealStatus({
+    currentQuarter: "I",
+    targetQuarter: "I",
+    percentage: 100,
+    isSubmitted: true,
+    isActiveInQuarter: true,
+    isTargetPeriodClosed: true,
+    submittedAtMs: Date.parse("2026-03-20T10:00:00+07:00"),
+    nowMs: Date.parse("2026-04-10T10:00:00+07:00"),
+  })
+  assert.equal(noOrigRes, "Selesai")
 })
 

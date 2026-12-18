@@ -19,6 +19,10 @@ import {
 } from "./utils/strategicGoals"
 import { localNotificationTransport } from "./utils/notificationTransport"
 import { syncDynamicOrganizationNodes } from "./utils/organizations"
+import {
+  computeReportingStatePatch,
+  isEmptyReportingStatePatch,
+} from "./utils/statePatch"
 import type { Period } from "./utils/workflow"
 import type {
   AppNotification,
@@ -113,6 +117,7 @@ const ReportingContext = createContext<{
 
 const storageKey = "quarterly-reporting-v1"
 const REALTIME_STATE_CHANNEL = "sipetri-realtime-sync-v1"
+export const DIRECTORY_SYNC_CHANNEL = "sipetri-directory-sync-v1"
 
 function getRealtimeTabId(): string {
   const holder = globalThis as Record<string, unknown>
@@ -337,6 +342,9 @@ export function ReportingProvider({
   const skipNextRemotePersistRef = useRef(false)
   const lastPersistedRawRef = useRef<string | null>(null)
   const lastRemoteSerializedRef = useRef<string | null>(null)
+  const hasServerSnapshotRef = useRef(false)
+  const lastSyncedStateRef = useRef<ReportingData | null>(null)
+  const lastFocusCheckRef = useRef(0)
   const pendingSaveChainRef = useRef<Promise<SaveStateResult>>(
     Promise.resolve({ ok: true }),
   )
@@ -403,6 +411,22 @@ export function ReportingProvider({
           : `w_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
       const expectedUser = sessionRef.current?.username?.trim().toLowerCase() ?? ""
 
+      const canUsePatch =
+        hasServerSnapshotRef.current &&
+        lastSyncedStateRef.current !== null &&
+        remoteVersionRef.current !== null
+      const computedPatch = canUsePatch
+        ? computeReportingStatePatch(lastSyncedStateRef.current!, stateToPersist)
+        : null
+      if (computedPatch && isEmptyReportingStatePatch(computedPatch)) {
+        return {
+          ok: true,
+          skipped: true,
+          version: remoteVersionRef.current ?? undefined,
+        }
+      }
+      let sendFullSnapshot = !computedPatch
+
       setSyncStatus("saving")
       let lastErrorMsg =
         "Koneksi ke server terputus saat menyimpan perubahan. Klik Coba Simpan Ulang."
@@ -423,16 +447,24 @@ export function ReportingProvider({
             if (expectedUser) {
               headers["X-Expected-User"] = expectedUser
             }
+            const requestPayload = sendFullSnapshot
+              ? {
+                  data: stateToPersist,
+                  baseVersion: sentBaseVersion,
+                  writeId,
+                  ...(audit ? { audit } : {}),
+                }
+              : {
+                  patch: computedPatch,
+                  baseVersion: sentBaseVersion,
+                  writeId,
+                  ...(audit ? { audit } : {}),
+                }
             const res = await fetch("/api/state", {
               method: "PUT",
               credentials: "include",
               headers,
-              body: JSON.stringify({
-                data: stateToPersist,
-                baseVersion: sentBaseVersion,
-                writeId,
-                ...(audit ? { audit } : {}),
-              }),
+              body: JSON.stringify(requestPayload),
               signal: controller.signal,
             })
             window.clearTimeout(timeoutId)
@@ -451,6 +483,16 @@ export function ReportingProvider({
             } | null
 
             if (!res.ok || !body?.ok) {
+              if (
+                res.status === 409 &&
+                body?.code === "FULL_SYNC_REQUIRED" &&
+                !sendFullSnapshot &&
+                attempt === 0
+              ) {
+                sendFullSnapshot = true
+                hasServerSnapshotRef.current = false
+                continue
+              }
               const isQuota = body?.code === "DB_QUOTA_EXCEEDED"
               const isMismatch = res.status === 409 && body?.code === "SESSION_MISMATCH"
               const isClientReject = res.status >= 400 && res.status < 500
@@ -505,12 +547,17 @@ export function ReportingProvider({
             if (body.data) {
               const parsed = parseStoredReportingData(JSON.stringify(body.data))
               if (parsed.status === "ok") {
+                skipNextPersistRef.current = true
                 skipNextRemotePersistRef.current = true
                 latestDataRef.current = parsed.data
+                lastSyncedStateRef.current = parsed.data
+                hasServerSnapshotRef.current = true
                 lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
                 setData(parsed.data)
               }
             } else {
+              lastSyncedStateRef.current = stateToPersist
+              hasServerSnapshotRef.current = true
               lastRemoteSerializedRef.current = JSON.stringify(stateToPersist)
             }
             remoteReadyRef.current = true
@@ -570,8 +617,11 @@ export function ReportingProvider({
                       if (syncBody?.ok && syncBody.data) {
                         const parsed = parseStoredReportingData(JSON.stringify(syncBody.data))
                         if (parsed.status === "ok") {
+                          skipNextPersistRef.current = true
                           skipNextRemotePersistRef.current = true
                           latestDataRef.current = parsed.data
+                          lastSyncedStateRef.current = parsed.data
+                          hasServerSnapshotRef.current = true
                           lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
                           if (typeof syncBody.version === "number") {
                             finalVersion =
@@ -700,21 +750,32 @@ export function ReportingProvider({
       }
 
       const publishLocalSnapshot = (snapshot: ReportingData) => {
+        let serialized: string | null = null
         try {
-          const serialized = JSON.stringify(snapshot)
-          localStorage.setItem(storageKey, serialized)
-          lastPersistedRawRef.current = serialized
+          serialized = JSON.stringify(snapshot)
+        } catch {
+          serialized = null
+        }
+        if (serialized) {
+          try {
+            localStorage.setItem(storageKey, serialized)
+            lastPersistedRawRef.current = serialized
+          } catch {
+            // Ignore restricted browser storage or quota exceeded when server is active.
+          }
           if (typeof BroadcastChannel !== "undefined") {
             try {
               const ch = new BroadcastChannel(REALTIME_STATE_CHANNEL)
-              ch.postMessage({ senderTabId, raw: serialized })
+              ch.postMessage({
+                senderTabId,
+                version: remoteVersionRef.current,
+                raw: serialized,
+              })
               ch.close()
             } catch {
               // Ignore BroadcastChannel restrictions.
             }
           }
-        } catch {
-          // Ignore restricted browser storage when server is active.
         }
       }
 
@@ -858,6 +919,8 @@ export function ReportingProvider({
         if (parsed.status === "ok") {
           skipNextRemotePersistRef.current = true
           latestDataRef.current = parsed.data
+          lastSyncedStateRef.current = parsed.data
+          hasServerSnapshotRef.current = true
           lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
           setLoadError(false)
           setData(parsed.data)
@@ -899,6 +962,8 @@ export function ReportingProvider({
       hasUnsyncedChangesRef.current = false
       skipNextRemotePersistRef.current = true
       latestDataRef.current = parsed.data
+      lastSyncedStateRef.current = parsed.data
+      hasServerSnapshotRef.current = true
       lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
       setLoadError(false)
       setServerConnected(true)
@@ -950,6 +1015,8 @@ export function ReportingProvider({
       }
       remoteReadyRef.current = false
       remoteVersionRef.current = null
+      hasServerSnapshotRef.current = false
+      lastSyncedStateRef.current = null
       lastRemoteSerializedRef.current = null
       lastPersistedRawRef.current = null
       hasUnsyncedChangesRef.current = false
@@ -958,6 +1025,25 @@ export function ReportingProvider({
       setServerConnected(false)
       setSyncError("")
       setSyncStatus("idle")
+      const cleanYear = "2026"
+      const cleanData: ReportingData = {
+        year: cleanYear,
+        quarter: "I",
+        availableYears: ["2026"],
+        yearsReset2026: true,
+        defaultHistoryCleared: true,
+        strategicGoals: structuredClone(DEFAULT_STRATEGIC_GOALS),
+        records: [],
+        notifications: [],
+        drafts: {},
+        targetDraft: false,
+        periods: defaultInitialPeriods(cleanYear, "I"),
+        criteria: [],
+      }
+      skipNextPersistRef.current = true
+      skipNextRemotePersistRef.current = true
+      latestDataRef.current = cleanData
+      setData(cleanData)
       try {
         localStorage.removeItem(storageKey)
         localStorage.removeItem("sipetri-risk-api-settings-preview-v1")
@@ -1050,6 +1136,8 @@ export function ReportingProvider({
         if (parsed.status === "ok") {
           skipNextRemotePersistRef.current = true
           latestDataRef.current = parsed.data
+          lastSyncedStateRef.current = parsed.data
+          hasServerSnapshotRef.current = true
           lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
           setLoadError(false)
           setData(parsed.data)
@@ -1094,8 +1182,17 @@ export function ReportingProvider({
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
+        lastFocusCheckRef.current = Date.now()
         void checkRemoteVersionMeta()
       }
+    }
+
+    const handleWindowFocus = () => {
+      const now = Date.now()
+      if (now - lastFocusCheckRef.current < 5_000) return
+      lastFocusCheckRef.current = now
+      void checkRemoteVersionMeta()
+      void refreshDirectory()
     }
 
     const startLightweightPolling = () => {
@@ -1109,6 +1206,7 @@ export function ReportingProvider({
     if (!visibilityListenerAttached) {
       visibilityListenerAttached = true
       document.addEventListener("visibilitychange", handleVisibilityChange)
+      window.addEventListener("focus", handleWindowFocus)
     }
 
     void refreshDirectory()
@@ -1235,6 +1333,8 @@ export function ReportingProvider({
             setInitialStateLoaded(true)
             skipNextRemotePersistRef.current = true
             latestDataRef.current = parsed.data
+            lastSyncedStateRef.current = parsed.data
+            hasServerSnapshotRef.current = true
             lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
             setLoadError(false)
             setData(parsed.data)
@@ -1270,6 +1370,8 @@ export function ReportingProvider({
             if (typeof putBody?.version === "number") {
               remoteVersionRef.current = putBody.version
             }
+            lastSyncedStateRef.current = latestDataRef.current
+            hasServerSnapshotRef.current = true
             lastRemoteSerializedRef.current = JSON.stringify(
               latestDataRef.current,
             )
@@ -1311,6 +1413,7 @@ export function ReportingProvider({
       window.removeEventListener("sipetri:deferred-pull", handleDeferredPull)
       if (visibilityListenerAttached) {
         document.removeEventListener("visibilitychange", handleVisibilityChange)
+        window.removeEventListener("focus", handleWindowFocus)
       }
     }
   }, [sessionUserId, refreshDirectory])
@@ -1323,7 +1426,7 @@ export function ReportingProvider({
   }, [])
 
   useEffect(() => {
-    const applyExternalRaw = (raw: string | null) => {
+    const applyExternalRaw = (raw: string | null, incomingVersion?: number | null) => {
       if (
         !raw ||
         raw === lastPersistedRawRef.current ||
@@ -1335,10 +1438,27 @@ export function ReportingProvider({
       ) {
         return
       }
+      if (
+        typeof incomingVersion === "number" &&
+        remoteVersionRef.current !== null &&
+        incomingVersion < remoteVersionRef.current
+      ) {
+        return
+      }
       const parsed = parseStoredReportingData(raw)
       if (parsed.status === "ok") {
         lastPersistedRawRef.current = raw
         latestDataRef.current = parsed.data
+        if (
+          typeof incomingVersion === "number" &&
+          (remoteVersionRef.current === null || incomingVersion >= remoteVersionRef.current)
+        ) {
+          remoteVersionRef.current = incomingVersion
+          if (hasServerSnapshotRef.current) {
+            lastSyncedStateRef.current = parsed.data
+            lastRemoteSerializedRef.current = raw
+          }
+        }
         skipNextPersistRef.current = true
         skipNextRemotePersistRef.current = true
         setLoadError(false)
@@ -1346,25 +1466,30 @@ export function ReportingProvider({
       }
     }
     const handleStorage = (event: StorageEvent) => {
+      if (event.key === DIRECTORY_SYNC_CHANNEL) {
+        void refreshDirectory()
+        return
+      }
       if (event.key !== storageKey) return
       applyExternalRaw(event.newValue)
     }
     window.addEventListener("storage", handleStorage)
 
     let stateChannel: BroadcastChannel | null = null
+    let dirChannel: BroadcastChannel | null = null
     if (typeof BroadcastChannel !== "undefined") {
       try {
         stateChannel = new BroadcastChannel(REALTIME_STATE_CHANNEL)
         stateChannel.addEventListener("message", (event) => {
           const payload = event.data as
-            | { senderTabId?: string; raw?: string }
+            | { senderTabId?: string; raw?: string; version?: number | null }
             | undefined
           if (!payload || payload.senderTabId === senderTabId) return
           if (typeof payload.raw === "string") {
-            applyExternalRaw(payload.raw)
+            applyExternalRaw(payload.raw, payload.version)
           } else {
             try {
-              applyExternalRaw(localStorage.getItem(storageKey))
+              applyExternalRaw(localStorage.getItem(storageKey), payload.version)
             } catch {
               // Ignore restricted storage read.
             }
@@ -1372,6 +1497,14 @@ export function ReportingProvider({
         })
       } catch {
         stateChannel = null
+      }
+      try {
+        dirChannel = new BroadcastChannel(DIRECTORY_SYNC_CHANNEL)
+        dirChannel.addEventListener("message", () => {
+          void refreshDirectory()
+        })
+      } catch {
+        dirChannel = null
       }
     }
 
@@ -1385,9 +1518,10 @@ export function ReportingProvider({
     return () => {
       window.removeEventListener("storage", handleStorage)
       stateChannel?.close()
+      dirChannel?.close()
       unsubscribeTransport()
     }
-  }, [senderTabId])
+  }, [senderTabId, refreshDirectory])
 
   useEffect(() => {
     if (!session) return
@@ -1403,26 +1537,30 @@ export function ReportingProvider({
       setStorageError("")
       return
     }
+    let serialized: string | null = null
     try {
-      const serialized = JSON.stringify(data)
+      serialized = JSON.stringify(data)
       localStorage.setItem(storageKey, serialized)
       lastPersistedRawRef.current = serialized
       setSavedDraftUpdatedAt(data.draftUpdatedAt ?? {})
       setStorageError("")
-
-      if (typeof BroadcastChannel !== "undefined") {
-        try {
-          const ch = new BroadcastChannel(REALTIME_STATE_CHANNEL)
-          ch.postMessage({ senderTabId, raw: serialized })
-          ch.close()
-        } catch {
-          // Ignore BroadcastChannel restrictions.
-        }
-      }
     } catch {
       setStorageError(
         "Penyimpanan browser gagal. Data sesi belum tersimpan; kosongkan ruang penyimpanan sebelum menutup halaman.",
       )
+    }
+    if (serialized && typeof BroadcastChannel !== "undefined") {
+      try {
+        const ch = new BroadcastChannel(REALTIME_STATE_CHANNEL)
+        ch.postMessage({
+          senderTabId,
+          version: remoteVersionRef.current,
+          raw: serialized,
+        })
+        ch.close()
+      } catch {
+        // Ignore BroadcastChannel restrictions.
+      }
     }
   }, [data, loadError, senderTabId])
 

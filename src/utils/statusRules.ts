@@ -32,8 +32,12 @@ export type TargetRealStatusInput = {
   isTw4Ended?: boolean
   isUnsubmittedClosed?: boolean
   adminLateStatus?: LateStatus
+  hasExplicitAdminOverride?: boolean
+  isSubmitted?: boolean
+  isActiveInQuarter?: boolean
   submittedAtMs?: number | null
   originalDeadline?: string | null
+  reportingOriginalDeadline?: string | null
   nowMs?: number
 }
 
@@ -63,33 +67,56 @@ export function deriveTargetRealStatus(
   }
 
   const pct = Number.isFinite(input.percentage) ? input.percentage : 0
-  const targetQ = (input.targetQuarter || "I").toUpperCase()
-  const currentQ = (input.currentQuarter || "I").toUpperCase()
+  const targetQ = (input.targetQuarter || "I").trim().toUpperCase()
+  const currentQ = (input.currentQuarter || "I").trim().toUpperCase()
   const completedQ = input.completedInQuarter?.trim().toUpperCase()
 
   const origDeadlineStr = input.originalDeadline?.trim() ?? ""
   const origCutoff = origDeadlineStr ? deadlineCutoff(origDeadlineStr) : NaN
   const hasValidOrigCutoff = Number.isFinite(origCutoff)
+
+  const reportingOrigStr = input.reportingOriginalDeadline?.trim() ?? ""
+  const reportingOrigCutoff = reportingOrigStr ? deadlineCutoff(reportingOrigStr) : NaN
+  const hasReportingOrig = Number.isFinite(reportingOrigCutoff)
+
   const submittedMs =
     typeof input.submittedAtMs === "number" && Number.isFinite(input.submittedAtMs) && input.submittedAtMs > 0
       ? input.submittedAtMs
       : null
+  const isSubmitted = input.isSubmitted ?? submittedMs !== null
+  const isActive = input.isActiveInQuarter ?? true
+  const hasExplicitOverride = Boolean(input.hasExplicitAdminOverride)
+
   const isReachedOrPastTarget = compareQuarters(currentQ, targetQ) >= 0
-  const isNowPastOrigDeadline =
-    isReachedOrPastTarget &&
-    hasValidOrigCutoff &&
-    typeof input.nowMs === "number" &&
-    input.nowMs > origCutoff
-  const isSubmittedPastOrigDeadline =
-    isReachedOrPastTarget &&
-    hasValidOrigCutoff &&
-    submittedMs !== null &&
-    submittedMs > origCutoff
   const isSubmittedOnTimeOrigDeadline =
     isReachedOrPastTarget &&
     hasValidOrigCutoff &&
     submittedMs !== null &&
     submittedMs <= origCutoff
+  const isSubmittedOnTimeReportingOrig =
+    hasReportingOrig && submittedMs !== null && submittedMs <= reportingOrigCutoff
+  const isSubmittedPastOrigDeadline =
+    isReachedOrPastTarget &&
+    hasValidOrigCutoff &&
+    submittedMs !== null &&
+    submittedMs > origCutoff
+  const isSubmittedPastReportingOrig =
+    isActive &&
+    hasReportingOrig &&
+    submittedMs !== null &&
+    submittedMs > reportingOrigCutoff
+  const isNowPastReportingOrig =
+    isActive &&
+    hasReportingOrig &&
+    !isSubmitted &&
+    typeof input.nowMs === "number" &&
+    input.nowMs > reportingOrigCutoff
+  const isNowPastOrigDeadline =
+    isReachedOrPastTarget &&
+    hasValidOrigCutoff &&
+    !isSubmittedOnTimeOrigDeadline &&
+    typeof input.nowMs === "number" &&
+    input.nowMs > origCutoff
 
   const isPastTargetQuarter =
     compareQuarters(currentQ, targetQ) > 0 ||
@@ -101,29 +128,51 @@ export function deriveTargetRealStatus(
   }
 
   if (pct >= 100) {
+    if (hasExplicitOverride && input.adminLateStatus === "Tepat Waktu") {
+      return "Selesai"
+    }
     if (completedQ && compareQuarters(completedQ, targetQ) > 0) {
       return "Selesai Terlambat"
     }
+    if (isSubmittedPastReportingOrig) {
+      return "Selesai Terlambat"
+    }
     if (completedQ && compareQuarters(completedQ, targetQ) < 0) {
+      if (isNowPastReportingOrig) return "Selesai Terlambat"
+      if (
+        (hasExplicitOverride || !isSubmittedOnTimeReportingOrig) &&
+        (input.adminLateStatus === "Pencapaian Terlambat" ||
+          input.adminLateStatus === "Terlambat")
+      ) {
+        return "Selesai Terlambat"
+      }
       return "Selesai"
     }
     if (
-      input.adminLateStatus === "Pencapaian Terlambat" ||
-      input.adminLateStatus === "Terlambat"
+      (input.adminLateStatus === "Pencapaian Terlambat" ||
+        input.adminLateStatus === "Terlambat") &&
+      (hasExplicitOverride ||
+        (!isSubmittedOnTimeOrigDeadline && !isSubmittedOnTimeReportingOrig))
     ) {
       return "Selesai Terlambat"
     }
-    if (isSubmittedPastOrigDeadline) {
+    if (isSubmittedPastOrigDeadline || isNowPastReportingOrig) {
       return "Selesai Terlambat"
     }
-    if (isSubmittedOnTimeOrigDeadline) {
+    if (isSubmittedOnTimeOrigDeadline || isSubmittedOnTimeReportingOrig) {
       return "Selesai"
     }
     if (completedQ && completedQ === targetQ && submittedMs === null) {
       // Locked prior-quarter 100% row without explicit late override stays Selesai
       return "Selesai"
     }
-    const completedLate = isPastTargetQuarter
+    const completedLate =
+      compareQuarters(currentQ, targetQ) > 0 ||
+      isNowPastOrigDeadline ||
+      (isReachedOrPastTarget &&
+        Boolean(input.isTargetPeriodClosed) &&
+        hasValidOrigCutoff &&
+        !isSubmitted)
 
     // Status terlambat didahulukan walau capaian 100%
     if (completedLate) {
@@ -137,7 +186,18 @@ export function deriveTargetRealStatus(
     return "Tidak Terselesaikan"
   }
 
-  if (isPastTargetQuarter || input.adminLateStatus === "Terlambat") {
+  if (hasExplicitOverride && input.adminLateStatus === "Tepat Waktu") {
+    return "Belum Selesai dan Belum Terlewat"
+  }
+
+  if (
+    isPastTargetQuarter ||
+    isSubmittedPastReportingOrig ||
+    isNowPastReportingOrig ||
+    isSubmittedPastOrigDeadline ||
+    (input.adminLateStatus === "Terlambat" &&
+      (hasExplicitOverride || !isSubmittedOnTimeReportingOrig))
+  ) {
     return "Belum Selesai dan Terlewat"
   }
 
@@ -264,9 +324,12 @@ function compactSsCode(rawCode?: string, fallbackIdx = 1): string {
 }
 
 export function resolveRecordSubmittedTimestamp(
-  record?: Pick<HistoryRecord, "submittedAt" | "firstSubmittedAt" | "sentAt"> | null,
+  record?: Pick<
+    HistoryRecord,
+    "submittedAt" | "firstSubmittedAt" | "sentAt" | "updatedAt" | "reviews" | "status" | "unsubmittedClosed"
+  > | null,
 ): number | null {
-  if (!record) return null
+  if (!record || record.unsubmittedClosed) return null
   for (const isoCandidate of [record.firstSubmittedAt, record.submittedAt]) {
     if (isoCandidate) {
       const parsed = Date.parse(isoCandidate)
@@ -274,7 +337,50 @@ export function resolveRecordSubmittedTimestamp(
     }
   }
   const sentMs = parseSentAtTimestamp(record.sentAt || "")
-  return sentMs > 0 ? sentMs : null
+  if (sentMs > 0) return sentMs
+  if (record.status && record.status !== "Draf") {
+    if (Array.isArray(record.reviews) && record.reviews.length > 0) {
+      let earliest = Infinity
+      for (const rev of record.reviews) {
+        const ts = rev?.at ? Date.parse(rev.at) : NaN
+        if (Number.isFinite(ts) && ts > 0 && ts < earliest) {
+          earliest = ts
+        }
+      }
+      if (Number.isFinite(earliest)) return earliest
+    }
+    if (record.updatedAt) {
+      const upd = Date.parse(record.updatedAt)
+      if (Number.isFinite(upd) && upd > 0) return upd
+    }
+  }
+  return null
+}
+
+/** Finds the earliest manual submitted timestamp for a unit's specific quarter record (used to recompute locked carryover 100% rows). */
+export function findUnitQuarterSubmittedTimestamp(
+  allRecords: HistoryRecord[] | undefined,
+  year: string,
+  quarter: string,
+  unitCode?: string | null,
+): number | null {
+  if (!allRecords?.length || !year || !quarter || !unitCode) return null
+  const qNorm = quarter.trim().toUpperCase()
+  const targetCanon = (getOrganizationNode(unitCode)?.id ?? unitCode).trim().toLowerCase()
+  const periodRe = new RegExp(`^Triwulan\\s+${qNorm}\\b.*\\b${year}\\b`, "i")
+  let earliest = Infinity
+  for (const rec of allRecords) {
+    if (rec.type !== "Laporan Triwulan" || rec.status === "Draf" || rec.unsubmittedClosed) {
+      continue
+    }
+    if (!periodRe.test((rec.period ?? "").trim())) continue
+    const raw = resolveOrganization(rec)?.subUnit || rec.subUnit || rec.unit || ""
+    const canon = (getOrganizationNode(raw)?.id ?? raw).trim().toLowerCase()
+    if (canon !== targetCanon) continue
+    const ts = resolveRecordSubmittedTimestamp(rec)
+    if (ts !== null && ts < earliest) earliest = ts
+  }
+  return Number.isFinite(earliest) ? earliest : null
 }
 
 const LEGACY_MONTH_NAME_MAP: Record<string, number> = {
@@ -450,6 +556,7 @@ export function reconstructTriwulanProgramsFromItems(
 export function summarizeQuarterRealCondition({
   record,
   programs,
+  allRecords,
   quarter,
   year,
   periods,
@@ -458,6 +565,7 @@ export function summarizeQuarterRealCondition({
 }: {
   record?: HistoryRecord | null
   programs?: TriwulanProgramItem[]
+  allRecords?: HistoryRecord[]
   quarter: string
   year: string
   periods?: Record<string, Period>
@@ -582,11 +690,12 @@ export function summarizeQuarterRealCondition({
   for (const prog of sourcePrograms) {
     for (const sas of prog.sasaranList) {
       total += 1
-      const startQ = sas.startQuarter || quarterFromMonth(sas.monthStart) || "I"
-      const targetQ =
+      const startQ = (sas.startQuarter || quarterFromMonth(sas.monthStart) || "I").trim().toUpperCase()
+      const targetQ = (
         sas.targetQuarter ||
         quarterFromMonth(sas.monthEnd || sas.monthStart) ||
         startQ
+      ).trim().toUpperCase()
       const pctRaw = Number.parseFloat(
         (sas.percentage ?? "").replace("%", "").replace(",", "."),
       )
@@ -603,6 +712,43 @@ export function summarizeQuarterRealCondition({
         compareQuarters(qCode, targetQ) >= 0
 
       const completedQ = sas.completedInQuarter?.trim().toUpperCase()
+      const isPriorLocked = Boolean(
+        sas.isLockedCompleted && completedQ && completedQ !== qCode,
+      )
+      const evalReportingQ = isPriorLocked ? completedQ! : qCode
+      const reportingPeriod = periods?.[`${year}-${evalReportingQ}`]
+      const reportingOriginalDeadline = resolveEffectiveOriginalDeadline(reportingPeriod)
+      const recordUnitCode =
+        (record ? resolveOrganization(record)?.subUnit : undefined) ||
+        record?.subUnit ||
+        record?.unit ||
+        ""
+      const rowSubmittedAtMs = isPriorLocked
+        ? findUnitQuarterSubmittedTimestamp(allRecords, year, completedQ!, recordUnitCode)
+        : submittedAtMs
+      const isRowSubmitted = isPriorLocked
+        ? true
+        : Boolean(record && record.status !== "Draf" && !record.unsubmittedClosed)
+      const hasRowInput = Boolean(
+        sas.stage?.trim() ||
+          sas.realization?.trim() ||
+          sas.evidence?.trim() ||
+          pct > 0,
+      )
+      const isActiveInQuarter = compareQuarters(qCode, startQ) >= 0 || hasRowInput
+      const hasExplicitAdminOverride = Boolean(
+        sas.adminLateNote && sas.adminLateNote.startsWith("Ditetapkan Admin:"),
+      )
+      const rawLateNote = record?.lateNotes?.[sas.id]
+      const effectiveAdminLate =
+        hasExplicitAdminOverride
+          ? rawLateNote ?? sas.lateStatus
+          : rawLateNote && rawLateNote !== "Tepat Waktu"
+            ? rawLateNote
+            : sas.lateStatus && sas.lateStatus !== "Tepat Waktu"
+              ? sas.lateStatus
+              : undefined
+
       const realStatus = deriveTargetRealStatus({
         percentage: pct,
         targetQuarter: targetQ,
@@ -611,12 +757,13 @@ export function summarizeQuarterRealCondition({
         isTargetPeriodClosed,
         isTw4Ended,
         isUnsubmittedClosed: Boolean(record?.unsubmittedClosed),
-        adminLateStatus: record?.lateNotes?.[sas.id] ?? sas.lateStatus,
-        submittedAtMs:
-          qCode === targetQ && (!completedQ || completedQ === targetQ)
-            ? submittedAtMs
-            : null,
+        adminLateStatus: effectiveAdminLate,
+        hasExplicitAdminOverride,
+        isSubmitted: isRowSubmitted,
+        isActiveInQuarter,
+        submittedAtMs: rowSubmittedAtMs,
         originalDeadline,
+        reportingOriginalDeadline,
         nowMs,
       })
 
@@ -831,6 +978,7 @@ export function aggregateQuarterRealCondition({
     }
     const breakdown = summarizeQuarterRealCondition({
       record: rec,
+      allRecords: records,
       quarter: qCode,
       year,
       periods,
@@ -929,6 +1077,18 @@ export function aggregateQuarterRealCondition({
     })
     .sort((a, b) => a.ssCode.localeCompare(b.ssCode, undefined, { numeric: true }))
 
+  // Count allowed units with no manual submission when this reporting quarter is closed/expired.
+  const quarterPeriod = periods?.[`${year}-${qCode}`]
+  if (allowedSet && isPeriodClosedForOverdue(quarterPeriod, nowMs)) {
+    for (const unitKey of allowedSet) {
+      const entry = latestByUnit.get(unitKey)
+      if (!entry || !entry.isManual) {
+        unreportedUnits.add(unitKey)
+      }
+    }
+  }
+  const reportedUnreportedCount = Math.max(tidakTerlaporkan, unreportedUnits.size)
+
   const doneTotal = selesai + selesaiTerlambat
   return {
     unitCount: countedUnits.size,
@@ -939,7 +1099,7 @@ export function aggregateQuarterRealCondition({
     belumSelesai,
     belumSelesaiTerlewat,
     tidakTerselesaikan,
-    tidakTerlaporkan,
+    tidakTerlaporkan: reportedUnreportedCount,
     averagePercent: total ? Math.round((totalPctSum / total) * 10) / 10 : 0,
     completionPercent: total ? Math.round((doneTotal / total) * 1000) / 10 : 0,
     summaryText: formatConditionParts({

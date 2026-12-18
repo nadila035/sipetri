@@ -945,7 +945,11 @@ export function collectRecipientNotifications({
     for (const record of scopedRecords) {
       if (record.status !== "Revisi" && record.status !== "Disetujui") continue
       if (coveredRecordStatuses.has(`${record.id}:${record.status}`)) continue
-      const legacyKey = JSON.stringify([
+      const stableItemsSig = (record.items ?? [])
+        .map((it) => `${it.label ?? ""}=${it.value ?? ""}|${it.note ?? ""}|${it.needsRevision ? "1" : "0"}`)
+        .join(";;")
+      const legacyKey = `${record.id}::${record.status}::${record.sentAt ?? ""}::${stableItemsSig}`
+      const oldLegacyKey = JSON.stringify([
         record.id,
         record.status,
         record.sentAt,
@@ -988,7 +992,9 @@ export function collectRecipientNotifications({
       }
       const legacyTs = getNotificationSortTimestamp(notification, record)
       const isReadLegacy =
-        legacySet.has(legacyKey) || isBeforeAccountCreated(legacyTs)
+        legacySet.has(legacyKey) ||
+        legacySet.has(oldLegacyKey) ||
+        isBeforeAccountCreated(legacyTs)
       notification.read = isReadLegacy
       results.push({
         notification,

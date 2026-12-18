@@ -2106,6 +2106,130 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
       }),
     })
     assert.equal(qaMismatch.status, 409)
+
+    // QA round-3: GET /api/state returns compact JSON (no pretty-printed indentation)
+    const compactStateRes = await fetch(`${baseUrl}/api/state`, {
+      headers: { Cookie: adminLogin.cookie },
+    })
+    assert.equal(compactStateRes.status, 200)
+    const compactStateText = await compactStateRes.text()
+    assert.equal(compactStateText.includes("\n  "), false)
+
+    // QA round-3: PUT /api/state accepts delta_v1 patch (year add, idempotent writeId retry, non-admin period block)
+    const beforePatchVer = appStateRow.version
+    const patchYearRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        patch: {
+          kind: "delta_v1",
+          availableYears: ["2098", ...(appStateRow.state_json.availableYears ?? ["2026"])],
+        },
+        baseVersion: beforePatchVer,
+        writeId: "w_patch_year_2098",
+      }),
+    })
+    assert.equal(patchYearRes.status, 200)
+    const patchYearBody = await patchYearRes.json()
+    assert.equal(patchYearBody.ok, true)
+    assert.equal(patchYearBody.version, beforePatchVer + 1)
+    assert.ok(appStateRow.state_json.availableYears.includes("2098"))
+
+    // Idempotent retry with same writeId does not bump version
+    const retryPatchRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        patch: { kind: "delta_v1", availableYears: ["2098", "2026"] },
+        baseVersion: beforePatchVer,
+        writeId: "w_patch_year_2098",
+      }),
+    })
+    assert.equal(retryPatchRes.status, 200)
+    const retryPatchBody = await retryPatchRes.json()
+    assert.equal(retryPatchBody.unchanged, true)
+    assert.equal(retryPatchBody.version, patchYearBody.version)
+
+    // Non-admin delta_v1 attempting to modify periods is clamped and does not alter periods
+    const prevPeriodsSnapshot = JSON.stringify(appStateRow.state_json.periods ?? {})
+    const nonAdminPatchRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: pmaLogin.cookie,
+      },
+      body: JSON.stringify({
+        patch: {
+          kind: "delta_v1",
+          periodsSet: { "2098-I": { startDate: "2098-01-01", deadline: "2098-03-31", open: true } },
+        },
+        baseVersion: appStateRow.version,
+        writeId: "w_nonadmin_period_attempt",
+      }),
+    })
+    assert.equal(nonAdminPatchRes.status, 200)
+    const nonAdminPatchBody = await nonAdminPatchRes.json()
+    assert.equal(nonAdminPatchBody.unchanged, true)
+    assert.ok(nonAdminPatchBody.data)
+    assert.equal(JSON.stringify(appStateRow.state_json.periods ?? {}), prevPeriodsSnapshot)
+
+    // QA round-3: PUT /api/state rejects SK duplicate when Row 1 has Keterangan "QA A" and Row 2 has ""
+    const skDupMixedNote = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+      },
+      body: JSON.stringify({
+        patch: {
+          kind: "delta_v1",
+          recordsUpsert: [
+            {
+              id: "SK-2090-QAB5A-FTEN",
+              type: "Sasaran Kinerja",
+              title: "Sasaran Kinerja Tahun 2090",
+              period: "Tahun 2090",
+              unit: "QAB5A",
+              parentUnit: "FTEN",
+              subUnit: "QAB5A",
+              sentAt: "Belum dikirim",
+              status: "Draf",
+              progress: 100,
+              items: [],
+              criteriaData: [
+                {
+                  id: "c1",
+                  strategy: {
+                    id: "st1",
+                    name: "Mutu Akademik",
+                    programs: [
+                      {
+                        id: "p1",
+                        name: "Program QA",
+                        sasaranList: [
+                          { id: "r1", sasaran: "Target QA", keterangan: "QA A" },
+                          { id: "r2", sasaran: "Target QA", keterangan: "" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        baseVersion: appStateRow.version,
+      }),
+    })
+    assert.equal(skDupMixedNote.status, 400)
+    const skDupMixedBody = await skDupMixedNote.json()
+    assert.ok(String(skDupMixedBody.error || "").toLowerCase().includes("duplikat"))
   } finally {
     await new Promise((resolve) => server.close(resolve))
     await app.close()

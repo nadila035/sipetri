@@ -1473,13 +1473,22 @@ const monthNumbers: Record<string, number> = {
   maret: 2,
   april: 3,
   mei: 4,
+  may: 4,
   juni: 5,
+  june: 5,
   juli: 6,
+  july: 6,
   agustus: 7,
+  august: 7,
   september: 8,
   oktober: 9,
+  october: 9,
   november: 10,
   desember: 11,
+  december: 11,
+  january: 0,
+  february: 1,
+  march: 2,
   jan: 0,
   feb: 1,
   mar: 2,
@@ -1514,11 +1523,11 @@ export function parseSentAtTimestamp(value: string): number {
   }
   const offsetMs = resolveJakartaTzOffsetHours(trimmed) * 3600_000
   const noWeekday = trimmed.replace(
-    /^(?:senin|selasa|rabu|kamis|jumat|sabtu|minggu|mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+/i,
+    /^(?:senin|selasa|rabu|kamis|jum['’]?at|jum|sabtu|minggu|mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+/i,
     "",
   )
   const isoSpace = noWeekday.match(
-    /^(\d{4})-(\d{2})-(\d{2})(?:[,\s]+(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?)?/,
+    /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:[,\s·]+(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?)?/,
   )
   if (isoSpace) {
     const y = +isoSpace[1]
@@ -1533,14 +1542,17 @@ export function parseSentAtTimestamp(value: string): number {
     return 0
   }
   const numeric = noWeekday.match(
-    /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?:,?\s*(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?\s*(AM|PM)?)?/i,
+    /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})(?:[,\s·]*(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?\s*(AM|PM)?)?/i,
   )
   if (numeric) {
     let day = +numeric[1]
     let month = +numeric[2]
-    const year = +numeric[3]
+    const rawYear = +numeric[3]
+    const year = numeric[3].length === 2 ? (rawYear >= 70 ? 1900 + rawYear : 2000 + rawYear) : rawYear
     const ampm = numeric[7]?.toUpperCase()
-    if (ampm || (month > 12 && day <= 12)) {
+    // Swap DD/MM <-> MM/DD only when month > 12 (unambiguous US format like 12/18/2026);
+    // never swap when day > 12 (keeps Indonesian 18/12/2026, 11.36.25 PM valid!).
+    if (month > 12 && day <= 12) {
       const tmp = day
       day = month
       month = tmp
@@ -1555,7 +1567,7 @@ export function parseSentAtTimestamp(value: string): number {
     )
   }
   const named = noWeekday.match(
-    /^(\d{1,2})\s+([A-Za-z]+)\.?\s+(\d{4})(?:,?\s*(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?\s*(AM|PM)?)?/i,
+    /^(\d{1,2})\s+([A-Za-z]+)\.?\s+(\d{4})(?:[,\s·]*(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?\s*(AM|PM)?)?/i,
   )
   if (named) {
     const month = monthNumbers[named[2].toLowerCase()]
@@ -1567,6 +1579,23 @@ export function parseSentAtTimestamp(value: string): number {
       if (ampm === "AM" && hour === 12) hour = 0
       return (
         Date.UTC(+named[3], month, day, hour, +(named[5] || 0), +(named[6] || 0)) -
+        offsetMs
+      )
+    }
+  }
+  const mdyNamed = noWeekday.match(
+    /^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})(?:[,\s·]*(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?\s*(AM|PM)?)?/i,
+  )
+  if (mdyNamed) {
+    const month = monthNumbers[mdyNamed[1].toLowerCase()]
+    const day = +mdyNamed[2]
+    if (month !== undefined && day >= 1 && day <= 31) {
+      let hour = +(mdyNamed[4] || 0)
+      const ampm = mdyNamed[7]?.toUpperCase()
+      if (ampm === "PM" && hour < 12) hour += 12
+      if (ampm === "AM" && hour === 12) hour = 0
+      return (
+        Date.UTC(+mdyNamed[3], month, day, hour, +(mdyNamed[5] || 0), +(mdyNamed[6] || 0)) -
         offsetMs
       )
     }

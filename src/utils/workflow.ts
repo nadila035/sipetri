@@ -16,18 +16,26 @@ export function preserveOriginalPeriodDates(
   existing: Period | undefined,
   next: Period,
 ): Period {
+  const existingOrigStart =
+    existing?.originalStartDate?.trim() || existing?.startDate?.trim() || ""
+  const existingOrigDeadline =
+    existing?.originalDeadline?.trim() || existing?.deadline?.trim() || ""
+  const nextStart = next.originalStartDate?.trim() || next.startDate?.trim() || ""
+  const nextDeadline = next.deadline?.trim() || ""
+  const nextOrigDeadline = next.originalDeadline?.trim() || ""
+
   const originalStartDate =
-    existing?.originalStartDate?.trim() ||
-    existing?.startDate?.trim() ||
-    next.originalStartDate?.trim() ||
-    next.startDate?.trim() ||
-    ""
+    existingOrigStart && next.startDate?.trim() && next.startDate.trim() < existingOrigStart
+      ? next.startDate.trim()
+      : existingOrigStart || nextStart || ""
+
+  // Preserve originalDeadline when extending or blanking (Buka Susulan),
+  // but allow shortening it when Admin explicitly moves the deadline earlier.
   const originalDeadline =
-    existing?.originalDeadline?.trim() ||
-    existing?.deadline?.trim() ||
-    next.originalDeadline?.trim() ||
-    next.deadline?.trim() ||
-    ""
+    existingOrigDeadline && nextDeadline && nextDeadline < existingOrigDeadline
+      ? nextDeadline
+      : existingOrigDeadline || nextOrigDeadline || nextDeadline || ""
+
   return {
     ...next,
     ...(originalStartDate ? { originalStartDate } : {}),
@@ -71,11 +79,63 @@ export function compareQuarters(a: string, b: string): number {
   return quarterIndex(a) - quarterIndex(b)
 }
 
+const MONTH_NAME_TO_NUMBER: Record<string, number> = {
+  januari: 1,
+  jan: 1,
+  january: 1,
+  februari: 2,
+  feb: 2,
+  february: 2,
+  maret: 3,
+  mar: 3,
+  march: 3,
+  april: 4,
+  apr: 4,
+  mei: 5,
+  may: 5,
+  juni: 6,
+  jun: 6,
+  june: 6,
+  juli: 7,
+  jul: 7,
+  july: 7,
+  agustus: 8,
+  agu: 8,
+  agt: 8,
+  aug: 8,
+  august: 8,
+  september: 9,
+  sep: 9,
+  sept: 9,
+  oktober: 10,
+  okt: 10,
+  oct: 10,
+  october: 10,
+  november: 11,
+  nov: 11,
+  desember: 12,
+  des: 12,
+  dec: 12,
+  december: 12,
+}
+
 export function quarterFromMonth(yyyyMm?: string): QuarterCode | null {
   if (!yyyyMm) return null
-  const match = yyyyMm.trim().match(/^(\d{4})-(\d{2})$/)
-  if (!match) return null
-  const month = Number(match[2])
+  const trimmed = yyyyMm.trim()
+  if (!trimmed) return null
+  let month: number | null = null
+  const ymMatch = trimmed.match(/^(\d{4})-(\d{1,2})$/)
+  if (ymMatch) {
+    month = Number(ymMatch[2])
+  } else if (/^\d{1,2}$/.test(trimmed)) {
+    month = Number(trimmed)
+  } else {
+    const token = trimmed.toLowerCase().replace(/[^a-z]+/g, " ").trim().split(/\s+/)[0]
+    if (token && MONTH_NAME_TO_NUMBER[token]) {
+      month = MONTH_NAME_TO_NUMBER[token]
+    }
+  }
+  if (month === null) return null
   if (month >= 1 && month <= 3) return "I"
   if (month >= 4 && month <= 6) return "II"
   if (month >= 7 && month <= 9) return "III"

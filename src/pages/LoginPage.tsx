@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAuth } from "../AuthContext"
+import { DIRECTORY_SYNC_CHANNEL, useReporting } from "../ReportingContext"
 import { Icon } from "../components/Icon"
 import type { AuthAccountSummary } from "../types"
 import {
@@ -7,7 +8,10 @@ import {
   listStaffUnitAccounts,
   resolveAccountPreview,
 } from "../utils/auth"
-import { getOrganizationNode } from "../utils/organizations"
+import {
+  getOrganizationNode,
+  syncDynamicOrganizationNodes,
+} from "../utils/organizations"
 import { useLoginMotion } from "../utils/useMotion"
 
 type DirectoryRoleTab = "staff" | "pimpinan" | "admin"
@@ -18,6 +22,7 @@ export function LoginPage({
   onBackToPortal?: () => void
 }) {
   const { login, checkOtherTabActiveSession, sessionNotice, clearSessionNotice } = useAuth()
+  const { directoryUsers, directoryVersion } = useReporting()
   const rootRef = useRef<HTMLDivElement>(null)
   const passwordInputRef = useRef<HTMLInputElement>(null)
   const [username, setUsername] = useState("")
@@ -34,41 +39,102 @@ export function LoginPage({
     displayName: string
   } | null>(null)
   const [liveDirectory, setLiveDirectory] = useState<AuthAccountSummary[] | null>(
-    null,
+    () => (directoryVersion > 0 ? directoryUsers : null),
+  )
+  const [directoryLoading, setDirectoryLoading] = useState(
+    () => directoryVersion === 0,
   )
 
   useLoginMotion(rootRef)
 
-  // Fetch live active accounts from PostgreSQL so recreated/deleted unit accounts stay in sync
   useEffect(() => {
-    if (typeof fetch !== "function") return
-    let cancelled = false
-    const controller = new AbortController()
-    const timer = window.setTimeout(() => controller.abort(), 6_000)
-    fetch("/api/users/directory", {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok || cancelled) return
-        const body = (await res.json().catch(() => null)) as {
-          ok?: boolean
-          users?: AuthAccountSummary[]
-        } | null
-        if (!cancelled && body?.ok && Array.isArray(body.users) && body.users.length > 0) {
-          setLiveDirectory(body.users)
+    if (directoryVersion > 0) {
+      setLiveDirectory(directoryUsers)
+      setDirectoryLoading(false)
+    }
+  }, [directoryUsers, directoryVersion])
+
+  const fetchLiveDirectory = useCallback(async (signal?: AbortSignal) => {
+    if (typeof fetch !== "function") {
+      setDirectoryLoading(false)
+      return
+    }
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (signal?.aborted) return
+      const controller = new AbortController()
+      const onParentAbort = () => controller.abort()
+      signal?.addEventListener("abort", onParentAbort, { once: true })
+      const timer = window.setTimeout(() => controller.abort(), 10_000)
+      try {
+        const res = await fetch("/api/users/directory", {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+          signal: controller.signal,
+        })
+        if (res.ok) {
+          const body = (await res.json().catch(() => null)) as {
+            ok?: boolean
+            users?: AuthAccountSummary[]
+          } | null
+          if (!signal?.aborted && body?.ok && Array.isArray(body.users)) {
+            syncDynamicOrganizationNodes(body.users)
+            setLiveDirectory(body.users)
+            setDirectoryLoading(false)
+            return
+          }
         }
-      })
-      .catch(() => {})
-      .finally(() => window.clearTimeout(timer))
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-      controller.abort()
+      } catch {
+        // Retry once on transient error/timeout before falling back to static preview list.
+      } finally {
+        window.clearTimeout(timer)
+        signal?.removeEventListener("abort", onParentAbort)
+      }
+      if (attempt === 0 && !signal?.aborted) {
+        await new Promise((r) => window.setTimeout(r, 500))
+      }
+    }
+    if (!signal?.aborted) {
+      setDirectoryLoading(false)
     }
   }, [])
+
+  // Fetch live active accounts from PostgreSQL so recreated/deleted unit accounts stay in sync
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetchLiveDirectory(controller.signal)
+
+    const handleRefresh = () => {
+      if (document.visibilityState !== "hidden") {
+        void fetchLiveDirectory()
+      }
+    }
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === DIRECTORY_SYNC_CHANNEL) {
+        void fetchLiveDirectory()
+      }
+    }
+    window.addEventListener("focus", handleRefresh)
+    document.addEventListener("visibilitychange", handleRefresh)
+    window.addEventListener("storage", handleStorage)
+
+    let ch: BroadcastChannel | null = null
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        ch = new BroadcastChannel(DIRECTORY_SYNC_CHANNEL)
+        ch.addEventListener("message", () => void fetchLiveDirectory())
+      } catch {
+        ch = null
+      }
+    }
+    return () => {
+      controller.abort()
+      window.removeEventListener("focus", handleRefresh)
+      document.removeEventListener("visibilitychange", handleRefresh)
+      window.removeEventListener("storage", handleStorage)
+      ch?.close()
+    }
+  }, [fetchLiveDirectory])
 
   const leaderAccounts = useMemo(
     () =>
@@ -116,13 +182,14 @@ export function LoginPage({
   const matchedPreview = useMemo(() => {
     const clean = username.trim().toLowerCase()
     if (!clean) return null
-    if (liveDirectory) {
-      const liveHit = liveDirectory.find(
-        (u) =>
-          u.username.toLowerCase() === clean ||
-          u.subUnit.toLowerCase() === clean,
+    if (liveDirectory !== null) {
+      return (
+        liveDirectory.find(
+          (u) =>
+            u.username.toLowerCase() === clean ||
+            u.subUnit.toLowerCase() === clean,
+        ) ?? null
       )
-      if (liveHit) return liveHit
     }
     return resolveAccountPreview(username)
   }, [username, liveDirectory])
@@ -151,7 +218,11 @@ export function LoginPage({
       window.requestAnimationFrame(() => passwordInputRef.current?.focus())
       return
     }
-    setDirectoryOpen((prev) => (roleTab === nextRole ? !prev : true))
+    setDirectoryOpen((prev) => {
+      const nextOpen = roleTab === nextRole ? !prev : true
+      if (nextOpen) void fetchLiveDirectory()
+      return nextOpen
+    })
   }
 
   const pickUsername = (value: string) => {
@@ -275,7 +346,11 @@ export function LoginPage({
               >
                 <div className="login-access-card-top">
                   <strong>Unit &amp; Prodi</strong>
-                  <span className="login-access-count">{staffAccounts.length}</span>
+                  <span className="login-access-count">
+                    {directoryLoading && liveDirectory === null
+                      ? "..."
+                      : staffAccounts.length}
+                  </span>
                 </div>
                 <small>Isi laporan bagian atau prodi sendiri</small>
               </button>
@@ -288,7 +363,11 @@ export function LoginPage({
               >
                 <div className="login-access-card-top">
                   <strong>Pimpinan</strong>
-                  <span className="login-access-count">{leaderAccounts.length}</span>
+                  <span className="login-access-count">
+                    {directoryLoading && liveDirectory === null
+                      ? "..."
+                      : leaderAccounts.length}
+                  </span>
                 </div>
                 <small>Rektorat, Dekan &amp; Kepala Induk</small>
               </button>

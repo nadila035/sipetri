@@ -11,7 +11,7 @@ import {
 } from "./triwulanInput.ts"
 import { computeLateStatus } from "./annualSources.ts"
 import {
-  normalizeOptionalNoteKey,
+  areSasaranNotesConflicting,
   normalizeStrategicGoalMatchKey,
 } from "./strategicGoals.ts"
 import { resolveRecordSubmittedTimestamp } from "./statusRules.ts"
@@ -123,16 +123,22 @@ export function reviseRecord(
       const rawObstacle = take("Kendala", s.obstacle).trim()
       const rawSolution = take("Rencana Penyelesaian", s.solution).trim()
       const rawSolutionTime = take("Waktu Penyelesaian", s.solutionTime).trim()
-      const startQ = s.startQuarter || quarterFromMonth(monthStart) || "I"
-      const targetQ =
+      const startQ = (s.startQuarter || quarterFromMonth(monthStart) || "I").trim().toUpperCase()
+      const targetQ = (
         s.targetQuarter ||
         quarterFromMonth(monthEnd || monthStart) ||
         startQ
+      ).trim().toUpperCase()
       const targetPeriod =
         recordYear && options?.periods
           ? options.periods[`${recordYear}-${targetQ}`]
           : undefined
+      const reportingPeriod =
+        recordYear && recordQuarter && options?.periods
+          ? options.periods[`${recordYear}-${recordQuarter}`]
+          : undefined
       const originalDeadline = resolveEffectiveOriginalDeadline(targetPeriod)
+      const reportingOriginalDeadline = resolveEffectiveOriginalDeadline(reportingPeriod)
       const isTargetPeriodClosed =
         Boolean(targetPeriod) &&
         Boolean(recordQuarter) &&
@@ -155,11 +161,13 @@ export function reviseRecord(
               : undefined,
             explicitOverride: explicitManualOverride,
             hasRealInput: true,
+            isSubmitted: true,
+            isActiveInQuarter: compareQuarters(recordQuarter, startQ) >= 0,
             originalDeadline,
-            submittedAtMs:
-              recordQuarter === targetQ && !s.isLockedCompleted
-                ? (priorSubmittedMs ?? evalNowMs)
-                : null,
+            reportingOriginalDeadline,
+            submittedAtMs: !s.isLockedCompleted
+              ? (priorSubmittedMs ?? evalNowMs)
+              : null,
             nowMs: evalNowMs,
             isTargetPeriodClosed,
           })
@@ -206,13 +214,18 @@ export function reviseRecord(
           ? [c.strategy]
           : []
     const strategies = rawStrategies.map((st) => {
+      const prevStratName = (st.name ?? "").trim() || (c.name ?? "").trim()
       const stratName = takeAny(
         ["Sasaran Strategis", "Strategi"],
-        (st.name ?? "").trim() || (c.name ?? "").trim(),
+        prevStratName,
       )
+      const stratNameChanged =
+        stratName.trim().replace(/\s+/g, " ").toLowerCase() !==
+        prevStratName.trim().replace(/\s+/g, " ").toLowerCase()
       return {
         ...st,
         name: stratName,
+        ...(stratNameChanged ? { strategicGoalId: undefined } : {}),
         programs: (st.programs ?? []).map((p) => {
           const name = take("Program Kerja", p.name)
 
@@ -295,7 +308,10 @@ export function reviseRecord(
   if (triwulanPrograms?.length) {
     for (const prog of triwulanPrograms) {
       for (const sas of prog.sasaranList) {
-        if (sas.lateStatus && sas.lateStatus !== "Tepat Waktu") {
+        if (
+          sas.adminLateNote?.startsWith("Ditetapkan Admin:") &&
+          sas.lateStatus
+        ) {
           rebuiltLateNotes[sas.id] = sas.lateStatus
         }
       }
@@ -388,7 +404,20 @@ export function validateRevisionEdits(
     let rowNum = 0
     const norm = (val?: string) =>
       (val ?? "").trim().replace(/\s+/g, " ").toLowerCase()
-    const seenRowKeys = new Map<string, number>()
+    const seenRowsByCore = new Map<string, Array<{ rowNum: number; ket: string }>>()
+    const checkDupCore = (coreKey: string, ket: string, num: number): string | null => {
+      const list = seenRowsByCore.get(coreKey)
+      if (list) {
+        const hit = list.find((prev) => areSasaranNotesConflicting(prev.ket, ket))
+        if (hit) {
+          return `Baris #${num}: Duplikat persis dengan baris #${hit.rowNum} (Sasaran Strategis, Program Kerja, dan Sasaran Kinerja sama dengan Keterangan sama atau kosong).`
+        }
+        list.push({ rowNum: num, ket })
+      } else {
+        seenRowsByCore.set(coreKey, [{ rowNum: num, ket }])
+      }
+      return null
+    }
     const hasCriteria = Boolean(preview.criteriaData?.length)
     if (hasCriteria) {
       for (const c of preview.criteriaData!) {
@@ -442,7 +471,7 @@ export function validateRevisionEdits(
               ) {
                 return `Baris #${rowNum}: Bulan selesai tidak boleh lebih awal dari bulan mulai.`
               }
-              const dupKey = [
+              const coreKey = [
                 normalizeStrategicGoalMatchKey(
                   goalName,
                   st.strategicGoalId,
@@ -450,13 +479,9 @@ export function validateRevisionEdits(
                 ),
                 norm(prog.name),
                 norm(sasText),
-                normalizeOptionalNoteKey(ketText),
               ].join("||")
-              const firstRow = seenRowKeys.get(dupKey)
-              if (firstRow !== undefined) {
-                return `Baris #${rowNum}: Duplikat persis dengan baris #${firstRow} (Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan sama).`
-              }
-              seenRowKeys.set(dupKey, rowNum)
+              const dupErr = checkDupCore(coreKey, ketText, rowNum)
+              if (dupErr) return dupErr
             }
           }
         }
@@ -472,17 +497,11 @@ export function validateRevisionEdits(
         const gKey = normalizeStrategicGoalMatchKey(curGoal, undefined, strategicGoals)
         const pKey = norm(curProg)
         const tKey = norm(curSas)
-        const nKey = normalizeOptionalNoteKey(curKet)
+        const savedKet = curKet
         curSas = ""
         curKet = ""
         if (!gKey || !pKey || !tKey) return null
-        const dupKey = `${gKey}||${pKey}||${tKey}||${nKey}`
-        const firstRow = seenRowKeys.get(dupKey)
-        if (firstRow !== undefined) {
-          return `Baris #${rowNum}: Duplikat persis dengan baris #${firstRow} (Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan sama).`
-        }
-        seenRowKeys.set(dupKey, rowNum)
-        return null
+        return checkDupCore(`${gKey}||${pKey}||${tKey}`, savedKet, rowNum)
       }
       for (const it of preview.items) {
         if (it.label === "Sasaran Strategis" || it.label === "Strategi") {

@@ -325,9 +325,7 @@ export function MonitoringOverview({
             <div>
               <h2 className="admin-card-title">Perlu Tindak Lanjut</h2>
               <p className="admin-card-subtitle">
-                {activeTab === "Belum"
-                  ? `Cakupan unit · Triwulan ${quarter} ${year}`
-                  : `Cakupan dokumen (SK & TW) · Tahun ${year}`}
+                Belum: unit TW {quarter} {year} · Menunggu &amp; Revisi: SK &amp; TW I-IV {year}
               </p>
             </div>
             {onRemindScope && (

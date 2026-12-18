@@ -155,6 +155,7 @@ export function Admin({
     applyServerSnapshot,
     initialStateLoaded,
     nowMs,
+    directoryUsers,
     directoryVersion,
   } = useReporting()
   const { session, sessionMismatch } = useAuth()
@@ -287,9 +288,16 @@ export function Admin({
   const [selectedArchiveIds, setSelectedArchiveIds] = useState<string[]>([])
   const masterExportRef = useRef<HTMLDivElement>(null)
 
+  const pendingNavFilterRef = useRef<{
+    year?: string
+    status?: string
+    quarter?: string
+  } | null>(null)
   const [prevActive, setPrevActive] = useState(active)
   if (prevActive !== active) {
     setPrevActive(active)
+    const navFilter = pendingNavFilterRef.current
+    pendingNavFilterRef.current = null
     setSelectedId("")
     setDetailRecord(null)
     setNotes({})
@@ -300,7 +308,7 @@ export function Admin({
     setSelectedArchiveIds([])
     setEvidencePreview(null)
     setUnit("")
-    setStatus("")
+    setStatus(navFilter?.status ?? "")
     setQuery("")
     setDocTypeTab("Semua")
     setEvidenceStatusFilter("all")
@@ -314,8 +322,14 @@ export function Admin({
     if (active !== "Arsip dan Rekapitulasi") {
       setArchiveMode("dokumen")
     }
-    if (active === "Dashboard Monitoring") {
+    if (navFilter?.year !== undefined) {
+      setYear(navFilter.year)
+    } else if (active === "Dashboard Monitoring") {
       setYear("")
+    }
+    if (navFilter?.quarter !== undefined) {
+      setQuarter(navFilter.quarter)
+    } else if (active === "Dashboard Monitoring") {
       setQuarter("")
     }
   }
@@ -418,24 +432,6 @@ export function Admin({
   }, [initialStateLoaded, year, periodYear, allYears, data.year])
 
   useEffect(() => {
-    if (!initialStateLoaded || !unit) return
-    const groups = getUniqueUnitFilterGroups()
-    const valid = new Set(
-      groups.flatMap((g) => g.options.map((o) => o.value.toLowerCase())),
-    )
-    for (const r of data.records) {
-      if (r.status === "Draf") continue
-      if (!resolveOrganization(r)) {
-        const raw = (r.subUnit || r.unit || "").trim().toLowerCase()
-        if (raw) valid.add(raw)
-      }
-    }
-    if (!valid.has(unit.trim().toLowerCase())) {
-      setUnit("")
-    }
-  }, [initialStateLoaded, unit, directoryVersion, data.records])
-
-  useEffect(() => {
     setSelectedArchiveIds([])
   }, [archiveMode])
 
@@ -518,7 +514,20 @@ export function Admin({
     setPeriodYear(nextYear)
   }
 
-  const submittedRecords = data.records.filter((r) => r.status !== "Draf")
+  const deletedYearsSet = useMemo(
+    () => new Set(data.deletedYears ?? []),
+    [data.deletedYears],
+  )
+  const submittedRecords = useMemo(
+    () =>
+      data.records.filter((r) => {
+        if (r.status === "Draf") return false
+        const yr = r.period.match(/\b(\d{4})\b/)?.[1]
+        if (yr && deletedYearsSet.has(yr)) return false
+        return true
+      }),
+    [data.records, deletedYearsSet],
+  )
 
   const activeDetailRecord = detailRecord
     ? (submittedRecords.find((r) => r.id === detailRecord.id) ?? detailRecord)
@@ -606,7 +615,7 @@ export function Admin({
     requestReviewDiscard(() => {
       setSelectedId(record.id)
       setNotes({})
-      setLateOverrides(record.lateNotes ?? {})
+      setLateOverrides({})
       setActiveNoteIndex(null)
       setReviewReturnTarget(returnTarget)
     })
@@ -682,6 +691,69 @@ export function Admin({
 
   const queueBeforeStatus = recordsBeforeStatus.filter(matchesActiveDocType)
   const queue = records.filter(matchesActiveDocType)
+
+  const unitFilterBuckets = useMemo(() => {
+    void directoryVersion
+    const groups = getUniqueUnitFilterGroups()
+    const knownSet = new Set(
+      groups.flatMap((g) => g.options.map((o) => o.value.toLowerCase())),
+    )
+    const activeAccountUnitKeys = new Set<string>()
+    for (const u of directoryUsers) {
+      if (u.role === "admin") continue
+      const sub = (u.subUnit || "").trim().toLowerCase()
+      const uname = (u.username || "").trim().toLowerCase()
+      if (sub) activeAccountUnitKeys.add(sub)
+      if (uname) activeAccountUnitKeys.add(uname)
+    }
+    const activeUnmappedSet = new Set<string>()
+    const deletedArchivedSet = new Set<string>()
+    for (const r of submittedRecords) {
+      if (year && !r.period.includes(year)) continue
+      if (effectiveQuarter && !matchesQuarterPeriod(r.period, effectiveQuarter)) continue
+      if (!matchesActiveDocType(r)) continue
+      if (resolveOrganization(r)) continue
+      const raw = (r.subUnit || r.unit || "").trim()
+      const lower = raw.toLowerCase()
+      if (!raw || knownSet.has(lower)) continue
+      if (activeAccountUnitKeys.has(lower)) {
+        activeUnmappedSet.add(raw)
+      } else if (year) {
+        deletedArchivedSet.add(raw)
+      }
+    }
+    return {
+      groups,
+      activeUnmapped: Array.from(activeUnmappedSet).sort((a, b) =>
+        a.localeCompare(b, "id"),
+      ),
+      deletedArchived: Array.from(deletedArchivedSet).sort((a, b) =>
+        a.localeCompare(b, "id"),
+      ),
+    }
+  }, [
+    directoryVersion,
+    directoryUsers,
+    submittedRecords,
+    year,
+    effectiveQuarter,
+    active,
+    docTypeTab,
+  ])
+
+  useEffect(() => {
+    if (!initialStateLoaded || !unit || directoryVersion === 0) return
+    const valid = new Set<string>([
+      ...unitFilterBuckets.groups.flatMap((g) =>
+        g.options.map((o) => o.value.toLowerCase()),
+      ),
+      ...unitFilterBuckets.activeUnmapped.map((n) => n.toLowerCase()),
+      ...unitFilterBuckets.deletedArchived.map((n) => n.toLowerCase()),
+    ])
+    if (!valid.has(unit.trim().toLowerCase())) {
+      setUnit("")
+    }
+  }, [initialStateLoaded, unit, directoryVersion, unitFilterBuckets])
 
   const counts = (["Menunggu", "Disetujui", "Revisi"] as const).map(
     (label) => ({
@@ -813,6 +885,11 @@ export function Admin({
 
   const openVerificationQueue = () => {
     if (!onSelectMenu) return
+    pendingNavFilterRef.current = {
+      year: monitoringYear,
+      status: "Menunggu",
+      quarter: "",
+    }
     if (
       waitingYearDocs.some((r) => r.type === "Sasaran Kinerja") &&
       !waitingYearDocs.some((r) => r.type === "Laporan Triwulan")
@@ -1029,6 +1106,7 @@ export function Admin({
           if (r.type === "Laporan Triwulan") {
             const evalRows = getTriwulanDisplayRows(r, {
               periods: current.periods,
+              allRecords: current.records,
               nowMs,
             })
             for (const row of evalRows) {
@@ -1037,27 +1115,37 @@ export function Admin({
               }
             }
           }
-          const mergedLateNotes =
-            r.type === "Laporan Triwulan"
-              ? { ...(r.lateNotes ?? {}), ...lateOverrides }
-              : r.lateNotes
+          const explicitLateNotes: Record<string, LateStatus> = {}
           const nextTriwulanPrograms =
             r.type === "Laporan Triwulan" && r.triwulanPrograms
               ? r.triwulanPrograms.map((prog) => ({
                   ...prog,
                   sasaranList: prog.sasaranList.map((sas) => {
-                    const hasExplicitOverride = Object.prototype.hasOwnProperty.call(
+                    const hasNewOverride = Object.prototype.hasOwnProperty.call(
                       lateOverrides,
                       sas.id,
                     )
-                    const chosenLate = hasExplicitOverride
+                    const hasPriorAdminOverride = Boolean(
+                      sas.adminLateNote?.startsWith("Ditetapkan Admin:"),
+                    )
+                    const priorOverrideVal = hasPriorAdminOverride
+                      ? r.lateNotes?.[sas.id] ?? sas.lateStatus
+                      : undefined
+                    const chosenLate = hasNewOverride
                       ? lateOverrides[sas.id]
-                      : mergedLateNotes?.[sas.id] ??
+                      : priorOverrideVal ??
                         computedLateBySasId.get(sas.id) ??
                         sas.lateStatus
-                    const adminLateNoteValue = hasExplicitOverride
+                    if (hasNewOverride) {
+                      explicitLateNotes[sas.id] = lateOverrides[sas.id]
+                    } else if (hasPriorAdminOverride && priorOverrideVal) {
+                      explicitLateNotes[sas.id] = priorOverrideVal
+                    }
+                    const adminLateNoteValue = hasNewOverride
                       ? `Ditetapkan Admin: ${lateOverrides[sas.id]}`
-                      : sas.adminLateNote
+                      : hasPriorAdminOverride
+                        ? sas.adminLateNote
+                        : undefined
                     const pctNum = Number.parseFloat(sas.percentage || "0") || 0
                     const qCode =
                       r.period
@@ -1088,13 +1176,16 @@ export function Admin({
                   needsRevision: false,
                 }))
 
+          const nextRecordBase = { ...r }
+          delete nextRecordBase.lateNotes
           return {
-            ...r,
+            ...nextRecordBase,
             status: action,
             updatedAt: review.at,
             reviews: [...(r.reviews ?? []), review],
-            ...(mergedLateNotes && Object.keys(mergedLateNotes).length > 0
-              ? { lateNotes: mergedLateNotes }
+            ...(r.type === "Laporan Triwulan" &&
+            Object.keys(explicitLateNotes).length > 0
+              ? { lateNotes: explicitLateNotes }
               : {}),
             ...(nextTriwulanPrograms
               ? { triwulanPrograms: nextTriwulanPrograms }
@@ -1981,12 +2072,14 @@ export function Admin({
                     (r) =>
                       r.type === "Laporan Triwulan" &&
                       r.status !== "Draf" &&
+                      !r.unsubmittedClosed &&
                       r.period === `Triwulan ${qm[2]} · ${qm[1]}`,
                   )
                 : current.records.some(
                     (r) =>
                       r.type === "Sasaran Kinerja" &&
                       r.status !== "Draf" &&
+                      !r.unsubmittedClosed &&
                       r.period === `Tahun ${slotYear}`,
                   )
               const baseReset = {
@@ -2870,19 +2963,7 @@ export function Admin({
       >
         <option value="">Semua Unit</option>
         {(() => {
-          void directoryVersion
-          const groups = getUniqueUnitFilterGroups()
-          const knownSet = new Set(
-            groups.flatMap((g) => g.options.map((o) => o.value.toLowerCase())),
-          )
-          const unmappedNames = Array.from(
-            new Set(
-              submittedRecords
-                .filter((r) => !resolveOrganization(r))
-                .map((r) => (r.subUnit || r.unit || "").trim())
-                .filter((name) => name && !knownSet.has(name.toLowerCase())),
-            ),
-          )
+          const { groups, activeUnmapped, deletedArchived } = unitFilterBuckets
           return (
             <>
               {groups.map((group) => (
@@ -2894,11 +2975,20 @@ export function Admin({
                   ))}
                 </optgroup>
               ))}
-              {unmappedNames.length > 0 && (
+              {activeUnmapped.length > 0 && (
                 <optgroup label="Unit Belum Dipetakan">
-                  {unmappedNames.map((name) => (
+                  {activeUnmapped.map((name) => (
                     <option key={name} value={name}>
                       {name} (belum dipetakan)
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {deletedArchived.length > 0 && (
+                <optgroup label="Arsip Unit Dihapus">
+                  {deletedArchived.map((name) => (
+                    <option key={name} value={name}>
+                      {name} (akun dihapus)
                     </option>
                   ))}
                 </optgroup>
@@ -3589,7 +3679,7 @@ export function Admin({
                     <small className="admin-dash-kpi-note">
                       {Math.round(dashboardCoverage.percent)}% dari{" "}
                       {dashboardCoverage.expected} unit wajib lapor · TW{" "}
-                      {monitoringQuarter}
+                      {monitoringQuarter} {monitoringYear}
                       {dashboardCoverage.unmapped > 0
                         ? ` · ${dashboardCoverage.unmapped} belum terpetakan`
                         : ""}
@@ -3611,7 +3701,10 @@ export function Admin({
                       className="admin-dash-kpi-link"
                       onClick={openVerificationQueue}
                     >
-                      <span>Menunggu tinjauan SK & TW</span>
+                      <span>
+                        Menunggu tinjauan SK &amp; TW I-IV · Tahun{" "}
+                        {monitoringYear}
+                      </span>
                       <Icon name="arrow" size={13} />
                     </button>
                   </article>
@@ -3630,7 +3723,7 @@ export function Admin({
                     </strong>
                     <small className="admin-dash-kpi-note is-green">
                       {approvedYearPct}% dari {dashboardYearDocs.length} dokumen
-                      masuk ({monitoringYear})
+                      masuk (SK &amp; TW I-IV · {monitoringYear})
                     </small>
                   </article>
 
@@ -3652,7 +3745,7 @@ export function Admin({
                       {activeLateCounts.unsubmittedCount > 0
                         ? ` · ${activeLateCounts.unsubmittedCount} periode tidak terlaporkan`
                         : ""}{" "}
-                      ({monitoringYear})
+                      (SK &amp; TW I-IV · {monitoringYear})
                     </small>
                   </article>
                 </div>
@@ -3872,14 +3965,22 @@ export function Admin({
                           Dokumen Terbaru Masuk
                         </h2>
                         <p className="admin-card-subtitle">
-                          Kiriman terbaru dari unit pelapor.
+                          Kiriman terbaru SK &amp; TW I-IV · Tahun{" "}
+                          {monitoringYear}.
                         </p>
                       </div>
                       {onSelectMenu && (
                         <button
                           type="button"
                           className="admin-link-action"
-                          onClick={() => onSelectMenu("Arsip dan Rekapitulasi")}
+                          onClick={() => {
+                            pendingNavFilterRef.current = {
+                              year: monitoringYear,
+                              status: "",
+                              quarter: "",
+                            }
+                            onSelectMenu("Arsip dan Rekapitulasi")
+                          }}
                         >
                           <span>Semua</span>
                           <Icon name="arrow" size={13} />
@@ -3892,11 +3993,19 @@ export function Admin({
                           const org = resolveOrganization(record)
                           const unitCode =
                             org?.subUnit ?? record.subUnit ?? record.unit
-                          const periodShort =
+                          const recordYear =
+                            record.period.match(/\b(\d{4})\b/)?.[1] ??
+                            monitoringYear
+                          const periodShortBase =
                             record.type === "Sasaran Kinerja"
                               ? "Tahunan"
                               : record.period.split("·")[0]?.trim() ||
-                              record.period
+                                record.period
+                          const periodShort = periodShortBase.includes(
+                            recordYear,
+                          )
+                            ? periodShortBase
+                            : `${periodShortBase} ${recordYear}`
                           const statusTone =
                             record.status === "Disetujui"
                               ? "monitoring-approved"
@@ -4912,6 +5021,7 @@ export function Admin({
                 const renderTriwulanTable = () => {
                   const displayRows = getTriwulanDisplayRows(selected, {
                     periods: data.periods,
+                    allRecords: data.records,
                     nowMs,
                   })
                   const spans = computeTableMergeSpans(displayRows)
@@ -5410,9 +5520,18 @@ export function Admin({
                               </span>
                             </button>
                           </div>
+                        ) : busyAction ? (
+                          <div className="admin-review-footer-actions">
+                            <button
+                              type="button"
+                              className="admin-review-approve"
+                              disabled
+                            >
+                              <span>Menyimpan keputusan...</span>
+                            </button>
+                          </div>
                         ) : selected.status === "Disetujui" &&
-                          !selected.unsubmittedClosed &&
-                          !busyAction ? (
+                          !selected.unsubmittedClosed ? (
                           <div className="admin-review-footer-actions">
                             <button
                               type="button"

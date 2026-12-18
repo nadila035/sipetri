@@ -250,7 +250,7 @@ export function sendJson(
       res.setHeader(k, v)
     }
   }
-  res.end(JSON.stringify(payload, null, 2))
+  res.end(JSON.stringify(payload))
 }
 
 export function sendServerlessSseSnapshot(

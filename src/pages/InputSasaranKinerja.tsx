@@ -75,6 +75,7 @@ import {
 } from "../utils/notifications"
 import { parseSentAtTimestamp } from "../utils/organizations"
 import {
+  areSasaranNotesConflicting,
   normalizeOptionalNoteKey,
   normalizeStrategicGoalMatchKey,
 } from "../utils/strategicGoals"
@@ -394,11 +395,21 @@ export function InputSasaranKinerja({
       { criteria: nextCriteria, draftYear: targetYear },
       nowIso,
     )
-    if (explicitToast) {
-      const saved = await saveStateNow((current) => ({
+    const upsertClearingTombstone = (current: typeof data) => {
+      const nextDeleted = current.deletedRecordIds
+        ? { ...current.deletedRecordIds }
+        : undefined
+      if (nextDeleted && draftId in nextDeleted) {
+        delete nextDeleted[draftId]
+      }
+      return {
         ...current,
         records: upsertDraftRecord(current.records, draftRecord),
-      }))
+        ...(nextDeleted ? { deletedRecordIds: nextDeleted } : {}),
+      }
+    }
+    if (explicitToast) {
+      const saved = await saveStateNow(upsertClearingTombstone)
       if (!saved.ok) {
         notify(
           saved.error || "Gagal menyimpan draf Sasaran Kinerja ke server.",
@@ -414,10 +425,7 @@ export function InputSasaranKinerja({
       notify(explicitToast)
       return true
     }
-    setData((current) => ({
-      ...current,
-      records: upsertDraftRecord(current.records, draftRecord),
-    }))
+    setData(upsertClearingTombstone)
     stateRef.current.activeDraftId = draftId
     setActiveDraftId(draftId)
     setRevisionBaselineJson(null)
@@ -450,6 +458,11 @@ export function InputSasaranKinerja({
   }
 
   const switchYear = (nextYear: string) => {
+    setModalState(null)
+    setModalError("")
+    setDetailRow(null)
+    setPendingDeleteRow(null)
+    setPreviewOpen(false)
     const existingDraft = findDraftForYear(nextYear)
     const existingRevision = !existingDraft
       ? findRevisionForYear(nextYear)
@@ -626,17 +639,27 @@ export function InputSasaranKinerja({
       )
       return
     }
-    const matchedGoal = strategicGoals.find(
-      (g) =>
-        (row.strategicGoalId && g.id === row.strategicGoalId) ||
-        g.name.trim().toLowerCase() === row.strategicGoal.trim().toLowerCase(),
-    )
+    const findGoalForRow = (rowGoalId?: string, rowGoalName?: string) => {
+      const key = normalizeStrategicGoalMatchKey(rowGoalName, undefined, strategicGoals)
+      if (key) {
+        const byName = strategicGoals.find(
+          (g) =>
+            normalizeStrategicGoalMatchKey(g.name, undefined, strategicGoals) ===
+            key,
+        )
+        if (byName) return byName
+      }
+      return rowGoalId
+        ? strategicGoals.find((g) => g.id === rowGoalId)
+        : undefined
+    }
+    const matchedGoal = findGoalForRow(row.strategicGoalId, row.strategicGoal)
     setModalError("")
     setModalState({
       mode: "addSasaranToProgram",
       groupNumber,
       rowIndex: row.rowIndex,
-      strategicGoalId: matchedGoal?.id ?? row.strategicGoalId,
+      strategicGoalId: matchedGoal?.id ?? (row.strategicGoal.trim() ? "" : row.strategicGoalId),
       strategicGoal: matchedGoal?.name ?? row.strategicGoal,
       programName: row.programName,
       sasaranText: "",
@@ -651,18 +674,29 @@ export function InputSasaranKinerja({
       setDetailRow(row)
       return
     }
-    const matchedGoal = strategicGoals.find(
-      (g) =>
-        (row.strategicGoalId && g.id === row.strategicGoalId) ||
-        g.name.trim().toLowerCase() === row.strategicGoal.trim().toLowerCase(),
+    const editKey = normalizeStrategicGoalMatchKey(
+      row.strategicGoal,
+      undefined,
+      strategicGoals,
     )
+    const matchedGoal =
+      (editKey
+        ? strategicGoals.find(
+            (g) =>
+              normalizeStrategicGoalMatchKey(g.name, undefined, strategicGoals) ===
+              editKey,
+          )
+        : undefined) ??
+      (row.strategicGoalId
+        ? strategicGoals.find((g) => g.id === row.strategicGoalId)
+        : undefined)
     setModalError("")
     setModalState({
       mode: "edit",
       groupNumber,
       rowIndex: row.rowIndex,
       sasaranId: row.sasaranId,
-      strategicGoalId: matchedGoal?.id ?? row.strategicGoalId,
+      strategicGoalId: matchedGoal?.id ?? (row.strategicGoal.trim() ? "" : row.strategicGoalId),
       strategicGoal: matchedGoal?.name ?? row.strategicGoal,
       programName: row.programName,
       sasaranText: row.sasaranText,
@@ -778,8 +812,9 @@ export function InputSasaranKinerja({
           })()
         : -1
 
-    // Reject exact duplicate of (SS + Program Kerja + Sasaran Kinerja + Keterangan) on Tambah AND Edit;
-    // dash placeholders (hyphen, en-dash, em-dash) and empty Keterangan are treated as equivalent. Same SS with any differing field remains allowed.
+    // Reject exact duplicate of (SS + Program Kerja + Sasaran Kinerja) on Tambah AND Edit whenever
+    // Keterangan matches OR either side is empty/dash (optional Keterangan cannot bypass duplicates).
+    // Two distinct non-empty Keterangan values remain allowed; same SS with differing program/target remains allowed.
     if (goalKey && progKey && targetKey) {
       const duplicateRow = currentRows.find((existing, idx) => {
         if (modalState.mode === "edit" && idx === editIdx) {
@@ -793,12 +828,12 @@ export function InputSasaranKinerja({
           ) === goalKey &&
           norm(existing.programName) === progKey &&
           norm(existing.sasaranText) === targetKey &&
-          normalizeOptionalNoteKey(existing.keterangan) === notesKey
+          areSasaranNotesConflicting(existing.keterangan, ket)
         )
       })
       if (duplicateRow) {
         reportModalError(
-          "Baris duplikat terdeteksi: kombinasi Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan yang persis sama sudah ada. Ubah minimal salah satu isian agar tidak ganda.",
+          "Baris duplikat terdeteksi: kombinasi Sasaran Strategis, Program Kerja, dan Sasaran Kinerja yang sama dengan Keterangan sama atau kosong sudah ada. Ubah minimal salah satu isian agar tidak ganda.",
         )
         return
       }
@@ -876,7 +911,12 @@ export function InputSasaranKinerja({
 
     if (modalState.mode === "edit" && editIdx >= 0) {
       const targetRow = currentRows[editIdx]
-      const sameGoal = norm(targetRow.strategicGoal) === goalKey
+      const sameGoal =
+        normalizeStrategicGoalMatchKey(
+          targetRow.strategicGoal,
+          targetRow.strategicGoalId,
+          strategicGoals,
+        ) === goalKey
       const sameProg = norm(targetRow.programName) === progKey
       const updatedEntry: FlatSasaranInputRow = {
         criteriaId: sameGoal ? targetRow.criteriaId : undefined,
@@ -906,7 +946,12 @@ export function InputSasaranKinerja({
       modalState.rowIndex < currentRows.length
     ) {
       const baseRow = currentRows[modalState.rowIndex]
-      const sameGoal = norm(baseRow.strategicGoal) === goalKey
+      const sameGoal =
+        normalizeStrategicGoalMatchKey(
+          baseRow.strategicGoal,
+          baseRow.strategicGoalId,
+          strategicGoals,
+        ) === goalKey
       const sameProg = norm(baseRow.programName) === progKey
       const newEntry: FlatSasaranInputRow = {
         criteriaId: sameGoal ? baseRow.criteriaId : undefined,
@@ -925,7 +970,11 @@ export function InputSasaranKinerja({
         let insertAt = modalState.rowIndex + 1
         while (
           insertAt < currentRows.length &&
-          norm(currentRows[insertAt].strategicGoal) === goalKey &&
+          normalizeStrategicGoalMatchKey(
+            currentRows[insertAt].strategicGoal,
+            currentRows[insertAt].strategicGoalId,
+            strategicGoals,
+          ) === goalKey &&
           norm(currentRows[insertAt].programName) === progKey
         ) {
           insertAt += 1
@@ -995,7 +1044,7 @@ export function InputSasaranKinerja({
     }>,
   ): [number, number] | null => {
     const normVal = (val: string) => val.trim().replace(/\s+/g, " ").toLowerCase()
-    const seen = new Map<string, number>()
+    const seen = new Map<string, Array<{ rowNumber: number; ket: string }>>()
     for (const row of rows) {
       const gKey = normalizeStrategicGoalMatchKey(
         row.strategicGoal,
@@ -1005,15 +1054,17 @@ export function InputSasaranKinerja({
       const pKey = normVal(row.programName)
       const tKey = normVal(row.sasaranText)
       if (!gKey || !pKey || !tKey) continue
-      const dupKey = [
-        gKey,
-        pKey,
-        tKey,
-        normalizeOptionalNoteKey(row.keterangan),
-      ].join("||")
-      const prevRow = seen.get(dupKey)
-      if (prevRow !== undefined) return [prevRow, row.rowNumber]
-      seen.set(dupKey, row.rowNumber)
+      const coreKey = [gKey, pKey, tKey].join("||")
+      const existingList = seen.get(coreKey)
+      if (existingList) {
+        const hit = existingList.find((prev) =>
+          areSasaranNotesConflicting(prev.ket, row.keterangan),
+        )
+        if (hit) return [hit.rowNumber, row.rowNumber]
+        existingList.push({ rowNumber: row.rowNumber, ket: row.keterangan })
+      } else {
+        seen.set(coreKey, [{ rowNumber: row.rowNumber, ket: row.keterangan }])
+      }
     }
     return null
   }
@@ -1026,7 +1077,10 @@ export function InputSasaranKinerja({
       )
       return
     }
-    const dup = findDuplicatePair(flatRows)
+    const liveRows = extractFlatSasaranRows(stateRef.current.criteria).map(
+      (r, idx) => ({ ...r, rowNumber: idx + 1 }),
+    )
+    const dup = findDuplicatePair(liveRows)
     if (dup) {
       notify(
         `Baris #${dup[1]} duplikat persis dengan baris #${dup[0]} (Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan sama). Ubah atau hapus salah satu baris sebelum menyimpan draf.`,
