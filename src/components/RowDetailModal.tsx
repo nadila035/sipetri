@@ -32,7 +32,7 @@ export function RowDetailModal({
   onClose,
   children,
 }: RowDetailModalProps) {
-  useDialog(open, onClose, ".row-detail-overlay")
+  useDialog(open, onClose, ".row-detail-overlay", { animate: false })
 
   return (
     <AnimatePresence>

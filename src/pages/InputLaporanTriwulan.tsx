@@ -3,6 +3,7 @@ import type { SetStateAction } from "react"
 import { AnimatePresence, motion } from "motion/react"
 import {
   compareQuarters,
+  deadlineCutoff,
   describePeriodLockReason,
   formatDeadlineSummary,
   formatPeriodStatusTag,
@@ -93,7 +94,10 @@ import {
   markNotificationsActedForRecord,
 } from "../utils/notifications"
 import { parseSentAtTimestamp } from "../utils/organizations"
-import { resolveRecordSubmittedTimestamp } from "../utils/statusRules"
+import {
+  reconstructTriwulanProgramsFromItems,
+  resolveRecordSubmittedTimestamp,
+} from "../utils/statusRules"
 import type {
   EvidenceAttachment,
   HistoryRecord,
@@ -163,6 +167,7 @@ type RowModalState = {
   rowNumber: number
   pIdx: number
   sIdx: number
+  sasaranId: string
   rowKey: string
   strategicGoal: string
   programName: string
@@ -249,6 +254,9 @@ export function InputLaporanTriwulan({
     ? parseResumePeriod(requestedResumeRecord.period, data.quarter, data.year)
     : null
 
+  const targetInitYear = requestedPeriod?.year ?? data.year
+  const targetInitQuarter = requestedPeriod?.quarter ?? data.quarter
+
   const resumeRecord =
     requestedResumeRecord &&
       (!requestedResumePeriod ||
@@ -258,7 +266,7 @@ export function InputLaporanTriwulan({
         ))
       ? requestedResumeRecord
       : !resumeDraftId
-        ? findDraftForPeriod(data.year, data.quarter)
+        ? findDraftForPeriod(targetInitYear, targetInitQuarter)
         : undefined
 
   const initialPeriod = requestedPeriod
@@ -302,6 +310,8 @@ export function InputLaporanTriwulan({
         year: initialPeriod.year,
         quarter: initialPeriod.quarter,
         unitCode: subUnit,
+        periods: data.periods,
+        nowMs,
       })
     }
     return base
@@ -345,6 +355,7 @@ export function InputLaporanTriwulan({
       if (!evidencePreview && !confirmRemoveEvidence) closeRowModal()
     },
     ".triwulan-row-modal-overlay",
+    { animate: false },
   )
 
   useDialog(
@@ -386,11 +397,13 @@ export function InputLaporanTriwulan({
         year,
         quarter,
         unitCode: subUnit,
+        periods: data.periods,
+        nowMs,
       })
       stateRef.current.programs = synced
       return synced
     })
-  }, [prereq.approvedRecord, data.records, year, quarter, subUnit])
+  }, [prereq.approvedRecord, data.records, data.periods, year, quarter, subUnit, nowMs])
 
   const priorTimeline = useMemo(
     () => collectPriorQuarterTimeline(data.records, year, subUnit, quarter),
@@ -451,6 +464,8 @@ export function InputLaporanTriwulan({
   const prepareProgramsForRecord = (
     list: TriwulanProgramItem[],
     currentQuarter: string,
+    targetYear = year,
+    evalNowMs = nowMs,
   ): TriwulanProgramItem[] =>
     list.map((prog) => ({
       ...prog,
@@ -464,7 +479,7 @@ export function InputLaporanTriwulan({
         const hasStartedEarly = Boolean(
           sas.stage.trim() ||
           sas.realization.trim() ||
-          (sas.percentage.trim() && Number(sas.percentage) > 0),
+          (sas.percentage.trim() && (parsePercentValue(sas.percentage) ?? 0) > 0),
         )
         if (isFuture && !hasStartedEarly && !sas.isLockedCompleted) {
           return {
@@ -476,8 +491,15 @@ export function InputLaporanTriwulan({
             lateStatus: "Tepat Waktu",
           }
         }
-        const pctNum = Number.parseFloat(sas.percentage || "0") || 0
-        const targetPeriod = data.periods[`${year}-${targetQ}`]
+        const pctNum = parsePercentValue(sas.percentage) ?? 0
+        const targetPeriod = data.periods[`${targetYear}-${targetQ}`]
+        const manualPrior =
+          latestSubmittedPeriodRecord &&
+          !latestSubmittedPeriodRecord.unsubmittedClosed &&
+          latestSubmittedPeriodRecord.period ===
+            `Triwulan ${currentQuarter} · ${targetYear}`
+            ? latestSubmittedPeriodRecord
+            : null
         const lateStatus = computeLateStatus({
           currentQuarter,
           targetQuarter: targetQ,
@@ -488,13 +510,12 @@ export function InputLaporanTriwulan({
           originalDeadline: resolveEffectiveOriginalDeadline(targetPeriod),
           submittedAtMs:
             currentQuarter === targetQ && !sas.isLockedCompleted
-              ? (resolveRecordSubmittedTimestamp(latestSubmittedPeriodRecord) ??
-                nowMs)
+              ? (resolveRecordSubmittedTimestamp(manualPrior) ?? evalNowMs)
               : null,
-          nowMs,
+          nowMs: evalNowMs,
           isTargetPeriodClosed:
             Boolean(targetPeriod) &&
-            isPeriodClosedForOverdue(targetPeriod, nowMs),
+            isPeriodClosedForOverdue(targetPeriod, evalNowMs),
         })
         return {
           ...sas,
@@ -515,6 +536,7 @@ export function InputLaporanTriwulan({
     const normalizedPrograms = prepareProgramsForRecord(
       snapshot.programs,
       snapshot.quarter,
+      snapshot.year,
     )
     return {
       id: draftId,
@@ -534,12 +556,12 @@ export function InputLaporanTriwulan({
     }
   }
 
-  const persistDraftImmediate = (
+  const persistDraftImmediate = async (
     nextPrograms: TriwulanProgramItem[],
     targetYear = stateRef.current.year,
     targetQuarter = stateRef.current.quarter,
     toastMessage?: string,
-  ) => {
+  ): Promise<boolean> => {
     const nowIso = new Date().toISOString()
     const draftId =
       stateRef.current.activeDraftId ??
@@ -555,6 +577,26 @@ export function InputLaporanTriwulan({
       { programs: nextPrograms, quarter: targetQuarter, year: targetYear },
       nowIso,
     )
+    if (toastMessage) {
+      const saved = await saveStateNow((current) => ({
+        ...current,
+        records: upsertDraftRecord(current.records, draftRecord),
+      }))
+      if (!saved.ok) {
+        notify(
+          saved.error || "Gagal menyimpan draf laporan triwulan ke server.",
+          "error",
+        )
+        return false
+      }
+      stateRef.current.activeDraftId = draftId
+      setActiveDraftId(draftId)
+      setLastSavedAt(nowIso)
+      setLastModifiedAt(nowIso)
+      setDirtyWithoutDraft(false)
+      notify(toastMessage)
+      return true
+    }
     setData((current) => ({
       ...current,
       records: upsertDraftRecord(current.records, draftRecord),
@@ -564,9 +606,7 @@ export function InputLaporanTriwulan({
     setLastSavedAt(nowIso)
     setLastModifiedAt(nowIso)
     setDirtyWithoutDraft(false)
-    if (toastMessage) {
-      notify(toastMessage)
-    }
+    return true
   }
 
   const setPrograms = (update: SetStateAction<TriwulanProgramItem[]>) => {
@@ -621,6 +661,8 @@ export function InputLaporanTriwulan({
         year: nextYear,
         quarter: nextQuarter,
         unitCode: subUnit,
+        periods: data.periods,
+        nowMs,
       })
       : basePrograms
 
@@ -672,7 +714,14 @@ export function InputLaporanTriwulan({
   const lastActivePeriodKeyRef = useRef(activePeriodKey)
   useEffect(() => {
     if (lastActivePeriodKeyRef.current === activePeriodKey) return
-    if (modalState || (activeDraftId === null && dirtyWithoutDraft)) return
+    if (
+      modalState ||
+      confirmInfo ||
+      submitting ||
+      (activeDraftId === null && dirtyWithoutDraft)
+    ) {
+      return
+    }
     lastActivePeriodKeyRef.current = activePeriodKey
     if (data.year === year && data.quarter === quarter) return
     // Item 17: Hanya otomatis berpindah jika periode tujuan benar-benar terbuka untuk pelaporan TW
@@ -682,7 +731,7 @@ export function InputLaporanTriwulan({
       `Admin mengaktifkan Triwulan ${data.quarter} Tahun ${data.year}. Lembar kerja disesuaikan otomatis.`,
       "info",
     )
-  }, [activePeriodKey, modalState, dirtyWithoutDraft, activeDraftId, data.periods, nowMs])
+  }, [activePeriodKey, modalState, confirmInfo, submitting, dirtyWithoutDraft, activeDraftId, data.periods, nowMs])
 
   const latestSubmittedPeriodRecord = useMemo(() => {
     const matches = data.records.filter(
@@ -768,6 +817,8 @@ export function InputLaporanTriwulan({
         year,
         quarter,
         unitCode: subUnit,
+        periods: data.periods,
+        nowMs,
       })
       : revPrograms
     setProgramsState(synced)
@@ -902,11 +953,19 @@ export function InputLaporanTriwulan({
     }
     if (
       isPeriodSubmittedReadonly &&
-      latestSubmittedPeriodRecord?.triwulanPrograms?.length
+      latestSubmittedPeriodRecord &&
+      (latestSubmittedPeriodRecord.triwulanPrograms?.length ||
+        latestSubmittedPeriodRecord.items?.length)
     ) {
-      const normalized = normalizeTriwulanPrograms(
-        latestSubmittedPeriodRecord.triwulanPrograms,
-      )
+      const normalized = latestSubmittedPeriodRecord.triwulanPrograms?.length
+        ? normalizeTriwulanPrograms(
+            latestSubmittedPeriodRecord.triwulanPrograms,
+          )
+        : reconstructTriwulanProgramsFromItems(
+            latestSubmittedPeriodRecord,
+            year,
+            quarter,
+          )
       const submittedMs = resolveRecordSubmittedTimestamp(
         latestSubmittedPeriodRecord,
       )
@@ -953,7 +1012,7 @@ export function InputLaporanTriwulan({
             submittedAtMs:
               quarter === targetQ && !sas.isLockedCompleted
                 ? (resolveRecordSubmittedTimestamp(
-                    latestSubmittedPeriodRecord,
+                    hasManualSubmission ? latestSubmittedPeriodRecord : null,
                   ) ?? nowMs)
                 : null,
             nowMs,
@@ -1022,9 +1081,9 @@ export function InputLaporanTriwulan({
         if (row.sasaran.isLockedCompleted || row.isFutureScheduled) return false
       } else if (gridFilter === "late") {
         if (
-          row.sasaran.lateStatus !== "Terlambat" &&
-          row.sasaran.lateStatus !== "Pencapaian Terlambat" &&
-          row.sasaran.lateStatus !== "Tidak Terselesaikan"
+          isRowFullyDone(row.sasaran) ||
+          (row.sasaran.lateStatus !== "Terlambat" &&
+            row.sasaran.lateStatus !== "Tidak Terselesaikan")
         ) {
           return false
         }
@@ -1081,10 +1140,12 @@ export function InputLaporanTriwulan({
     setModalError("")
     setPendingRemovedEvidenceIds([])
     setConfirmClearObstaclesAt100(false)
+    setConfirmRemoveEvidence(false)
     setModalState({
       rowNumber: row.rowNumber,
       pIdx: row.pIdx,
       sIdx: row.sIdx,
+      sasaranId: s.id,
       rowKey: triwulanRowKey(s, {
         program: displayPrograms[row.pIdx]?.program ?? row.programName,
         strategicGoal: displayPrograms[row.pIdx]?.strategicGoal,
@@ -1128,13 +1189,14 @@ export function InputLaporanTriwulan({
     setUploadingEvidence(true)
     setModalError("")
     try {
-      const dataBase64 = await new Promise<string>((resolve, reject) => {
+      const rawDataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader()
         reader.onload = () => resolve(String(reader.result || ""))
         reader.onerror = () =>
           reject(new Error("Gagal membaca berkas dari perangkat Anda."))
         reader.readAsDataURL(file)
       })
+      const dataBase64 = rawDataUrl.replace(/^data:[^;]*;base64,/i, "")
       const res = await fetch("/api/evidence", {
         method: "POST",
         credentials: "include",
@@ -1155,6 +1217,12 @@ export function InputLaporanTriwulan({
           body?.error || "Gagal mengunggah berkas bukti ke server.",
         )
         return
+      }
+      const replacedId = modalState.evidenceFile?.id
+      if (replacedId && replacedId !== body.attachment.id) {
+        setPendingRemovedEvidenceIds((prev) =>
+          prev.includes(replacedId) ? prev : [...prev, replacedId],
+        )
       }
       setModalState((prev) =>
         prev
@@ -1194,8 +1262,8 @@ export function InputLaporanTriwulan({
     )
   }
 
-  const applyRowModal = (action: "saveDraft" | "apply") => {
-    if (!modalState) return
+  const applyRowModal = async (action: "saveDraft" | "apply") => {
+    if (!modalState || uploadingEvidence) return
     if (isPeriodPermanentlyClosed) {
       notify(
         `${lockReason} Pilih periode yang sedang dibuka untuk memperbarui progres.`,
@@ -1287,8 +1355,9 @@ export function InputLaporanTriwulan({
       originalDeadline: resolveEffectiveOriginalDeadline(modalTargetPeriod),
       submittedAtMs:
         quarter === modalState.targetQuarter
-          ? (resolveRecordSubmittedTimestamp(latestSubmittedPeriodRecord) ??
-            nowMs)
+          ? (resolveRecordSubmittedTimestamp(
+              hasManualSubmission ? latestSubmittedPeriodRecord : null,
+            ) ?? nowMs)
           : null,
       nowMs,
       isTargetPeriodClosed:
@@ -1297,12 +1366,21 @@ export function InputLaporanTriwulan({
     })
 
     const nowIso = new Date().toISOString()
-    const nextPrograms = programs.map((prog, pIdx) => {
-      if (pIdx !== modalState.pIdx) return prog
+    const basePrograms = stateRef.current.programs
+    const hasSasaranIdMatch =
+      Boolean(modalState.sasaranId) &&
+      basePrograms.some((p) =>
+        p.sasaranList.some((s) => s.id === modalState.sasaranId),
+      )
+    const nextPrograms = basePrograms.map((prog, pIdx) => {
+      if (!hasSasaranIdMatch && pIdx !== modalState.pIdx) return prog
       return {
         ...prog,
         sasaranList: prog.sasaranList.map((sas, sIdx) => {
-          if (sIdx !== modalState.sIdx) return sas
+          const isMatch = hasSasaranIdMatch
+            ? sas.id === modalState.sasaranId
+            : pIdx === modalState.pIdx && sIdx === modalState.sIdx
+          if (!isMatch) return sas
           return {
             ...sas,
             stage: modalState.stage.trim(),
@@ -1322,29 +1400,34 @@ export function InputLaporanTriwulan({
       }
     })
 
-    if (pendingRemovedEvidenceIds.length > 0) {
-      for (const removedId of pendingRemovedEvidenceIds) {
-        if (removedId !== modalState.evidenceFile?.id) {
-          fetch(`/api/evidence/${encodeURIComponent(removedId)}`, {
-            method: "DELETE",
-            credentials: "include",
-          }).catch(() => {})
-        }
-      }
-    }
-
-    setPrograms(nextPrograms)
+    const idsToDelete = pendingRemovedEvidenceIds.filter(
+      (id) => id && id !== modalState.evidenceFile?.id,
+    )
     const isEditingRevision = latestSubmittedPeriodRecord?.status === "Revisi"
-    persistDraftImmediate(
+    const ok = await persistDraftImmediate(
       nextPrograms,
-      year,
-      quarter,
+      stateRef.current.year,
+      stateRef.current.quarter,
       action === "saveDraft"
         ? "Draf progres baris berhasil disimpan."
         : isEditingRevision
           ? "Perubahan baris tersimpan. Klik Kirim Ulang Laporan untuk masuk ke antrean Admin."
           : "Progres baris berhasil disimpan ke draf.",
     )
+    if (!ok) {
+      setModalError(
+        "Gagal menyimpan perubahan baris ke server. Periksa koneksi lalu coba lagi.",
+      )
+      return
+    }
+    stateRef.current = { ...stateRef.current, programs: nextPrograms }
+    setProgramsState(nextPrograms)
+    for (const removedId of idsToDelete) {
+      fetch(`/api/evidence/${encodeURIComponent(removedId)}`, {
+        method: "DELETE",
+        credentials: "include",
+      }).catch(() => {})
+    }
     closeRowModal()
   }
 
@@ -1352,17 +1435,17 @@ export function InputLaporanTriwulan({
 
   const saveDraft = () => {
     if (!prereq.canAccessTriwulan) return
-    if (isLockedForNewInput) {
+    if (isPeriodPermanentlyClosed) {
       notify(
         `${lockReason} Pilih periode yang sedang dibuka untuk menyimpan laporan.`,
         "error",
       )
       return
     }
-    persistDraftImmediate(
-      programs,
-      year,
-      quarter,
+    void persistDraftImmediate(
+      stateRef.current.programs,
+      stateRef.current.year,
+      stateRef.current.quarter,
       activeDraftId
         ? "Draf laporan triwulan berhasil diperbarui."
         : "Draf laporan triwulan disimpan. Simpan otomatis kini aktif.",
@@ -1434,7 +1517,12 @@ export function InputLaporanTriwulan({
     const nowDate = new Date()
     const nowIso = nowDate.toISOString()
     const sentAt = nowDate.toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })
-    const finalPrograms = prepareProgramsForRecord(programs, quarter)
+    const finalPrograms = prepareProgramsForRecord(
+      stateRef.current.programs,
+      quarter,
+      year,
+      nowDate.getTime(),
+    )
     const lateNotesMap: Record<string, NonNullable<TriwulanSasaranItem["lateStatus"]>> = {}
     for (const p of finalPrograms) {
       for (const s of p.sasaranList) {
@@ -1516,9 +1604,51 @@ export function InputLaporanTriwulan({
     })
 
     let saved: { ok: boolean; error?: string }
+    let blockError = ""
     try {
       saved = await saveStateNow(
         (current) => {
+          blockError = ""
+          const livePeriod = current.periods[`${year}-${quarter}`]
+          const livePeriodState = getPeriodState(livePeriod, nowDate.getTime())
+          const liveRevision = current.records.find(
+            (r) =>
+              r.type === "Laporan Triwulan" &&
+              r.status === "Revisi" &&
+              r.period === submittedRecord.period &&
+              recordMatchesUnitCode(r, subUnit),
+          )
+          const liveIsCancelledValidation = Boolean(
+            liveRevision?.reviews?.length &&
+              liveRevision.reviews[liveRevision.reviews.length - 1]?.actor?.includes(
+                "Batal Validasi",
+              ),
+          )
+          if (!livePeriodState.canSubmit && !liveIsCancelledValidation) {
+            blockError = `${describePeriodLockReason(
+              livePeriod,
+              `Triwulan ${quarter} Tahun ${year}`,
+              nowDate.getTime(),
+            )} Hubungi Admin untuk membuka periode.`
+            return current
+          }
+          const blockingExisting = current.records.find(
+            (r) =>
+              r.type === "Laporan Triwulan" &&
+              r.period === submittedRecord.period &&
+              recordMatchesUnitCode(r, subUnit) &&
+              ((r.unsubmittedClosed && r.status === "Disetujui") ||
+                (!r.unsubmittedClosed &&
+                  (r.status === "Menunggu" || r.status === "Disetujui"))),
+          )
+          if (blockingExisting) {
+            blockError = blockingExisting.unsubmittedClosed
+              ? `Triwulan ${quarter} Tahun ${year} sudah ditetapkan Tidak Terlaporkan dan disahkan.`
+              : blockingExisting.status === "Disetujui"
+                ? `Laporan Triwulan ${quarter} Tahun ${year} sudah berstatus Sudah Dilaporkan.`
+                : `Laporan Triwulan ${quarter} Tahun ${year} sudah terkirim dan sedang menunggu verifikasi Admin.`
+            return current
+          }
           const droppedIds: Record<string, string> = {}
           const remaining = current.records.filter((r) => {
             const shouldDrop =
@@ -1582,6 +1712,10 @@ export function InputLaporanTriwulan({
       setConfirmInfo(null)
     }
 
+    if (blockError) {
+      notify(blockError, "error")
+      return false
+    }
     if (!saved.ok) {
       notify(
         saved.error ||
@@ -1723,11 +1857,14 @@ export function InputLaporanTriwulan({
   const previewRecord = previewOpen
     ? isPeriodSubmittedReadonly && latestSubmittedPeriodRecord
       ? latestSubmittedPeriodRecord
-      : buildDraft(
-        activeDraftId ?? "PRATINJAU-SEMENTARA",
-        { programs, quarter, year },
-        lastModifiedAt,
-      )
+      : {
+          ...buildDraft(
+            activeDraftId ?? "PRATINJAU-SEMENTARA",
+            { programs: displayPrograms, quarter, year },
+            lastModifiedAt,
+          ),
+          ...(isClosedWithoutSubmission ? { unsubmittedClosed: true } : {}),
+        }
     : null
 
   return (
@@ -2132,7 +2269,7 @@ export function InputLaporanTriwulan({
                           const isRowReadonly =
                             isLocked ||
                             isPeriodSubmittedReadonly ||
-                            isLockedForNewInput
+                            isPeriodPermanentlyClosed
                           const rowInvalid =
                             !isPeriodSubmittedReadonly &&
                             attempted &&
@@ -2155,14 +2292,7 @@ export function InputLaporanTriwulan({
                             ? 0
                             : Math.max(
                               0,
-                              Math.min(
-                                100,
-                                Number(
-                                  s.percentage.trim()
-                                    ? s.percentage.replace("%", "")
-                                    : "0",
-                                ) || 0,
-                              ),
+                              Math.min(100, parsePercentValue(s.percentage) ?? 0),
                             )
                           const pctText = isClosedWithoutSubmission
                             ? "0%"
@@ -2324,7 +2454,7 @@ export function InputLaporanTriwulan({
                                 <div className="notes-stack">
                                   {isClosedWithoutSubmission ? (
                                     <span className="late-status-text is-overdue">
-                                      Periode sudah tutup
+                                      Tidak Terlaporkan
                                     </span>
                                   ) : (
                                     <>
@@ -2874,7 +3004,17 @@ export function InputLaporanTriwulan({
                 })()}
 
                 {!modalState.isLockedCompleted &&
-                  compareQuarters(quarter, modalState.targetQuarter) > 0 && (
+                  (() => {
+                    const cmp = compareQuarters(quarter, modalState.targetQuarter)
+                    const origDeadline = resolveEffectiveOriginalDeadline(
+                      data.periods[`${year}-${modalState.targetQuarter}`],
+                    )
+                    const pastSameQuarterOrig =
+                      cmp === 0 &&
+                      Boolean(origDeadline) &&
+                      nowMs > deadlineCutoff(origDeadline)
+                    return cmp > 0 || pastSameQuarterOrig
+                  })() && (
                     <div className="carryover-modal-callout" role="status">
                       <Icon name="alert" size={17} />
                       <div>
@@ -3349,10 +3489,7 @@ export function InputLaporanTriwulan({
               type="button"
               className="overlay-close"
               aria-label="Tutup jendela pengisian"
-              onClick={() => {
-                setModalState(null)
-                setModalError("")
-              }}
+              onClick={closeRowModal}
             />
           </motion.div>
         )}
@@ -3365,15 +3502,22 @@ export function InputLaporanTriwulan({
         {...(() => {
           if (!detailRow) return {}
           const s = detailRow.sasaran
-          const pct = Number(s.percentage.replace("%", "")) || 0
+          const pct = parsePercentValue(s.percentage) ?? 0
           const hasPartial = Boolean(
             s.stage.trim() || s.realization.trim() || pct > 0,
           )
           let label = "Belum Diisi"
           let tone: RowDetailStatusTone = "idle"
-          if (s.isLockedCompleted) {
-            label = `Selesai di Triwulan ${s.completedInQuarter ?? ""}`.trim()
-            tone = "approved"
+          if (isClosedWithoutSubmission) {
+            label = "Tidak Terlaporkan"
+            tone = "late"
+          } else if (s.isLockedCompleted) {
+            label =
+              s.lateStatus === "Pencapaian Terlambat"
+                ? `Selesai Terlambat di Triwulan ${s.completedInQuarter ?? ""}`.trim()
+                : `Selesai di Triwulan ${s.completedInQuarter ?? ""}`.trim()
+            tone =
+              s.lateStatus === "Pencapaian Terlambat" ? "late" : "approved"
           } else if (pct >= 100 && s.lateStatus === "Pencapaian Terlambat") {
             label = "Selesai Terlambat (100%)"
             tone = "late"

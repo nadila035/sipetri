@@ -155,6 +155,16 @@ export function getPeriodState(
   }
 
   if (!period.open) {
+    const origDeadline = period.originalDeadline?.trim() ?? ""
+    const origCutoff = origDeadline ? deadlineCutoff(origDeadline) : NaN
+    if (!period.closedByAdmin && Number.isFinite(origCutoff) && now > origCutoff && !hasDeadline) {
+      return {
+        status: "expired",
+        canSubmit: false,
+        startAt: parsedStart,
+        deadlineAt: origCutoff,
+      }
+    }
     if (!period.closedByAdmin && !hasStart && !hasDeadline) {
       return {
         status: "unscheduled",
@@ -237,6 +247,13 @@ export function isPeriodClosedForOverdue(
       if (Number.isFinite(cutoff) && now > cutoff) return true
     }
     return false
+  }
+  if (!period.open) {
+    const origDeadline = period.originalDeadline?.trim() ?? ""
+    if (origDeadline) {
+      const cutoff = deadlineCutoff(origDeadline)
+      if (Number.isFinite(cutoff) && now > cutoff) return true
+    }
   }
   return false
 }
@@ -358,15 +375,26 @@ export function formatPeriodCardStatusNote(
   const startStr = period?.startDate?.trim() ?? ""
   const deadlineStr = period?.deadline?.trim() ?? ""
   const origStr = period?.originalDeadline?.trim() ?? ""
+  const origCutoff = origStr ? deadlineCutoff(origStr) : NaN
   const hasDistinctOrig = Boolean(origStr && origStr !== deadlineStr)
+  const isSusulan = Boolean(
+    origStr &&
+      (!deadlineStr ||
+        deadlineStr > origStr ||
+        (Number.isFinite(origCutoff) && now > origCutoff)),
+  )
 
   if (state.status === "open") {
     if (deadlineStr) {
-      return hasDistinctOrig
+      return hasDistinctOrig && isSusulan
         ? `Dibuka (Susulan) · s.d. ${formatJakartaDate(deadlineStr)}`
         : `Dibuka · s.d. ${formatJakartaDate(deadlineStr)}`
     }
-    if (origStr) return `Dibuka (Susulan) · Asli ${formatJakartaDate(origStr)}`
+    if (origStr) {
+      return Number.isFinite(origCutoff) && now > origCutoff
+        ? `Dibuka (Susulan) · Asli ${formatJakartaDate(origStr)}`
+        : `Dibuka · Tenggat asli ${formatJakartaDate(origStr)}`
+    }
     if (startStr) return `Dibuka · Mulai ${formatJakartaDate(startStr)}`
     return "Dibuka · Tanpa batas tanggal"
   }
@@ -377,6 +405,9 @@ export function formatPeriodCardStatusNote(
   }
   if (state.status === "expired") {
     const shown = deadlineStr || origStr
+    if (shown && origStr && deadlineStr && origStr !== deadlineStr) {
+      return `Lewat Tenggat · ${formatJakartaDate(deadlineStr)} (Asli ${formatJakartaDate(origStr)})`
+    }
     return shown
       ? `Lewat Tenggat · ${formatJakartaDate(shown)}`
       : "Lewat Tenggat"
@@ -555,14 +586,29 @@ export function getDeadlineCardModel(
 
     const origStr = period?.originalDeadline?.trim() ?? ""
     if (origStr && parseJakartaDateParts(origStr)) {
-      return {
-        title: "Batas pengumpulan",
-        headline: formatJakartaDate(origStr),
-        countdownHighlight: "",
-        countdownSuffix: "Dibuka susulan · Lewat tenggat asli",
-        progressPercent: 100,
-        tone: "expired",
-      }
+      const origCutoff = deadlineCutoff(origStr)
+      const isPastOrig = Number.isFinite(origCutoff) && now > origCutoff
+      const origParts = parseJakartaDateParts(origStr)!
+      const origDayMs = Date.UTC(origParts.year, origParts.month - 1, origParts.day)
+      const daysUntilOrig = Math.round((origDayMs - todayMs) / 86_400_000)
+      return isPastOrig
+        ? {
+            title: "Batas pengumpulan",
+            headline: formatJakartaDate(origStr),
+            countdownHighlight: "",
+            countdownSuffix: "Dibuka susulan · Lewat tenggat asli",
+            progressPercent: 100,
+            tone: "expired",
+          }
+        : {
+            title: "Batas pengumpulan",
+            headline: formatJakartaDate(origStr),
+            countdownHighlight:
+              daysUntilOrig > 0 ? String(daysUntilOrig) : "Hari ini",
+            countdownSuffix: `${daysUntilOrig > 0 ? "hari lagi" : "batas terakhir"} · Tenggat asli`,
+            progressPercent: 0,
+            tone: "open",
+          }
     }
 
     return {
@@ -596,16 +642,28 @@ export function getDeadlineCardModel(
   }
 
   if (state.status === "expired") {
+    const origStr = period?.originalDeadline?.trim() ?? ""
+    const effectiveStr = deadlineStr || origStr
+    const effectiveParts = effectiveStr ? parseJakartaDateParts(effectiveStr) : null
+    const effectiveDayMs = effectiveParts
+      ? Date.UTC(effectiveParts.year, effectiveParts.month - 1, effectiveParts.day)
+      : null
     const daysPassed =
-      daysUntilDeadline !== null ? Math.max(0, Math.abs(daysUntilDeadline)) : 0
+      effectiveDayMs !== null
+        ? Math.max(0, Math.round((todayMs - effectiveDayMs) / 86_400_000))
+        : 0
+    const origSuffix =
+      origStr && deadlineStr && origStr !== deadlineStr
+        ? ` · Tenggat asli ${formatJakartaDate(origStr)}`
+        : ""
     return {
       title: "Batas pengumpulan",
       headline:
-        deadlineStr && state.deadlineAt !== null
-          ? formatJakartaDate(deadlineStr)
+        effectiveStr && state.deadlineAt !== null
+          ? formatJakartaDate(effectiveStr)
           : "Tenggat berakhir",
       countdownHighlight: daysPassed > 0 ? String(daysPassed) : "Berakhir",
-      countdownSuffix: daysPassed > 0 ? "hari lewat tenggat" : "hari ini",
+      countdownSuffix: `${daysPassed > 0 ? "hari lewat tenggat" : "hari ini"}${origSuffix}`,
       progressPercent: 100,
       tone: "expired",
     }

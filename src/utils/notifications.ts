@@ -248,7 +248,8 @@ export function acknowledgeStoredNotifications(
   unitKey?: string | null,
 ): AppNotification[] {
   const targetSet = ids === "all" ? null : new Set(ids)
-  const cleanUnit = (unitKey ?? "").trim()
+  const rawUnit = (unitKey ?? "").trim()
+  const cleanUnit = rawUnit ? (getOrganizationNode(rawUnit)?.id ?? rawUnit) : ""
   const cleanActor = acknowledgedBy.trim() || "Staf Unit"
   return (list ?? []).map((item) => {
     if (item.recipient !== recipient) return item
@@ -256,7 +257,9 @@ export function acknowledgeStoredNotifications(
     if (cleanUnit && isMultiUnitBroadcastNotification(item)) {
       const prevUnits = Array.isArray(item.readByUnits) ? item.readByUnits : []
       const nextReadByUnits = prevUnits.some(
-        (u) => u.toLowerCase() === cleanUnit.toLowerCase(),
+        (u) =>
+          (getOrganizationNode(u)?.id ?? u).trim().toLowerCase() ===
+          cleanUnit.toLowerCase(),
       )
         ? prevUnits
         : [...prevUnits, cleanUnit]
@@ -365,6 +368,9 @@ export function resolveTargetUnitsForScope({
   quarter,
   periods = {},
   specificUnits = [],
+  activeYear,
+  deletedYears,
+  nowMs,
 }: {
   scope: NotificationTargetScope
   records: HistoryRecord[]
@@ -372,6 +378,9 @@ export function resolveTargetUnitsForScope({
   quarter: string
   periods?: Record<string, Period>
   specificUnits?: string[]
+  activeYear?: string
+  deletedYears?: string[]
+  nowMs?: number
 }): string[] {
   if (scope === "all") {
     return reportingUnits.map((u) => u.subUnit)
@@ -381,7 +390,10 @@ export function resolveTargetUnitsForScope({
       records,
       periods,
       year,
+      activeYear: activeYear ?? year,
       activeQuarter: quarter,
+      deletedYears,
+      nowMs,
     }).filter(
       (item) =>
         item.realStatus !== "Selesai Terlambat" &&

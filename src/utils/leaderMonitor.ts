@@ -6,6 +6,7 @@ import {
 import { formatUpdatedAtLabel } from "./drafts.ts"
 import {
   formatStatusLabel,
+  isPeriodClosedForOverdue,
   type Period,
 } from "./workflow.ts"
 import {
@@ -271,6 +272,9 @@ export function computeLeaderMonitoringSummary({
   quarter,
   ownerSubUnit,
   monitoredSubUnits,
+  activeYear,
+  activeQuarter,
+  deletedYears,
   nowMs = Date.now(),
 }: {
   records: HistoryRecord[]
@@ -279,6 +283,9 @@ export function computeLeaderMonitoringSummary({
   quarter: string
   ownerSubUnit: string
   monitoredSubUnits: string[]
+  activeYear?: string
+  activeQuarter?: string
+  deletedYears?: string[]
   nowMs?: number
 }): LeaderMonitoringSummary {
   const canonicalOwner =
@@ -339,7 +346,7 @@ export function computeLeaderMonitoringSummary({
     if (!isInstitutionWide && !descendantSet.has(unitKey.trim().toLowerCase())) {
       continue
     }
-    const dedupeKey = `${unitKey}::${record.type}::${record.period}`
+    const dedupeKey = `${unitKey.trim().toLowerCase()}::${record.type}::${record.period}`
     const existing = yearDocMap.get(dedupeKey)
     const recTs =
       (record.updatedAt ? Date.parse(record.updatedAt) : 0) ||
@@ -348,7 +355,7 @@ export function computeLeaderMonitoringSummary({
       ? (existing.updatedAt ? Date.parse(existing.updatedAt) : 0) ||
         parseSentAtTimestamp(existing.sentAt)
       : -1
-    if (!existing || recTs >= prevTs) {
+    if (!existing || recTs > prevTs) {
       yearDocMap.set(dedupeKey, record)
     }
   }
@@ -366,8 +373,9 @@ export function computeLeaderMonitoringSummary({
       records,
       periods,
       year,
-      activeYear: year,
-      activeQuarter: quarter,
+      activeYear: activeYear ?? year,
+      activeQuarter: activeQuarter ?? quarter,
+      deletedYears,
       sessionSubUnits: isInstitutionWide ? undefined : monitoredSubUnits,
       excludeDraftForSubUnits: monitoredSubUnits,
       nowMs,
@@ -393,12 +401,16 @@ export function buildLeaderMonitoringCsv({
   year,
   quarter,
   ownerSubUnit,
+  periods,
+  nowMs = Date.now(),
 }: {
   scopedUnits: ReportingUnitEntry[]
   yearDocs: HistoryRecord[]
   year: string
   quarter: string
   ownerSubUnit: string
+  periods?: Record<string, Period>
+  nowMs?: number
 }): { csvContent: string; filename: string; unitCount: number } {
   const quarterLabels = ["I", "II", "III", "IV"] as const
   const csvEscape = (val: string | number) => {
@@ -417,12 +429,18 @@ export function buildLeaderMonitoringCsv({
       return code === subUnit && rec.type === type && rec.period === periodStr
     })
 
-  const formatCellStatus = (rec?: HistoryRecord) =>
-    !rec
-      ? "Belum Melapor"
-      : rec.status === "Revisi"
-        ? "Perlu Revisi"
-        : formatStatusLabel(rec.status)
+  const formatCellStatus = (rec?: HistoryRecord, qKey?: string) => {
+    if (!rec) {
+      if (qKey && periods && isPeriodClosedForOverdue(periods[`${year}-${qKey}`], nowMs)) {
+        return "Tidak Terlaporkan"
+      }
+      return "Belum Melapor"
+    }
+    if (rec.unsubmittedClosed) return "Tidak Terlaporkan"
+    return rec.status === "Revisi"
+      ? "Perlu Revisi"
+      : formatStatusLabel(rec.status)
+  }
 
   const header = [
     "No",
@@ -463,7 +481,7 @@ export function buildLeaderMonitoringCsv({
       u.subUnit,
       u.name,
       formatCellStatus(sk),
-      ...qDocs.map(formatCellStatus),
+      ...qDocs.map((doc, i) => formatCellStatus(doc, quarterLabels[i])),
       latestSent?.sentAt ?? "-",
     ]
   })

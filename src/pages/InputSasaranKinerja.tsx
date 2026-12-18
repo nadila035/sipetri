@@ -74,6 +74,10 @@ import {
   markNotificationsActedForRecord,
 } from "../utils/notifications"
 import { parseSentAtTimestamp } from "../utils/organizations"
+import {
+  normalizeOptionalNoteKey,
+  normalizeStrategicGoalMatchKey,
+} from "../utils/strategicGoals"
 import type { CriteriaItem, HistoryRecord, NotifyFn } from "../types"
 
 type InputSasaranKinerjaProps = {
@@ -200,6 +204,7 @@ export function InputSasaranKinerja({
 
   const [modalState, setModalState] = useState<ModalEditorState | null>(null)
   const [modalError, setModalError] = useState("")
+  const modalBodyRef = useRef<HTMLDivElement>(null)
   const [detailRow, setDetailRow] = useState<FlatSasaranRow | null>(null)
   const [pendingDeleteRow, setPendingDeleteRow] =
     useState<FlatSasaranRow | null>(null)
@@ -219,7 +224,15 @@ export function InputSasaranKinerja({
       setModalError("")
     },
     ".sasaran-row-modal-overlay",
+    { animate: false },
   )
+
+  const reportModalError = (msg: string) => {
+    setModalError(msg)
+    window.requestAnimationFrame(() => {
+      modalBodyRef.current?.scrollTo({ top: 0, behavior: "smooth" })
+    })
+  }
 
   useDialog(
     Boolean(pendingDeleteRow),
@@ -362,11 +375,11 @@ export function InputSasaranKinerja({
     }
   }
 
-  const persistDraftImmediate = (
+  const persistDraftImmediate = async (
     nextCriteria: CriteriaItem[],
     targetYear = stateRef.current.draftYear,
     explicitToast?: string,
-  ) => {
+  ): Promise<boolean> => {
     const nowIso = new Date().toISOString()
     const draftId =
       stateRef.current.activeDraftId ??
@@ -381,6 +394,26 @@ export function InputSasaranKinerja({
       { criteria: nextCriteria, draftYear: targetYear },
       nowIso,
     )
+    if (explicitToast) {
+      const saved = await saveStateNow((current) => ({
+        ...current,
+        records: upsertDraftRecord(current.records, draftRecord),
+      }))
+      if (!saved.ok) {
+        notify(
+          saved.error || "Gagal menyimpan draf Sasaran Kinerja ke server.",
+          "error",
+        )
+        return false
+      }
+      stateRef.current.activeDraftId = draftId
+      setActiveDraftId(draftId)
+      setRevisionBaselineJson(null)
+      setLastSavedAt(nowIso)
+      setLastModifiedAt(nowIso)
+      notify(explicitToast)
+      return true
+    }
     setData((current) => ({
       ...current,
       records: upsertDraftRecord(current.records, draftRecord),
@@ -390,9 +423,7 @@ export function InputSasaranKinerja({
     setRevisionBaselineJson(null)
     setLastSavedAt(nowIso)
     setLastModifiedAt(nowIso)
-    if (explicitToast) {
-      notify(explicitToast)
-    }
+    return true
   }
 
   const setCriteria = (update: SetStateAction<CriteriaItem[]>) => {
@@ -514,7 +545,7 @@ export function InputSasaranKinerja({
   const lastActiveYearRef = useRef(data.year)
   useEffect(() => {
     if (lastActiveYearRef.current === data.year) return
-    if (modalState || hasUnsavedWithoutDraft) return
+    if (modalState || confirmInfo || submitting || hasUnsavedWithoutDraft) return
     lastActiveYearRef.current = data.year
     if (data.year === draftYear) return
     switchYear(data.year)
@@ -522,7 +553,7 @@ export function InputSasaranKinerja({
       `Admin mengaktifkan Tahun Pelaporan ${data.year}. Lembar kerja disesuaikan otomatis.`,
       "info",
     )
-  }, [data.year, draftYear, modalState, hasUnsavedWithoutDraft])
+  }, [data.year, draftYear, modalState, confirmInfo, submitting, hasUnsavedWithoutDraft])
 
   const flatRows = useMemo<FlatSasaranRow[]>(() => {
     const rawRows = extractFlatSasaranRows(criteria)
@@ -661,57 +692,78 @@ export function InputSasaranKinerja({
 
     if (!saveAsPersistentDraft) {
       if (!goalName) {
-        setModalError(
+        reportModalError(
           "Pilih Sasaran Strategis dari daftar pilihan terlebih dahulu.",
         )
         return
       }
       if (!progName) {
-        setModalError("Nama Program Kerja wajib diisi.")
+        reportModalError("Nama Program Kerja wajib diisi.")
         return
       }
       if (!sasText) {
-        setModalError("Uraian Sasaran Kinerja wajib diisi.")
+        reportModalError("Uraian Sasaran Kinerja wajib diisi.")
         return
       }
       if (!bMulai) {
-        setModalError("Bulan mulai pelaksanaan wajib dipilih.")
+        reportModalError("Bulan mulai pelaksanaan wajib dipilih.")
         return
       }
       if (!bSelesai) {
-        setModalError("Bulan selesai pelaksanaan wajib dipilih.")
+        reportModalError("Bulan selesai pelaksanaan wajib dipilih.")
         return
       }
     }
     if (bMulai && bSelesai && bSelesai < bMulai) {
-      setModalError(
+      reportModalError(
         "Bulan selesai tidak boleh lebih awal daripada bulan mulai pelaksanaan.",
       )
       return
     }
 
+    const norm = (val: string) => val.trim().replace(/\s+/g, " ").toLowerCase()
+    const goalKeyInput = normalizeStrategicGoalMatchKey(
+      goalName,
+      modalState.strategicGoalId,
+      strategicGoals,
+    )
     const matchedGoal = strategicGoals.find(
       (g) =>
         (modalState.strategicGoalId && g.id === modalState.strategicGoalId) ||
-        g.name.trim().toLowerCase() === goalName.toLowerCase(),
+        norm(g.name) === norm(goalName) ||
+        (goalKeyInput &&
+          normalizeStrategicGoalMatchKey(g.name, g.id, strategicGoals) ===
+            goalKeyInput),
     )
     const resolvedGoalId = matchedGoal?.id ?? modalState.strategicGoalId
     const resolvedGoalName = matchedGoal?.name ?? goalName
 
-    const currentRows = extractFlatSasaranRows(criteria)
-    const norm = (val: string) => val.trim().replace(/\s+/g, " ").toLowerCase()
-    const normOpt = (val: string) => {
-      const clean = norm(val)
-      return clean === "-" ? "" : clean
-    }
-    const goalKey = norm(resolvedGoalName)
+    const currentRows = extractFlatSasaranRows(stateRef.current.criteria)
+    const goalKey = normalizeStrategicGoalMatchKey(
+      resolvedGoalName,
+      resolvedGoalId,
+      strategicGoals,
+    )
     const progKey = norm(progName)
     const targetKey = norm(sasText)
-    const notesKey = normOpt(ket)
+    const notesKey = normalizeOptionalNoteKey(ket)
 
     const editIdx =
       modalState.mode === "edit"
         ? (() => {
+            if (
+              typeof modalState.rowIndex === "number" &&
+              modalState.rowIndex >= 0 &&
+              modalState.rowIndex < currentRows.length
+            ) {
+              const atIdx = currentRows[modalState.rowIndex]
+              if (
+                !modalState.sasaranId ||
+                atIdx.sasaranId === modalState.sasaranId
+              ) {
+                return modalState.rowIndex
+              }
+            }
             if (modalState.sasaranId) {
               const byId = currentRows.findIndex(
                 (r) => r.sasaranId === modalState.sasaranId,
@@ -727,21 +779,25 @@ export function InputSasaranKinerja({
         : -1
 
     // Reject exact duplicate of (SS + Program Kerja + Sasaran Kinerja + Keterangan) on Tambah AND Edit;
-    // "-" and empty Keterangan are treated as equivalent. Same SS with any differing field remains allowed.
+    // dash placeholders (hyphen, en-dash, em-dash) and empty Keterangan are treated as equivalent. Same SS with any differing field remains allowed.
     if (goalKey && progKey && targetKey) {
       const duplicateRow = currentRows.find((existing, idx) => {
         if (modalState.mode === "edit" && idx === editIdx) {
           return false
         }
         return (
-          norm(existing.strategicGoal) === goalKey &&
+          normalizeStrategicGoalMatchKey(
+            existing.strategicGoal,
+            existing.strategicGoalId,
+            strategicGoals,
+          ) === goalKey &&
           norm(existing.programName) === progKey &&
           norm(existing.sasaranText) === targetKey &&
-          normOpt(existing.keterangan) === notesKey
+          normalizeOptionalNoteKey(existing.keterangan) === notesKey
         )
       })
       if (duplicateRow) {
-        setModalError(
+        reportModalError(
           "Baris duplikat terdeteksi: kombinasi Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan yang persis sama sudah ada. Ubah minimal salah satu isian agar tidak ganda.",
         )
         return
@@ -928,6 +984,40 @@ export function InputSasaranKinerja({
   const incomplete =
     flatRows.length === 0 || flatRows.some((row) => !row.isComplete)
 
+  const findDuplicatePair = (
+    rows: Array<{
+      rowNumber: number
+      strategicGoalId?: string
+      strategicGoal: string
+      programName: string
+      sasaranText: string
+      keterangan: string
+    }>,
+  ): [number, number] | null => {
+    const normVal = (val: string) => val.trim().replace(/\s+/g, " ").toLowerCase()
+    const seen = new Map<string, number>()
+    for (const row of rows) {
+      const gKey = normalizeStrategicGoalMatchKey(
+        row.strategicGoal,
+        row.strategicGoalId,
+        strategicGoals,
+      )
+      const pKey = normVal(row.programName)
+      const tKey = normVal(row.sasaranText)
+      if (!gKey || !pKey || !tKey) continue
+      const dupKey = [
+        gKey,
+        pKey,
+        tKey,
+        normalizeOptionalNoteKey(row.keterangan),
+      ].join("||")
+      const prevRow = seen.get(dupKey)
+      if (prevRow !== undefined) return [prevRow, row.rowNumber]
+      seen.set(dupKey, row.rowNumber)
+    }
+    return null
+  }
+
   const saveDraft = () => {
     if (isLockedForNewInput) {
       notify(
@@ -936,9 +1026,17 @@ export function InputSasaranKinerja({
       )
       return
     }
-    persistDraftImmediate(
-      criteria,
-      draftYear,
+    const dup = findDuplicatePair(flatRows)
+    if (dup) {
+      notify(
+        `Baris #${dup[1]} duplikat persis dengan baris #${dup[0]} (Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan sama). Ubah atau hapus salah satu baris sebelum menyimpan draf.`,
+        "error",
+      )
+      return
+    }
+    void persistDraftImmediate(
+      stateRef.current.criteria,
+      stateRef.current.draftYear,
       activeDraftId
         ? "Draf Sasaran Kinerja berhasil diperbarui."
         : "Draf Sasaran Kinerja disimpan. Simpan otomatis kini aktif.",
@@ -992,32 +1090,16 @@ export function InputSasaranKinerja({
       return false
     }
 
-    const normSubmit = (val: string) =>
-      val.trim().replace(/\s+/g, " ").toLowerCase()
-    const normSubmitOpt = (val: string) => {
-      const clean = normSubmit(val)
-      return clean === "-" ? "" : clean
-    }
-    const seenSubmitKeys = new Map<string, number>()
-    for (const row of flatRows) {
-      const dupKey = [
-        normSubmit(row.strategicGoal),
-        normSubmit(row.programName),
-        normSubmit(row.sasaranText),
-        normSubmitOpt(row.keterangan),
-      ].join("||")
-      const prevRow = seenSubmitKeys.get(dupKey)
-      if (prevRow !== undefined) {
-        setPreviewOpen(false)
-        setPrintPreviewRecord(null)
-        notify(
-          `Baris #${row.rowNumber} duplikat persis dengan baris #${prevRow} (Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan sama). Hapus atau ubah salah satu baris terlebih dahulu.`,
-          "error",
-        )
-        window.scrollTo({ top: 0, behavior: "smooth" })
-        return false
-      }
-      seenSubmitKeys.set(dupKey, row.rowNumber)
+    const dupPair = findDuplicatePair(flatRows)
+    if (dupPair) {
+      setPreviewOpen(false)
+      setPrintPreviewRecord(null)
+      notify(
+        `Baris #${dupPair[1]} duplikat persis dengan baris #${dupPair[0]} (Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan sama). Hapus atau ubah salah satu baris terlebih dahulu.`,
+        "error",
+      )
+      window.scrollTo({ top: 0, behavior: "smooth" })
+      return false
     }
 
     const uniqueGoals = new Set(
@@ -1121,10 +1203,62 @@ export function InputSasaranKinerja({
       periodLabel: submittedRecord.period,
     })
 
+    const liveDup = findDuplicatePair(
+      extractFlatSasaranRows(stateRef.current.criteria).map((r, i) => ({
+        ...r,
+        rowNumber: i + 1,
+      })),
+    )
+    if (liveDup) {
+      submittingRef.current = false
+      setSubmitting(false)
+      setConfirmInfo(null)
+      notify(
+        `Baris #${liveDup[1]} duplikat persis dengan baris #${liveDup[0]}. Hapus atau ubah salah satu baris sebelum mengirim.`,
+        "error",
+      )
+      return false
+    }
+
     let saved: { ok: boolean; error?: string }
+    let blockError = ""
     try {
       saved = await saveStateNow(
         (current) => {
+          blockError = ""
+          const livePeriodState = getPeriodState(
+            current.periods[`${draftYear}-annual`],
+            nowDate.getTime(),
+          )
+          const hasLiveRevision = current.records.some(
+            (r) =>
+              r.type === "Sasaran Kinerja" &&
+              r.status === "Revisi" &&
+              r.period === submittedRecord.period &&
+              recordMatchesUnitCode(r, subUnit),
+          )
+          if (!livePeriodState.canSubmit && !hasLiveRevision) {
+            blockError = `${describePeriodLockReason(
+              current.periods[`${draftYear}-annual`],
+              `Sasaran Kinerja Tahun ${draftYear}`,
+              nowDate.getTime(),
+            )} Hubungi Admin untuk membuka periode.`
+            return current
+          }
+          const blockingExisting = current.records.find(
+            (r) =>
+              r.type === "Sasaran Kinerja" &&
+              (r.status === "Menunggu" || r.status === "Disetujui") &&
+              r.period === submittedRecord.period &&
+              recordMatchesUnitCode(r, subUnit),
+          )
+          if (blockingExisting) {
+            blockError =
+              blockingExisting.status === "Disetujui"
+                ? `Sasaran Kinerja Tahun ${draftYear} sudah berstatus Sudah Dilaporkan.`
+                : `Sasaran Kinerja Tahun ${draftYear} sudah terkirim dan sedang menunggu verifikasi Admin.`
+            return current
+          }
           const removedDraftIds: Record<string, string> = {}
           const remaining = current.records.filter((r) => {
             const shouldDrop =
@@ -1188,6 +1322,10 @@ export function InputSasaranKinerja({
       setConfirmInfo(null)
     }
 
+    if (blockError) {
+      notify(blockError, "error")
+      return false
+    }
     if (!saved.ok) {
       notify(
         saved.error ||
@@ -1886,7 +2024,11 @@ export function InputSasaranKinerja({
                 </button>
               </header>
 
-              <div className="triwulan-row-modal-body" data-lenis-prevent>
+              <div
+                className="triwulan-row-modal-body"
+                ref={modalBodyRef}
+                data-lenis-prevent
+              >
                 {modalError && (
                   <div className="login-error" role="alert">
                     <span aria-hidden="true">!</span>

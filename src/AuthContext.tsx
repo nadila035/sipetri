@@ -170,6 +170,19 @@ export function AuthProvider({
         setMultiTabWarning(
           `Sesi browser ini telah berganti ke @${detail.activeUsername}${detail.activeDisplayName ? ` (${detail.activeDisplayName})` : ""} dari tab lain. Penyimpanan pada tab ini dikunci agar data tidak tertukar akun.`,
         )
+        setSessionMismatch((prev) =>
+          prev && prev.username.toLowerCase() === detail.activeUsername!.toLowerCase()
+            ? prev
+            : ({
+                userId: `mismatch-${detail.activeUsername}`,
+                username: detail.activeUsername!,
+                displayName: detail.activeDisplayName || detail.activeUsername!,
+                role: sessionRef.current?.role ?? "staff",
+                parentUnit: "",
+                subUnit: "",
+                unitCode: "",
+              } as AuthSession),
+        )
       }
       void verifyServerSession()
     }

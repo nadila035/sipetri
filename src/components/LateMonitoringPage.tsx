@@ -169,13 +169,12 @@ export function LateMonitoringPage({
   const canonicalOwnSubUnit =
     getOrganizationNode(lockedOrg.subUnit)?.id ?? lockedOrg.subUnit
 
-  const monitoredGroups = useMemo(
-    () =>
-      hasMonitoredUnits
-        ? getGroupedMonitoredUnitOptions(canonicalOwnSubUnit, monitoredSubUnits)
-        : [],
-    [hasMonitoredUnits, canonicalOwnSubUnit, monitoredSubUnits],
-  )
+  const monitoredGroups = useMemo(() => {
+    void directoryVersion
+    return hasMonitoredUnits
+      ? getGroupedMonitoredUnitOptions(canonicalOwnSubUnit, monitoredSubUnits)
+      : []
+  }, [hasMonitoredUnits, canonicalOwnSubUnit, monitoredSubUnits, directoryVersion])
   const useMonitoredOptgroup =
     monitoredGroups.length > 1 ||
     (monitoredGroups.length === 1 &&
@@ -309,6 +308,36 @@ export function LateMonitoringPage({
   }, [directoryVersion])
   const isAdminView = role === "admin"
   const showUnitCol = isAdminView || hasMonitoredUnits
+  useEffect(() => {
+    if (!unitFilter || unitFilter === "Semua") return
+    if (!initialStateLoaded) return
+    if (isAdminView) {
+      if (directoryVersion === 0) return
+      const valid = new Set<string>(["Semua"])
+      for (const grp of uniqueAdminUnitGroups) {
+        valid.add(grp.label)
+        for (const opt of grp.options) valid.add(opt.value)
+      }
+      if (!valid.has(unitFilter)) setUnitFilter("Semua")
+    } else if (hasMonitoredUnits) {
+      const valid = new Set<string>(["Semua", canonicalOwnSubUnit, `unit:${canonicalOwnSubUnit}`])
+      for (const grp of monitoredGroups) {
+        if (grp.filterValue) valid.add(grp.filterValue)
+        valid.add(grp.label)
+        for (const opt of grp.options) valid.add(opt.value)
+      }
+      if (!valid.has(unitFilter)) setUnitFilter("Semua")
+    }
+  }, [
+    unitFilter,
+    initialStateLoaded,
+    directoryVersion,
+    isAdminView,
+    hasMonitoredUnits,
+    uniqueAdminUnitGroups,
+    monitoredGroups,
+    canonicalOwnSubUnit,
+  ])
   const hasActiveFilters = Boolean(
     selectedYear !== data.year ||
       (hasMonitoredUnits && scope !== "all") ||
@@ -341,6 +370,7 @@ export function LateMonitoringPage({
           isAdminView || (hasMonitoredUnits && scope !== "own")
             ? unitFilter
             : "Semua",
+        excludeDrafts: isAdminView || (hasMonitoredUnits && scope === "children"),
         extraUnits,
       }),
     [
@@ -389,7 +419,11 @@ export function LateMonitoringPage({
     [data.strategicGoals],
   )
 
+  const quickRemindBusyRef = useRef(false)
   const handleSendQuickReminder = async (entry: LateMonitoringEntry) => {
+    if (quickRemindBusyRef.current) return
+    quickRemindBusyRef.current = true
+    try {
     const targetQ =
       overdueQuarter !== "Semua" ? overdueQuarter : entry.targetQuarter
     const res = createAdminReminderNotification({
@@ -439,6 +473,9 @@ export function LateMonitoringPage({
     notify(
       `Pengingat keterlambatan berhasil dikirim dan tersimpan untuk unit ${entry.unitLabel}.`,
     )
+    } finally {
+      quickRemindBusyRef.current = false
+    }
   }
 
   const handleRemindOverdueUnits = () => {
@@ -805,7 +842,8 @@ export function LateMonitoringPage({
               {overallCompletion.completedSasaran}/{overallCompletion.totalSasaran}
             </strong>
             <small className="admin-kpi-note-green">
-              {formatCapaianPercent(overallCompletion.completionPercent)} sasaran selesai 100%
+              {formatCapaianPercent(overallCompletion.completionPercent)} dari{" "}
+              {overallCompletion.totalSasaran} sasaran tuntas 100%
             </small>
           </div>
         </article>
@@ -816,7 +854,7 @@ export function LateMonitoringPage({
               {formatCapaianPercent(overallCompletion.capaianPercent)}
             </strong>
             <small>
-              Dari {overallCompletion.totalSasaran} total sasaran ({overallCompletion.evaluatedUnits} unit)
+              Dari {overallCompletion.totalSasaran} sasaran ({overallCompletion.evaluatedUnits} unit ber-SK disetujui)
             </small>
           </div>
         </article>
@@ -996,6 +1034,8 @@ export function LateMonitoringPage({
                             type="button"
                             className="secondary-button"
                             onClick={() => {
+                              setSelectedYear(data.year)
+                              if (hasMonitoredUnits) setScope("all")
                               setOverdueQuarter("Semua")
                               setLateStatusFilter("Semua")
                               setUnitFilter("Semua")

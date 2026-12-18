@@ -27,22 +27,28 @@ function pickNewerRecord(
   existing: HistoryRecord,
   incoming: HistoryRecord,
 ): HistoryRecord {
+  const withPreservedFirst = (winner: HistoryRecord, other: HistoryRecord): HistoryRecord => {
+    const first = winner.firstSubmittedAt || other.firstSubmittedAt
+    return first && winner.firstSubmittedAt !== first
+      ? { ...winner, firstSubmittedAt: first }
+      : winner
+  }
   const existingTs = recordFreshnessTs(existing)
   const incomingTs = recordFreshnessTs(incoming)
-  if (incomingTs > existingTs) return incoming
-  if (existingTs > incomingTs) return existing
+  if (incomingTs > existingTs) return withPreservedFirst(incoming, existing)
+  if (existingTs > incomingTs) return withPreservedFirst(existing, incoming)
 
   const existingReviews = existing.reviews?.length ?? 0
   const incomingReviews = incoming.reviews?.length ?? 0
-  if (incomingReviews > existingReviews) return incoming
-  if (existingReviews > incomingReviews) return existing
+  if (incomingReviews > existingReviews) return withPreservedFirst(incoming, existing)
+  if (existingReviews > incomingReviews) return withPreservedFirst(existing, incoming)
 
   const existingRank = STATUS_WORKFLOW_RANK[existing.status] ?? 0
   const incomingRank = STATUS_WORKFLOW_RANK[incoming.status] ?? 0
-  if (incomingRank > existingRank) return incoming
-  if (existingRank > incomingRank) return existing
+  if (incomingRank > existingRank) return withPreservedFirst(incoming, existing)
+  if (existingRank > incomingRank) return withPreservedFirst(existing, incoming)
 
-  return incoming
+  return withPreservedFirst(incoming, existing)
 }
 
 function mergeTombstoneMap(
@@ -88,20 +94,47 @@ function isMultiUnitBroadcast(notif: AppNotification): boolean {
 export function mergeReportingStates(
   current: PersistedReportingState,
   incoming: PersistedReportingState,
-  options?: { isNonAdminCaller?: boolean },
+  options?: { isNonAdminCaller?: boolean; actorUnit?: string },
 ): PersistedReportingState {
   const isNonAdmin = Boolean(options?.isNonAdminCaller)
+  const actorUnitLower = (options?.actorUnit ?? "").trim().toLowerCase()
+  const filteredIncomingDeletedRecords = (() => {
+    if (!isNonAdmin) return incoming.deletedRecordIds
+    if (!incoming.deletedRecordIds || typeof incoming.deletedRecordIds !== "object") {
+      return undefined
+    }
+    const currentById = new Map<string, HistoryRecord>()
+    for (const r of Array.isArray(current.records) ? current.records : []) {
+      currentById.set(r.id, r)
+    }
+    const allowed: Record<string, string> = {}
+    for (const [id, ts] of Object.entries(incoming.deletedRecordIds)) {
+      if (typeof ts !== "string") continue
+      const existingRec = currentById.get(id)
+      if (!existingRec) {
+        allowed[id] = ts
+        continue
+      }
+      const owner = (existingRec.subUnit || existingRec.unit || "").trim().toLowerCase()
+      if (actorUnitLower && owner === actorUnitLower) {
+        allowed[id] = ts
+      }
+    }
+    return allowed
+  })()
   const deletedRecordIds = mergeTombstoneMap(
     current.deletedRecordIds,
-    incoming.deletedRecordIds,
+    filteredIncomingDeletedRecords,
   )
   const deletedGoalIds = isNonAdmin
     ? mergeTombstoneMap(current.deletedGoalIds, undefined)
     : mergeTombstoneMap(current.deletedGoalIds, incoming.deletedGoalIds)
-  const deletedNotificationIds = mergeTombstoneMap(
-    current.deletedNotificationIds,
-    incoming.deletedNotificationIds,
-  )
+  const deletedNotificationIds = isNonAdmin
+    ? mergeTombstoneMap(current.deletedNotificationIds, undefined)
+    : mergeTombstoneMap(
+        current.deletedNotificationIds,
+        incoming.deletedNotificationIds,
+      )
   const currentDeletedYears = new Set<string>(
     Array.isArray(current.deletedYears)
       ? current.deletedYears.filter((y): y is string => typeof y === "string")
@@ -151,9 +184,14 @@ export function mergeReportingStates(
     recordMap.set(rec.id, existing ? pickNewerRecord(existing, rec) : rec)
   }
 
-  const mergedRecords = Array.from(recordMap.values()).sort(
-    (a, b) => recordFreshnessTs(b) - recordFreshnessTs(a),
-  )
+  const mergedRecords = Array.from(recordMap.values())
+    .filter((rec) => {
+      const yMatch = (rec.period ?? "").match(/\b(\d{4})\b/)
+      if (yMatch && !isNonAdmin && deletedYearsSet.has(yMatch[1])) return false
+      if (yMatch && isNonAdmin && currentDeletedYears.has(yMatch[1])) return false
+      return true
+    })
+    .sort((a, b) => recordFreshnessTs(b) - recordFreshnessTs(a))
 
   const currentNotifs = Array.isArray(current.notifications)
     ? (current.notifications as AppNotification[])
@@ -200,9 +238,7 @@ export function mergeReportingStates(
         existing.category === "admin_reminder"
           ? isNonAdmin
             ? existing.active
-            : existing.active === false || notif.active === false
-              ? false
-              : (notif.active ?? existing.active)
+            : (notif.active ?? existing.active)
           : (notif.active ?? existing.active)
       notifMap.set(notif.id, {
         ...existing,
@@ -287,18 +323,41 @@ export function mergeReportingStates(
     ) {
       const curObj = curVal as Record<string, unknown>
       const incObj = incVal as Record<string, unknown>
+      const isFullyBlanked =
+        !isNonAdmin &&
+        !incObj.open &&
+        !incObj.closedByAdmin &&
+        !String(incObj.startDate ?? "").trim() &&
+        !String(incObj.deadline ?? "").trim()
+      const slotMatch = periodKey.match(/^(\d{4})-(annual|I|II|III|IV)$/)
+      const hasSlotRecords =
+        Boolean(slotMatch) &&
+        mergedRecords.some((r) => {
+          if (!r || r.status === "Draf") return false
+          if (slotMatch![2] === "annual") {
+            return r.type === "Sasaran Kinerja" && r.period === `Tahun ${slotMatch![1]}`
+          }
+          return (
+            r.type === "Laporan Triwulan" &&
+            r.period === `Triwulan ${slotMatch![2]} · ${slotMatch![1]}`
+          )
+        })
       const preservedOriginalStart =
-        (typeof curObj.originalStartDate === "string" && curObj.originalStartDate.trim()) ||
-        (typeof curObj.startDate === "string" && curObj.startDate.trim()) ||
-        (typeof incObj.originalStartDate === "string" && incObj.originalStartDate.trim()) ||
-        ""
+        isFullyBlanked && !hasSlotRecords
+          ? ""
+          : (typeof curObj.originalStartDate === "string" && curObj.originalStartDate.trim()) ||
+            (typeof curObj.startDate === "string" && curObj.startDate.trim()) ||
+            (typeof incObj.originalStartDate === "string" && incObj.originalStartDate.trim()) ||
+            ""
       const preservedOriginalDeadline =
-        (typeof curObj.originalDeadline === "string" && curObj.originalDeadline.trim()) ||
-        (typeof curObj.deadline === "string" && curObj.deadline.trim()) ||
-        (typeof incObj.originalDeadline === "string" && incObj.originalDeadline.trim()) ||
-        ""
-      mergedPeriods[periodKey] = {
-        ...curObj,
+        isFullyBlanked && !hasSlotRecords
+          ? ""
+          : (typeof curObj.originalDeadline === "string" && curObj.originalDeadline.trim()) ||
+            (typeof curObj.deadline === "string" && curObj.deadline.trim()) ||
+            (typeof incObj.originalDeadline === "string" && incObj.originalDeadline.trim()) ||
+            ""
+      const nextPeriodEntry: Record<string, unknown> = {
+        ...(isFullyBlanked && !hasSlotRecords ? {} : curObj),
         ...incObj,
         ...(preservedOriginalStart
           ? { originalStartDate: preservedOriginalStart }
@@ -307,6 +366,11 @@ export function mergeReportingStates(
           ? { originalDeadline: preservedOriginalDeadline }
           : {}),
       }
+      if (isFullyBlanked && !hasSlotRecords) {
+        delete nextPeriodEntry.originalStartDate
+        delete nextPeriodEntry.originalDeadline
+      }
+      mergedPeriods[periodKey] = nextPeriodEntry
     } else {
       mergedPeriods[periodKey] = incVal
     }

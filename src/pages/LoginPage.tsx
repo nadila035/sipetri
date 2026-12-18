@@ -28,6 +28,7 @@ export function LoginPage({
   const [accountFilter, setAccountFilter] = useState("")
   const [error, setError] = useState("")
   const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
   const [pendingSwitchSession, setPendingSwitchSession] = useState<{
     username: string
     displayName: string
@@ -141,6 +142,7 @@ export function LoginPage({
 
   const selectRoleCard = (nextRole: DirectoryRoleTab) => {
     setError("")
+    setPendingSwitchSession(null)
     setRoleTab(nextRole)
     setAccountFilter("")
     if (nextRole === "admin") {
@@ -155,12 +157,12 @@ export function LoginPage({
   const pickUsername = (value: string) => {
     setUsername(value)
     setError("")
+    setPendingSwitchSession(null)
     setDirectoryOpen(false)
     window.requestAnimationFrame(() => passwordInputRef.current?.focus())
   }
 
   const performLogin = async (cleanUser: string) => {
-    setSubmitting(true)
     try {
       const result = await login(cleanUser, password)
       if (!result.ok) {
@@ -171,14 +173,12 @@ export function LoginPage({
       setError(
         "Terjadi kendala saat memeriksa akun di server. Periksa koneksi lalu coba lagi.",
       )
-    } finally {
-      setSubmitting(false)
     }
   }
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (submitting) return
+    if (submittingRef.current || submitting) return
     setError("")
     clearSessionNotice()
     const cleanUser = username.trim()
@@ -190,27 +190,34 @@ export function LoginPage({
       setError("Masukkan kata sandi terlebih dahulu.")
       return
     }
-    if (!pendingSwitchSession) {
-      const otherSession = await checkOtherTabActiveSession()
-      const resolvedTargetUsername = (
-        resolveAccountPreview(cleanUser)?.username ?? cleanUser
-      )
-        .trim()
-        .toLowerCase()
-      const otherUsername = otherSession?.username.trim().toLowerCase() ?? ""
-      if (
-        otherSession &&
-        otherUsername !== cleanUser.toLowerCase() &&
-        otherUsername !== resolvedTargetUsername
-      ) {
-        setPendingSwitchSession({
-          username: otherSession.username,
-          displayName: otherSession.displayName || otherSession.username,
-        })
-        return
+    submittingRef.current = true
+    setSubmitting(true)
+    try {
+      if (!pendingSwitchSession) {
+        const otherSession = await checkOtherTabActiveSession()
+        const resolvedTargetUsername = (
+          resolveAccountPreview(cleanUser)?.username ?? cleanUser
+        )
+          .trim()
+          .toLowerCase()
+        const otherUsername = otherSession?.username.trim().toLowerCase() ?? ""
+        if (
+          otherSession &&
+          otherUsername !== cleanUser.toLowerCase() &&
+          otherUsername !== resolvedTargetUsername
+        ) {
+          setPendingSwitchSession({
+            username: otherSession.username,
+            displayName: otherSession.displayName || otherSession.username,
+          })
+          return
+        }
       }
+      await performLogin(cleanUser)
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
     }
-    await performLogin(cleanUser)
   }
 
   return (

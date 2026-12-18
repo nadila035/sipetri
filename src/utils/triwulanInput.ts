@@ -29,11 +29,93 @@ export function isUploadedEvidenceUrl(raw?: string | null): boolean {
   return /^\/api\/evidence\/[a-zA-Z0-9_-]{4,80}$/.test(value)
 }
 
+const URL_TRAVERSAL_RE =
+  /(?:^|[\\/])\.\.(?:[\\/;?#]|$)|\.\.(?:%2f|%5c|%3b)|(?:%2f|%5c)\.\.|%2e%2e|%252e|%2e\.|\.%2e|[\\]|%5c|%00|\u0000|%c0%a[ef]|%c1%9c|[\uFF0E\uFF0F\uFF3C\u2044\u0001-\u001F\u007F\u202A-\u202E\u2066-\u2069]/i
+
+function urlHasTraversalOrUnsafeChars(raw: string): boolean {
+  let cur = raw
+  for (let i = 0; i < 6; i += 1) {
+    if (URL_TRAVERSAL_RE.test(cur)) return true
+    try {
+      const next = decodeURIComponent(cur)
+      if (next === cur) break
+      cur = next
+    } catch {
+      const next = cur
+        .replace(/%2e/gi, ".")
+        .replace(/%2f/gi, "/")
+        .replace(/%5c/gi, "\\")
+        .replace(/%3b/gi, ";")
+        .replace(/%00/gi, "\u0000")
+        .replace(/%25/gi, "%")
+      if (URL_TRAVERSAL_RE.test(next)) return true
+      if (next === cur) break
+      cur = next
+    }
+  }
+  return false
+}
+
+function isDisallowedEvidenceHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase()
+  if (!host || host.startsWith("[") || host.endsWith("]")) return true
+  if (
+    host === "localhost" ||
+    host === "0.0.0.0" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return true
+  }
+  if (!host.includes(".") || host.startsWith(".") || host.endsWith(".")) return true
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])]
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 export function checkEvidenceLink(
   raw: string,
   attachment?: EvidenceAttachment | null,
 ): EvidenceLinkCheck {
-  if (attachment?.id && attachment.url && isUploadedEvidenceUrl(attachment.url)) {
+  const value = (raw ?? "").trim()
+  const attachmentIdValid = Boolean(
+    attachment?.id && /^[a-zA-Z0-9_-]{4,80}$/.test(attachment.id.trim()),
+  )
+  const attachmentUrlValid = Boolean(
+    attachment?.url && isUploadedEvidenceUrl(attachment.url),
+  )
+  const attachmentMatchesId = Boolean(
+    attachmentIdValid &&
+      attachmentUrlValid &&
+      attachment!.url.trim() === `/api/evidence/${attachment!.id.trim()}`,
+  )
+  const attachmentNameValid = Boolean(
+    attachment?.name &&
+      attachment.name.trim() &&
+      !urlHasTraversalOrUnsafeChars(attachment.name.trim()) &&
+      !/[\\/]/.test(attachment.name),
+  )
+
+  if (
+    attachment &&
+    attachmentMatchesId &&
+    attachmentNameValid &&
+    (!value || value === attachment.url.trim())
+  ) {
     return {
       ok: true,
       provider: "Berkas Terunggah",
@@ -42,7 +124,6 @@ export function checkEvidenceLink(
     }
   }
 
-  const value = (raw ?? "").trim()
   if (!value) {
     return {
       ok: false,
@@ -65,7 +146,7 @@ export function checkEvidenceLink(
       message: "Tautan bukti tidak boleh mengandung spasi.",
     }
   }
-  if (/(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%252e|[\\]|%5c|%00|\u0000/i.test(value)) {
+  if (urlHasTraversalOrUnsafeChars(value)) {
     return {
       ok: false,
       provider: "",
@@ -91,12 +172,19 @@ export function checkEvidenceLink(
         "Tautan bukti wajib menggunakan protokol aman https:// (bukan http://).",
     }
   }
-  const host = parsed.hostname.toLowerCase()
-  if (!host.includes(".") || host.startsWith(".") || host.endsWith(".")) {
+  if (parsed.username || parsed.password) {
     return {
       ok: false,
       provider: "",
-      message: "Alamat domain tautan belum lengkap.",
+      message: "Tautan bukti tidak boleh menyertakan kredensial (user:pass).",
+    }
+  }
+  const host = parsed.hostname.toLowerCase()
+  if (isDisallowedEvidenceHost(host)) {
+    return {
+      ok: false,
+      provider: "",
+      message: "Alamat domain tautan tidak valid atau mengarah ke jaringan lokal/privat.",
     }
   }
   const match = STORAGE_PROVIDERS.find((p) => p.pattern.test(host))

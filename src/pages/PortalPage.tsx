@@ -145,7 +145,10 @@ function PortalUnitsModal({
   onEnterLogin: () => void
 }) {
   const [query, setQuery] = useState("")
-  useDialog(open, onClose, ".portal-units-modal")
+  useEffect(() => {
+    if (!open) setQuery("")
+  }, [open])
+  useDialog(open, onClose, ".portal-units-modal", { animate: false })
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase()

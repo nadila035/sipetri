@@ -5,11 +5,15 @@ import type {
   TriwulanSasaranItem,
 } from "../types/index.ts"
 import { parseSentAtTimestamp, resolveOrganization } from "./organizations.ts"
+import { resolveRecordSubmittedTimestamp } from "./statusRules.ts"
 import {
   compareQuarters,
   deadlineCutoff,
+  isPeriodClosedForOverdue,
   quarterFromMonth,
   QUARTER_ORDER,
+  resolveEffectiveOriginalDeadline,
+  type Period,
 } from "./workflow.ts"
 
 export type AnnualSource = NonNullable<TriwulanSasaranItem["annualSource"]>
@@ -288,27 +292,35 @@ export function computeLateStatus({
   const origStr = originalDeadline?.trim() ?? ""
   const origCutoff = origStr ? deadlineCutoff(origStr) : NaN
   const hasOrig = Number.isFinite(origCutoff)
+  const qNorm = currentQuarter.trim().toUpperCase()
+  const isReachedOrPastTarget = compareQuarters(qNorm, targetQuarter) >= 0
   const evalTs =
     typeof submittedAtMs === "number" && Number.isFinite(submittedAtMs) && submittedAtMs > 0
       ? submittedAtMs
       : typeof nowMs === "number" && Number.isFinite(nowMs)
         ? nowMs
         : null
-  const isPastOrigDeadline = hasOrig && evalTs !== null && evalTs > origCutoff
+  const isPastOrigDeadline =
+    isReachedOrPastTarget && hasOrig && evalTs !== null && evalTs > origCutoff
 
   if (completedInQuarter) {
     const cmp = compareQuarters(completedInQuarter, targetQuarter)
     if (cmp > 0) return "Pencapaian Terlambat"
-    if (cmp === 0 && isPastOrigDeadline && typeof submittedAtMs === "number" && submittedAtMs > 0) {
+    if (
+      cmp === 0 &&
+      hasOrig &&
+      typeof submittedAtMs === "number" &&
+      Number.isFinite(submittedAtMs) &&
+      submittedAtMs > origCutoff
+    ) {
       return "Pencapaian Terlambat"
     }
     return "Tepat Waktu"
   }
-  const qNorm = currentQuarter.trim().toUpperCase()
   const isPastTarget =
     compareQuarters(qNorm, targetQuarter) > 0 ||
     isPastOrigDeadline ||
-    isTargetPeriodClosed
+    (isReachedOrPastTarget && isTargetPeriodClosed)
   if (isPastTarget) {
     if (percentage >= 100) return "Pencapaian Terlambat"
     return qNorm === "IV" && (isTw4Ended || hasRealInput)
@@ -419,6 +431,7 @@ export type PriorQuarterEntry = {
   recordStatus: HistoryRecord["status"]
   percentage: number | null
   lateStatus?: LateStatus
+  submittedAtMs?: number | null
   sasaran: TriwulanSasaranItem
 }
 
@@ -470,6 +483,9 @@ export function collectPriorQuarterTimeline(
         return recordTimestamp(b) - recordTimestamp(a)
       })[0]
     if (!chosen?.triwulanPrograms) continue
+    const chosenSubmittedMs = chosen.unsubmittedClosed
+      ? null
+      : resolveRecordSubmittedTimestamp(chosen)
 
     for (const prog of chosen.triwulanPrograms) {
       for (const sas of prog.sasaranList) {
@@ -491,6 +507,7 @@ export function collectPriorQuarterTimeline(
           recordStatus: chosen.status,
           percentage: pct,
           lateStatus: chosen.lateNotes?.[sas.id] ?? sas.lateStatus,
+          submittedAtMs: chosenSubmittedMs,
           sasaran: sas,
         })
         map.set(key, list)
@@ -532,6 +549,8 @@ export function syncTriwulanFromApprovedAnnual({
   year,
   quarter,
   unitCode,
+  periods,
+  nowMs,
 }: {
   existingPrograms: TriwulanProgramItem[]
   approvedRecord: HistoryRecord
@@ -539,6 +558,8 @@ export function syncTriwulanFromApprovedAnnual({
   year: string
   quarter: string
   unitCode: string
+  periods?: Record<string, Period>
+  nowMs?: number
 }): TriwulanProgramItem[] {
   const sources = extractAnnualSourcesFromRecord(approvedRecord, year, unitCode)
   if (sources.length === 0) return existingPrograms
@@ -573,6 +594,7 @@ export function syncTriwulanFromApprovedAnnual({
         const doneQuarter =
           completion.sasaran.completedInQuarter || completion.quarter
         const done = completion.sasaran
+        const targetPeriod = periods?.[`${year}-${targetQ}`]
         const lateStatus = computeLateStatus({
           currentQuarter: quarter,
           targetQuarter: targetQ,
@@ -583,6 +605,12 @@ export function syncTriwulanFromApprovedAnnual({
             completion.lateStatus === "Terlambat"
               ? "Pencapaian Terlambat"
               : undefined,
+          originalDeadline: resolveEffectiveOriginalDeadline(targetPeriod),
+          submittedAtMs:
+            compareQuarters(doneQuarter, targetQ) === 0
+              ? (completion.submittedAtMs ?? null)
+              : null,
+          nowMs,
         })
         return {
           ...sas,
@@ -660,12 +688,19 @@ export function syncTriwulanFromApprovedAnnual({
         working.percentage.trim() !== "",
       )
 
+      const activeTargetPeriod = periods?.[`${year}-${targetQ}`]
       const lateStatus = computeLateStatus({
         currentQuarter: quarter,
         targetQuarter: targetQ,
         percentage: currentPct ?? priorPct,
         explicitOverride: working.adminLateNote ? working.lateStatus : undefined,
         hasRealInput: hasCurrentInput,
+        originalDeadline: resolveEffectiveOriginalDeadline(activeTargetPeriod),
+        nowMs,
+        isTargetPeriodClosed:
+          Boolean(activeTargetPeriod) &&
+          compareQuarters(quarter, targetQ) >= 0 &&
+          isPeriodClosedForOverdue(activeTargetPeriod, nowMs),
       })
 
       return {

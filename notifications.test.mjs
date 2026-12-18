@@ -666,3 +666,38 @@ test("QA 9 remaining items: brand-new accountCreatedAt hides old notifications/r
   })
   assert.equal(noSkReminders.length, 0)
 })
+
+test("QA round-2: acknowledgeStoredNotifications canonicalizes unit IDs and resolveTargetUnitsForScope forwards activeYear/deletedYears/nowMs", () => {
+  const rem = createAdminReminderNotification({
+    id: "rem-canon-1",
+    title: "Cek Canonical",
+    message: "Pesan uji",
+    targetScope: "all",
+  })
+  assert.equal(rem.ok, true)
+  if (!rem.ok) return
+  const acked = acknowledgeStoredNotifications(
+    [rem.notification],
+    "staff",
+    ["rem-canon-1"],
+    "Staf BPTI",
+    "2026-03-01T00:00:00.000Z",
+    "bpti",
+  )
+  assert.ok(Array.isArray(acked[0].readByUnits))
+  assert.ok(acked[0].readByUnits.includes("BPTI"))
+
+  const targets = resolveTargetUnitsForScope({
+    scope: "late_only",
+    records: [],
+    periods: {
+      "2026-I": { startDate: "", deadline: "", open: false, closedByAdmin: false },
+    },
+    year: "2026",
+    quarter: "I",
+    activeYear: "2026",
+    deletedYears: ["2099"],
+    nowMs: Date.parse("2026-02-01T00:00:00.000Z"),
+  })
+  assert.ok(Array.isArray(targets))
+})

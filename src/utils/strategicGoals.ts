@@ -25,6 +25,58 @@ export function formatStrategicGoalCode(
   return `SS${String(Math.max(1, fallbackIndex)).padStart(2, "0")}`
 }
 
+const GOAL_PREFIX_RE = /^\[?(SS[\s_-]*0*\d+)\]?\s*(?:[-:·\u2013\u2014]\s*|\s+)(.+)$/i
+
+/** Extracts optional leading SSxx prefix and strips it from a strategic goal label. */
+export function extractStrategicGoalCodePrefix(raw?: string | null): {
+  code?: string
+  stripped: string
+} {
+  const collapsed = (raw ?? "").trim().replace(/\s+/g, " ")
+  if (!collapsed) return { stripped: "" }
+  const m = collapsed.match(GOAL_PREFIX_RE)
+  if (m) {
+    return {
+      code: formatStrategicGoalCode(m[1]),
+      stripped: m[2].trim().replace(/\s+/g, " "),
+    }
+  }
+  return { stripped: collapsed }
+}
+
+/** Canonical comparison key for strategic goal text (resolving master ID, stripping SSxx prefix, collapsing whitespace). */
+export function normalizeStrategicGoalMatchKey(
+  rawName?: string | null,
+  goalId?: string | null,
+  strategicGoals: MasterStrategicGoal[] = [],
+): string {
+  if (goalId && strategicGoals.length > 0) {
+    const byId = strategicGoals.find((g) => g.id === goalId)
+    if (byId?.name) {
+      return extractStrategicGoalCodePrefix(byId.name).stripped.toLowerCase()
+    }
+  }
+  const { code, stripped } = extractStrategicGoalCodePrefix(rawName)
+  if (code && strategicGoals.length > 0) {
+    const byCode =
+      strategicGoals.find(
+        (g) => g.active !== false && formatStrategicGoalCode(g.code) === code,
+      ) ?? strategicGoals.find((g) => formatStrategicGoalCode(g.code) === code)
+    if (byCode?.name) {
+      const strippedLower = stripped.toLowerCase()
+      const masterLower = extractStrategicGoalCodePrefix(byCode.name).stripped.toLowerCase()
+      if (!strippedLower || strippedLower === masterLower) return masterLower
+    }
+  }
+  return stripped.toLowerCase()
+}
+
+/** Canonical comparison key for optional SK notes/keterangan (treats "-", en-dash, em-dash as empty). */
+export function normalizeOptionalNoteKey(raw?: string | null): string {
+  const s = (raw ?? "").trim().replace(/\s+/g, " ").toLowerCase()
+  return !s || s === "-" || s === "\u2013" || s === "\u2014" ? "" : s
+}
+
 export const DEFAULT_STRATEGIC_GOALS: MasterStrategicGoal[] = [
   {
     id: "ss-itpln-01",
@@ -128,20 +180,28 @@ export function addMasterStrategicGoal(
 ):
   | { ok: true; list: MasterStrategicGoal[]; created: MasterStrategicGoal }
   | { ok: false; error: string } {
-  const name = input.name.trim()
-  const code = (input.code?.trim() || nextStrategicGoalCode(list)).toUpperCase()
+  const name = input.name.trim().replace(/\s+/g, " ")
+  const code = formatStrategicGoalCode(input.code?.trim() || nextStrategicGoalCode(list), list.length + 1)
   const description = input.description?.trim() ?? ""
 
   if (!name) {
     return { ok: false, error: "Nama Sasaran Strategis wajib diisi." }
   }
-  if (list.some((g) => g.name.toLowerCase() === name.toLowerCase())) {
+  if (
+    list.some(
+      (g) => g.name.trim().replace(/\s+/g, " ").toLowerCase() === name.toLowerCase(),
+    )
+  ) {
     return {
       ok: false,
       error: "Sasaran Strategis dengan nama tersebut sudah terdaftar.",
     }
   }
-  if (list.some((g) => g.code.toLowerCase() === code.toLowerCase())) {
+  if (
+    list.some(
+      (g) => formatStrategicGoalCode(g.code).toLowerCase() === code.toLowerCase(),
+    )
+  ) {
     return {
       ok: false,
       error: `Kode ${code} sudah digunakan pada Sasaran Strategis lain.`,
@@ -177,8 +237,8 @@ export function updateMasterStrategicGoal(
   if (!existing) {
     return { ok: false, error: "Data Sasaran Strategis tidak ditemukan." }
   }
-  const name = input.name.trim()
-  const code = (input.code?.trim() || existing.code).toUpperCase()
+  const name = input.name.trim().replace(/\s+/g, " ")
+  const code = formatStrategicGoalCode(input.code?.trim() || existing.code)
   const description = input.description?.trim() ?? ""
 
   if (!name) {
@@ -186,7 +246,9 @@ export function updateMasterStrategicGoal(
   }
   if (
     list.some(
-      (g) => g.id !== id && g.name.toLowerCase() === name.toLowerCase(),
+      (g) =>
+        g.id !== id &&
+        g.name.trim().replace(/\s+/g, " ").toLowerCase() === name.toLowerCase(),
     )
   ) {
     return {
@@ -196,7 +258,9 @@ export function updateMasterStrategicGoal(
   }
   if (
     list.some(
-      (g) => g.id !== id && g.code.toLowerCase() === code.toLowerCase(),
+      (g) =>
+        g.id !== id &&
+        formatStrategicGoalCode(g.code).toLowerCase() === code.toLowerCase(),
     )
   ) {
     return {

@@ -1,4 +1,4 @@
-import type { HistoryRecord } from "../types"
+import type { HistoryRecord, LateStatus, MasterStrategicGoal } from "../types"
 import {
   buildTriwulanItems,
   formatStageWithTargetTime,
@@ -10,6 +10,10 @@ import {
   parsePercentValue,
 } from "./triwulanInput.ts"
 import { computeLateStatus } from "./annualSources.ts"
+import {
+  normalizeOptionalNoteKey,
+  normalizeStrategicGoalMatchKey,
+} from "./strategicGoals.ts"
 import { resolveRecordSubmittedTimestamp } from "./statusRules.ts"
 import {
   compareQuarters,
@@ -130,7 +134,17 @@ export function reviseRecord(
           : undefined
       const originalDeadline = resolveEffectiveOriginalDeadline(targetPeriod)
       const isTargetPeriodClosed =
-        Boolean(targetPeriod) && isPeriodClosedForOverdue(targetPeriod, evalNowMs)
+        Boolean(targetPeriod) &&
+        Boolean(recordQuarter) &&
+        compareQuarters(recordQuarter, targetQ) >= 0 &&
+        isPeriodClosedForOverdue(targetPeriod, evalNowMs)
+      const explicitManualOverride =
+        s.adminLateNote &&
+        s.adminLateNote.startsWith("Ditetapkan Admin:") &&
+        !(isFull && s.lateStatus === "Tidak Terselesaikan") &&
+        !(isFull && s.lateStatus === "Terlambat")
+          ? s.lateStatus
+          : undefined
       const computedLate = recordQuarter
         ? computeLateStatus({
             currentQuarter: recordQuarter,
@@ -139,7 +153,7 @@ export function reviseRecord(
             completedInQuarter: s.isLockedCompleted
               ? s.completedInQuarter
               : undefined,
-            explicitOverride: s.adminLateNote ? s.lateStatus : undefined,
+            explicitOverride: explicitManualOverride,
             hasRealInput: true,
             originalDeadline,
             submittedAtMs:
@@ -151,6 +165,13 @@ export function reviseRecord(
           })
         : s.lateStatus
 
+      const nextEvidence = take("Link Evidence", s.evidence).trim()
+      const prevFileUrl = (s.evidenceFile?.url ?? "").trim()
+      const keepEvidenceFile = Boolean(
+        s.evidenceFile &&
+          prevFileUrl &&
+          nextEvidence === prevFileUrl,
+      )
       return {
         ...s,
         strategicGoal: resolvedGoal,
@@ -165,8 +186,10 @@ export function reviseRecord(
         solution: isFull ? "" : rawSolution,
         solutionTime: isFull ? "" : rawSolutionTime,
         notes: take("Keterangan", s.notes),
-        evidence: take("Link Evidence", s.evidence).trim(),
+        evidence: nextEvidence,
+        evidenceFile: keepEvidenceFile ? s.evidenceFile : undefined,
         lateStatus: computedLate,
+        adminLateNote: explicitManualOverride ? s.adminLateNote : undefined,
       }
     })
 
@@ -176,30 +199,38 @@ export function reviseRecord(
   const criteriaData = record.criteriaData?.map((c) => {
     const legacyCriteriaName = take("Kriteria", "")
 
-    const strategies = (c.strategies ?? [c.strategy]).map((st) => {
+    const rawStrategies =
+      Array.isArray(c.strategies) && c.strategies.length > 0
+        ? c.strategies
+        : c.strategy
+          ? [c.strategy]
+          : []
+    const strategies = rawStrategies.map((st) => {
       const stratName = takeAny(
         ["Sasaran Strategis", "Strategi"],
-        st.name || c.name,
+        (st.name ?? "").trim() || (c.name ?? "").trim(),
       )
       return {
         ...st,
         name: stratName,
-        programs: st.programs.map((p) => {
+        programs: (st.programs ?? []).map((p) => {
           const name = take("Program Kerja", p.name)
 
-          const sasaranList = (
-            p.sasaranList ??
-            p.targets.map((t) => ({
-              id: t.id,
-              sasaran: t.target,
-              bulan_mulai: t.monthStart,
-              bulan_selesai: t.monthEnd,
-              keterangan: t.notes,
-            }))
-          ).map((s) => {
+          const rawSasaranList =
+            Array.isArray(p.sasaranList) && p.sasaranList.length > 0
+              ? p.sasaranList
+              : (p.targets ?? []).map((t) => ({
+                  id: t.id,
+                  sasaran: t.target,
+                  bulan_mulai: t.monthStart,
+                  bulan_selesai: t.monthEnd,
+                  keterangan: t.notes,
+                }))
+          const sasaranList = rawSasaranList.map((s) => {
+            const legacySas = s as { sasaran?: string; target?: string; keterangan?: string; notes?: string }
             const sasaran = takeAny(
               ["Sasaran Kinerja", "Sasaran"],
-              s.sasaran,
+              legacySas.sasaran ?? legacySas.target ?? "",
             )
 
             const [bulan_mulai, bulan_selesai] = dates(
@@ -214,7 +245,10 @@ export function reviseRecord(
               sasaran,
               bulan_mulai,
               bulan_selesai,
-              keterangan: take("Keterangan", s.keterangan),
+              keterangan: take(
+                "Keterangan",
+                legacySas.keterangan ?? legacySas.notes ?? "",
+              ),
             }
           })
 
@@ -257,11 +291,25 @@ export function reviseRecord(
     record.submittedAt ||
     (priorSubmittedMs ? new Date(priorSubmittedMs).toISOString() : nowIso)
 
+  const rebuiltLateNotes: Record<string, LateStatus> = {}
+  if (triwulanPrograms?.length) {
+    for (const prog of triwulanPrograms) {
+      for (const sas of prog.sasaranList) {
+        if (sas.lateStatus && sas.lateStatus !== "Tepat Waktu") {
+          rebuiltLateNotes[sas.id] = sas.lateStatus
+        }
+      }
+    }
+  } else if (record.lateNotes) {
+    Object.assign(rebuiltLateNotes, record.lateNotes)
+  }
+
   return {
     ...record,
     items: syncedItems,
     criteriaData,
     triwulanPrograms,
+    lateNotes: Object.keys(rebuiltLateNotes).length > 0 ? rebuiltLateNotes : undefined,
     status: "Menunggu",
     sentAt: nowDate.toLocaleString("id-ID", { timeZone: "Asia/Jakarta" }),
     submittedAt: nowIso,
@@ -283,6 +331,7 @@ export function reviseRecord(
 export function validateRevisionEdits(
   record: HistoryRecord,
   edits: Record<number, string>,
+  strategicGoals: MasterStrategicGoal[] = [],
 ): string | null {
   if (record.status !== "Revisi") return null
   const preview = reviseRecord(record, edits)
@@ -335,56 +384,125 @@ export function validateRevisionEdits(
     return null
   }
 
-  if (record.type === "Sasaran Kinerja" && preview.criteriaData?.length) {
+  if (record.type === "Sasaran Kinerja") {
     let rowNum = 0
     const norm = (val?: string) =>
       (val ?? "").trim().replace(/\s+/g, " ").toLowerCase()
-    const normOpt = (val?: string) => {
-      const clean = norm(val)
-      return clean === "-" ? "" : clean
-    }
     const seenRowKeys = new Map<string, number>()
-    for (const c of preview.criteriaData) {
-      for (const st of c.strategies ?? [c.strategy]) {
-        for (const prog of st.programs) {
-          const list = prog.sasaranList ?? []
-          for (const sas of list) {
-            rowNum += 1
-            const goalName = (st.name || c.name || "").trim()
-            if (!goalName) {
-              return `Baris #${rowNum}: Sasaran Strategis wajib diisi.`
+    const hasCriteria = Boolean(preview.criteriaData?.length)
+    if (hasCriteria) {
+      for (const c of preview.criteriaData!) {
+        const rawStrategies =
+          Array.isArray(c.strategies) && c.strategies.length > 0
+            ? c.strategies
+            : c.strategy
+              ? [c.strategy]
+              : []
+        for (const st of rawStrategies) {
+          for (const prog of st.programs ?? []) {
+            const list =
+              Array.isArray(prog.sasaranList) && prog.sasaranList.length > 0
+                ? prog.sasaranList
+                : (prog.targets ?? []).map((t) => ({
+                    sasaran: t.target,
+                    bulan_mulai: t.monthStart,
+                    bulan_selesai: t.monthEnd,
+                    keterangan: t.notes,
+                  }))
+            for (const sas of list) {
+              rowNum += 1
+              const legacySas = sas as {
+                sasaran?: string
+                target?: string
+                bulan_mulai?: string
+                bulan_selesai?: string
+                keterangan?: string
+                notes?: string
+              }
+              const goalName = ((st.name ?? "").trim() || (c.name ?? "").trim())
+              const sasText = (legacySas.sasaran ?? legacySas.target ?? "").trim()
+              const ketText = legacySas.keterangan ?? legacySas.notes ?? ""
+              if (!goalName) {
+                return `Baris #${rowNum}: Sasaran Strategis wajib diisi.`
+              }
+              if (!(prog.name ?? "").trim()) {
+                return `Baris #${rowNum}: Program Kerja wajib diisi.`
+              }
+              if (!sasText) {
+                return `Baris #${rowNum}: Sasaran Kinerja wajib diisi.`
+              }
+              if (!legacySas.bulan_mulai?.trim()) {
+                return `Baris #${rowNum}: Bulan Pelaksanaan wajib diisi.`
+              }
+              if (
+                legacySas.bulan_selesai?.trim() &&
+                /^\d{4}-\d{2}$/.test(legacySas.bulan_mulai.trim()) &&
+                /^\d{4}-\d{2}$/.test(legacySas.bulan_selesai.trim()) &&
+                legacySas.bulan_selesai.trim() < legacySas.bulan_mulai.trim()
+              ) {
+                return `Baris #${rowNum}: Bulan selesai tidak boleh lebih awal dari bulan mulai.`
+              }
+              const dupKey = [
+                normalizeStrategicGoalMatchKey(
+                  goalName,
+                  st.strategicGoalId,
+                  strategicGoals,
+                ),
+                norm(prog.name),
+                norm(sasText),
+                normalizeOptionalNoteKey(ketText),
+              ].join("||")
+              const firstRow = seenRowKeys.get(dupKey)
+              if (firstRow !== undefined) {
+                return `Baris #${rowNum}: Duplikat persis dengan baris #${firstRow} (Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan sama).`
+              }
+              seenRowKeys.set(dupKey, rowNum)
             }
-            if (!prog.name.trim()) {
-              return `Baris #${rowNum}: Program Kerja wajib diisi.`
-            }
-            if (!sas.sasaran.trim()) {
-              return `Baris #${rowNum}: Sasaran Kinerja wajib diisi.`
-            }
-            if (!sas.bulan_mulai?.trim()) {
-              return `Baris #${rowNum}: Bulan Pelaksanaan wajib diisi.`
-            }
-            if (
-              sas.bulan_selesai?.trim() &&
-              /^\d{4}-\d{2}$/.test(sas.bulan_mulai.trim()) &&
-              /^\d{4}-\d{2}$/.test(sas.bulan_selesai.trim()) &&
-              sas.bulan_selesai.trim() < sas.bulan_mulai.trim()
-            ) {
-              return `Baris #${rowNum}: Bulan selesai tidak boleh lebih awal dari bulan mulai.`
-            }
-            const dupKey = [
-              norm(goalName),
-              norm(prog.name),
-              norm(sas.sasaran),
-              normOpt(sas.keterangan),
-            ].join("||")
-            const firstRow = seenRowKeys.get(dupKey)
-            if (firstRow !== undefined) {
-              return `Baris #${rowNum}: Duplikat persis dengan baris #${firstRow} (Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan sama).`
-            }
-            seenRowKeys.set(dupKey, rowNum)
           }
         }
       }
+    } else if (preview.items?.length) {
+      let curGoal = ""
+      let curProg = ""
+      let curSas = ""
+      let curKet = ""
+      const flushLegacyRow = (): string | null => {
+        if (!curGoal && !curProg && !curSas) return null
+        rowNum += 1
+        const gKey = normalizeStrategicGoalMatchKey(curGoal, undefined, strategicGoals)
+        const pKey = norm(curProg)
+        const tKey = norm(curSas)
+        const nKey = normalizeOptionalNoteKey(curKet)
+        curSas = ""
+        curKet = ""
+        if (!gKey || !pKey || !tKey) return null
+        const dupKey = `${gKey}||${pKey}||${tKey}||${nKey}`
+        const firstRow = seenRowKeys.get(dupKey)
+        if (firstRow !== undefined) {
+          return `Baris #${rowNum}: Duplikat persis dengan baris #${firstRow} (Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan sama).`
+        }
+        seenRowKeys.set(dupKey, rowNum)
+        return null
+      }
+      for (const it of preview.items) {
+        if (it.label === "Sasaran Strategis" || it.label === "Strategi") {
+          const err = flushLegacyRow()
+          if (err) return err
+          curGoal = it.value
+        } else if (it.label === "Program Kerja") {
+          const err = flushLegacyRow()
+          if (err) return err
+          curProg = it.value
+        } else if (it.label === "Sasaran Kinerja" || it.label === "Sasaran") {
+          const err = flushLegacyRow()
+          if (err) return err
+          curSas = it.value
+        } else if (it.label === "Keterangan") {
+          curKet = it.value
+        }
+      }
+      const err = flushLegacyRow()
+      if (err) return err
     }
   }
 
@@ -467,9 +585,11 @@ export function undoRecordValidation(
         !sas.isLockedCompleted &&
         Boolean(recordQuarter) &&
         sas.completedInQuarter === recordQuarter
-      return clearCompleted
-        ? { ...sas, completedInQuarter: undefined }
-        : sas
+      return {
+        ...sas,
+        ...(clearCompleted ? { completedInQuarter: undefined } : {}),
+        ...(!sas.isLockedCompleted ? { adminLateNote: undefined } : {}),
+      }
     }),
   }))
 
@@ -478,6 +598,7 @@ export function undoRecordValidation(
     status: "Revisi",
     updatedAt: nowIso,
     items: nextItems,
+    lateNotes: undefined,
     ...(nextTriwulanPrograms ? { triwulanPrograms: nextTriwulanPrograms } : {}),
     reviews: [
       ...(record.reviews ?? []),

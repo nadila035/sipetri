@@ -1108,21 +1108,161 @@ const monthNumbers = {
 	september: 8,
 	oktober: 9,
 	november: 10,
-	desember: 11
+	desember: 11,
+	jan: 0,
+	feb: 1,
+	mar: 2,
+	apr: 3,
+	jun: 5,
+	jul: 6,
+	agu: 7,
+	agt: 7,
+	aug: 7,
+	sep: 8,
+	sept: 8,
+	okt: 9,
+	oct: 9,
+	nov: 10,
+	des: 11,
+	dec: 11
 };
+function resolveJakartaTzOffsetHours(raw) {
+	const upper = raw.toUpperCase();
+	if (/\bWIT\b/.test(upper)) return 9;
+	if (/\bWITA\b/.test(upper)) return 8;
+	return 7;
+}
 function parseSentAtTimestamp(value) {
-	const trimmed = value.trim();
+	const trimmed = (value ?? "").trim();
 	if (!trimmed) return 0;
-	if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) return Date.parse(trimmed) || 0;
-	const numeric = trimmed.match(/^(\d{1,2})[/.](\d{1,2})[/.](\d{4})(?:,?\s+(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?)?/);
-	if (numeric) return Date.UTC(+numeric[3], +numeric[2] - 1, +numeric[1], +(numeric[4] || 0), +(numeric[5] || 0), +(numeric[6] || 0)) - 252e5;
-	const named = trimmed.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})(?:,?\s*(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?)?/);
+	if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+		const parsed = Date.parse(trimmed);
+		return Number.isFinite(parsed) ? parsed : 0;
+	}
+	const offsetMs = resolveJakartaTzOffsetHours(trimmed) * 36e5;
+	const noWeekday = trimmed.replace(/^(?:senin|selasa|rabu|kamis|jumat|sabtu|minggu|mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+/i, "");
+	const isoSpace = noWeekday.match(/^(\d{4})-(\d{2})-(\d{2})(?:[,\s]+(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?)?/);
+	if (isoSpace) {
+		const y = +isoSpace[1];
+		const m = +isoSpace[2];
+		const d = +isoSpace[3];
+		if (m >= 1 && m <= 12 && d >= 1 && d <= 31) return Date.UTC(y, m - 1, d, +(isoSpace[4] || 0), +(isoSpace[5] || 0), +(isoSpace[6] || 0)) - offsetMs;
+		return 0;
+	}
+	const numeric = noWeekday.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?:,?\s*(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?\s*(AM|PM)?)?/i);
+	if (numeric) {
+		let day = +numeric[1];
+		let month = +numeric[2];
+		const year = +numeric[3];
+		const ampm = numeric[7]?.toUpperCase();
+		if (ampm || month > 12 && day <= 12) {
+			const tmp = day;
+			day = month;
+			month = tmp;
+		}
+		if (month < 1 || month > 12 || day < 1 || day > 31) return 0;
+		let hour = +(numeric[4] || 0);
+		if (ampm === "PM" && hour < 12) hour += 12;
+		if (ampm === "AM" && hour === 12) hour = 0;
+		return Date.UTC(year, month - 1, day, hour, +(numeric[5] || 0), +(numeric[6] || 0)) - offsetMs;
+	}
+	const named = noWeekday.match(/^(\d{1,2})\s+([A-Za-z]+)\.?\s+(\d{4})(?:,?\s*(?:pukul\s+)?(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?\s*(AM|PM)?)?/i);
 	if (named) {
 		const month = monthNumbers[named[2].toLowerCase()];
-		if (month !== void 0) return Date.UTC(+named[3], month, +named[1], +(named[4] || 0), +(named[5] || 0), +(named[6] || 0)) - 252e5;
+		const day = +named[1];
+		if (month !== void 0 && day >= 1 && day <= 31) {
+			let hour = +(named[4] || 0);
+			const ampm = named[7]?.toUpperCase();
+			if (ampm === "PM" && hour < 12) hour += 12;
+			if (ampm === "AM" && hour === 12) hour = 0;
+			return Date.UTC(+named[3], month, day, hour, +(named[5] || 0), +(named[6] || 0)) - offsetMs;
+		}
 	}
 	return 0;
 }
+// src/utils/strategicGoals.ts
+const DEFAULT_TIMESTAMP = "2026-01-01T00:00:00.000Z";
+/**
+* Standardizes any strategic goal code into compact SS01, SS02, SS03, SS04 format
+* (converting legacy hyphenated forms like "SS-01" or "ss 1" cleanly to "SS01").
+*/
+function formatStrategicGoalCode(rawCode, fallbackIndex = 1) {
+	const cleaned = (rawCode ?? "").trim().toUpperCase();
+	const match = cleaned.match(/^SS[\s-]*0*(\d+)$/i);
+	if (match) return `SS${String(Number(match[1])).padStart(2, "0")}`;
+	const numOnly = cleaned.match(/^0*(\d+)$/);
+	if (numOnly) return `SS${String(Number(numOnly[1])).padStart(2, "0")}`;
+	if (cleaned) return cleaned.replace(/^SS[-\s]+/i, "SS");
+	return `SS${String(Math.max(1, fallbackIndex)).padStart(2, "0")}`;
+}
+const GOAL_PREFIX_RE = /^\[?(SS[\s_-]*0*\d+)\]?\s*(?:[-:·\u2013\u2014]\s*|\s+)(.+)$/i;
+/** Extracts optional leading SSxx prefix and strips it from a strategic goal label. */
+function extractStrategicGoalCodePrefix(raw) {
+	const collapsed = (raw ?? "").trim().replace(/\s+/g, " ");
+	if (!collapsed) return { stripped: "" };
+	const m = collapsed.match(GOAL_PREFIX_RE);
+	if (m) return {
+		code: formatStrategicGoalCode(m[1]),
+		stripped: m[2].trim().replace(/\s+/g, " ")
+	};
+	return { stripped: collapsed };
+}
+/** Canonical comparison key for strategic goal text (resolving master ID, stripping SSxx prefix, collapsing whitespace). */
+function normalizeStrategicGoalMatchKey(rawName, goalId, strategicGoals = []) {
+	if (goalId && strategicGoals.length > 0) {
+		const byId = strategicGoals.find((g) => g.id === goalId);
+		if (byId?.name) return extractStrategicGoalCodePrefix(byId.name).stripped.toLowerCase();
+	}
+	const { code, stripped } = extractStrategicGoalCodePrefix(rawName);
+	if (code && strategicGoals.length > 0) {
+		const byCode = strategicGoals.find((g) => g.active !== false && formatStrategicGoalCode(g.code) === code) ?? strategicGoals.find((g) => formatStrategicGoalCode(g.code) === code);
+		if (byCode?.name) {
+			const strippedLower = stripped.toLowerCase();
+			const masterLower = extractStrategicGoalCodePrefix(byCode.name).stripped.toLowerCase();
+			if (!strippedLower || strippedLower === masterLower) return masterLower;
+		}
+	}
+	return stripped.toLowerCase();
+}
+/** Canonical comparison key for optional SK notes/keterangan (treats "-", en-dash, em-dash as empty). */
+function normalizeOptionalNoteKey(raw) {
+	const s = (raw ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+	return !s || s === "-" || s === "–" || s === "—" ? "" : s;
+}
+const DEFAULT_STRATEGIC_GOALS = [
+	{
+		id: "ss-itpln-01",
+		code: "SS01",
+		name: "Peningkatan Mutu Pendidikan, Kurikulum, dan Akreditasi Unggul",
+		description: "Pengembangan kualitas pembelajaran, akreditasi program studi, dan kompetensi lulusan.",
+		createdAt: DEFAULT_TIMESTAMP,
+		updatedAt: DEFAULT_TIMESTAMP
+	},
+	{
+		id: "ss-itpln-02",
+		code: "SS02",
+		name: "Penguatan Riset Terapan Transisi Energi dan Inovasi Pengabdian",
+		description: "Peningkatan publikasi ilmiah, hilirisasi inovasi ketenagalistrikan, dan kemitraan pengabdian masyarakat.",
+		createdAt: DEFAULT_TIMESTAMP,
+		updatedAt: DEFAULT_TIMESTAMP
+	},
+	{
+		id: "ss-itpln-03",
+		code: "SS03",
+		name: "Pengembangan Kapasitas SDM dan Budaya Kerja Berkinerja Tinggi",
+		description: "Peningkatan kualifikasi dosen, tenaga kependidikan, sertifikasi keahlian, dan kesejahteraan kerja.",
+		createdAt: DEFAULT_TIMESTAMP,
+		updatedAt: DEFAULT_TIMESTAMP
+	},
+	{
+		id: "ss-itpln-04",
+		code: "SS04",
+		name: "Transformasi Digital, Tata Kelola Institusi, dan Penjaminan Mutu",
+		description: "Integrasi sistem informasi kampus, pengawasan mutu internal, kearsipan, dan kepatuhan regulasi.",
+		createdAt: DEFAULT_TIMESTAMP,
+		updatedAt: DEFAULT_TIMESTAMP
+	}
+];
 // src/utils/workflow.ts
 function parseJakartaDateParts(value) {
 	if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -1160,6 +1300,14 @@ function getPeriodState(period, now = Date.now()) {
 		deadlineAt: Number.isFinite(parsedDeadline) ? parsedDeadline : null
 	};
 	if (!period.open) {
+		const origDeadline = period.originalDeadline?.trim() ?? "";
+		const origCutoff = origDeadline ? deadlineCutoff(origDeadline) : NaN;
+		if (!period.closedByAdmin && Number.isFinite(origCutoff) && now > origCutoff && !hasDeadline) return {
+			status: "expired",
+			canSubmit: false,
+			startAt: parsedStart,
+			deadlineAt: origCutoff
+		};
 		if (!period.closedByAdmin && !hasStart && !hasDeadline) return {
 			status: "unscheduled",
 			canSubmit: false,
@@ -1325,42 +1473,6 @@ function resolveAccountPreview(rawUsername) {
 	if (ADMIN_ACCOUNTS[cleaned]) return ADMIN_ACCOUNTS[cleaned];
 	return UNIT_ACCOUNT_BY_USERNAME.get(cleaned) ?? null;
 }
-// src/utils/strategicGoals.ts
-const DEFAULT_TIMESTAMP = "2026-01-01T00:00:00.000Z";
-const DEFAULT_STRATEGIC_GOALS = [
-	{
-		id: "ss-itpln-01",
-		code: "SS01",
-		name: "Peningkatan Mutu Pendidikan, Kurikulum, dan Akreditasi Unggul",
-		description: "Pengembangan kualitas pembelajaran, akreditasi program studi, dan kompetensi lulusan.",
-		createdAt: DEFAULT_TIMESTAMP,
-		updatedAt: DEFAULT_TIMESTAMP
-	},
-	{
-		id: "ss-itpln-02",
-		code: "SS02",
-		name: "Penguatan Riset Terapan Transisi Energi dan Inovasi Pengabdian",
-		description: "Peningkatan publikasi ilmiah, hilirisasi inovasi ketenagalistrikan, dan kemitraan pengabdian masyarakat.",
-		createdAt: DEFAULT_TIMESTAMP,
-		updatedAt: DEFAULT_TIMESTAMP
-	},
-	{
-		id: "ss-itpln-03",
-		code: "SS03",
-		name: "Pengembangan Kapasitas SDM dan Budaya Kerja Berkinerja Tinggi",
-		description: "Peningkatan kualifikasi dosen, tenaga kependidikan, sertifikasi keahlian, dan kesejahteraan kerja.",
-		createdAt: DEFAULT_TIMESTAMP,
-		updatedAt: DEFAULT_TIMESTAMP
-	},
-	{
-		id: "ss-itpln-04",
-		code: "SS04",
-		name: "Transformasi Digital, Tata Kelola Institusi, dan Penjaminan Mutu",
-		description: "Integrasi sistem informasi kampus, pengawasan mutu internal, kearsipan, dan kepatuhan regulasi.",
-		createdAt: DEFAULT_TIMESTAMP,
-		updatedAt: DEFAULT_TIMESTAMP
-	}
-];
 // server/auth.ts
 const SESSION_COOKIE_NAME = "sipetri_session";
 const SESSION_TTL_SECONDS = 43200;
@@ -1748,19 +1860,26 @@ function recordFreshnessTs(record) {
 	return parseSentAtTimestamp(record.sentAt || "");
 }
 function pickNewerRecord(existing, incoming) {
+	const withPreservedFirst = (winner, other) => {
+		const first = winner.firstSubmittedAt || other.firstSubmittedAt;
+		return first && winner.firstSubmittedAt !== first ? {
+			...winner,
+			firstSubmittedAt: first
+		} : winner;
+	};
 	const existingTs = recordFreshnessTs(existing);
 	const incomingTs = recordFreshnessTs(incoming);
-	if (incomingTs > existingTs) return incoming;
-	if (existingTs > incomingTs) return existing;
+	if (incomingTs > existingTs) return withPreservedFirst(incoming, existing);
+	if (existingTs > incomingTs) return withPreservedFirst(existing, incoming);
 	const existingReviews = existing.reviews?.length ?? 0;
 	const incomingReviews = incoming.reviews?.length ?? 0;
-	if (incomingReviews > existingReviews) return incoming;
-	if (existingReviews > incomingReviews) return existing;
+	if (incomingReviews > existingReviews) return withPreservedFirst(incoming, existing);
+	if (existingReviews > incomingReviews) return withPreservedFirst(existing, incoming);
 	const existingRank = STATUS_WORKFLOW_RANK[existing.status] ?? 0;
 	const incomingRank = STATUS_WORKFLOW_RANK[incoming.status] ?? 0;
-	if (incomingRank > existingRank) return incoming;
-	if (existingRank > incomingRank) return existing;
-	return incoming;
+	if (incomingRank > existingRank) return withPreservedFirst(incoming, existing);
+	if (existingRank > incomingRank) return withPreservedFirst(existing, incoming);
+	return withPreservedFirst(incoming, existing);
 }
 function mergeTombstoneMap(a, b) {
 	const out = {};
@@ -1790,9 +1909,28 @@ function isMultiUnitBroadcast(notif) {
 }
 function mergeReportingStates(current, incoming, options) {
 	const isNonAdmin = Boolean(options?.isNonAdminCaller);
-	const deletedRecordIds = mergeTombstoneMap(current.deletedRecordIds, incoming.deletedRecordIds);
+	const actorUnitLower = (options?.actorUnit ?? "").trim().toLowerCase();
+	const filteredIncomingDeletedRecords = (() => {
+		if (!isNonAdmin) return incoming.deletedRecordIds;
+		if (!incoming.deletedRecordIds || typeof incoming.deletedRecordIds !== "object") return;
+		const currentById = /* @__PURE__ */ new Map();
+		for (const r of Array.isArray(current.records) ? current.records : []) currentById.set(r.id, r);
+		const allowed = {};
+		for (const [id, ts] of Object.entries(incoming.deletedRecordIds)) {
+			if (typeof ts !== "string") continue;
+			const existingRec = currentById.get(id);
+			if (!existingRec) {
+				allowed[id] = ts;
+				continue;
+			}
+			const owner = (existingRec.subUnit || existingRec.unit || "").trim().toLowerCase();
+			if (actorUnitLower && owner === actorUnitLower) allowed[id] = ts;
+		}
+		return allowed;
+	})();
+	const deletedRecordIds = mergeTombstoneMap(current.deletedRecordIds, filteredIncomingDeletedRecords);
 	const deletedGoalIds = isNonAdmin ? mergeTombstoneMap(current.deletedGoalIds, void 0) : mergeTombstoneMap(current.deletedGoalIds, incoming.deletedGoalIds);
-	const deletedNotificationIds = mergeTombstoneMap(current.deletedNotificationIds, incoming.deletedNotificationIds);
+	const deletedNotificationIds = isNonAdmin ? mergeTombstoneMap(current.deletedNotificationIds, void 0) : mergeTombstoneMap(current.deletedNotificationIds, incoming.deletedNotificationIds);
 	const currentDeletedYears = new Set(Array.isArray(current.deletedYears) ? current.deletedYears.filter((y) => typeof y === "string") : []);
 	const deletedYearsSet = /* @__PURE__ */ new Set([...currentDeletedYears, ...Array.isArray(incoming.deletedYears) ? incoming.deletedYears.filter((y) => typeof y === "string") : []]);
 	const incomingDeletedYears = new Set(Array.isArray(incoming.deletedYears) ? incoming.deletedYears.filter((y) => typeof y === "string") : []);
@@ -1811,7 +1949,12 @@ function mergeReportingStates(current, incoming, options) {
 		const existing = recordMap.get(rec.id);
 		recordMap.set(rec.id, existing ? pickNewerRecord(existing, rec) : rec);
 	}
-	const mergedRecords = Array.from(recordMap.values()).sort((a, b) => recordFreshnessTs(b) - recordFreshnessTs(a));
+	const mergedRecords = Array.from(recordMap.values()).filter((rec) => {
+		const yMatch = (rec.period ?? "").match(/\b(\d{4})\b/);
+		if (yMatch && !isNonAdmin && deletedYearsSet.has(yMatch[1])) return false;
+		if (yMatch && isNonAdmin && currentDeletedYears.has(yMatch[1])) return false;
+		return true;
+	}).sort((a, b) => recordFreshnessTs(b) - recordFreshnessTs(a));
 	const currentNotifs = Array.isArray(current.notifications) ? current.notifications : [];
 	const incomingNotifs = Array.isArray(incoming.notifications) ? incoming.notifications : [];
 	const notifMap = /* @__PURE__ */ new Map();
@@ -1839,7 +1982,7 @@ function mergeReportingStates(current, incoming, options) {
 				...notif.acknowledgedByUnits ?? {}
 			};
 			const multiBroadcast = isMultiUnitBroadcast(notif);
-			const nextActive = existing.category === "admin_reminder" ? isNonAdmin ? existing.active : existing.active === false || notif.active === false ? false : notif.active ?? existing.active : notif.active ?? existing.active;
+			const nextActive = existing.category === "admin_reminder" ? isNonAdmin ? existing.active : notif.active ?? existing.active : notif.active ?? existing.active;
 			notifMap.set(notif.id, {
 				...existing,
 				...isNonAdmin ? {} : notif,
@@ -1885,14 +2028,26 @@ function mergeReportingStates(current, incoming, options) {
 		if (curVal && typeof curVal === "object" && incVal && typeof incVal === "object") {
 			const curObj = curVal;
 			const incObj = incVal;
-			const preservedOriginalStart = typeof curObj.originalStartDate === "string" && curObj.originalStartDate.trim() || typeof curObj.startDate === "string" && curObj.startDate.trim() || typeof incObj.originalStartDate === "string" && incObj.originalStartDate.trim() || "";
-			const preservedOriginalDeadline = typeof curObj.originalDeadline === "string" && curObj.originalDeadline.trim() || typeof curObj.deadline === "string" && curObj.deadline.trim() || typeof incObj.originalDeadline === "string" && incObj.originalDeadline.trim() || "";
-			mergedPeriods[periodKey] = {
-				...curObj,
+			const isFullyBlanked = !isNonAdmin && !incObj.open && !incObj.closedByAdmin && !String(incObj.startDate ?? "").trim() && !String(incObj.deadline ?? "").trim();
+			const slotMatch = periodKey.match(/^(\d{4})-(annual|I|II|III|IV)$/);
+			const hasSlotRecords = Boolean(slotMatch) && mergedRecords.some((r) => {
+				if (!r || r.status === "Draf") return false;
+				if (slotMatch[2] === "annual") return r.type === "Sasaran Kinerja" && r.period === `Tahun ${slotMatch[1]}`;
+				return r.type === "Laporan Triwulan" && r.period === `Triwulan ${slotMatch[2]} · ${slotMatch[1]}`;
+			});
+			const preservedOriginalStart = isFullyBlanked && !hasSlotRecords ? "" : typeof curObj.originalStartDate === "string" && curObj.originalStartDate.trim() || typeof curObj.startDate === "string" && curObj.startDate.trim() || typeof incObj.originalStartDate === "string" && incObj.originalStartDate.trim() || "";
+			const preservedOriginalDeadline = isFullyBlanked && !hasSlotRecords ? "" : typeof curObj.originalDeadline === "string" && curObj.originalDeadline.trim() || typeof curObj.deadline === "string" && curObj.deadline.trim() || typeof incObj.originalDeadline === "string" && incObj.originalDeadline.trim() || "";
+			const nextPeriodEntry = {
+				...isFullyBlanked && !hasSlotRecords ? {} : curObj,
 				...incObj,
 				...preservedOriginalStart ? { originalStartDate: preservedOriginalStart } : {},
 				...preservedOriginalDeadline ? { originalDeadline: preservedOriginalDeadline } : {}
 			};
+			if (isFullyBlanked && !hasSlotRecords) {
+				delete nextPeriodEntry.originalStartDate;
+				delete nextPeriodEntry.originalDeadline;
+			}
+			mergedPeriods[periodKey] = nextPeriodEntry;
 		} else mergedPeriods[periodKey] = incVal;
 	}
 	for (const periodKey of Object.keys(mergedPeriods)) {
@@ -2939,20 +3094,55 @@ function extractNormalizedStateRows(state) {
 		})))
 	};
 }
+var StateConflictError = class extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "StateConflictError";
+	}
+};
+function serializeStateWithoutWriteIds(state) {
+	const { _lastWriteIds: _ignored, ...rest } = state;
+	return JSON.stringify(rest);
+}
 async function saveReportingState(pool, incomingState, baseVersion, validateBeforeWrite, options) {
 	const client = await pool.connect();
 	let releaseErr;
 	try {
 		await client.query("BEGIN");
 		const existingRow = (await client.query("SELECT state_json, version, updated_at FROM sipetri_app_state WHERE id = 'primary' FOR UPDATE")).rows[0];
+		const currentVersion = existingRow ? Number(existingRow.version ?? 1) : 0;
+		const prevWriteIds = Array.isArray(existingRow?.state_json?._lastWriteIds) ? existingRow.state_json._lastWriteIds.filter((v) => typeof v === "string" && v.length > 0) : [];
+		const incomingWriteId = typeof options?.writeId === "string" ? options.writeId.trim().slice(0, 80) : "";
+		if (existingRow && incomingWriteId && prevWriteIds.includes(incomingWriteId)) {
+			await client.query("COMMIT");
+			const existingUpdatedAt = existingRow.updated_at instanceof Date ? existingRow.updated_at.toISOString() : (/* @__PURE__ */ new Date()).toISOString();
+			const existingCounts = extractNormalizedStateRows(existingRow.state_json);
+			return {
+				updatedAt: existingUpdatedAt,
+				version: currentVersion,
+				merged: false,
+				unchanged: true,
+				serverAdjusted: false,
+				auditRecorded: false,
+				state: existingRow.state_json,
+				syncedTargets: existingCounts.targetRows.length,
+				syncedDocuments: existingCounts.records.length,
+				strategicGoalsChanged: false,
+				sasaranKinerjaChanged: false
+			};
+		}
 		if (validateBeforeWrite) {
 			const validationError = validateBeforeWrite(incomingState, existingRow?.state_json ?? null);
 			if (validationError) throw new StateValidationError(validationError);
 		}
-		const currentVersion = existingRow ? Number(existingRow.version ?? 1) : 0;
 		const isNonAdminCaller = Boolean(options?.actorRole && options.actorRole !== "admin");
 		const isStaleWrite = Boolean(existingRow) && (!(typeof baseVersion === "number" && Number.isFinite(baseVersion)) || baseVersion < currentVersion);
-		let state = isStaleWrite ? mergeReportingStates(existingRow.state_json, incomingState, { isNonAdminCaller }) : { ...incomingState };
+		if (isStaleWrite && options?.rejectStaleConflict) throw new StateConflictError("Data di server berubah bersamaan dengan permintaan ini. Muat ulang halaman lalu coba kembali.");
+		const incomingCoreSerialized = serializeStateWithoutWriteIds(incomingState);
+		let state = isStaleWrite ? mergeReportingStates(existingRow.state_json, incomingState, {
+			isNonAdminCaller,
+			actorUnit: options?.actorUnit
+		}) : { ...incomingState };
 		if (existingRow) {
 			const existingState = existingRow.state_json;
 			if (isNonAdminCaller && !isStaleWrite) state = {
@@ -2995,36 +3185,35 @@ async function saveReportingState(pool, incomingState, baseVersion, validateBefo
 				};
 			}
 		}
-		const prevWriteIds = Array.isArray(existingRow?.state_json?._lastWriteIds) ? existingRow.state_json._lastWriteIds.filter((v) => typeof v === "string" && v.length > 0) : [];
-		const incomingWriteId = typeof options?.writeId === "string" ? options.writeId.trim().slice(0, 80) : "";
+		const nextCoreSerialized = serializeStateWithoutWriteIds(state);
+		const prevCoreSerialized = existingRow ? serializeStateWithoutWriteIds(existingRow.state_json) : null;
+		const serverAdjusted = !isStaleWrite && nextCoreSerialized !== incomingCoreSerialized;
+		if (existingRow && !isStaleWrite && prevCoreSerialized === nextCoreSerialized) {
+			await client.query("COMMIT");
+			const existingUpdatedAt = existingRow.updated_at instanceof Date ? existingRow.updated_at.toISOString() : (/* @__PURE__ */ new Date()).toISOString();
+			const existingCounts = extractNormalizedStateRows(existingRow.state_json);
+			return {
+				updatedAt: existingUpdatedAt,
+				version: currentVersion,
+				merged: false,
+				unchanged: true,
+				serverAdjusted,
+				auditRecorded: false,
+				state: existingRow.state_json,
+				syncedTargets: existingCounts.targetRows.length,
+				syncedDocuments: existingCounts.records.length,
+				strategicGoalsChanged: false,
+				sasaranKinerjaChanged: false
+			};
+		}
 		const nextWriteIds = incomingWriteId ? Array.from(/* @__PURE__ */ new Set([...prevWriteIds, incomingWriteId])).slice(-20) : prevWriteIds.slice(-20);
 		if (nextWriteIds.length > 0) state = {
 			...state,
 			_lastWriteIds: nextWriteIds
 		};
 		const nextSerialized = JSON.stringify(state);
-		const prevSerialized = existingRow ? JSON.stringify(existingRow.state_json) : null;
 		const next = extractNormalizedStateRows(state);
 		const prev = existingRow ? extractNormalizedStateRows(existingRow.state_json) : null;
-		if (existingRow && !isStaleWrite && prevSerialized === nextSerialized) {
-			let auditRecorded = false;
-			if (options?.audit?.action && options.audit.summary) {
-				await appendAuditLog(client, options.audit);
-				auditRecorded = true;
-			}
-			await client.query("COMMIT");
-			return {
-				updatedAt: existingRow.updated_at instanceof Date ? existingRow.updated_at.toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
-				version: currentVersion,
-				merged: false,
-				auditRecorded,
-				state: existingRow.state_json,
-				syncedTargets: next.targetRows.length,
-				syncedDocuments: next.records.length,
-				strategicGoalsChanged: false,
-				sasaranKinerjaChanged: false
-			};
-		}
 		const nextVersion = currentVersion + 1;
 		const stateRes = await client.query(`
       INSERT INTO sipetri_app_state (id, state_json, version, updated_at)
@@ -3239,6 +3428,8 @@ async function saveReportingState(pool, incomingState, baseVersion, validateBefo
 			updatedAt: stateRes.rows[0].updated_at.toISOString(),
 			version: Number(stateRes.rows[0].version ?? nextVersion),
 			merged: isStaleWrite,
+			unchanged: false,
+			serverAdjusted,
 			auditRecorded,
 			state,
 			syncedTargets: next.targetRows.length,
@@ -3251,7 +3442,7 @@ async function saveReportingState(pool, incomingState, baseVersion, validateBefo
 		await client.query("ROLLBACK").catch(() => {});
 		throw error;
 	} finally {
-		client.release(releaseErr instanceof StateValidationError ? void 0 : releaseErr);
+		client.release(releaseErr instanceof StateValidationError || releaseErr instanceof StateConflictError ? void 0 : releaseErr);
 	}
 }
 function normalizeStatusFilter(raw) {
@@ -3632,7 +3823,27 @@ function getRequestHost(req, fallbackHost) {
 	if (req.headers.host && req.headers.host.trim()) return req.headers.host.trim();
 	return fallbackHost;
 }
-const RAW_TRAVERSAL_PATTERN = /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%252e|[\\]|%5c|%00|\u0000/i;
+const RAW_TRAVERSAL_PATTERN = /(?:^|[\\/])\.\.(?:[\\/;?#]|$)|\.\.(?:%2f|%5c|%3b)|(?:%2f|%5c)\.\.|%2e%2e|%252e|%2e\.|\.%2e|[\\]|%5c|%00|\u0000|%c0%a[ef]|%c1%9c|[\uFF0E\uFF0F\uFF3C\u2044]/i;
+function safePartialDecode(value) {
+	return value.replace(/%2e/gi, ".").replace(/%2f/gi, "/").replace(/%5c/gi, "\\").replace(/%3b/gi, ";").replace(/%00/gi, "\0").replace(/%25/gi, "%");
+}
+function stringHasPathTraversal(initial) {
+	let cur = initial;
+	for (let i = 0; i < 6; i += 1) {
+		if (RAW_TRAVERSAL_PATTERN.test(cur)) return true;
+		try {
+			const next = decodeURIComponent(cur);
+			if (next === cur) break;
+			cur = next;
+		} catch {
+			const next = safePartialDecode(cur);
+			if (RAW_TRAVERSAL_PATTERN.test(next)) return true;
+			if (next === cur) break;
+			cur = next;
+		}
+	}
+	return false;
+}
 function hasRawPathTraversal(req) {
 	const candidates = [];
 	const rawUrl = String(req.url || "");
@@ -3643,25 +3854,29 @@ function hasRawPathTraversal(req) {
 		const rawQuery = rawUrl.slice(qIdx + 1);
 		for (const pair of rawQuery.split("&")) {
 			const eqIdx = pair.indexOf("=");
-			if ((eqIdx >= 0 ? pair.slice(0, eqIdx) : pair) === "__path") candidates.push(eqIdx >= 0 ? pair.slice(eqIdx + 1) : "");
-		}
-	}
-	const origHeader = req.headers["x-vercel-original-path"];
-	const origPath = Array.isArray(origHeader) ? origHeader[0] : origHeader;
-	if (origPath) candidates.push(String(origPath).split("?")[0]);
-	for (const initial of candidates) {
-		let cur = initial;
-		for (let i = 0; i < 5; i += 1) {
-			if (RAW_TRAVERSAL_PATTERN.test(cur)) return true;
+			const rawKey = eqIdx >= 0 ? pair.slice(0, eqIdx) : pair;
+			const rawVal = eqIdx >= 0 ? pair.slice(eqIdx + 1) : "";
+			let decodedKey = rawKey;
+			let keyDecodeFailed = false;
 			try {
-				const next = decodeURIComponent(cur);
-				if (next === cur) break;
-				cur = next;
+				decodedKey = decodeURIComponent(rawKey);
 			} catch {
-				break;
+				keyDecodeFailed = true;
+				decodedKey = safePartialDecode(rawKey).replace(/%5f/gi, "_");
 			}
+			if (rawKey === "__path" || decodedKey === "__path" || keyDecodeFailed && /path/i.test(decodedKey)) candidates.push(rawVal);
 		}
 	}
+	for (const headerName of [
+		"x-vercel-original-path",
+		"x-invoke-path",
+		"x-forwarded-uri"
+	]) {
+		const hdr = req.headers[headerName];
+		const hdrVal = Array.isArray(hdr) ? hdr[0] : hdr;
+		if (hdrVal) candidates.push(String(hdrVal).split("?")[0]);
+	}
+	for (const initial of candidates) if (stringHasPathTraversal(initial)) return true;
 	return false;
 }
 function resolveRequestUrl(req, fallbackHost) {
@@ -3674,6 +3889,10 @@ function resolveRequestUrl(req, fallbackHost) {
 	if (isRewriteEntry && parsed.searchParams.has("__path")) {
 		const rawSubPath = parsed.searchParams.get("__path") || "";
 		parsed.searchParams.delete("__path");
+		if (stringHasPathTraversal(rawSubPath)) {
+			parsed.pathname = "/api/__invalid_path__";
+			return parsed;
+		}
 		const cleaned = rawSubPath.replace(/^\/+/, "");
 		parsed.pathname = cleaned ? `/api/${cleaned}` : "/api";
 		return parsed;
@@ -3713,12 +3932,12 @@ function applySecurityHeaders(req, res, options) {
 		res.setHeader("Access-Control-Allow-Credentials", "true");
 		res.setHeader("Vary", "Origin");
 		res.setHeader("Access-Control-Allow-Methods", isIntegrationRoute ? "GET, OPTIONS" : "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-		res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-API-Key, Authorization");
+		res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-API-Key, Authorization, X-Expected-User");
 	} else if (isIntegrationRoute && options.extraOrigins.length === 0) {
 		res.setHeader("Access-Control-Allow-Origin", origin);
 		res.setHeader("Vary", "Origin");
 		res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-		res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-API-Key, Authorization");
+		res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-API-Key, Authorization, X-Expected-User");
 	}
 }
 function sendJson(res, statusCode, payload, extraHeaders) {
@@ -4573,7 +4792,27 @@ const DANGEROUS_INNER_EXTENSIONS = /* @__PURE__ */ new Set([
 	"hta",
 	"cgi",
 	"pl",
-	"py"
+	"py",
+	"docm",
+	"xlsm",
+	"pptm",
+	"dotm",
+	"xltm",
+	"xml",
+	"shtml",
+	"php3",
+	"php4",
+	"php5",
+	"php7",
+	"phar",
+	"rb",
+	"wsf",
+	"wsh",
+	"lnk",
+	"msi",
+	"reg",
+	"cer",
+	"asa"
 ]);
 function hasDangerousDoubleExtension(filename) {
 	const parts = filename.toLowerCase().split(".").filter(Boolean);
@@ -4588,8 +4827,9 @@ function sanitizeEvidenceFilename(rawName) {
 		if (next === decoded) break;
 		decoded = next;
 	} catch {
-		decoded = decoded.replace(/%00/gi, "").replace(/%2f/gi, "/").replace(/%5c/gi, "\\").replace(/%2e/gi, ".");
-		break;
+		const next = decoded.replace(/%00/gi, "").replace(/%2f/gi, "/").replace(/%5c/gi, "\\").replace(/%2e/gi, ".").replace(/%25/gi, "%");
+		if (next === decoded) break;
+		decoded = next;
 	}
 	const segments = decoded.replace(/\u0000/g, "").replace(/[\u0001-\u001f\u007f]+/g, "").replace(/[\u202A-\u202E\u2066-\u2069\u200E-\u200F]/g, "").replace(/\uFF0E/g, ".").replace(/[\\\uFF0F\uFF3C\u2215\u29F5\u2044]/g, "/").replace(/^[a-zA-Z]:+/g, "").trim().split("/").map((seg) => seg.trim()).filter((seg) => seg.length > 0 && seg !== "." && seg !== "..");
 	let cleaned = (segments[segments.length - 1] || "").replace(/^[a-zA-Z]:+/g, "").replace(/\.\.+/g, ".").replace(/[<>:"/\\|?*;\u0000-\u001f\u007f]+/g, "_").replace(/\s+/g, " ").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, 140);
@@ -4605,7 +4845,27 @@ function startsWithBytes(buf, bytes, offset = 0) {
 	for (let i = 0; i < bytes.length; i += 1) if (buf[offset + i] !== bytes[i]) return false;
 	return true;
 }
-function isValidZipOoxml(buf, requiredDirMarker) {
+const CRC32_TABLE = (() => {
+	const table = /* @__PURE__ */ new Uint32Array(256);
+	for (let i = 0; i < 256; i += 1) {
+		let c = i;
+		for (let j = 0; j < 8; j += 1) c = (c & 1) !== 0 ? 0xedb88320 ^ c >>> 1 : c >>> 1;
+		table[i] = c >>> 0;
+	}
+	return table;
+})();
+function crc32(buf, start, end) {
+	let c = 0xffffffff;
+	for (let i = start; i < end; i += 1) c = CRC32_TABLE[(c ^ buf[i]) & 255] ^ c >>> 8;
+	return (c ^ 0xffffffff) >>> 0;
+}
+function isSafeZipEntryName(entryNameRaw) {
+	const entryName = entryNameRaw.replace(/\\/g, "/");
+	const lower = entryName.toLowerCase();
+	if (!entryName || entryName.startsWith("/") || /(?:^|\/)\.\.(?:\/|$)/.test(entryName) || /^[a-z]:/i.test(entryName) || entryName.includes("\0") || /[\u202A-\u202E\u2066-\u2069]/.test(entryName) || lower.includes("vbaproject.bin")) return false;
+	return true;
+}
+function isValidZipOoxml(buf, requiredEntryPath) {
 	if (buf.length < 64) return false;
 	if (!startsWithBytes(buf, [
 		80,
@@ -4613,55 +4873,210 @@ function isValidZipOoxml(buf, requiredDirMarker) {
 		3,
 		4
 	])) return false;
-	const hasCd = buf.includes(Buffer.from([
-		80,
-		75,
-		1,
-		2
-	]));
-	const hasEocd = buf.includes(Buffer.from([
+	if (buf.toString("latin1").toLowerCase().includes("vbaproject.bin")) return false;
+	const minEocdOffset = Math.max(0, buf.length - 65557);
+	let eocdOffset = -1;
+	for (let pos = buf.length - 22; pos >= minEocdOffset; pos -= 1) if (startsWithBytes(buf, [
 		80,
 		75,
 		5,
 		6
-	]));
-	if (!hasCd || !hasEocd) return false;
+	], pos)) {
+		const commentLen = buf.readUInt16LE(pos + 20);
+		if (pos + 22 + commentLen === buf.length) {
+			eocdOffset = pos;
+			break;
+		}
+	}
+	if (eocdOffset < 0) return false;
+	const totalEntries = buf.readUInt16LE(eocdOffset + 10);
+	const cdSize = buf.readUInt32LE(eocdOffset + 12);
+	const cdStart = buf.readUInt32LE(eocdOffset + 16);
+	if (totalEntries < 2 || totalEntries > 2e3 || cdStart >= eocdOffset || cdSize === 0 || cdStart + cdSize > eocdOffset) return false;
 	let hasContentTypes = false;
-	let hasPayloadDir = false;
-	const lowerRequired = requiredDirMarker.toLowerCase();
-	const inspectEntryName = (nameBuf) => {
-		const entryName = nameBuf.toString("utf8").replace(/\\/g, "/");
-		const lower = entryName.toLowerCase();
-		if (entryName.startsWith("/") || /(?:^|\/)\.\.(?:\/|$)/.test(entryName) || /^[a-z]:/i.test(entryName) || entryName.includes("\0")) return false;
-		if (lower.includes("vbaproject.bin")) return false;
-		if (lower === "[content_types].xml") hasContentTypes = true;
-		if (lower.startsWith(lowerRequired)) hasPayloadDir = true;
-		return true;
-	};
-	let cdOffset = buf.indexOf(Buffer.from([
-		80,
-		75,
-		1,
-		2
-	]));
-	let guard = 0;
-	while (cdOffset >= 0 && cdOffset + 46 <= buf.length && guard < 2e3) {
-		guard += 1;
+	let hasRequiredEntry = false;
+	const lowerRequired = requiredEntryPath.toLowerCase();
+	let offset = cdStart;
+	for (let i = 0; i < totalEntries; i += 1) {
+		if (offset + 46 > cdStart + cdSize) return false;
 		if (!startsWithBytes(buf, [
 			80,
 			75,
 			1,
 			2
-		], cdOffset)) break;
-		const nameLen = buf.readUInt16LE(cdOffset + 28);
-		const extraLen = buf.readUInt16LE(cdOffset + 30);
-		const commentLen = buf.readUInt16LE(cdOffset + 32);
-		if (cdOffset + 46 + nameLen > buf.length) return false;
-		if (!inspectEntryName(buf.subarray(cdOffset + 46, cdOffset + 46 + nameLen))) return false;
-		cdOffset += 46 + nameLen + extraLen + commentLen;
+		], offset)) return false;
+		const nameLen = buf.readUInt16LE(offset + 28);
+		const extraLen = buf.readUInt16LE(offset + 30);
+		const commentLen = buf.readUInt16LE(offset + 32);
+		const localHeaderOffset = buf.readUInt32LE(offset + 42);
+		if (offset + 46 + nameLen + extraLen + commentLen > cdStart + cdSize) return false;
+		const cdName = buf.subarray(offset + 46, offset + 46 + nameLen).toString("utf8");
+		if (!isSafeZipEntryName(cdName)) return false;
+		if (localHeaderOffset + 30 > cdStart) return false;
+		if (!startsWithBytes(buf, [
+			80,
+			75,
+			3,
+			4
+		], localHeaderOffset)) return false;
+		const localNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+		if (localHeaderOffset + 30 + localNameLen > cdStart) return false;
+		const localName = buf.subarray(localHeaderOffset + 30, localHeaderOffset + 30 + localNameLen).toString("utf8");
+		if (localName !== cdName || !isSafeZipEntryName(localName)) return false;
+		const lower = cdName.replace(/\\/g, "/").toLowerCase();
+		if (lower === "[content_types].xml") hasContentTypes = true;
+		if (lower === lowerRequired) hasRequiredEntry = true;
+		offset += 46 + nameLen + extraLen + commentLen;
 	}
-	if (buf.toString("latin1").toLowerCase().includes("vbaproject.bin")) return false;
-	return hasContentTypes && hasPayloadDir;
+	if (offset !== cdStart + cdSize) return false;
+	return hasContentTypes && hasRequiredEntry;
+}
+function isValidPngBuffer(buf) {
+	if (buf.length < 57) return false;
+	if (!startsWithBytes(buf, [
+		137,
+		80,
+		78,
+		71,
+		13,
+		10,
+		26,
+		10
+	])) return false;
+	let offset = 8;
+	let sawIhdr = false;
+	let sawIdat = false;
+	let sawIend = false;
+	const validColorTypes = /* @__PURE__ */ new Set([
+		0,
+		2,
+		3,
+		4,
+		6
+	]);
+	const validBitDepths = /* @__PURE__ */ new Set([
+		1,
+		2,
+		4,
+		8,
+		16
+	]);
+	while (offset + 12 <= buf.length) {
+		const length = buf.readUInt32BE(offset);
+		const dataStart = offset + 8;
+		const dataEnd = dataStart + length;
+		if (length > 0x7fffffff || dataEnd + 4 > buf.length) return false;
+		const type = buf.subarray(offset + 4, offset + 8).toString("ascii");
+		if (buf.readUInt32BE(dataEnd) !== crc32(buf, offset + 4, dataEnd)) return false;
+		if (offset === 8) {
+			if (type !== "IHDR" || length !== 13) return false;
+			const width = buf.readUInt32BE(dataStart);
+			const height = buf.readUInt32BE(dataStart + 4);
+			const bitDepth = buf[dataStart + 8];
+			const colorType = buf[dataStart + 9];
+			const compression = buf[dataStart + 10];
+			const filter = buf[dataStart + 11];
+			const interlace = buf[dataStart + 12];
+			if (width === 0 || height === 0 || !validBitDepths.has(bitDepth) || !validColorTypes.has(colorType) || compression !== 0 || filter !== 0 || interlace !== 0 && interlace !== 1) return false;
+			sawIhdr = true;
+		} else if (type === "IDAT") sawIdat = true;
+		else if (type === "IEND") {
+			if (length !== 0 || dataEnd + 4 !== buf.length) return false;
+			sawIend = true;
+			break;
+		}
+		offset = dataEnd + 4;
+	}
+	return sawIhdr && sawIdat && sawIend;
+}
+function isValidJpegBuffer(buf) {
+	if (buf.length < 32 || !startsWithBytes(buf, [
+		255,
+		216,
+		255
+	])) return false;
+	let offset = 2;
+	let sawSof = false;
+	let sawSos = false;
+	const sofMarkers = /* @__PURE__ */ new Set([
+		192,
+		193,
+		194,
+		195
+	]);
+	while (offset + 2 <= buf.length) {
+		if (buf[offset] !== 255) return false;
+		while (offset < buf.length && buf[offset] === 255) offset += 1;
+		if (offset >= buf.length) return false;
+		const marker = buf[offset];
+		offset += 1;
+		if (marker === 217) return false;
+		if (marker === 1 || marker >= 208 && marker <= 216) continue;
+		if (offset + 2 > buf.length) return false;
+		const segLen = buf.readUInt16BE(offset);
+		if (segLen < 2 || offset + segLen > buf.length) return false;
+		if (sofMarkers.has(marker)) {
+			if (segLen < 8) return false;
+			const height = buf.readUInt16BE(offset + 3);
+			if (buf.readUInt16BE(offset + 5) === 0 || height === 0) return false;
+			sawSof = true;
+		} else if (marker === 218) {
+			sawSos = true;
+			const scanStart = offset + segLen;
+			let tail = buf.length;
+			while (tail > scanStart + 2 && (buf[tail - 1] === 0 || buf[tail - 1] <= 32)) tail -= 1;
+			return sawSof && sawSos && tail >= scanStart + 2 && buf[tail - 2] === 255 && buf[tail - 1] === 217;
+		}
+		offset += segLen;
+	}
+	return false;
+}
+function isValidWebpBuffer(buf) {
+	if (buf.length < 28) return false;
+	if (!startsWithBytes(buf, [
+		82,
+		73,
+		70,
+		70
+	], 0) || !startsWithBytes(buf, [
+		87,
+		69,
+		66,
+		80
+	], 8)) return false;
+	const riffSize = buf.readUInt32LE(4);
+	if (riffSize < 20 || riffSize + 8 !== buf.length) return false;
+	const fourCc = buf.subarray(12, 16).toString("ascii");
+	const chunkSize = buf.readUInt32LE(16);
+	if (chunkSize < 4 || 20 + chunkSize > buf.length) return false;
+	if (fourCc === "VP8 ") return chunkSize >= 10 && startsWithBytes(buf, [
+		157,
+		1,
+		42
+	], 23);
+	if (fourCc === "VP8L") return chunkSize >= 5 && buf[20] === 47;
+	if (fourCc === "VP8X") return chunkSize === 10;
+	return false;
+}
+function isValidOle2Buffer(buf) {
+	if (buf.length < 512 || !startsWithBytes(buf, [
+		208,
+		207,
+		17,
+		224,
+		161,
+		177,
+		26,
+		225
+	])) return false;
+	const byteOrder = buf.readUInt16LE(28);
+	const sectorShift = buf.readUInt16LE(30);
+	const miniSectorShift = buf.readUInt16LE(32);
+	if (byteOrder !== 65534) return false;
+	if (sectorShift !== 9 && sectorShift !== 12) return false;
+	if (miniSectorShift !== 6) return false;
+	for (let i = 34; i < 40; i += 1) if (buf[i] !== 0) return false;
+	return true;
 }
 function verifyEvidenceMagicBytes(buf, mimeType) {
 	switch (mimeType) {
@@ -4684,119 +5099,57 @@ function verifyEvidenceMagicBytes(buf, mimeType) {
 			const dotByte = buf[offset + 6];
 			const minorByte = buf[offset + 7];
 			const afterVer = buf[offset + 8];
-			if (!hasPrefix || !((majorByte === 49 || majorByte === 50) && dotByte === 46 && minorByte >= 48 && minorByte <= 57 && (afterVer === 10 || afterVer === 13 || afterVer === 32 || afterVer === 9 || afterVer === 37)) || buf.length < offset + 9) return {
+			if (!hasPrefix || !((majorByte === 49 && minorByte >= 48 && minorByte <= 55 || majorByte === 50 && minorByte === 48) && dotByte === 46 && (afterVer === 10 || afterVer === 13 || afterVer === 32 || afterVer === 9 || afterVer === 37)) || buf.length < offset + 24) return {
 				ok: false,
-				error: "Isi berkas bukan PDF yang valid (header %PDF-1.x/%PDF-2.x tidak sesuai). Unggah berkas PDF asli."
+				error: "Isi berkas bukan PDF yang valid (header %PDF-1.0..1.7/%PDF-2.0 tidak sesuai). Unggah berkas PDF asli."
+			};
+			const headText = buf.subarray(offset, Math.min(buf.length, offset + 2048)).toString("latin1");
+			if (/<\s*(?:!doctype|html|script|svg)\b/i.test(headText)) return {
+				ok: false,
+				error: "Isi berkas PDF tidak valid karena mengandung markup HTML/skrip."
+			};
+			const hasObj = buf.includes(Buffer.from(" obj")) || buf.includes(Buffer.from("\nobj")) || buf.includes(Buffer.from("\robj"));
+			const hasEndObj = buf.includes(Buffer.from("endobj"));
+			const hasEof = buf.subarray(Math.max(0, buf.length - 1024)).includes(Buffer.from("%%EOF"));
+			if (!hasObj || !hasEndObj || !hasEof) return {
+				ok: false,
+				error: "Isi berkas PDF tidak lengkap atau palsu (struktur obj/endobj/%%EOF tidak ditemukan). Unggah berkas PDF asli."
 			};
 			return { ok: true };
 		}
-		case "image/png": {
-			const hasSig = startsWithBytes(buf, [
-				137,
-				80,
-				78,
-				71,
-				13,
-				10,
-				26,
-				10
-			]);
-			const hasIhdrLen = startsWithBytes(buf, [
-				0,
-				0,
-				0,
-				13
-			], 8);
-			const hasIhdr = startsWithBytes(buf, [
-				73,
-				72,
-				68,
-				82
-			], 12);
-			const hasValidDims = buf.length >= 24 && buf.readUInt32BE(16) > 0 && buf.readUInt32BE(20) > 0;
-			const hasIend = buf.includes(Buffer.from([
-				73,
-				69,
-				78,
-				68
-			]));
-			if (!hasSig || !hasIhdrLen || !hasIhdr || !hasValidDims || !hasIend || buf.length < 33) return {
+		case "image/png":
+			if (!isValidPngBuffer(buf)) return {
 				ok: false,
 				error: "Isi berkas bukan gambar PNG yang valid. Unggah gambar PNG asli."
 			};
 			return { ok: true };
-		}
-		case "image/jpeg": {
-			const hasEoi = buf.includes(Buffer.from([255, 217]), 4);
-			if (!startsWithBytes(buf, [
-				255,
-				216,
-				255
-			]) || buf.length < 6 || buf[3] < 192 || buf[3] > 254 || !hasEoi) return {
+		case "image/jpeg":
+			if (!isValidJpegBuffer(buf)) return {
 				ok: false,
 				error: "Isi berkas bukan gambar JPG/JPEG yang valid. Unggah gambar JPG asli."
 			};
 			return { ok: true };
-		}
-		case "image/webp": {
-			const hasRiff = startsWithBytes(buf, [
-				82,
-				73,
-				70,
-				70
-			], 0);
-			const hasWebp = startsWithBytes(buf, [
-				87,
-				69,
-				66,
-				80
-			], 8);
-			const hasVp8 = startsWithBytes(buf, [
-				86,
-				80,
-				56,
-				32
-			], 12) || startsWithBytes(buf, [
-				86,
-				80,
-				56,
-				76
-			], 12) || startsWithBytes(buf, [
-				86,
-				80,
-				56,
-				88
-			], 12);
-			if (!hasRiff || !hasWebp || !hasVp8 || buf.length < 20) return {
+		case "image/webp":
+			if (!isValidWebpBuffer(buf)) return {
 				ok: false,
 				error: "Isi berkas bukan gambar WEBP yang valid. Unggah gambar WEBP asli."
 			};
 			return { ok: true };
-		}
 		case "application/msword":
 		case "application/vnd.ms-excel":
-			if (buf.length < 512 || !startsWithBytes(buf, [
-				208,
-				207,
-				17,
-				224,
-				161,
-				177,
-				26,
-				225
-			])) return {
+			if (!isValidOle2Buffer(buf)) return {
 				ok: false,
 				error: "Isi berkas tidak sesuai format dokumen Office (.doc/.xls) yang valid."
 			};
 			return { ok: true };
 		case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
-			if (!isValidZipOoxml(buf, "word/")) return {
+			if (!isValidZipOoxml(buf, "word/document.xml")) return {
 				ok: false,
 				error: "Isi berkas bukan dokumen DOCX yang valid (atau mengandung makro). Unggah berkas Word (.docx) asli."
 			};
 			return { ok: true };
 		case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
-			if (!isValidZipOoxml(buf, "xl/")) return {
+			if (!isValidZipOoxml(buf, "xl/workbook.xml")) return {
 				ok: false,
 				error: "Isi berkas bukan dokumen XLSX yang valid (atau mengandung makro). Unggah berkas Excel (.xlsx) asli."
 			};
@@ -4808,10 +5161,15 @@ function verifyEvidenceMagicBytes(buf, mimeType) {
 	}
 }
 function validateEvidenceUploadPayload(input) {
-	const cleanName = sanitizeEvidenceFilename(input.filename || "");
-	if (!cleanName) return {
+	const rawFilename = String(input.filename || "");
+	if (/[\u0000\u202A-\u202E\u2066-\u2069]|%00|%c0%a[ef]|%c1%9c/i.test(rawFilename)) return {
 		ok: false,
-		error: "Nama berkas bukti tidak boleh kosong."
+		error: "Nama berkas mengandung karakter kontrol, null-byte, atau encoding tidak valid."
+	};
+	const cleanName = sanitizeEvidenceFilename(rawFilename);
+	if (!cleanName || /%(?![0-9a-fA-F]{2})|%(?:2e|2f|5c|00|c0|c1)/i.test(cleanName)) return {
+		ok: false,
+		error: "Nama berkas bukti tidak boleh kosong atau mengandung encoding berbahaya."
 	};
 	if (hasDangerousDoubleExtension(cleanName)) return {
 		ok: false,
@@ -4827,15 +5185,15 @@ function validateEvidenceUploadPayload(input) {
 		error: "Tipe berkas tidak diizinkan. Gunakan PDF, PNG, JPG, WEBP, DOC/DOCX, atau XLS/XLSX."
 	};
 	const rawData = input.dataBase64 || "";
-	const dataUriMatch = rawData.match(/^data:([^;]+);base64,/i);
+	const dataUriMatch = rawData.match(/^data:([^;]*);base64,/i);
 	if (dataUriMatch) {
 		const uriMime = dataUriMatch[1].trim().toLowerCase();
-		if (uriMime && uriMime !== mimeType) return {
+		if (uriMime && uriMime !== "application/octet-stream" && uriMime !== mimeType) return {
 			ok: false,
 			error: "Tipe MIME pada data berkas tidak cocok dengan ekstensi yang dipilih."
 		};
 	}
-	const stripped = rawData.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "");
+	const stripped = rawData.replace(/^data:[^;]*;base64,/i, "").replace(/\s+/g, "");
 	if (!stripped || stripped.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(stripped)) return {
 		ok: false,
 		error: "Data berkas bukti (base64) tidak valid."
@@ -4872,28 +5230,37 @@ function validateEvidenceUploadPayload(input) {
 	};
 }
 function isSafeEvidenceAttachment(attachment) {
-	const url = typeof attachment.url === "string" ? attachment.url.trim() : "";
-	if (!/^\/api\/evidence\/[a-zA-Z0-9_-]{4,80}$/.test(url)) return {
+	const urlMatch = (typeof attachment.url === "string" ? attachment.url.trim() : "").match(/^\/api\/evidence\/([a-zA-Z0-9_-]{4,80})$/);
+	if (!urlMatch) return {
 		ok: false,
 		error: "URL lampiran berkas harus berasal dari unggahan server (/api/evidence/<id>)."
 	};
+	const urlFileId = urlMatch[1];
+	if (attachment.id !== void 0) {
+		const idStr = typeof attachment.id === "string" ? attachment.id.trim() : "";
+		if (!isValidEvidenceFileId(idStr) || idStr !== urlFileId) return {
+			ok: false,
+			error: "ID berkas lampiran tidak cocok dengan URL unggahan server."
+		};
+	}
+	let cleanExt = "";
 	if (attachment.name !== void 0) {
 		const rawName = typeof attachment.name === "string" ? attachment.name.trim() : "";
 		const clean = sanitizeEvidenceFilename(rawName);
-		if (!rawName || !clean || rawName !== clean || hasDangerousDoubleExtension(clean) || /[\\/\u0000\u202A-\u202E\u2066-\u2069]/.test(rawName)) return {
+		if (!rawName || !clean || rawName !== clean || hasDangerousDoubleExtension(clean) || /[\\/\u0000\u202A-\u202E\u2066-\u2069]|%00|%c0%a[ef]|%c1%9c/i.test(rawName)) return {
 			ok: false,
 			error: "Nama berkas lampiran tidak valid atau mengandung pola path traversal."
 		};
-		if (typeof attachment.mimeType === "string" && attachment.mimeType.trim()) {
-			const mime = attachment.mimeType.split(";")[0].trim().toLowerCase();
-			const allowedExts = ALLOWED_EVIDENCE_MIME[mime];
-			const dotIdx = clean.toLowerCase().lastIndexOf(".");
-			const ext = dotIdx >= 0 ? clean.toLowerCase().slice(dotIdx) : "";
-			if (!allowedExts || !allowedExts.includes(ext)) return {
-				ok: false,
-				error: "Ekstensi berkas lampiran tidak cocok dengan tipe MIME yang diizinkan."
-			};
-		}
+		const dotIdx = clean.toLowerCase().lastIndexOf(".");
+		cleanExt = dotIdx >= 0 ? clean.toLowerCase().slice(dotIdx) : "";
+	}
+	if (attachment.mimeType !== void 0) {
+		const mime = typeof attachment.mimeType === "string" ? attachment.mimeType.split(";")[0].trim().toLowerCase() : "";
+		const allowedExts = ALLOWED_EVIDENCE_MIME[mime];
+		if (!allowedExts || cleanExt && !allowedExts.includes(cleanExt)) return {
+			ok: false,
+			error: "Tipe MIME atau ekstensi berkas lampiran tidak diizinkan."
+		};
 	}
 	return { ok: true };
 }
@@ -5378,14 +5745,25 @@ function waitWithTimeout(promise, timeoutMs) {
 		});
 	});
 }
+function isPrivateOrLocalHostname(hostname) {
+	const host = hostname.trim().toLowerCase();
+	if (!host || host.startsWith("[") || host.endsWith("]")) return true;
+	if (host === "localhost" || host === "0.0.0.0" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || !host.includes(".") || host.startsWith(".") || host.endsWith(".")) return true;
+	const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+	if (ipv4) {
+		const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+		if (a === 0 || a === 10 || a === 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 100 && b >= 64 && b <= 127) return true;
+	}
+	return false;
+}
 function isSafeEvidenceUrlValue(raw) {
 	const trimmed = raw.trim();
 	if (!trimmed) return { ok: true };
-	if (/\s/.test(trimmed)) return {
+	if (/\s|[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/.test(trimmed)) return {
 		ok: false,
-		error: "Tautan evidence tidak boleh mengandung spasi."
+		error: "Tautan evidence tidak boleh mengandung spasi atau karakter kontrol."
 	};
-	if (/(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%252e|[\\]|%5c|%00|\u0000/i.test(trimmed)) return {
+	if (stringHasPathTraversal(trimmed)) return {
 		ok: false,
 		error: "Tautan evidence mengandung pola path traversal yang tidak diizinkan."
 	};
@@ -5410,8 +5788,7 @@ function isSafeEvidenceUrlValue(raw) {
 		ok: false,
 		error: "Tautan evidence tidak boleh menyertakan kredensial pengguna/sandi."
 	};
-	const host = parsedUrl.hostname.toLowerCase();
-	if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0" || host.endsWith(".local") || !host.includes(".")) return {
+	if (isPrivateOrLocalHostname(parsedUrl.hostname)) return {
 		ok: false,
 		error: "Tautan evidence harus mengarah ke domain publik yang valid (bukan localhost/alamat internal)."
 	};
@@ -5444,24 +5821,37 @@ function isProtectedProductionYear(yearStr, state, nowMs = Date.now()) {
 	}
 	return { protected: false };
 }
-function validateIncomingReportingPayload(payload, existingState) {
+function validateIncomingReportingPayload(payload, existingState, caller) {
 	const records = Array.isArray(payload.records) ? payload.records : [];
+	const isNonAdmin = Boolean(caller?.role && caller.role !== "admin");
 	const existingRecordMap = /* @__PURE__ */ new Map();
 	for (const prev of existingState?.records ?? []) existingRecordMap.set(prev.id, prev);
+	if (isNonAdmin) for (const record of records) {
+		const prev = existingRecordMap.get(record.id);
+		if (!prev) continue;
+		if (prev.status === "Disetujui" && record.status !== "Disetujui") return `Dokumen "${prev.title || prev.id}" sudah berstatus Sudah Dilaporkan dan tidak dapat diubah statusnya oleh akun unit.`;
+		if (prev.status === "Disetujui") {
+			if (JSON.stringify({
+				c: prev.criteriaData ?? null,
+				t: prev.triwulanPrograms ?? null
+			}) !== JSON.stringify({
+				c: record.criteriaData ?? null,
+				t: record.triwulanPrograms ?? null
+			})) return `Dokumen "${prev.title || prev.id}" sudah disahkan dan tidak dapat dimodifikasi oleh akun unit.`;
+		}
+	}
 	for (const record of records) {
 		if (record.type !== "Laporan Triwulan") continue;
 		const prevRecord = existingRecordMap.get(record.id);
-		if (!Array.isArray(record.triwulanPrograms) || record.triwulanPrograms.length === 0) {
-			const prevLegacyEv = new Set((prevRecord?.items ?? []).filter((it) => it.label === "Link Evidence" && typeof it.value === "string").map((it) => it.value.trim()));
-			for (const item of record.items ?? []) {
-				if (item.label !== "Link Evidence" || typeof item.value !== "string") continue;
-				const val = item.value.trim();
-				if (!val || val === "-" || prevLegacyEv.has(val)) continue;
-				const check = isSafeEvidenceUrlValue(val);
-				if (!check.ok) return `${check.error} (${record.title || record.id})`;
-			}
-			continue;
+		const prevLegacyEv = new Set((prevRecord?.items ?? []).filter((it) => it.label === "Link Evidence" && typeof it.value === "string").map((it) => it.value.trim()));
+		for (const item of record.items ?? []) {
+			if (item.label !== "Link Evidence" || typeof item.value !== "string") continue;
+			const val = item.value.trim();
+			if (!val || val === "-" || prevLegacyEv.has(val)) continue;
+			const check = isSafeEvidenceUrlValue(val);
+			if (!check.ok) return `${check.error} (${record.title || record.id})`;
 		}
+		if (!Array.isArray(record.triwulanPrograms) || record.triwulanPrograms.length === 0) continue;
 		const prevEvidenceByRow = /* @__PURE__ */ new Map();
 		const prevFileUrlByRow = /* @__PURE__ */ new Map();
 		for (const pProg of prevRecord?.triwulanPrograms ?? []) for (const pSas of pProg.sasaranList ?? []) {
@@ -5486,63 +5876,107 @@ function validateIncomingReportingPayload(payload, existingState) {
 			}
 			const rawFileUrl = (sas.evidenceFile?.url ?? "").trim();
 			const prevFileObj = prevRecord?.triwulanPrograms?.find((p) => (p.id || p.program) === (prog.id || prog.program))?.sasaranList?.find((s) => (s.id || s.target) === (sas.id || sas.target))?.evidenceFile;
-			if (sas.evidenceFile && (prevFileUrlByRow.get(rowKey) !== rawFileUrl || (prevFileObj?.name ?? "") !== (sas.evidenceFile.name ?? ""))) {
+			if (sas.evidenceFile && (!prevFileObj || prevFileUrlByRow.get(rowKey) !== rawFileUrl || (prevFileObj.name ?? "") !== (sas.evidenceFile.name ?? "") || (prevFileObj.id ?? "") !== (sas.evidenceFile.id ?? "") || (prevFileObj.mimeType ?? "") !== (sas.evidenceFile.mimeType ?? ""))) {
 				const attCheck = isSafeEvidenceAttachment(sas.evidenceFile);
 				if (!attCheck.ok) return `Berkas lampiran tidak valid pada "${prog.program || record.title}": ${attCheck.error}`;
 			}
 		}
 	}
+	const existingById = /* @__PURE__ */ new Map();
+	for (const prev of existingState?.records ?? []) existingById.set(prev.id, prev);
+	const hasSkContentChanged = (record, prev) => {
+		if (!prev) return true;
+		return JSON.stringify(record.criteriaData ?? null) !== JSON.stringify(prev.criteriaData ?? null) || JSON.stringify(record.items ?? null) !== JSON.stringify(prev.items ?? null);
+	};
 	const activeGoalsSource = Array.isArray(existingState?.strategicGoals) && existingState.strategicGoals.length > 0 ? existingState.strategicGoals : Array.isArray(payload.strategicGoals) ? payload.strategicGoals : [];
 	if (activeGoalsSource.length > 0) {
 		const activeById = new Set(activeGoalsSource.filter((g) => g.active !== false).map((g) => g.id));
-		const activeByName = new Set(activeGoalsSource.filter((g) => g.active !== false).map((g) => g.name.trim().toLowerCase()));
-		const existingById = /* @__PURE__ */ new Map();
-		for (const prev of existingState?.records ?? []) existingById.set(prev.id, prev);
+		const activeByName = new Set(activeGoalsSource.filter((g) => g.active !== false).map((g) => normalizeStrategicGoalMatchKey(g.name, void 0, [])));
 		for (const record of records) {
 			if (record.type !== "Sasaran Kinerja" || record.status !== "Menunggu") continue;
 			const prev = existingById.get(record.id);
-			if (!(!prev || prev.status !== "Menunggu" || record.updatedAt && record.updatedAt !== prev.updatedAt) || !Array.isArray(record.criteriaData)) continue;
+			if (!(!prev || prev.status !== "Menunggu" || record.updatedAt && record.updatedAt !== prev.updatedAt || hasSkContentChanged(record, prev)) || !Array.isArray(record.criteriaData)) continue;
 			for (const criteria of record.criteriaData) {
 				const strategies = criteria.strategies?.length ? criteria.strategies : criteria.strategy ? [criteria.strategy] : [];
 				for (const strat of strategies) {
 					const goalId = strat.strategicGoalId?.trim() || "";
-					const goalName = (strat.name || criteria.name || "").trim();
+					const goalName = (strat.name ?? "").trim() || (criteria.name ?? "").trim();
 					if (!goalId && !goalName) continue;
 					const validById = goalId ? activeById.has(goalId) : false;
-					const validByName = goalName ? activeByName.has(goalName.toLowerCase()) : false;
+					const validByName = goalName ? activeByName.has(normalizeStrategicGoalMatchKey(goalName, void 0, activeGoalsSource)) : false;
 					if (!validById && !validByName) return `Sasaran Strategis "${goalName || goalId}" sudah dihapus atau dinonaktifkan oleh Admin. Pilih Sasaran Strategis aktif sebelum mengirim.`;
 				}
 			}
-			const seenSkRows = /* @__PURE__ */ new Set();
-			const normText = (v) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
-			const normOpt = (v) => {
-				const n = normText(v);
-				return n === "-" ? "" : n;
-			};
-			for (const criteria of record.criteriaData) {
-				const strategies = criteria.strategies?.length ? criteria.strategies : criteria.strategy ? [criteria.strategy] : [];
-				for (const strat of strategies) {
-					const gKey = normText(strat.name || criteria.name);
-					for (const prog of strat.programs ?? []) {
-						const pKey = normText(prog.name);
-						const sList = Array.isArray(prog.sasaranList) && prog.sasaranList.length > 0 ? prog.sasaranList.map((s) => ({
-							text: s.sasaran,
-							note: s.keterangan
-						})) : (prog.targets ?? []).map((t) => ({
-							text: t.target,
-							note: t.notes
-						}));
-						for (const s of sList) {
-							const tKey = normText(s.text);
-							const nKey = normOpt(s.note);
-							if (!gKey || !pKey || !tKey) continue;
-							const sig = `${gKey}||${pKey}||${tKey}||${nKey}`;
-							if (seenSkRows.has(sig)) return `Baris duplikat terdeteksi pada "${record.title}": kombinasi Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan tidak boleh persis sama.`;
-							seenSkRows.add(sig);
-						}
+		}
+	}
+	const normText = (v) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+	for (const record of records) {
+		if (record.type !== "Sasaran Kinerja" || record.status === "Disetujui") continue;
+		const prev = existingById.get(record.id);
+		if (prev && !hasSkContentChanged(record, prev) && prev.status === record.status) continue;
+		const seenSkRows = /* @__PURE__ */ new Set();
+		if (Array.isArray(record.criteriaData) && record.criteriaData.length > 0) for (const criteria of record.criteriaData) {
+			const strategies = criteria.strategies?.length ? criteria.strategies : criteria.strategy ? [criteria.strategy] : [];
+			for (const strat of strategies) {
+				const legacyStrat = strat;
+				const gKey = normalizeStrategicGoalMatchKey((legacyStrat.name ?? "").trim() || (legacyStrat.strategicGoal ?? "").trim() || (criteria.name ?? "").trim(), strat.strategicGoalId, activeGoalsSource);
+				for (const prog of strat.programs ?? []) {
+					const pKey = normText(prog.name);
+					const sList = Array.isArray(prog.sasaranList) && prog.sasaranList.length > 0 ? prog.sasaranList.map((s) => {
+						const ls = s;
+						return {
+							text: ls.sasaran ?? ls.target,
+							note: ls.keterangan ?? ls.notes
+						};
+					}) : (prog.targets ?? []).map((t) => ({
+						text: t.target,
+						note: t.notes
+					}));
+					for (const s of sList) {
+						const tKey = normText(s.text);
+						const nKey = normalizeOptionalNoteKey(s.note);
+						if (!gKey || !pKey || !tKey) continue;
+						const sig = `${gKey}||${pKey}||${tKey}||${nKey}`;
+						if (seenSkRows.has(sig)) return `Baris duplikat terdeteksi pada "${record.title}": kombinasi Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan tidak boleh persis sama.`;
+						seenSkRows.add(sig);
 					}
 				}
 			}
+		}
+		else if (Array.isArray(record.items) && record.items.length > 0) {
+			let curGoal = "";
+			let curProg = "";
+			let curSas = "";
+			let curKet = "";
+			const flushRow = () => {
+				if (!curGoal && !curProg && !curSas) return null;
+				const gKey = normalizeStrategicGoalMatchKey(curGoal, void 0, activeGoalsSource);
+				const pKey = normText(curProg);
+				const tKey = normText(curSas);
+				const nKey = normalizeOptionalNoteKey(curKet);
+				curSas = "";
+				curKet = "";
+				if (!gKey || !pKey || !tKey) return null;
+				const sig = `${gKey}||${pKey}||${tKey}||${nKey}`;
+				if (seenSkRows.has(sig)) return `Baris duplikat terdeteksi pada "${record.title}": kombinasi Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan tidak boleh persis sama.`;
+				seenSkRows.add(sig);
+				return null;
+			};
+			for (const it of record.items) if (it.label === "Sasaran Strategis" || it.label === "Strategi") {
+				const err = flushRow();
+				if (err) return err;
+				curGoal = it.value;
+			} else if (it.label === "Program Kerja") {
+				const err = flushRow();
+				if (err) return err;
+				curProg = it.value;
+			} else if (it.label === "Sasaran Kinerja" || it.label === "Sasaran") {
+				const err = flushRow();
+				if (err) return err;
+				curSas = it.value;
+			} else if (it.label === "Keterangan") curKet = it.value;
+			const err = flushRow();
+			if (err) return err;
 		}
 	}
 	return null;
@@ -5600,6 +6034,18 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			forbiddenMessage: "Akses ditolak. Pembersihan data QA hanya dapat dilakukan oleh Admin."
 		});
 		if (!session) return true;
+		const expectedCleanupUserHdr = req.headers["x-expected-user"];
+		const expectedCleanupUser = (Array.isArray(expectedCleanupUserHdr) ? expectedCleanupUserHdr[0] : expectedCleanupUserHdr || "").trim().toLowerCase();
+		if (expectedCleanupUser && expectedCleanupUser !== session.username.trim().toLowerCase()) {
+			sendJson(res, 409, {
+				ok: false,
+				code: "SESSION_MISMATCH",
+				activeUsername: session.username,
+				activeDisplayName: session.displayName,
+				error: `Sesi browser telah berganti ke @${session.username}. Muat ulang halaman sebelum menjalankan pembersihan QA.`
+			});
+			return true;
+		}
 		const body = await readJsonBody(req);
 		const confirmPhrase = typeof body?.confirmPhrase === "string" ? body.confirmPhrase.trim() : "";
 		const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
@@ -5655,6 +6101,20 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 		const existingRecords = Array.isArray(currentState.records) ? currentState.records : [];
 		const nowIso = (/* @__PURE__ */ new Date()).toISOString();
 		const targetIdSet = new Set(targetRecordIds);
+		if (!targetYear && targetIdSet.size > 0) for (const rec of existingRecords) {
+			if (!targetIdSet.has(rec.id)) continue;
+			const recYr = (rec.period || "").match(/\b(\d{4})\b/)?.[1];
+			if (recYr) {
+				const recGuard = isProtectedProductionYear(recYr, currentState);
+				if (recGuard.protected) {
+					sendJson(res, 400, {
+						ok: false,
+						error: `Dokumen "${rec.id}" berada pada tahun ${recYr} yang dilindungi: ${recGuard.reason}`
+					});
+					return true;
+				}
+			}
+		}
 		const yearWordRe = targetYear ? new RegExp(`\\b${targetYear}\\b`) : null;
 		const deletedIds = [];
 		let deletedDraftCount = 0;
@@ -5695,28 +6155,56 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			deletedNotificationIds: nextDeletedNotifIds,
 			deletedYears: nextDeletedYears
 		};
-		const saved = await saveReportingState(ctx.pool, nextState, loaded.version, void 0, {
-			actorRole: session.role,
-			audit: {
-				action: "qa_cleanup",
-				entityType: targetYear ? "year" : "record",
-				entityId: targetYear || deletedIds.slice(0, 5).join(", "),
-				actorUsername: session.username,
-				actorName: session.displayName || "Admin",
-				actorRole: session.role,
-				summary: targetYear ? `Admin melakukan pembersihan terkendali tahun QA ${targetYear} (${deletedIds.length} dokumen: ${deletedSubmittedCount} terkirim, ${deletedDraftCount} draf). Alasan: ${reason}` : `Admin membersihkan ${deletedIds.length} dokumen QA terkendali. Alasan: ${reason}`,
-				details: {
-					targetYear: targetYear || null,
-					deletedCount: deletedIds.length,
-					deletedSubmittedCount,
-					deletedDraftCount,
-					deletedRecordIds: deletedIds.slice(0, 100),
-					reason
+		let saved;
+		try {
+			saved = await saveReportingState(ctx.pool, nextState, loaded.version, (_incoming, liveExisting) => {
+				if (targetYear) {
+					const g = isProtectedProductionYear(targetYear, liveExisting);
+					if (g.protected) return g.reason || `Tahun ${targetYear} dilindungi.`;
 				}
+				return null;
+			}, {
+				actorRole: session.role,
+				actorUnit: session.subUnit || session.username,
+				rejectStaleConflict: true,
+				audit: {
+					action: "qa_cleanup",
+					entityType: targetYear ? "year" : "record",
+					entityId: targetYear || deletedIds.slice(0, 5).join(", "),
+					actorUsername: session.username,
+					actorName: session.displayName || "Admin",
+					actorRole: session.role,
+					summary: targetYear ? `Admin melakukan pembersihan terkendali tahun QA ${targetYear} (${deletedIds.length} dokumen: ${deletedSubmittedCount} terkirim, ${deletedDraftCount} draf). Alasan: ${reason}` : `Admin membersihkan ${deletedIds.length} dokumen QA terkendali. Alasan: ${reason}`,
+					details: {
+						targetYear: targetYear || null,
+						deletedCount: deletedIds.length,
+						deletedSubmittedCount,
+						deletedDraftCount,
+						deletedRecordIds: deletedIds.slice(0, 100),
+						reason
+					}
+				}
+			});
+		} catch (error) {
+			if (error instanceof StateConflictError) {
+				sendJson(res, 409, {
+					ok: false,
+					code: "STATE_CONFLICT",
+					error: error.message
+				});
+				return true;
 			}
-		});
+			if (error instanceof StateValidationError) {
+				sendJson(res, 400, {
+					ok: false,
+					error: error.message
+				});
+				return true;
+			}
+			throw error;
+		}
 		const auditRecorded = saved.auditRecorded;
-		ctx.eventHub.broadcastAppStateUpdate({
+		if (!saved.unchanged) ctx.eventHub.broadcastAppStateUpdate({
 			version: saved.version,
 			updatedAt: saved.updatedAt
 		});
@@ -5765,6 +6253,8 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			"master_goal_created",
 			"master_goal_updated",
 			"master_goal_deleted",
+			"master_goal_activated",
+			"master_goal_deactivated",
 			"document_approved",
 			"revision_requested",
 			"validation_cancelled",
@@ -5797,8 +6287,12 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 		} : null;
 		let saved;
 		try {
-			saved = await saveReportingState(ctx.pool, payload, baseVersion, (incoming, existing) => validateIncomingReportingPayload(incoming, existing), {
+			saved = await saveReportingState(ctx.pool, payload, baseVersion, (incoming, existing) => validateIncomingReportingPayload(incoming, existing, session ? {
+				role: session.role,
+				subUnit: session.subUnit
+			} : void 0), {
 				actorRole: session?.role,
+				actorUnit: session?.subUnit || session?.username,
 				writeId,
 				audit: auditEntry
 			});
@@ -5812,7 +6306,7 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			}
 			throw error;
 		}
-		ctx.eventHub.broadcastAppStateUpdate({
+		if (!saved.unchanged) ctx.eventHub.broadcastAppStateUpdate({
 			version: saved.version,
 			updatedAt: saved.updatedAt
 		});
@@ -5833,8 +6327,9 @@ async function handleStateRoutes(req, res, method, pathname, url, ctx) {
 			ok: true,
 			version: saved.version,
 			merged: saved.merged,
+			unchanged: saved.unchanged,
 			updatedAt: saved.updatedAt,
-			...saved.merged ? { data: saved.state } : {},
+			...saved.merged || saved.serverAdjusted ? { data: saved.state } : {},
 			syncedDocuments: saved.syncedDocuments,
 			syncedTargets: saved.syncedTargets,
 			integrationNotified: saved.strategicGoalsChanged || saved.sasaranKinerjaChanged
@@ -5891,16 +6386,25 @@ function createApiApp(options) {
 	async function handleRequest(req, res) {
 		const fallbackHost = `${config.api.host}:${config.api.port}`;
 		if (hasRawPathTraversal(req)) {
-			res.statusCode = 400;
-			res.setHeader("Content-Type", "application/json; charset=utf-8");
-			res.end(JSON.stringify({
+			res.setHeader("X-Content-Type-Options", "nosniff");
+			res.setHeader("Cache-Control", "no-store");
+			sendJson(res, 400, {
 				ok: false,
 				error: "Path permintaan tidak valid."
-			}));
+			});
 			return;
 		}
 		const url = resolveRequestUrl(req, fallbackHost);
 		const pathname = url.pathname;
+		if (pathname === "/api/__invalid_path__") {
+			res.setHeader("X-Content-Type-Options", "nosniff");
+			res.setHeader("Cache-Control", "no-store");
+			sendJson(res, 400, {
+				ok: false,
+				error: "Path permintaan tidak valid."
+			});
+			return;
+		}
 		const method = (req.method || "GET").toUpperCase();
 		const isIntegrationRoute = pathname.startsWith("/api/v1/integration/");
 		const isEvidenceRoute = pathname.startsWith("/api/evidence/");

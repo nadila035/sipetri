@@ -1648,6 +1648,18 @@ function extractNormalizedStateRows(state: PersistedReportingState): {
   }
 }
 
+export class StateConflictError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "StateConflictError"
+  }
+}
+
+function serializeStateWithoutWriteIds(state: PersistedReportingState): string {
+  const { _lastWriteIds: _ignored, ...rest } = state
+  return JSON.stringify(rest)
+}
+
 export async function saveReportingState(
   pool: pg.Pool,
   incomingState: PersistedReportingState,
@@ -1658,13 +1670,17 @@ export async function saveReportingState(
   ) => string | null,
   options?: {
     actorRole?: string
+    actorUnit?: string
     writeId?: string
     audit?: AuditLogInput | null
+    rejectStaleConflict?: boolean
   },
 ): Promise<{
   updatedAt: string
   version: number
   merged: boolean
+  unchanged: boolean
+  serverAdjusted: boolean
   auditRecorded: boolean
   state: PersistedReportingState
   syncedTargets: number
@@ -1686,6 +1702,38 @@ export async function saveReportingState(
     )
 
     const existingRow = lockedRes.rows[0]
+    const currentVersion = existingRow ? Number(existingRow.version ?? 1) : 0
+    const prevWriteIds = Array.isArray(existingRow?.state_json?._lastWriteIds)
+      ? existingRow.state_json._lastWriteIds.filter(
+          (v): v is string => typeof v === "string" && v.length > 0,
+        )
+      : []
+    const incomingWriteId =
+      typeof options?.writeId === "string" ? options.writeId.trim().slice(0, 80) : ""
+
+    // Idempotent retry: if this exact writeId already committed, return existing state without re-merging or duplicating audit logs.
+    if (existingRow && incomingWriteId && prevWriteIds.includes(incomingWriteId)) {
+      await client.query("COMMIT")
+      const existingUpdatedAt =
+        existingRow.updated_at instanceof Date
+          ? existingRow.updated_at.toISOString()
+          : new Date().toISOString()
+      const existingCounts = extractNormalizedStateRows(existingRow.state_json)
+      return {
+        updatedAt: existingUpdatedAt,
+        version: currentVersion,
+        merged: false,
+        unchanged: true,
+        serverAdjusted: false,
+        auditRecorded: false,
+        state: existingRow.state_json,
+        syncedTargets: existingCounts.targetRows.length,
+        syncedDocuments: existingCounts.records.length,
+        strategicGoalsChanged: false,
+        sasaranKinerjaChanged: false,
+      }
+    }
+
     if (validateBeforeWrite) {
       const validationError = validateBeforeWrite(
         incomingState,
@@ -1696,7 +1744,6 @@ export async function saveReportingState(
       }
     }
 
-    const currentVersion = existingRow ? Number(existingRow.version ?? 1) : 0
     const isNonAdminCaller = Boolean(
       options?.actorRole && options.actorRole !== "admin",
     )
@@ -1706,9 +1753,17 @@ export async function saveReportingState(
       Boolean(existingRow) &&
       (!hasNumericBase || (baseVersion as number) < currentVersion)
 
+    if (isStaleWrite && options?.rejectStaleConflict) {
+      throw new StateConflictError(
+        "Data di server berubah bersamaan dengan permintaan ini. Muat ulang halaman lalu coba kembali.",
+      )
+    }
+
+    const incomingCoreSerialized = serializeStateWithoutWriteIds(incomingState)
     let state: PersistedReportingState = isStaleWrite
       ? mergeReportingStates(existingRow.state_json, incomingState, {
           isNonAdminCaller,
+          actorUnit: options?.actorUnit,
         })
       : { ...incomingState }
 
@@ -1784,13 +1839,35 @@ export async function saveReportingState(
       }
     }
 
-    const prevWriteIds = Array.isArray(existingRow?.state_json?._lastWriteIds)
-      ? existingRow.state_json._lastWriteIds.filter(
-          (v): v is string => typeof v === "string" && v.length > 0,
-        )
-      : []
-    const incomingWriteId =
-      typeof options?.writeId === "string" ? options.writeId.trim().slice(0, 80) : ""
+    const nextCoreSerialized = serializeStateWithoutWriteIds(state)
+    const prevCoreSerialized = existingRow
+      ? serializeStateWithoutWriteIds(existingRow.state_json)
+      : null
+    const serverAdjusted = !isStaleWrite && nextCoreSerialized !== incomingCoreSerialized
+
+    // Skip all DB writes and audit logs when state content is identical (ignoring _lastWriteIds)
+    if (existingRow && !isStaleWrite && prevCoreSerialized === nextCoreSerialized) {
+      await client.query("COMMIT")
+      const existingUpdatedAt =
+        existingRow.updated_at instanceof Date
+          ? existingRow.updated_at.toISOString()
+          : new Date().toISOString()
+      const existingCounts = extractNormalizedStateRows(existingRow.state_json)
+      return {
+        updatedAt: existingUpdatedAt,
+        version: currentVersion,
+        merged: false,
+        unchanged: true,
+        serverAdjusted,
+        auditRecorded: false,
+        state: existingRow.state_json,
+        syncedTargets: existingCounts.targetRows.length,
+        syncedDocuments: existingCounts.records.length,
+        strategicGoalsChanged: false,
+        sasaranKinerjaChanged: false,
+      }
+    }
+
     const nextWriteIds = incomingWriteId
       ? Array.from(new Set([...prevWriteIds, incomingWriteId])).slice(-20)
       : prevWriteIds.slice(-20)
@@ -1799,39 +1876,10 @@ export async function saveReportingState(
     }
 
     const nextSerialized = JSON.stringify(state)
-    const prevSerialized = existingRow
-      ? JSON.stringify(existingRow.state_json)
-      : null
-
     const next = extractNormalizedStateRows(state)
     const prev = existingRow
       ? extractNormalizedStateRows(existingRow.state_json)
       : null
-
-    // Skip all DB writes when incoming state is byte-for-byte identical (saves Neon storage, WAL & egress)
-    if (existingRow && !isStaleWrite && prevSerialized === nextSerialized) {
-      let auditRecorded = false
-      if (options?.audit?.action && options.audit.summary) {
-        await appendAuditLog(client, options.audit)
-        auditRecorded = true
-      }
-      await client.query("COMMIT")
-      const existingUpdatedAt =
-        existingRow.updated_at instanceof Date
-          ? existingRow.updated_at.toISOString()
-          : new Date().toISOString()
-      return {
-        updatedAt: existingUpdatedAt,
-        version: currentVersion,
-        merged: false,
-        auditRecorded,
-        state: existingRow.state_json,
-        syncedTargets: next.targetRows.length,
-        syncedDocuments: next.records.length,
-        strategicGoalsChanged: false,
-        sasaranKinerjaChanged: false,
-      }
-    }
 
     const nextVersion = currentVersion + 1
 
@@ -2169,6 +2217,8 @@ export async function saveReportingState(
       updatedAt: stateRes.rows[0].updated_at.toISOString(),
       version: Number(stateRes.rows[0].version ?? nextVersion),
       merged: isStaleWrite,
+      unchanged: false,
+      serverAdjusted,
       auditRecorded,
       state,
       syncedTargets: next.targetRows.length,
@@ -2181,7 +2231,12 @@ export async function saveReportingState(
     await client.query("ROLLBACK").catch(() => {})
     throw error
   } finally {
-    client.release(releaseErr instanceof StateValidationError ? undefined : releaseErr)
+    client.release(
+      releaseErr instanceof StateValidationError ||
+        releaseErr instanceof StateConflictError
+        ? undefined
+        : releaseErr,
+    )
   }
 }
 

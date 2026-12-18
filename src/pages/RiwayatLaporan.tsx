@@ -94,7 +94,14 @@ export function RiwayatLaporan({
   openRecordRequest,
   unitFilterRequest,
 }: RiwayatLaporanProps) {
-  const { data, saveStateNow, nowMs } = useReporting()
+  const {
+    data,
+    saveStateNow,
+    refreshFromServer,
+    initialStateLoaded,
+    directoryVersion,
+    nowMs,
+  } = useReporting()
   const { session } = useAuth()
   const isPimpinan = session?.role === "pimpinan"
   const ownRecords = filterRecordsForSession(data.records, session)
@@ -112,7 +119,7 @@ export function RiwayatLaporan({
       isPimpinan && monitoredUnits.length > 0
         ? getGroupedMonitoredUnitOptions(canonicalOwnSubUnit, monitoredUnits)
         : [],
-    [isPimpinan, canonicalOwnSubUnit, monitoredUnits],
+    [isPimpinan, canonicalOwnSubUnit, monitoredUnits, directoryVersion],
   )
   const useMonitoredOptgroup =
     monitoredGroups.length > 1 ||
@@ -129,7 +136,36 @@ export function RiwayatLaporan({
     useState<EvidenceStatusFilter>("all")
   const [query, setQuery] = useState("")
   const yearOptions = collectReportingYears(data)
-  const [selected, setSelected] = useState<HistoryRecord | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const selected = useMemo(
+    () => (selectedId ? data.records.find((r) => r.id === selectedId) ?? null : null),
+    [selectedId, data.records],
+  )
+  const setSelected = (rec: HistoryRecord | null) => setSelectedId(rec?.id ?? null)
+  const yearInitializedRef = useRef(false)
+  useEffect(() => {
+    if (!initialStateLoaded) return
+    if (!yearInitializedRef.current) {
+      yearInitializedRef.current = true
+      if (!yearFilter || !yearOptions.includes(yearFilter)) {
+        setYearFilter(data.year)
+      }
+      return
+    }
+    if (yearFilter && !yearOptions.includes(yearFilter)) {
+      setYearFilter(data.year)
+    }
+  }, [initialStateLoaded, yearFilter, yearOptions, data.year])
+  useEffect(() => {
+    if (!initialStateLoaded || !isPimpinan || !childUnitFilter) return
+    const validValues = new Set<string>([
+      ...(canonicalOwnSubUnit ? [`unit:${canonicalOwnSubUnit}`] : []),
+      ...monitoredGroups.flatMap((g) => g.options.map((o) => o.value)),
+    ])
+    if (!validValues.has(childUnitFilter)) {
+      setChildUnitFilter("")
+    }
+  }, [initialStateLoaded, isPimpinan, childUnitFilter, canonicalOwnSubUnit, monitoredGroups])
   const [printPreview, setPrintPreview] = useState<HistoryRecord | null>(null)
   const [evidencePreview, setEvidencePreview] =
     useState<EvidencePreviewTarget | null>(null)
@@ -282,14 +318,27 @@ export function RiwayatLaporan({
     if (!unitFilterRequest || unitFilterRequest.seq === lastUnitSeq) return
     setLastUnitSeq(unitFilterRequest.seq)
     if (isPimpinan) {
-      setScope("children")
-      setChildUnitFilter(unitFilterRequest.unit)
+      const rawUnit = unitFilterRequest.unit.trim()
+      const validValues = new Set<string>([
+        ...(canonicalOwnSubUnit ? [`unit:${canonicalOwnSubUnit}`] : []),
+        ...monitoredGroups.flatMap((g) => g.options.map((o) => o.value)),
+      ])
+      const resolved = validValues.has(rawUnit)
+        ? rawUnit
+        : validValues.has(`unit:${rawUnit}`)
+          ? `unit:${rawUnit}`
+          : validValues.has(`scope:${rawUnit}`)
+            ? `scope:${rawUnit}`
+            : ""
+      setScope(resolved === `unit:${canonicalOwnSubUnit}` ? "all" : "children")
+      setChildUnitFilter(resolved)
       setTab("Semua")
       setStatus("Semua")
     }
-  }, [unitFilterRequest, lastUnitSeq, isPimpinan])
+  }, [unitFilterRequest, lastUnitSeq, isPimpinan, canonicalOwnSubUnit, monitoredGroups])
 
   useEffect(() => {
+    if (!initialStateLoaded) return
     if (!openRecordRequest || openRecordRequest.seq === lastRecordSeq) return
     setLastRecordSeq(openRecordRequest.seq)
     const target = visibleRecords.find((item) => item.id === openRecordRequest.id)
@@ -331,7 +380,11 @@ export function RiwayatLaporan({
       setRevisionError(msg)
       return notify(msg, "error")
     }
-    const validationError = validateRevisionEdits(selected, edits)
+    const validationError = validateRevisionEdits(
+      selected,
+      edits,
+      data.strategicGoals ?? [],
+    )
     if (validationError) {
       setRevisionError(validationError)
       return notify(validationError, "error")
@@ -364,45 +417,81 @@ export function RiwayatLaporan({
     setSubmitting(true)
     try {
       const targetRecord = selected
-      const nowIso = new Date().toISOString()
-      const revised = reviseRecord(targetRecord, edits, session?.displayName, {
-        periods: data.periods,
-        nowMs,
-      })
-      const updated: HistoryRecord = {
-        ...revised,
-        updatedAt: nowIso,
-        author: session?.displayName || revised.author,
-      }
-      const unitLabel = formatRecordUnitLabel(updated)
-      const targetSubUnit = updated.subUnit || updated.unit
-      const revisionRound = (updated.reviews ?? []).filter(
-        (rev) => rev.action === "Revisi",
-      ).length
-      const adminNotif = createAppNotification({
-        recipient: "admin",
-        category: "revision_resubmitted",
-        title: updated.title,
-        message: `${unitLabel} · ${updated.period}${revisionRound > 0 ? ` · Putaran ke-${revisionRound}` : ""} siap diperiksa kembali.`,
-        actor: `${updated.author || "Staf Unit"} (${unitLabel})`,
-        targetMenu:
-          updated.type === "Sasaran Kinerja"
-            ? "Verifikasi Sasaran Kinerja"
-            : "Verifikasi Laporan Triwulan",
-        recordId: updated.id,
-        unitLabel,
-        periodLabel: updated.period,
-      })
-
+      const nowDate = new Date()
+      const nowIso = nowDate.toISOString()
       let applied = false
+      let blockError = ""
+      let updatedSnapshot: HistoryRecord | null = null
       const saved = await saveStateNow(
         (current) => {
+          applied = false
+          blockError = ""
+          updatedSnapshot = null
           const liveTarget = current.records.find(
             (item) => item.id === targetRecord.id,
           )
           if (!liveTarget || liveTarget.status !== "Revisi") {
             return current
           }
+          const livePeriodKey = resolveRecordPeriodKey(liveTarget)
+          const livePeriod = livePeriodKey
+            ? current.periods[livePeriodKey]
+            : undefined
+          const livePeriodState = livePeriodKey
+            ? getPeriodState(livePeriod, nowDate.getTime())
+            : null
+          const liveIsCancelledValidation = Boolean(
+            liveTarget.reviews?.length &&
+              liveTarget.reviews[liveTarget.reviews.length - 1]?.actor?.includes(
+                "Batal Validasi",
+              ),
+          )
+          if (
+            livePeriodState &&
+            !livePeriodState.canSubmit &&
+            !liveIsCancelledValidation
+          ) {
+            blockError = `${describePeriodLockReason(livePeriod, "Periode dokumen ini", nowDate.getTime())} Perpanjangan waktu dari Admin diperlukan sebelum perbaikan dapat dikirim ulang.`
+            return current
+          }
+          const liveValidationError = validateRevisionEdits(
+            liveTarget,
+            edits,
+            current.strategicGoals ?? [],
+          )
+          if (liveValidationError) {
+            blockError = liveValidationError
+            return current
+          }
+          const revised = reviseRecord(liveTarget, edits, session?.displayName, {
+            periods: current.periods,
+            nowMs: nowDate.getTime(),
+          })
+          const updated: HistoryRecord = {
+            ...revised,
+            updatedAt: nowIso,
+            author: session?.displayName || revised.author,
+          }
+          const unitLabel = formatRecordUnitLabel(updated)
+          const targetSubUnit = updated.subUnit || updated.unit
+          const revisionRound = (updated.reviews ?? []).filter(
+            (rev) => rev.action === "Revisi",
+          ).length
+          const adminNotif = createAppNotification({
+            recipient: "admin",
+            category: "revision_resubmitted",
+            title: updated.title,
+            message: `${unitLabel} · ${updated.period}${revisionRound > 0 ? ` · Putaran ke-${revisionRound}` : ""} siap diperiksa kembali.`,
+            actor: `${updated.author || "Staf Unit"} (${unitLabel})`,
+            targetMenu:
+              updated.type === "Sasaran Kinerja"
+                ? "Verifikasi Sasaran Kinerja"
+                : "Verifikasi Laporan Triwulan",
+            recordId: updated.id,
+            unitLabel,
+            periodLabel: updated.period,
+          })
+          updatedSnapshot = updated
           applied = true
           const droppedDrafts: Record<string, string> = {}
           const nextRecords = current.records
@@ -450,22 +539,29 @@ export function RiwayatLaporan({
         {
           action: "revision_resubmitted",
           entityType: "document",
-          entityId: updated.id,
-          summary: `${unitLabel} mengirim ulang perbaikan ${updated.title} (${updated.period}) ke antrean Admin.`,
+          entityId: targetRecord.id,
+          summary: `${formatRecordUnitLabel(targetRecord)} mengirim ulang perbaikan ${targetRecord.title} (${targetRecord.period}) ke antrean Admin.`,
         },
       )
 
-      if (!saved.ok || !applied) {
-        const msg = !saved.ok
-          ? saved.error ||
-            "Gagal mengirim ulang perbaikan ke server. Periksa koneksi lalu coba lagi."
-          : "Status dokumen sudah berubah di server (bukan lagi Revisi). Muat ulang halaman untuk melihat status terbaru."
+      if (blockError || !saved.ok || !applied || !updatedSnapshot) {
+        const msg = blockError
+          ? blockError
+          : !saved.ok
+            ? saved.error ||
+              "Gagal mengirim ulang perbaikan ke server. Periksa koneksi lalu coba lagi."
+            : "Status dokumen sudah berubah di server (bukan lagi Revisi). Daftar telah disegarkan."
         setConfirmInfo(null)
         setRevisionError(msg)
         notify(msg, "error")
+        if (!applied && !blockError && saved.ok) {
+          setEditing(false)
+          void refreshFromServer()
+        }
         return
       }
 
+      const finalDoc = updatedSnapshot as HistoryRecord
       setConfirmInfo(null)
       setSelected(null)
       setEditing(false)
@@ -473,10 +569,10 @@ export function RiwayatLaporan({
         title: "Perbaikan Revisi Berhasil Dikirim",
         subtitle:
           "Hasil perbaikan telah tersimpan di server dan masuk kembali ke antrean verifikasi Admin.",
-        documentTitle: updated.title,
-        period: updated.period,
-        unit: updated.unit,
-        sentAt: new Date().toLocaleString("id-ID", {
+        documentTitle: finalDoc.title,
+        period: finalDoc.period,
+        unit: finalDoc.unit,
+        sentAt: nowDate.toLocaleString("id-ID", {
           timeZone: "Asia/Jakarta",
         }),
         statusLabel: "Menunggu Verifikasi",
@@ -493,15 +589,22 @@ export function RiwayatLaporan({
     setSubmitting(true)
     try {
       const nowIso = new Date().toISOString()
+      let deletedDraft = false
       const saved = await saveStateNow(
-        (current) => ({
-          ...current,
-          records: current.records.filter((r) => r.id !== record.id),
-          deletedRecordIds: {
-            ...(current.deletedRecordIds ?? {}),
-            [record.id]: nowIso,
-          },
-        }),
+        (current) => {
+          deletedDraft = false
+          const live = current.records.find((r) => r.id === record.id)
+          if (!live || live.status !== "Draf") return current
+          deletedDraft = true
+          return {
+            ...current,
+            records: current.records.filter((r) => r.id !== record.id),
+            deletedRecordIds: {
+              ...(current.deletedRecordIds ?? {}),
+              [record.id]: nowIso,
+            },
+          }
+        },
         {
           action: "draft_deleted",
           entityType: "document",
@@ -511,6 +614,14 @@ export function RiwayatLaporan({
       )
       if (!saved.ok) {
         notify(saved.error || "Gagal menghapus draf di server.", "error")
+        return false
+      }
+      if (!deletedDraft) {
+        notify(
+          "Draf sudah tidak tersedia atau telah dikirim sebelumnya.",
+          "info",
+        )
+        void refreshFromServer()
         return false
       }
       if (selected?.id === record.id) {
@@ -532,9 +643,15 @@ export function RiwayatLaporan({
   }
 
   const counts = {
-    Menunggu: yearScopedRecords.filter((item) => item.status === "Menunggu").length,
-    Disetujui: yearScopedRecords.filter((item) => item.status === "Disetujui").length,
-    Revisi: yearScopedRecords.filter((item) => item.status === "Revisi").length,
+    Menunggu: yearScopedRecords.filter(
+      (item) => item.status === "Menunggu" && !item.unsubmittedClosed,
+    ).length,
+    Disetujui: yearScopedRecords.filter(
+      (item) => item.status === "Disetujui" && !item.unsubmittedClosed,
+    ).length,
+    Revisi: yearScopedRecords.filter(
+      (item) => item.status === "Revisi" && !item.unsubmittedClosed,
+    ).length,
     Draf: yearScopedRecords.filter((item) => item.status === "Draf").length,
   }
   const lockedOrg = getSessionLockedOrganization(session)
@@ -1321,10 +1438,15 @@ export function RiwayatLaporan({
                 className="admin-undo-confirm-btn"
                 disabled={submitting}
                 onClick={async () => {
+                  if (submittingRef.current) return
                   const act = pendingConfirmAction
+                  if (!act) return
                   if (act.kind === "deleteDraft") {
-                    await executeDeleteDraft(act.record)
-                    setPendingConfirmAction(null)
+                    try {
+                      await executeDeleteDraft(act.record)
+                    } finally {
+                      setPendingConfirmAction(null)
+                    }
                     return
                   }
                   setPendingConfirmAction(null)

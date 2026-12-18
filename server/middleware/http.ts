@@ -45,7 +45,35 @@ export function getRequestHost(
 }
 
 const RAW_TRAVERSAL_PATTERN =
-  /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%252e|[\\]|%5c|%00|\u0000/i
+  /(?:^|[\\/])\.\.(?:[\\/;?#]|$)|\.\.(?:%2f|%5c|%3b)|(?:%2f|%5c)\.\.|%2e%2e|%252e|%2e\.|\.%2e|[\\]|%5c|%00|\u0000|%c0%a[ef]|%c1%9c|[\uFF0E\uFF0F\uFF3C\u2044]/i
+
+function safePartialDecode(value: string): string {
+  return value
+    .replace(/%2e/gi, ".")
+    .replace(/%2f/gi, "/")
+    .replace(/%5c/gi, "\\")
+    .replace(/%3b/gi, ";")
+    .replace(/%00/gi, "\u0000")
+    .replace(/%25/gi, "%")
+}
+
+export function stringHasPathTraversal(initial: string): boolean {
+  let cur = initial
+  for (let i = 0; i < 6; i += 1) {
+    if (RAW_TRAVERSAL_PATTERN.test(cur)) return true
+    try {
+      const next = decodeURIComponent(cur)
+      if (next === cur) break
+      cur = next
+    } catch {
+      const next = safePartialDecode(cur)
+      if (RAW_TRAVERSAL_PATTERN.test(next)) return true
+      if (next === cur) break
+      cur = next
+    }
+  }
+  return false
+}
 
 export function hasRawPathTraversal(req: IncomingMessage): boolean {
   const candidates: string[] = []
@@ -57,28 +85,37 @@ export function hasRawPathTraversal(req: IncomingMessage): boolean {
     const rawQuery = rawUrl.slice(qIdx + 1)
     for (const pair of rawQuery.split("&")) {
       const eqIdx = pair.indexOf("=")
-      const key = eqIdx >= 0 ? pair.slice(0, eqIdx) : pair
-      if (key === "__path") {
-        candidates.push(eqIdx >= 0 ? pair.slice(eqIdx + 1) : "")
+      const rawKey = eqIdx >= 0 ? pair.slice(0, eqIdx) : pair
+      const rawVal = eqIdx >= 0 ? pair.slice(eqIdx + 1) : ""
+      let decodedKey = rawKey
+      let keyDecodeFailed = false
+      try {
+        decodedKey = decodeURIComponent(rawKey)
+      } catch {
+        keyDecodeFailed = true
+        decodedKey = safePartialDecode(rawKey).replace(/%5f/gi, "_")
+      }
+      if (
+        rawKey === "__path" ||
+        decodedKey === "__path" ||
+        (keyDecodeFailed && /path/i.test(decodedKey))
+      ) {
+        candidates.push(rawVal)
       }
     }
   }
-  const origHeader = req.headers["x-vercel-original-path"]
-  const origPath = Array.isArray(origHeader) ? origHeader[0] : origHeader
-  if (origPath) candidates.push(String(origPath).split("?")[0])
+  for (const headerName of [
+    "x-vercel-original-path",
+    "x-invoke-path",
+    "x-forwarded-uri",
+  ] as const) {
+    const hdr = req.headers[headerName]
+    const hdrVal = Array.isArray(hdr) ? hdr[0] : hdr
+    if (hdrVal) candidates.push(String(hdrVal).split("?")[0])
+  }
 
   for (const initial of candidates) {
-    let cur = initial
-    for (let i = 0; i < 5; i += 1) {
-      if (RAW_TRAVERSAL_PATTERN.test(cur)) return true
-      try {
-        const next = decodeURIComponent(cur)
-        if (next === cur) break
-        cur = next
-      } catch {
-        break
-      }
-    }
+    if (stringHasPathTraversal(initial)) return true
   }
   return false
 }
@@ -104,6 +141,10 @@ export function resolveRequestUrl(
   if (isRewriteEntry && parsed.searchParams.has("__path")) {
     const rawSubPath = parsed.searchParams.get("__path") || ""
     parsed.searchParams.delete("__path")
+    if (stringHasPathTraversal(rawSubPath)) {
+      parsed.pathname = "/api/__invalid_path__"
+      return parsed
+    }
     const cleaned = rawSubPath.replace(/^\/+/, "")
     parsed.pathname = cleaned ? `/api/${cleaned}` : "/api"
     return parsed
@@ -181,7 +222,7 @@ export function applySecurityHeaders(
     )
     res.setHeader(
       "Access-Control-Allow-Headers",
-      "Content-Type, X-API-Key, Authorization",
+      "Content-Type, X-API-Key, Authorization, X-Expected-User",
     )
   } else if (isIntegrationRoute && options.extraOrigins.length === 0) {
     res.setHeader("Access-Control-Allow-Origin", origin)
@@ -189,7 +230,7 @@ export function applySecurityHeaders(
     res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS")
     res.setHeader(
       "Access-Control-Allow-Headers",
-      "Content-Type, X-API-Key, Authorization",
+      "Content-Type, X-API-Key, Authorization, X-Expected-User",
     )
   }
 }

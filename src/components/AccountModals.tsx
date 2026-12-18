@@ -368,6 +368,12 @@ export function HelpGuideModal({
   )
 
   useEffect(() => {
+    if (open) {
+      setSelectedGuideRole(allowedRoles[0])
+    }
+  }, [open, role])
+
+  useEffect(() => {
     if (!open) {
       setPrintOpen(false)
       return

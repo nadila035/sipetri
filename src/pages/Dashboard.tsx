@@ -63,7 +63,7 @@ export function Dashboard({
   onOpenDocument,
   onOpenTriwulanPeriod,
 }: DashboardProps) {
-  const { data, nowMs } = useReporting()
+  const { data, nowMs, directoryVersion, initialStateLoaded } = useReporting()
   const { session } = useAuth()
   const isPimpinan = session?.role === "pimpinan"
   const lockedOrg = getSessionLockedOrganization(session)
@@ -97,6 +97,13 @@ export function Dashboard({
     return () => window.cancelAnimationFrame(rafId)
   }, [hasLeaderMonitoring, leaderViewTab])
 
+  useEffect(() => {
+    if (!initialStateLoaded) return
+    if (monitoringYearInput && !allYears.includes(monitoringYearInput)) {
+      setMonitoringYearInput("")
+    }
+  }, [initialStateLoaded, monitoringYearInput, allYears])
+
   const canonicalOwnSubUnit =
     getOrganizationNode(lockedOrg.subUnit)?.id ?? lockedOrg.subUnit
   const leaderMonitoringSummary = useMemo(
@@ -109,6 +116,9 @@ export function Dashboard({
           quarter: monitoringQuarter,
           ownerSubUnit: canonicalOwnSubUnit,
           monitoredSubUnits,
+          activeYear: year,
+          activeQuarter: quarter,
+          deletedYears: data.deletedYears,
           nowMs,
         })
         : null,
@@ -116,10 +126,14 @@ export function Dashboard({
       hasLeaderMonitoring,
       data.records,
       data.periods,
+      data.deletedYears,
       monitoringYear,
       monitoringQuarter,
+      year,
+      quarter,
       canonicalOwnSubUnit,
       monitoredSubUnits,
+      directoryVersion,
       nowMs,
     ],
   )
@@ -157,8 +171,15 @@ export function Dashboard({
           monitoredSubUnits,
         )
         : [],
-    [hasLeaderMonitoring, canonicalOwnSubUnit, monitoredSubUnits],
+    [hasLeaderMonitoring, canonicalOwnSubUnit, monitoredSubUnits, directoryVersion],
   )
+  useEffect(() => {
+    if (!hasLeaderMonitoring || monitorGroupFilter === "Semua") return
+    const valid = new Set(monitoredGroups.map((g) => g.filterValue))
+    if (!valid.has(monitorGroupFilter)) {
+      setMonitorGroupFilter("Semua")
+    }
+  }, [hasLeaderMonitoring, monitorGroupFilter, monitoredGroups])
   const monitoredRows = useMemo(
     () =>
       hasLeaderMonitoring
@@ -180,6 +201,7 @@ export function Dashboard({
       monitoringQuarter,
       canonicalOwnSubUnit,
       data.periods,
+      directoryVersion,
       nowMs,
     ],
   )
@@ -204,7 +226,10 @@ export function Dashboard({
           r.type === "Sasaran Kinerja" &&
           r.period === `Tahun ${monitoringYear}`,
       )
-      .map((r) => (r.subUnit || r.unit).toLowerCase()),
+      .map((r) => {
+        const raw = (r.subUnit || r.unit).trim()
+        return (getOrganizationNode(raw)?.id ?? raw).toLowerCase()
+      }),
   ).size
   const childQuarterSubmittedUnits = new Set(
     monitoredChildRecords
@@ -214,7 +239,10 @@ export function Dashboard({
           !r.unsubmittedClosed &&
           r.period === `Triwulan ${monitoringQuarter} · ${monitoringYear}`,
       )
-      .map((r) => (r.subUnit || r.unit).toLowerCase()),
+      .map((r) => {
+        const raw = (r.subUnit || r.unit).trim()
+        return (getOrganizationNode(raw)?.id ?? raw).toLowerCase()
+      }),
   ).size
 
   const handleDownloadLeaderMonitoringCsv = () => {
@@ -225,6 +253,8 @@ export function Dashboard({
       year: monitoringYear,
       quarter: monitoringQuarter,
       ownerSubUnit: canonicalOwnSubUnit || lockedOrg.subUnit || "Pimpinan",
+      periods: data.periods,
+      nowMs,
     })
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" })
     const url = URL.createObjectURL(blob)
@@ -344,8 +374,10 @@ export function Dashboard({
         quarter,
         unitCode: lockedOrg.subUnit,
         strategicGoals: data.strategicGoals ?? [],
+        periods: data.periods,
+        nowMs,
       }),
-    [data.records, year, quarter, lockedOrg.subUnit, data.strategicGoals],
+    [data.records, data.periods, year, quarter, lockedOrg.subUnit, data.strategicGoals, nowMs],
   )
 
   const latestOpenedQuarter = useMemo(
@@ -371,15 +403,19 @@ export function Dashboard({
           quarter: latestOpenedQuarter,
           unitCode: lockedOrg.subUnit,
           strategicGoals: data.strategicGoals ?? [],
+          periods: data.periods,
+          nowMs,
         }),
     [
       latestOpenedQuarter,
       quarter,
       activeAchievement,
       data.records,
+      data.periods,
       year,
       lockedOrg.subUnit,
       data.strategicGoals,
+      nowMs,
     ],
   )
 
@@ -458,18 +494,55 @@ export function Dashboard({
   }
   const archiveSummaryText = archiveSummaryParts.join(" · ")
 
-  const activeConditionRecord = activeQuarterSubmitted ?? activeQuarterDraft
+  const activeQuarterPeriod = data.periods[`${year}-${quarter}`]
+  const isActiveQuarterClosedWithoutSubmission = Boolean(
+    !activeQuarterSubmitted &&
+      isQuarterClosedForUnsubmittedTrigger({
+        period: activeQuarterPeriod,
+        quarter,
+        activeQuarter: quarter,
+        nowMs,
+      }),
+  )
+  const activeConditionRecord = activeQuarterSubmitted
+    ? activeQuarterSubmitted
+    : isActiveQuarterClosedWithoutSubmission
+      ? unitRecords.find(
+          (r) =>
+            r.type === "Laporan Triwulan" &&
+            r.unsubmittedClosed &&
+            r.period === `Triwulan ${quarter} · ${year}`,
+        ) ?? null
+      : activeQuarterDraft
   const activeConditionSummary = useMemo(
     () =>
       summarizeQuarterRealCondition({
         record: activeConditionRecord,
+        programs:
+          !activeQuarterSubmitted &&
+          !isActiveQuarterClosedWithoutSubmission &&
+          prereq.approvedRecord &&
+          activeAchievement.programs?.length
+            ? activeAchievement.programs
+            : undefined,
         quarter,
         year,
         periods: data.periods,
         strategicGoals: data.strategicGoals ?? [],
         nowMs,
       }),
-    [activeConditionRecord, quarter, year, data.periods, data.strategicGoals, nowMs],
+    [
+      activeConditionRecord,
+      activeQuarterSubmitted,
+      isActiveQuarterClosedWithoutSubmission,
+      prereq.approvedRecord,
+      activeAchievement.programs,
+      quarter,
+      year,
+      data.periods,
+      data.strategicGoals,
+      nowMs,
+    ],
   )
 
   const annualRawStatus =
@@ -834,10 +907,13 @@ export function Dashboard({
             {formatCapaianPercent(activeAchievement.capaianPercent)}
           </strong>
           <small>
-            {activeConditionSummary.summaryText ||
-              (activeAchievement.totalSasaran > 0
-                ? `${activeAchievement.totalSasaran} sasaran belum dilaporkan`
-                : "Belum ada sasaran aktif")}
+            {isActiveQuarterClosedWithoutSubmission
+              ? "Tidak Terlaporkan (periode tutup)"
+              : activeConditionSummary.summaryText
+                ? `${activeConditionSummary.summaryText} (dari ${activeConditionSummary.total} sasaran)`
+                : activeAchievement.totalSasaran > 0
+                  ? `${activeAchievement.totalSasaran} sasaran belum dilaporkan`
+                  : "Belum ada sasaran aktif"}
           </small>
         </article>
 
@@ -1169,6 +1245,10 @@ export function Dashboard({
                     <span className="annual-pure-kicker">
                       Realisasi Tahunan
                     </span>
+                    <small>
+                      TW {latestOpenedQuarter} · rata-rata{" "}
+                      {annualDynamicAchievement.totalSasaran} sasaran
+                    </small>
                   </div>
                 </div>
               )
@@ -1187,7 +1267,12 @@ export function Dashboard({
                   title={`${bar.xLabel} · ${bar.programName} (${bar.strategicGoal})`}
                 >
                   <code>{bar.xLabel}</code>
-                  <span>{bar.programName}</span>
+                  <span>
+                    {bar.programName}{" "}
+                    <small>
+                      ({bar.completedCount}/{bar.sasaranCount} sasaran)
+                    </small>
+                  </span>
                   <b className={bar.percentage >= 100 ? "is-full" : undefined}>
                     {formatCapaianPercent(bar.percentage)}
                   </b>
@@ -1208,7 +1293,11 @@ export function Dashboard({
                     <div className="dash-ss-condition-top">
                       <code>{ss.ssCode}</code>
                       <b>
-                        {ss.selesai + ss.selesaiTerlambat}/{ss.total} selesai
+                        {ss.selesai + ss.selesaiTerlambat}/{ss.total} sasaran
+                        tuntas 100%
+                        {ss.selesaiTerlambat > 0
+                          ? ` (termasuk ${ss.selesaiTerlambat} terlambat)`
+                          : ""}
                       </b>
                     </div>
                     <p title={ss.strategicGoal}>{ss.strategicGoal}</p>
@@ -1324,12 +1413,21 @@ export function Dashboard({
                 .map((record) => (
                   <div className="activity-item" key={record.id}>
                     <span
-                      className={`activity-icon ${record.status === "Disetujui" ? "teal" : "blue"
-                        }`}
+                      className={`activity-icon ${
+                        record.unsubmittedClosed
+                          ? "amber"
+                          : record.status === "Disetujui"
+                            ? "teal"
+                            : "blue"
+                      }`}
                     >
                       <Icon
                         name={
-                          record.status === "Disetujui" ? "check" : "history"
+                          record.unsubmittedClosed
+                            ? "alert"
+                            : record.status === "Disetujui"
+                              ? "check"
+                              : "history"
                         }
                         size={15}
                       />
@@ -1337,9 +1435,11 @@ export function Dashboard({
                     <div>
                       <strong>{record.title}</strong>
                       <p>
-                        {record.status === "Disetujui"
-                          ? "Sudah Dilaporkan"
-                          : formatStatusLabel(record.status)}{" "}
+                        {record.unsubmittedClosed
+                          ? "Tidak Terlaporkan"
+                          : record.status === "Disetujui"
+                            ? "Sudah Dilaporkan"
+                            : formatStatusLabel(record.status)}{" "}
                         · {record.sentAt}
                       </p>
                     </div>
@@ -1435,8 +1535,12 @@ export function Dashboard({
                 />
               </div>
               <small className="admin-dash-kpi-note">
-                {Math.round(leaderMonitoringSummary.coverage.percent)}% unit
-                telah melapor
+                {Math.round(leaderMonitoringSummary.coverage.percent)}% dari{" "}
+                {leaderMonitoringSummary.coverage.expected}{" "}
+                {leaderMonitoringSummary.isInstitutionWide
+                  ? "unit pelapor"
+                  : "unit naungan"}{" "}
+                · TW {monitoringQuarter} {monitoringYear}
                 {leaderMonitoringSummary.coverage.unmapped > 0
                   ? ` · ${leaderMonitoringSummary.coverage.unmapped} belum terpetakan`
                   : ""}
@@ -1474,7 +1578,9 @@ export function Dashboard({
                 {leaderMonitoringSummary.approvedCount}
               </strong>
               <small className="admin-dash-kpi-note is-green">
-                {leaderMonitoringSummary.approvedPct}% dari total kiriman
+                {leaderMonitoringSummary.approvedPct}% dari{" "}
+                {leaderMonitoringSummary.yearDocs.length} dokumen masuk (
+                {monitoringYear})
               </small>
             </article>
 
@@ -1521,8 +1627,8 @@ export function Dashboard({
                   </div>
                   <p>
                     {leaderConditionSummary.total > 0
-                      ? `Agregasi ${leaderConditionSummary.total} sasaran dari ${leaderConditionSummary.unitCount} unit naungan · Ketuntasan 100%: ${formatCapaianPercent(leaderConditionSummary.completionPercent)} · Rata-rata capaian: ${formatCapaianPercent(leaderConditionSummary.averagePercent)}`
-                      : `Belum ada laporan realisasi Triwulan ${monitoringQuarter} ${monitoringYear} pada unit naungan.`}
+                      ? `Agregasi ${leaderConditionSummary.total} sasaran dari ${leaderConditionSummary.unitCount} dari ${leaderMonitoringSummary.coverage.expected} ${leaderMonitoringSummary.isInstitutionWide ? "unit pelapor" : "unit naungan"} · Ketuntasan 100%: ${formatCapaianPercent(leaderConditionSummary.completionPercent)} (${leaderConditionSummary.selesai + leaderConditionSummary.selesaiTerlambat}/${leaderConditionSummary.total} sasaran) · Rata-rata capaian: ${formatCapaianPercent(leaderConditionSummary.averagePercent)} (dari ${leaderConditionSummary.total} sasaran)${leaderConditionSummary.unreportedUnitCount > 0 ? ` · ${leaderConditionSummary.unreportedUnitCount} unit tidak terlaporkan` : ""}`
+                      : `Belum ada laporan realisasi Triwulan ${monitoringQuarter} ${monitoringYear} pada ${leaderMonitoringSummary.isInstitutionWide ? "unit pelapor" : "unit naungan"}.`}
                   </p>
                 </div>
               </div>
@@ -1561,14 +1667,22 @@ export function Dashboard({
                           <code>{ss.ssCode}</code>
                           <b>
                             {ss.selesai + ss.selesaiTerlambat}/{ss.total}{" "}
-                            selesai
+                            sasaran tuntas (100%)
+                            {ss.selesaiTerlambat > 0
+                              ? ` (termasuk ${ss.selesaiTerlambat} terlambat)`
+                              : ""}
                           </b>
                         </div>
                         <p title={ss.strategicGoal}>{ss.strategicGoal}</p>
                         <div className="admin-ss-card-meta">
-                          <span>{ss.unitCount} unit</span>
                           <span>
-                            Rata-rata {formatCapaianPercent(ss.averagePercent)}
+                            {ss.unitCount} dari {leaderConditionSummary.unitCount}{" "}
+                            unit pelapor
+                          </span>
+                          <span>
+                            Rata-rata capaian{" "}
+                            {formatCapaianPercent(ss.averagePercent)} ({ss.total}{" "}
+                            sasaran)
                           </span>
                         </div>
                         <small>{ss.summaryText || `${ss.total} sasaran`}</small>
@@ -1602,13 +1716,13 @@ export function Dashboard({
               <p>
                 Ringkasan progres{" "}
                 {leaderMonitoringSummary.isInstitutionWide
-                  ? `${leaderMonitoringSummary.coverage.expected} unit pelapor (termasuk ${session?.subUnit})`
+                  ? `${monitoredSubUnits.length} unit di bawah naungan ${session?.subUnit} (cakupan total ${leaderMonitoringSummary.coverage.expected} unit pelapor termasuk ${session?.subUnit})`
                   : `${monitoredSubUnits.length} unit di bawah naungan ${session?.subUnit}`}{" "}
-                · SK {monitoringYear}:{" "}
+                · SK {monitoringYear} (naungan):{" "}
                 <strong>
                   {childAnnualSubmittedUnits}/{monitoredSubUnits.length}
                 </strong>{" "}
-                · TW {monitoringQuarter}:{" "}
+                · TW {monitoringQuarter} (naungan):{" "}
                 <strong>
                   {childQuarterSubmittedUnits}/{monitoredSubUnits.length}
                 </strong>

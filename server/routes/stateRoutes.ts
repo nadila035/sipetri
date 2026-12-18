@@ -1,11 +1,16 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { HistoryRecord, MasterStrategicGoal } from "../../src/types/index.ts"
+import {
+  normalizeOptionalNoteKey,
+  normalizeStrategicGoalMatchKey,
+} from "../../src/utils/strategicGoals.ts"
 import { parsePercentValue } from "../../src/utils/triwulanInput.ts"
 import { getPeriodState, type Period } from "../../src/utils/workflow.ts"
 import {
   loadReportingState,
   queryStateVersionMeta,
   saveReportingState,
+  StateConflictError,
   StateValidationError,
   type PersistedReportingState,
 } from "../db.ts"
@@ -15,6 +20,7 @@ import {
   readJsonBody,
   sendJson,
   sendServerlessSseSnapshot,
+  stringHasPathTraversal,
 } from "../middleware/http.ts"
 import { emitRealtimeIntegrationUpdates } from "../services/integrationService.ts"
 import { requireVerifiedSession } from "./authRoutes.ts"
@@ -32,13 +38,46 @@ function waitWithTimeout(promise: Promise<void>, timeoutMs: number): Promise<voi
   })
 }
 
+function isPrivateOrLocalHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase()
+  if (!host || host.startsWith("[") || host.endsWith("]")) return true
+  if (
+    host === "localhost" ||
+    host === "0.0.0.0" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    !host.includes(".") ||
+    host.startsWith(".") ||
+    host.endsWith(".")
+  ) {
+    return true
+  }
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])]
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 function isSafeEvidenceUrlValue(raw: string): { ok: true } | { ok: false; error: string } {
   const trimmed = raw.trim()
   if (!trimmed) return { ok: true }
-  if (/\s/.test(trimmed)) {
-    return { ok: false, error: "Tautan evidence tidak boleh mengandung spasi." }
+  if (/\s|[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/.test(trimmed)) {
+    return { ok: false, error: "Tautan evidence tidak boleh mengandung spasi atau karakter kontrol." }
   }
-  if (/(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%252e|[\\]|%5c|%00|\u0000/i.test(trimmed)) {
+  if (stringHasPathTraversal(trimmed)) {
     return {
       ok: false,
       error: "Tautan evidence mengandung pola path traversal yang tidak diizinkan.",
@@ -68,15 +107,7 @@ function isSafeEvidenceUrlValue(raw: string): { ok: true } | { ok: false; error:
       error: "Tautan evidence tidak boleh menyertakan kredensial pengguna/sandi.",
     }
   }
-  const host = parsedUrl.hostname.toLowerCase()
-  if (
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host === "0.0.0.0" ||
-    host.endsWith(".local") ||
-    !host.includes(".")
-  ) {
+  if (isPrivateOrLocalHostname(parsedUrl.hostname)) {
     return {
       ok: false,
       error: "Tautan evidence harus mengarah ke domain publik yang valid (bukan localhost/alamat internal).",
@@ -131,8 +162,10 @@ export function isProtectedProductionYear(
 export function validateIncomingReportingPayload(
   payload: PersistedReportingState,
   existingState: PersistedReportingState | null,
+  caller?: { role?: string; subUnit?: string },
 ): string | null {
   const records = Array.isArray(payload.records) ? payload.records : []
+  const isNonAdmin = Boolean(caller?.role && caller.role !== "admin")
 
   // P2.9 & Item 24: Strictly reject negative/out-of-range percentage & non-HTTPS evidence links on server.
   const existingRecordMap = new Map<string, HistoryRecord>()
@@ -140,26 +173,51 @@ export function validateIncomingReportingPayload(
     existingRecordMap.set(prev.id, prev)
   }
 
+  // Protect existing approved records from being reverted or altered by non-admin callers
+  if (isNonAdmin) {
+    for (const record of records) {
+      const prev = existingRecordMap.get(record.id)
+      if (!prev) continue
+      if (prev.status === "Disetujui" && record.status !== "Disetujui") {
+        return `Dokumen "${prev.title || prev.id}" sudah berstatus Sudah Dilaporkan dan tidak dapat diubah statusnya oleh akun unit.`
+      }
+      if (prev.status === "Disetujui") {
+        const prevBody = JSON.stringify({
+          c: prev.criteriaData ?? null,
+          t: prev.triwulanPrograms ?? null,
+        })
+        const nextBody = JSON.stringify({
+          c: record.criteriaData ?? null,
+          t: record.triwulanPrograms ?? null,
+        })
+        if (prevBody !== nextBody) {
+          return `Dokumen "${prev.title || prev.id}" sudah disahkan dan tidak dapat dimodifikasi oleh akun unit.`
+        }
+      }
+    }
+  }
+
   for (const record of records) {
     if (record.type !== "Laporan Triwulan") {
       continue
     }
     const prevRecord = existingRecordMap.get(record.id)
-    if (!Array.isArray(record.triwulanPrograms) || record.triwulanPrograms.length === 0) {
-      const prevLegacyEv = new Set(
-        (prevRecord?.items ?? [])
-          .filter((it) => it.label === "Link Evidence" && typeof it.value === "string")
-          .map((it) => it.value.trim()),
-      )
-      for (const item of record.items ?? []) {
-        if (item.label !== "Link Evidence" || typeof item.value !== "string") continue
-        const val = item.value.trim()
-        if (!val || val === "-" || prevLegacyEv.has(val)) continue
-        const check = isSafeEvidenceUrlValue(val)
-        if (!check.ok) {
-          return `${check.error} (${record.title || record.id})`
-        }
+    // Always validate newly added/changed Link Evidence items (even when triwulanPrograms is also present)
+    const prevLegacyEv = new Set(
+      (prevRecord?.items ?? [])
+        .filter((it) => it.label === "Link Evidence" && typeof it.value === "string")
+        .map((it) => it.value.trim()),
+    )
+    for (const item of record.items ?? []) {
+      if (item.label !== "Link Evidence" || typeof item.value !== "string") continue
+      const val = item.value.trim()
+      if (!val || val === "-" || prevLegacyEv.has(val)) continue
+      const check = isSafeEvidenceUrlValue(val)
+      if (!check.ok) {
+        return `${check.error} (${record.title || record.id})`
       }
+    }
+    if (!Array.isArray(record.triwulanPrograms) || record.triwulanPrograms.length === 0) {
       continue
     }
     const prevEvidenceByRow = new Map<string, string>()
@@ -203,8 +261,11 @@ export function validateIncomingReportingPayload(
           ?.evidenceFile
         if (
           sas.evidenceFile &&
-          (prevFileUrlByRow.get(rowKey) !== rawFileUrl ||
-            (prevFileObj?.name ?? "") !== (sas.evidenceFile.name ?? ""))
+          (!prevFileObj ||
+            prevFileUrlByRow.get(rowKey) !== rawFileUrl ||
+            (prevFileObj.name ?? "") !== (sas.evidenceFile.name ?? "") ||
+            (prevFileObj.id ?? "") !== (sas.evidenceFile.id ?? "") ||
+            (prevFileObj.mimeType ?? "") !== (sas.evidenceFile.mimeType ?? ""))
         ) {
           const attCheck = isSafeEvidenceAttachment(sas.evidenceFile)
           if (!attCheck.ok) {
@@ -213,6 +274,19 @@ export function validateIncomingReportingPayload(
         }
       }
     }
+  }
+
+  const existingById = new Map<string, HistoryRecord>()
+  for (const prev of existingState?.records ?? []) {
+    existingById.set(prev.id, prev)
+  }
+  const hasSkContentChanged = (record: HistoryRecord, prev?: HistoryRecord): boolean => {
+    if (!prev) return true
+    return (
+      JSON.stringify(record.criteriaData ?? null) !==
+        JSON.stringify(prev.criteriaData ?? null) ||
+      JSON.stringify(record.items ?? null) !== JSON.stringify(prev.items ?? null)
+    )
   }
 
   // P1.6: Validate newly submitted Sasaran Kinerja records against active master strategic goals.
@@ -231,23 +305,19 @@ export function validateIncomingReportingPayload(
     const activeByName = new Set(
       activeGoalsSource
         .filter((g) => g.active !== false)
-        .map((g) => g.name.trim().toLowerCase()),
+        .map((g) => normalizeStrategicGoalMatchKey(g.name, undefined, [])),
     )
-    const existingById = new Map<string, HistoryRecord>()
-    for (const prev of existingState?.records ?? []) {
-      existingById.set(prev.id, prev)
-    }
 
     for (const record of records) {
       if (record.type !== "Sasaran Kinerja" || record.status !== "Menunggu") {
         continue
       }
       const prev = existingById.get(record.id)
-      // Validate only newly submitted or modified Menunggu SK documents so historical data is never broken.
       const isNewOrUpdated =
         !prev ||
         prev.status !== "Menunggu" ||
-        (record.updatedAt && record.updatedAt !== prev.updatedAt)
+        (record.updatedAt && record.updatedAt !== prev.updatedAt) ||
+        hasSkContentChanged(record, prev)
       if (!isNewOrUpdated || !Array.isArray(record.criteriaData)) continue
 
       for (const criteria of record.criteriaData) {
@@ -258,25 +328,32 @@ export function validateIncomingReportingPayload(
             : []
         for (const strat of strategies) {
           const goalId = strat.strategicGoalId?.trim() || ""
-          const goalName = (strat.name || criteria.name || "").trim()
+          const goalName = (strat.name ?? "").trim() || (criteria.name ?? "").trim()
           if (!goalId && !goalName) continue
           const validById = goalId ? activeById.has(goalId) : false
           const validByName = goalName
-            ? activeByName.has(goalName.toLowerCase())
+            ? activeByName.has(
+                normalizeStrategicGoalMatchKey(goalName, undefined, activeGoalsSource),
+              )
             : false
           if (!validById && !validByName) {
             return `Sasaran Strategis "${goalName || goalId}" sudah dihapus atau dinonaktifkan oleh Admin. Pilih Sasaran Strategis aktif sebelum mengirim.`
           }
         }
       }
+    }
+  }
 
-      // Item 5: Reject exact duplicate rows (SS + Program + Sasaran + Keterangan) in newly submitted SK
-      const seenSkRows = new Set<string>()
-      const normText = (v?: string) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase()
-      const normOpt = (v?: string) => {
-        const n = normText(v)
-        return n === "-" ? "" : n
-      }
+  // Item 5: Reject exact duplicate rows (SS + Program + Sasaran + Keterangan) on any new/modified SK (independent of activeGoalsSource, including Draf/Revisi/Menunggu and items-only legacy records)
+  const normText = (v?: string) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase()
+  for (const record of records) {
+    if (record.type !== "Sasaran Kinerja" || record.status === "Disetujui") continue
+    const prev = existingById.get(record.id)
+    if (prev && !hasSkContentChanged(record, prev) && prev.status === record.status) {
+      continue
+    }
+    const seenSkRows = new Set<string>()
+    if (Array.isArray(record.criteriaData) && record.criteriaData.length > 0) {
       for (const criteria of record.criteriaData) {
         const strategies = criteria.strategies?.length
           ? criteria.strategies
@@ -284,15 +361,28 @@ export function validateIncomingReportingPayload(
             ? [criteria.strategy]
             : []
         for (const strat of strategies) {
-          const gKey = normText(strat.name || criteria.name)
+          const legacyStrat = strat as { name?: string; strategicGoal?: string }
+          const rawGoalName =
+            (legacyStrat.name ?? "").trim() ||
+            (legacyStrat.strategicGoal ?? "").trim() ||
+            (criteria.name ?? "").trim()
+          const gKey = normalizeStrategicGoalMatchKey(
+            rawGoalName,
+            strat.strategicGoalId,
+            activeGoalsSource,
+          )
           for (const prog of strat.programs ?? []) {
             const pKey = normText(prog.name)
-            const sList = Array.isArray(prog.sasaranList) && prog.sasaranList.length > 0
-              ? prog.sasaranList.map((s) => ({ text: s.sasaran, note: s.keterangan }))
-              : (prog.targets ?? []).map((t) => ({ text: t.target, note: t.notes }))
+            const sList =
+              Array.isArray(prog.sasaranList) && prog.sasaranList.length > 0
+                ? prog.sasaranList.map((s) => {
+                    const ls = s as { sasaran?: string; target?: string; keterangan?: string; notes?: string }
+                    return { text: ls.sasaran ?? ls.target, note: ls.keterangan ?? ls.notes }
+                  })
+                : (prog.targets ?? []).map((t) => ({ text: t.target, note: t.notes }))
             for (const s of sList) {
               const tKey = normText(s.text)
-              const nKey = normOpt(s.note)
+              const nKey = normalizeOptionalNoteKey(s.note)
               if (!gKey || !pKey || !tKey) continue
               const sig = `${gKey}||${pKey}||${tKey}||${nKey}`
               if (seenSkRows.has(sig)) {
@@ -303,6 +393,46 @@ export function validateIncomingReportingPayload(
           }
         }
       }
+    } else if (Array.isArray(record.items) && record.items.length > 0) {
+      let curGoal = ""
+      let curProg = ""
+      let curSas = ""
+      let curKet = ""
+      const flushRow = (): string | null => {
+        if (!curGoal && !curProg && !curSas) return null
+        const gKey = normalizeStrategicGoalMatchKey(curGoal, undefined, activeGoalsSource)
+        const pKey = normText(curProg)
+        const tKey = normText(curSas)
+        const nKey = normalizeOptionalNoteKey(curKet)
+        curSas = ""
+        curKet = ""
+        if (!gKey || !pKey || !tKey) return null
+        const sig = `${gKey}||${pKey}||${tKey}||${nKey}`
+        if (seenSkRows.has(sig)) {
+          return `Baris duplikat terdeteksi pada "${record.title}": kombinasi Sasaran Strategis, Program Kerja, Sasaran Kinerja, dan Keterangan tidak boleh persis sama.`
+        }
+        seenSkRows.add(sig)
+        return null
+      }
+      for (const it of record.items) {
+        if (it.label === "Sasaran Strategis" || it.label === "Strategi") {
+          const err = flushRow()
+          if (err) return err
+          curGoal = it.value
+        } else if (it.label === "Program Kerja") {
+          const err = flushRow()
+          if (err) return err
+          curProg = it.value
+        } else if (it.label === "Sasaran Kinerja" || it.label === "Sasaran") {
+          const err = flushRow()
+          if (err) return err
+          curSas = it.value
+        } else if (it.label === "Keterangan") {
+          curKet = it.value
+        }
+      }
+      const err = flushRow()
+      if (err) return err
     }
   }
 
@@ -384,6 +514,28 @@ export async function handleStateRoutes(
     })
     if (!session) return true
 
+    const expectedCleanupUserHdr = req.headers["x-expected-user"]
+    const expectedCleanupUser = (
+      Array.isArray(expectedCleanupUserHdr)
+        ? expectedCleanupUserHdr[0]
+        : expectedCleanupUserHdr || ""
+    )
+      .trim()
+      .toLowerCase()
+    if (
+      expectedCleanupUser &&
+      expectedCleanupUser !== session.username.trim().toLowerCase()
+    ) {
+      sendJson(res, 409, {
+        ok: false,
+        code: "SESSION_MISMATCH",
+        activeUsername: session.username,
+        activeDisplayName: session.displayName,
+        error: `Sesi browser telah berganti ke @${session.username}. Muat ulang halaman sebelum menjalankan pembersihan QA.`,
+      })
+      return true
+    }
+
     const body = (await readJsonBody(req)) as {
       year?: unknown
       recordIds?: unknown
@@ -458,6 +610,22 @@ export async function handleStateRoutes(
       : []
     const nowIso = new Date().toISOString()
     const targetIdSet = new Set(targetRecordIds)
+    if (!targetYear && targetIdSet.size > 0) {
+      for (const rec of existingRecords) {
+        if (!targetIdSet.has(rec.id)) continue
+        const recYr = (rec.period || "").match(/\b(\d{4})\b/)?.[1]
+        if (recYr) {
+          const recGuard = isProtectedProductionYear(recYr, currentState)
+          if (recGuard.protected) {
+            sendJson(res, 400, {
+              ok: false,
+              error: `Dokumen "${rec.id}" berada pada tahun ${recYr} yang dilindungi: ${recGuard.reason}`,
+            })
+            return true
+          }
+        }
+      }
+    }
     const yearWordRe = targetYear ? new RegExp(`\\b${targetYear}\\b`) : null
     const deletedIds: string[] = []
     let deletedDraftCount = 0
@@ -539,40 +707,63 @@ export async function handleStateRoutes(
       deletedYears: nextDeletedYears,
     }
 
-    const saved = await saveReportingState(
-      ctx.pool,
-      nextState,
-      loaded.version,
-      undefined,
-      {
-        actorRole: session.role,
-        audit: {
-          action: "qa_cleanup",
-          entityType: targetYear ? "year" : "record",
-          entityId: targetYear || deletedIds.slice(0, 5).join(", "),
-          actorUsername: session.username,
-          actorName: session.displayName || "Admin",
+    let saved: Awaited<ReturnType<typeof saveReportingState>>
+    try {
+      saved = await saveReportingState(
+        ctx.pool,
+        nextState,
+        loaded.version,
+        (_incoming, liveExisting) => {
+          if (targetYear) {
+            const g = isProtectedProductionYear(targetYear, liveExisting)
+            if (g.protected) return g.reason || `Tahun ${targetYear} dilindungi.`
+          }
+          return null
+        },
+        {
           actorRole: session.role,
-          summary: targetYear
-            ? `Admin melakukan pembersihan terkendali tahun QA ${targetYear} (${deletedIds.length} dokumen: ${deletedSubmittedCount} terkirim, ${deletedDraftCount} draf). Alasan: ${reason}`
-            : `Admin membersihkan ${deletedIds.length} dokumen QA terkendali. Alasan: ${reason}`,
-          details: {
-            targetYear: targetYear || null,
-            deletedCount: deletedIds.length,
-            deletedSubmittedCount,
-            deletedDraftCount,
-            deletedRecordIds: deletedIds.slice(0, 100),
-            reason,
+          actorUnit: session.subUnit || session.username,
+          rejectStaleConflict: true,
+          audit: {
+            action: "qa_cleanup",
+            entityType: targetYear ? "year" : "record",
+            entityId: targetYear || deletedIds.slice(0, 5).join(", "),
+            actorUsername: session.username,
+            actorName: session.displayName || "Admin",
+            actorRole: session.role,
+            summary: targetYear
+              ? `Admin melakukan pembersihan terkendali tahun QA ${targetYear} (${deletedIds.length} dokumen: ${deletedSubmittedCount} terkirim, ${deletedDraftCount} draf). Alasan: ${reason}`
+              : `Admin membersihkan ${deletedIds.length} dokumen QA terkendali. Alasan: ${reason}`,
+            details: {
+              targetYear: targetYear || null,
+              deletedCount: deletedIds.length,
+              deletedSubmittedCount,
+              deletedDraftCount,
+              deletedRecordIds: deletedIds.slice(0, 100),
+              reason,
+            },
           },
         },
-      },
-    )
+      )
+    } catch (error) {
+      if (error instanceof StateConflictError) {
+        sendJson(res, 409, { ok: false, code: "STATE_CONFLICT", error: error.message })
+        return true
+      }
+      if (error instanceof StateValidationError) {
+        sendJson(res, 400, { ok: false, error: error.message })
+        return true
+      }
+      throw error
+    }
     const auditRecorded = saved.auditRecorded
 
-    ctx.eventHub.broadcastAppStateUpdate({
-      version: saved.version,
-      updatedAt: saved.updatedAt,
-    })
+    if (!saved.unchanged) {
+      ctx.eventHub.broadcastAppStateUpdate({
+        version: saved.version,
+        updatedAt: saved.updatedAt,
+      })
+    }
 
     sendJson(res, 200, {
       ok: true,
@@ -657,6 +848,8 @@ export async function handleStateRoutes(
       "master_goal_created",
       "master_goal_updated",
       "master_goal_deleted",
+      "master_goal_activated",
+      "master_goal_deactivated",
       "document_approved",
       "revision_requested",
       "validation_cancelled",
@@ -705,9 +898,14 @@ export async function handleStateRoutes(
         payload,
         baseVersion,
         (incoming, existing) =>
-          validateIncomingReportingPayload(incoming, existing),
+          validateIncomingReportingPayload(
+            incoming,
+            existing,
+            session ? { role: session.role, subUnit: session.subUnit } : undefined,
+          ),
         {
           actorRole: session?.role,
+          actorUnit: session?.subUnit || session?.username,
           writeId,
           audit: auditEntry,
         },
@@ -723,10 +921,12 @@ export async function handleStateRoutes(
       throw error
     }
 
-    ctx.eventHub.broadcastAppStateUpdate({
-      version: saved.version,
-      updatedAt: saved.updatedAt,
-    })
+    if (!saved.unchanged) {
+      ctx.eventHub.broadcastAppStateUpdate({
+        version: saved.version,
+        updatedAt: saved.updatedAt,
+      })
+    }
 
     if (saved.strategicGoalsChanged || saved.sasaranKinerjaChanged) {
       const emitPromise = emitRealtimeIntegrationUpdates(
@@ -753,8 +953,9 @@ export async function handleStateRoutes(
       ok: true,
       version: saved.version,
       merged: saved.merged,
+      unchanged: saved.unchanged,
       updatedAt: saved.updatedAt,
-      ...(saved.merged ? { data: saved.state } : {}),
+      ...(saved.merged || saved.serverAdjusted ? { data: saved.state } : {}),
       syncedDocuments: saved.syncedDocuments,
       syncedTargets: saved.syncedTargets,
       integrationNotified:

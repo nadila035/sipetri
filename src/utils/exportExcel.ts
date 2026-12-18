@@ -13,7 +13,7 @@ import {
   reportingUnits,
   resolveOrganization,
 } from "./organizations.ts"
-import { formatStatusLabel, type Period } from "./workflow.ts"
+import { formatStatusLabel, isPeriodClosedForOverdue, type Period } from "./workflow.ts"
 
 export type ExcelPeriodOptions = {
   periods?: Record<string, Period>
@@ -792,11 +792,18 @@ export function buildMasterWorkbookBytes(
       return code === subUnit && matcher(r)
     })
     if (candidates.length === 0) return undefined
-    return candidates.reduce((best, cur) =>
-      parseSentAtTimestamp(cur.sentAt) > parseSentAtTimestamp(best.sentAt)
-        ? cur
-        : best,
-    )
+    return candidates.reduce((best, cur) => {
+      const curManual = !cur.unsubmittedClosed
+      const bestManual = !best.unsubmittedClosed
+      if (curManual !== bestManual) return curManual ? cur : best
+      const curTs =
+        (cur.updatedAt ? Date.parse(cur.updatedAt) : 0) ||
+        parseSentAtTimestamp(cur.sentAt)
+      const bestTs =
+        (best.updatedAt ? Date.parse(best.updatedAt) : 0) ||
+        parseSentAtTimestamp(best.sentAt)
+      return curTs > bestTs ? cur : best
+    })
   }
 
   const unitSummaryRows: (string | number)[][] = [
@@ -881,15 +888,25 @@ export function buildMasterWorkbookBytes(
           (a, b) =>
             parseSentAtTimestamp(b.sentAt) - parseSentAtTimestamp(a.sentAt),
         )[0]
+      const formatMissingOrStatus = (rec: HistoryRecord | undefined, qKey?: string) => {
+        if (rec) return formatExcelRecordStatus(rec)
+        if (qKey && options?.periods) {
+          const p = options.periods[`${targetYear}-${qKey}`]
+          if (isPeriodClosedForOverdue(p, options.nowMs ?? Date.now())) {
+            return "Tidak Terlaporkan"
+          }
+        }
+        return "Belum Melapor"
+      }
       return [
         idx + 1,
         u.parentUnit,
         u.subUnit,
-        rka ? formatExcelRecordStatus(rka) : "Belum Melapor",
-        tw1 ? formatExcelRecordStatus(tw1) : "Belum Melapor",
-        tw2 ? formatExcelRecordStatus(tw2) : "Belum Melapor",
-        tw3 ? formatExcelRecordStatus(tw3) : "Belum Melapor",
-        tw4 ? formatExcelRecordStatus(tw4) : "Belum Melapor",
+        formatMissingOrStatus(rka),
+        formatMissingOrStatus(tw1, "I"),
+        formatMissingOrStatus(tw2, "II"),
+        formatMissingOrStatus(tw3, "III"),
+        formatMissingOrStatus(tw4, "IV"),
         latestAny?.sentAt ?? "-",
       ]
     }),
@@ -999,7 +1016,16 @@ export function buildMasterWorkbookBytes(
         sas.solutionTime,
         rec.unsubmittedClosed
           ? "Tidak Terlaporkan"
-          : (sas.realStatus ?? sas.lateStatus ?? "Belum Selesai dan Belum Terlewat"),
+          : (sas.realStatus ??
+            (sas.lateStatus === "Tidak Terselesaikan"
+              ? "Tidak Terselesaikan"
+              : sas.lateStatus === "Pencapaian Terlambat"
+                ? "Selesai Terlambat"
+                : sas.lateStatus === "Terlambat"
+                  ? "Belum Selesai dan Terlewat"
+                  : sas.lateStatus === "Tepat Waktu"
+                    ? "Belum Selesai dan Belum Terlewat"
+                    : "Belum Selesai dan Belum Terlewat")),
         buildTriwulanNotesText({ ...sas, lateStatus: undefined }),
         sas.evidenceFile?.name
           ? `${sas.evidenceFile.name} (${sas.evidence})`

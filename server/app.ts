@@ -121,18 +121,25 @@ export function createApiApp(options?: {
   ): Promise<void> {
     const fallbackHost = `${config.api.host}:${config.api.port}`
     if (hasRawPathTraversal(req)) {
-      res.statusCode = 400
-      res.setHeader("Content-Type", "application/json; charset=utf-8")
-      res.end(
-        JSON.stringify({
-          ok: false,
-          error: "Path permintaan tidak valid.",
-        }),
-      )
+      res.setHeader("X-Content-Type-Options", "nosniff")
+      res.setHeader("Cache-Control", "no-store")
+      sendJson(res, 400, {
+        ok: false,
+        error: "Path permintaan tidak valid.",
+      })
       return
     }
     const url = resolveRequestUrl(req, fallbackHost)
     const pathname = url.pathname
+    if (pathname === "/api/__invalid_path__") {
+      res.setHeader("X-Content-Type-Options", "nosniff")
+      res.setHeader("Cache-Control", "no-store")
+      sendJson(res, 400, {
+        ok: false,
+        error: "Path permintaan tidak valid.",
+      })
+      return
+    }
     const method = (req.method || "GET").toUpperCase()
     const isIntegrationRoute = pathname.startsWith("/api/v1/integration/")
     const isEvidenceRoute = pathname.startsWith("/api/evidence/")

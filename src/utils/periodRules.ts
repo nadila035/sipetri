@@ -75,7 +75,7 @@ export function closeOtherQuarterFlags(
       next[key] = {
         ...period,
         open: false,
-        closedByAdmin: true,
+        closedByAdmin: state.status === "expired" ? Boolean(period.closedByAdmin) : true,
       }
     }
   }

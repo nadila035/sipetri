@@ -396,7 +396,7 @@ export const browserAuthAdapter: AuthAdapter = {
                   "Sesi tidak dapat disimpan karena penyimpanan browser tidak tersedia.",
               }
             }
-            return { ok: true, session: body.session }
+            return { ok: true, session: enrichedSession }
           }
           return {
             ok: false,

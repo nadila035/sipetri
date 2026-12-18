@@ -978,7 +978,7 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
       body: JSON.stringify({
         filename: "../../etc/bukti-capaian.pdf",
         mimeType: "application/pdf",
-        dataBase64: Buffer.from("%PDF-1.4\n%test").toString("base64"),
+        dataBase64: Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF").toString("base64"),
       }),
     })
     assert.equal(pdfUpload.status, 201)
@@ -1804,8 +1804,12 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
     const mismatchBody = await mismatchRes.json()
     assert.equal(mismatchBody.code, "SESSION_MISMATCH")
 
-    // writeId appears in GET /api/state?meta_only=1 lastWriteIds
+    // writeId appears in GET /api/state?meta_only=1 lastWriteIds when state actually changes
     const testWriteId = "qa-write-id-check-1"
+    const mutatedState = {
+      ...appStateRow.state_json,
+      quarter: appStateRow.state_json.quarter === "I" ? "II" : "I",
+    }
     const writeRes = await fetch(`${baseUrl}/api/state`, {
       method: "PUT",
       headers: {
@@ -1814,7 +1818,7 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
         "X-Expected-User": "admin",
       },
       body: JSON.stringify({
-        data: appStateRow.state_json,
+        data: mutatedState,
         baseVersion: appStateRow.version,
         writeId: testWriteId,
       }),
@@ -1827,6 +1831,281 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
     const metaBody = await metaRes.json()
     assert.ok(Array.isArray(metaBody.lastWriteIds))
     assert.ok(metaBody.lastWriteIds.includes(testWriteId))
+
+    // Idempotent retry with same writeId returns unchanged without bumping version
+    const versionAfterWrite = appStateRow.version
+    const retryRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+        "X-Expected-User": "admin",
+      },
+      body: JSON.stringify({
+        data: mutatedState,
+        baseVersion: versionAfterWrite - 1,
+        writeId: testWriteId,
+      }),
+    })
+    assert.equal(retryRes.status, 200)
+    const retryBody = await retryRes.json()
+    assert.equal(retryBody.unchanged, true)
+    assert.equal(appStateRow.version, versionAfterWrite)
+
+    // No-op PUT with a fresh writeId returns unchanged without bumping version
+    const qaNoopRes = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+        "X-Expected-User": "admin",
+      },
+      body: JSON.stringify({
+        data: appStateRow.state_json,
+        baseVersion: appStateRow.version,
+        writeId: "qa-write-id-noop-2",
+      }),
+    })
+    assert.equal(qaNoopRes.status, 200)
+    const qaNoopBody = await qaNoopRes.json()
+    assert.equal(qaNoopBody.unchanged, true)
+    assert.equal(appStateRow.version, versionAfterWrite)
+
+    // Round-2 QA regression: raw query-key traversal & overlong UTF-8 traversal -> 400
+    const qKeyTraversal = await fetch(`${baseUrl}/api?%5f%5fpath=evidence/../state`, {
+      headers: { Cookie: adminLogin.cookie },
+    })
+    assert.equal(qKeyTraversal.status, 400)
+    const overlongTraversal = await fetch(`${baseUrl}/api/evidence/..%c0%afstate`, {
+      headers: { Cookie: adminLogin.cookie },
+    })
+    assert.equal(overlongTraversal.status, 400)
+
+    // Strict structural evidence validation rejects spoofed/corrupt payloads
+    const badEvCases = [
+      { filename: "xss.pdf", mimeType: "application/pdf", buf: Buffer.from("%PDF-1.4\n<script>alert(1)</script>") },
+      { filename: "tiny.pdf", mimeType: "application/pdf", buf: Buffer.from("%PDF-1.4\n") },
+      { filename: "foo%00.pdf", mimeType: "application/pdf", buf: Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF") },
+      { filename: "evil.docm.pdf", mimeType: "application/pdf", buf: Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF") },
+      {
+        filename: "badcrc.png",
+        mimeType: "image/png",
+        buf: (() => {
+          const b = Buffer.alloc(60)
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b, 0)
+          b.writeUInt32BE(13, 8)
+          b.write("IHDR", 12, "ascii")
+          b.writeUInt32BE(1, 16)
+          b.writeUInt32BE(1, 20)
+          return b
+        })(),
+      },
+      {
+        filename: "nosof.jpg",
+        mimeType: "image/jpeg",
+        buf: (() => {
+          const b = Buffer.alloc(36)
+          b[0] = 0xff; b[1] = 0xd8; b[34] = 0xff; b[35] = 0xd9
+          return b
+        })(),
+      },
+      {
+        filename: "zero.doc",
+        mimeType: "application/msword",
+        buf: (() => {
+          const b = Buffer.alloc(512)
+          Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(b, 0)
+          return b
+        })(),
+      },
+    ]
+    for (const c of badEvCases) {
+      const r = await fetch(`${baseUrl}/api/evidence`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminLogin.cookie },
+        body: JSON.stringify({
+          filename: c.filename,
+          mimeType: c.mimeType,
+          dataBase64: c.buf.toString("base64"),
+        }),
+      })
+      assert.equal(r.status, 400, `Expected 400 for ${c.filename}, got ${r.status}`)
+    }
+
+    // Valid PDF wrapped in data:application/octet-stream;base64, succeeds with 201
+    const validOctetPdf = await fetch(`${baseUrl}/api/evidence`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminLogin.cookie },
+      body: JSON.stringify({
+        filename: "ok-octet.pdf",
+        mimeType: "application/pdf",
+        dataBase64: `data:application/octet-stream;base64,${Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF").toString("base64")}`,
+      }),
+    })
+    assert.equal(validOctetPdf.status, 201)
+
+    // PUT /api/state rejects encoded traversal, private IPv4, mismatched attachment id/url, bad mimeType, and items javascript:
+    const badStateLinks = [
+      {
+        label: "encoded traversal",
+        evidence: "https://example.com/..%2fsecret",
+      },
+      {
+        label: "private IPv4",
+        evidence: "https://192.168.1.1/a",
+      },
+      {
+        label: "mismatched attachment id/url",
+        evidence: "https://example.com/ok",
+        evidenceFile: {
+          id: "ev-aaa",
+          name: "a.pdf",
+          mimeType: "application/pdf",
+          size: 40,
+          url: "/api/evidence/ev-bbb",
+        },
+      },
+      {
+        label: "bad attachment mimeType",
+        evidence: "https://example.com/ok",
+        evidenceFile: {
+          id: "ev-ccc",
+          name: "a.pdf",
+          mimeType: "text/html",
+          size: 40,
+          url: "/api/evidence/ev-ccc",
+        },
+      },
+      {
+        label: "items javascript alongside valid triwulanPrograms",
+        evidence: "https://example.com/ok",
+        items: [{ label: "Link Evidence", value: "javascript:alert(1)" }],
+      },
+    ]
+    for (const tc of badStateLinks) {
+      const r = await fetch(`${baseUrl}/api/state`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Cookie: adminLogin.cookie },
+        body: JSON.stringify({
+          data: {
+            ...appStateRow.state_json,
+            records: [
+              {
+                id: "LTW-I-2026-BPTI-PMA",
+                type: "Laporan Triwulan",
+                title: "Laporan Realisasi Triwulan I",
+                period: "Triwulan I · 2026",
+                unit: "BPTI",
+                parentUnit: "PMA",
+                subUnit: "BPTI",
+                sentAt: "10/03/2026",
+                status: "Menunggu",
+                progress: 100,
+                items: tc.items ?? [],
+                triwulanPrograms: [
+                  {
+                    id: "p1",
+                    strategicGoal: "Sasaran Aktif 2026",
+                    program: "Prog 1",
+                    sasaranList: [
+                      {
+                        id: "s1",
+                        target: "T1",
+                        percentage: "100",
+                        stage: "S",
+                        realization: "R",
+                        evidence: tc.evidence,
+                        ...(tc.evidenceFile ? { evidenceFile: tc.evidenceFile } : {}),
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          baseVersion: appStateRow.version,
+        }),
+      })
+      assert.equal(r.status, 400, `Expected 400 for ${tc.label}, got ${r.status}`)
+    }
+
+    // PUT /api/state rejects SK exact duplicate inside Draf even with SS01 prefix & en-dash keterangan
+    const skDupDraft = await fetch(`${baseUrl}/api/state`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: adminLogin.cookie },
+      body: JSON.stringify({
+        data: {
+          ...appStateRow.state_json,
+          records: [
+            {
+              id: "SK-2026-BPTI-DRAF",
+              type: "Sasaran Kinerja",
+              title: "Sasaran Kinerja Tahun 2026",
+              period: "Tahun 2026",
+              unit: "BPTI",
+              parentUnit: "PMA",
+              subUnit: "BPTI",
+              sentAt: "Belum dikirim",
+              status: "Draf",
+              progress: 100,
+              items: [],
+              criteriaData: [
+                {
+                  id: "c1",
+                  strategy: {
+                    id: "st1",
+                    name: "SS01 - Mutu Akademik",
+                    programs: [
+                      {
+                        id: "p1",
+                        name: "Program A",
+                        sasaranList: [
+                          { id: "r1", sasaran: "Target X", keterangan: "" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+                {
+                  id: "c2",
+                  strategy: {
+                    id: "st2",
+                    name: "Mutu Akademik",
+                    programs: [
+                      {
+                        id: "p2",
+                        name: "Program  A",
+                        sasaranList: [
+                          { id: "r2", sasaran: "target x", keterangan: "\u2013" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        baseVersion: appStateRow.version,
+      }),
+    })
+    assert.equal(skDupDraft.status, 400)
+
+    // POST /api/admin/qa-cleanup with mismatched X-Expected-User returns 409 SESSION_MISMATCH
+    const qaMismatch = await fetch(`${baseUrl}/api/admin/qa-cleanup`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminLogin.cookie,
+        "X-Expected-User": "bpti",
+      },
+      body: JSON.stringify({
+        year: "2099",
+        reason: "uji mismatch",
+        confirmPhrase: "2099",
+      }),
+    })
+    assert.equal(qaMismatch.status, 409)
   } finally {
     await new Promise((resolve) => server.close(resolve))
     await app.close()

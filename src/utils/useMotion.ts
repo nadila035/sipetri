@@ -80,7 +80,7 @@ export function useSmoothScroll(routeKey?: string, enabled = true) {
         if (!node || typeof node.closest !== "function") return false
         return Boolean(
           node.closest(
-            "[data-lenis-prevent], [role='dialog'][aria-modal='true'], .official-grid-scroll, .admin-table-wrap, .detail-scroll-body, .print-canvas, .triwulan-row-modal-body, .portal-modal-dialog",
+            "[data-lenis-prevent], [role='dialog'][aria-modal='true'], .official-grid-scroll, .admin-table-wrap, .detail-scroll-body, .print-canvas, .triwulan-row-modal-body, .portal-modal-dialog, .staff-notification-list, .account-popover, .admin-master-export-menu, .organization-select-panel, .monitoring-unit-list, .monitoring-follow-up",
           ),
         )
       },
@@ -343,8 +343,9 @@ export function animateDialog(dialog: HTMLElement) {
     media.add("screen and (prefers-reduced-motion: no-preference)", () => {
       const surface =
         dialog.querySelector(
-          ".detail-drawer, .print-preview-bar, .submit-success-dialog, .admin-review-modal, .admin-undo-dialog, .aum-modal, .notification-all-dialog, .admin-reminder-dialog, .evidence-preview-dialog, .command-palette-dialog, .triwulan-row-modal",
-        ) ?? dialog
+          ".detail-drawer, .print-preview-bar, .submit-success-dialog, .admin-review-modal, .admin-undo-dialog, .aum-modal, .notification-all-dialog, .admin-reminder-dialog, .evidence-preview-dialog, .command-palette-dialog, .triwulan-row-modal, .row-detail-dialog, .portal-modal-dialog, .portal-mobile-drawer, .sop-guide-dialog",
+        )
+      if (!surface) return
 
       gsap.from(surface, {
         y: 18,

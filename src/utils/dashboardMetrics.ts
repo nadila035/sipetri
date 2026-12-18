@@ -10,6 +10,7 @@ import {
   syncTriwulanFromApprovedAnnual,
 } from "./annualSources.ts"
 import { parseSentAtTimestamp } from "./organizations.ts"
+import { extractStrategicGoalCodePrefix } from "./strategicGoals.ts"
 import { parsePercentValue } from "./triwulanInput.ts"
 import { getPeriodState, QUARTER_ORDER, type Period } from "./workflow.ts"
 
@@ -28,10 +29,12 @@ export type DashboardProgramBar = {
 export type QuarterAchievementSummary = {
   quarter: string
   capaianPercent: number
+  sumPercent?: number
   totalSasaran: number
   completedSasaran: number
   filledSasaran: number
   bars: DashboardProgramBar[]
+  programs?: TriwulanProgramItem[]
 }
 
 /**
@@ -66,6 +69,7 @@ export function computeQuarterCapaianPercent(
   programs: TriwulanProgramItem[],
 ): {
   capaianPercent: number
+  sumPercent: number
   totalSasaran: number
   completedSasaran: number
   filledSasaran: number
@@ -75,6 +79,7 @@ export function computeQuarterCapaianPercent(
   if (totalSasaran === 0) {
     return {
       capaianPercent: 0,
+      sumPercent: 0,
       totalSasaran: 0,
       completedSasaran: 0,
       filledSasaran: 0,
@@ -103,6 +108,7 @@ export function computeQuarterCapaianPercent(
   const capaianPercent = Math.round(rawAvg * 10) / 10
   return {
     capaianPercent,
+    sumPercent: sumPct,
     totalSasaran,
     completedSasaran,
     filledSasaran,
@@ -163,12 +169,14 @@ function findUnitQuarterRecord(
   year: string,
   quarter: string,
   unitCode: string,
+  excludeDrafts = false,
 ): HistoryRecord | undefined {
   const matches = records
     .filter(
       (r) =>
         r.type === "Laporan Triwulan" &&
         !r.unsubmittedClosed &&
+        (!excludeDrafts || r.status !== "Draf") &&
         r.period === `Triwulan ${quarter} · ${year}` &&
         recordMatchesUnitCode(r, unitCode),
     )
@@ -199,24 +207,38 @@ export function buildProgramAchievementBars(
   const codeById = new Map<string, string>()
   const codeByName = new Map<string, string>()
   const usedMasterCodes = new Set<string>()
-  for (const g of strategicGoals) {
-    const compact = normalizeCompactSsCode(g.code)
+  strategicGoals.forEach((g, idx) => {
+    const compact = normalizeCompactSsCode(g.code, idx + 1)
     usedMasterCodes.add(compact)
     if (g.id) codeById.set(g.id, compact)
-    if (g.name) codeByName.set(g.name.trim().toLowerCase(), compact)
-  }
+    if (g.name) {
+      const strippedLower = extractStrategicGoalCodePrefix(g.name).stripped.toLowerCase()
+      const fullLower = g.name.trim().replace(/\s+/g, " ").toLowerCase()
+      if (g.active !== false || !codeByName.has(strippedLower)) {
+        codeByName.set(strippedLower, compact)
+      }
+      if (g.active !== false || !codeByName.has(fullLower)) {
+        codeByName.set(fullLower, compact)
+      }
+    }
+  })
 
   const fallbackGoalCode = new Map<string, string>()
   let nextGoalSeq = 1
 
   const resolveSsForItem = (goalId?: string, goalName?: string): string => {
+    const parsed = extractStrategicGoalCodePrefix(goalName)
+    const strippedLower = parsed.stripped.toLowerCase()
+    const fullLower = (goalName ?? "").trim().replace(/\s+/g, " ").toLowerCase()
     const rawFromMaster =
       (goalId ? codeById.get(goalId) : undefined) ||
-      (goalName ? codeByName.get(goalName.trim().toLowerCase()) : undefined)
+      (strippedLower ? codeByName.get(strippedLower) : undefined) ||
+      (fullLower ? codeByName.get(fullLower) : undefined) ||
+      (parsed.code && usedMasterCodes.has(parsed.code) ? parsed.code : undefined)
     if (rawFromMaster) {
       return rawFromMaster
     }
-    const normName = (goalName ?? "").trim().toLowerCase() || "__default__"
+    const normName = strippedLower || fullLower || "__default__"
     const existing = fallbackGoalCode.get(normName)
     if (existing) return existing
     let candidate = normalizeCompactSsCode("", nextGoalSeq++)
@@ -298,15 +320,27 @@ export function computeUnitQuarterAchievement({
   quarter,
   unitCode,
   strategicGoals = [],
+  periods,
+  nowMs,
+  excludeDrafts = false,
 }: {
   records: HistoryRecord[]
   year: string
   quarter: string
   unitCode: string
   strategicGoals?: MasterStrategicGoal[]
+  periods?: Record<string, Period>
+  nowMs?: number
+  excludeDrafts?: boolean
 }): QuarterAchievementSummary {
   const prereq = getUnitAnnualPrerequisiteState(records, year, unitCode)
-  const quarterRecord = findUnitQuarterRecord(records, year, quarter, unitCode)
+  const quarterRecord = findUnitQuarterRecord(
+    records,
+    year,
+    quarter,
+    unitCode,
+    excludeDrafts,
+  )
 
   const programs = prereq.approvedRecord
     ? syncTriwulanFromApprovedAnnual({
@@ -316,6 +350,8 @@ export function computeUnitQuarterAchievement({
         year,
         quarter,
         unitCode,
+        periods,
+        nowMs,
       })
     : (quarterRecord?.triwulanPrograms ?? [])
 
@@ -326,6 +362,7 @@ export function computeUnitQuarterAchievement({
     quarter,
     ...stats,
     bars,
+    programs,
   }
 }
 

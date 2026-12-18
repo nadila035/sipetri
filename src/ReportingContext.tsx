@@ -19,7 +19,6 @@ import {
 } from "./utils/strategicGoals"
 import { localNotificationTransport } from "./utils/notificationTransport"
 import { syncDynamicOrganizationNodes } from "./utils/organizations"
-import { closeOtherQuarterFlags } from "./utils/periodRules"
 import type { Period } from "./utils/workflow"
 import type {
   AppNotification,
@@ -71,6 +70,7 @@ export type StateAuditHint = {
 
 export type SaveStateResult = {
   ok: boolean
+  skipped?: boolean
   error?: string
   version?: number
   statusCode?: number
@@ -235,10 +235,7 @@ function parseStoredReportingData(
         Object.keys(prunedPeriods).length > 0
           ? prunedPeriods
           : defaultInitialPeriods(safeYear, saved.quarter)
-      const periods = closeOtherQuarterFlags(
-        basePeriods,
-        `${safeYear}-${saved.quarter}`,
-      )
+      const periods = basePeriods
       const shouldClearDefaults = !saved.defaultHistoryCleared
       const cleanedRecords = shouldClearDefaults
         ? saved.records.filter((record) => !DEFAULT_HISTORY_IDS.has(record.id))
@@ -505,7 +502,7 @@ export function ReportingProvider({
                   ? body.version
                   : Math.max(remoteVersionRef.current, body.version)
             }
-            if (body.merged && body.data) {
+            if (body.data) {
               const parsed = parseStoredReportingData(JSON.stringify(body.data))
               if (parsed.status === "ok") {
                 skipNextRemotePersistRef.current = true
@@ -532,9 +529,9 @@ export function ReportingProvider({
             const isAbort = err instanceof Error && err.name === "AbortError"
             // Only reconcile after timeout when server confirms THIS exact writeId committed
             if (isAbort) {
+              const probeCtrl = new AbortController()
+              const probeTimer = window.setTimeout(() => probeCtrl.abort(), 5_000)
               try {
-                const probeCtrl = new AbortController()
-                const probeTimer = window.setTimeout(() => probeCtrl.abort(), 5_000)
                 const probeRes = await fetch("/api/state?meta_only=1", {
                   method: "GET",
                   credentials: "include",
@@ -542,7 +539,6 @@ export function ReportingProvider({
                   cache: "no-store",
                   signal: probeCtrl.signal,
                 })
-                window.clearTimeout(probeTimer)
                 if (probeRes.ok) {
                   const meta = (await probeRes.json().catch(() => null)) as {
                     ok?: boolean
@@ -556,12 +552,15 @@ export function ReportingProvider({
                   ) {
                     let finalVersion =
                       typeof meta.version === "number" ? meta.version : remoteVersionRef.current
+                    const syncCtrl = new AbortController()
+                    const syncTimer = window.setTimeout(() => syncCtrl.abort(), 10_000)
                     const syncRes = await fetch("/api/state", {
                       method: "GET",
                       credentials: "include",
                       headers: { Accept: "application/json" },
                       cache: "no-store",
-                    })
+                      signal: syncCtrl.signal,
+                    }).finally(() => window.clearTimeout(syncTimer))
                     if (syncRes.ok) {
                       const syncBody = (await syncRes.json().catch(() => null)) as {
                         ok?: boolean
@@ -606,6 +605,8 @@ export function ReportingProvider({
                 }
               } catch {
                 // Probe failed; fall through to real timeout handling
+              } finally {
+                window.clearTimeout(probeTimer)
               }
             }
             lastErrorMsg = isAbort
@@ -652,8 +653,28 @@ export function ReportingProvider({
       stateToPersist: ReportingData,
       audit?: StateAuditHint,
     ): Promise<SaveStateResult> => {
-      const capturedBase = remoteVersionRef.current
-      const run = () => sendStateRequest(stateToPersist, audit, capturedBase)
+      // Increment synchronously on enqueue so deferred pulls never run between chained saves
+      inFlightSavesRef.current += 1
+      const run = async () => {
+        try {
+          // If a newer save already replaced latestDataRef, skip obsolete debounced snapshot
+          const target = audit ? stateToPersist : latestDataRef.current
+          const capturedBase = remoteVersionRef.current
+          return await sendStateRequest(target, audit, capturedBase)
+        } finally {
+          inFlightSavesRef.current = Math.max(0, inFlightSavesRef.current - 1)
+          if (
+            inFlightSavesRef.current === 0 &&
+            deferredPullRef.current &&
+            !hasUnsyncedChangesRef.current &&
+            pendingDebouncedTimerRef.current === null &&
+            typeof window !== "undefined"
+          ) {
+            deferredPullRef.current = false
+            window.dispatchEvent(new CustomEvent("sipetri:deferred-pull"))
+          }
+        }
+      }
       const chained = pendingSaveChainRef.current.then(run, run)
       pendingSaveChainRef.current = chained
       return chained
@@ -678,29 +699,9 @@ export function ReportingProvider({
         }
       }
 
-      // Compute updater inside the serialized save chain so queued writes see merged server state
-      // instead of overwriting a concurrent write under a newer baseVersion.
-      const runSerialized = async (): Promise<SaveStateResult> => {
-        if (sessionMismatchRef.current) {
-          return {
-            ok: false,
-            statusCode: 409,
-            error: `Sesi browser telah berganti ke @${sessionMismatchRef.current.username}. Beralih akun atau muat ulang halaman sebelum menyimpan perubahan.`,
-          }
-        }
-        const previous = latestDataRef.current
-        const capturedBase = remoteVersionRef.current
-        const nextState =
-          typeof nextOrUpdater === "function"
-            ? (nextOrUpdater as (prev: ReportingData) => ReportingData)(previous)
-            : nextOrUpdater
-
-        latestDataRef.current = nextState
-        skipNextPersistRef.current = true
-        skipNextRemotePersistRef.current = true
-        setData(nextState)
+      const publishLocalSnapshot = (snapshot: ReportingData) => {
         try {
-          const serialized = JSON.stringify(nextState)
+          const serialized = JSON.stringify(snapshot)
           localStorage.setItem(storageKey, serialized)
           lastPersistedRawRef.current = serialized
           if (typeof BroadcastChannel !== "undefined") {
@@ -715,28 +716,61 @@ export function ReportingProvider({
         } catch {
           // Ignore restricted browser storage when server is active.
         }
+      }
 
-        const result = await sendStateRequest(nextState, audit, capturedBase)
-        if (
-          !result.ok &&
-          typeof result.statusCode === "number" &&
-          result.statusCode >= 400 &&
-          result.statusCode < 500 &&
-          latestDataRef.current === nextState
-        ) {
-          latestDataRef.current = previous
+      // Compute updater inside the serialized save chain so queued writes see merged server state.
+      inFlightSavesRef.current += 1
+      const runSerialized = async (): Promise<SaveStateResult> => {
+        try {
+          if (sessionMismatchRef.current) {
+            return {
+              ok: false,
+              statusCode: 409,
+              error: `Sesi browser telah berganti ke @${sessionMismatchRef.current.username}. Beralih akun atau muat ulang halaman sebelum menyimpan perubahan.`,
+            }
+          }
+          const previous = latestDataRef.current
+          const capturedBase = remoteVersionRef.current
+          const nextState =
+            typeof nextOrUpdater === "function"
+              ? (nextOrUpdater as (prev: ReportingData) => ReportingData)(previous)
+              : nextOrUpdater
+
+          // Skip network PUT, version bump, and audit log on no-op updaters
+          if (Object.is(nextState, previous)) {
+            return { ok: true, skipped: true, version: capturedBase ?? undefined }
+          }
+
+          latestDataRef.current = nextState
           skipNextPersistRef.current = true
           skipNextRemotePersistRef.current = true
-          setData(previous)
-          try {
-            const prevSerialized = JSON.stringify(previous)
-            localStorage.setItem(storageKey, prevSerialized)
-            lastPersistedRawRef.current = prevSerialized
-          } catch {
-            // Ignore storage errors
+          setData(nextState)
+
+          const result = await sendStateRequest(nextState, audit, capturedBase)
+          if (result.ok) {
+            publishLocalSnapshot(latestDataRef.current)
+          } else if (latestDataRef.current === nextState) {
+            latestDataRef.current = previous
+            hasUnsyncedChangesRef.current = false
+            skipNextPersistRef.current = true
+            skipNextRemotePersistRef.current = true
+            setData(previous)
+            publishLocalSnapshot(previous)
+          }
+          return result
+        } finally {
+          inFlightSavesRef.current = Math.max(0, inFlightSavesRef.current - 1)
+          if (
+            inFlightSavesRef.current === 0 &&
+            deferredPullRef.current &&
+            !hasUnsyncedChangesRef.current &&
+            pendingDebouncedTimerRef.current === null &&
+            typeof window !== "undefined"
+          ) {
+            deferredPullRef.current = false
+            window.dispatchEvent(new CustomEvent("sipetri:deferred-pull"))
           }
         }
-        return result
       }
 
       const chained = pendingSaveChainRef.current.then(runSerialized, runSerialized)
@@ -804,9 +838,6 @@ export function ReportingProvider({
         setSyncError("")
         setSyncStatus("saved")
       }
-      if (typeof body.version === "number") {
-        remoteVersionRef.current = body.version
-      }
       if (body.hasState && body.data) {
         if (
           inFlightSavesRef.current > 0 ||
@@ -815,6 +846,12 @@ export function ReportingProvider({
         ) {
           deferredPullRef.current = true
           return
+        }
+        if (typeof body.version === "number") {
+          remoteVersionRef.current =
+            remoteVersionRef.current === null
+              ? body.version
+              : Math.max(remoteVersionRef.current, body.version)
         }
         const raw = JSON.stringify(body.data)
         const parsed = parseStoredReportingData(raw)
@@ -825,6 +862,16 @@ export function ReportingProvider({
           setLoadError(false)
           setData(parsed.data)
         }
+      } else if (
+        typeof body.version === "number" &&
+        inFlightSavesRef.current === 0 &&
+        pendingDebouncedTimerRef.current === null &&
+        !hasUnsyncedChangesRef.current
+      ) {
+        remoteVersionRef.current =
+          remoteVersionRef.current === null
+            ? body.version
+            : Math.max(remoteVersionRef.current, body.version)
       }
     } catch {
       serverOutageRef.current = true
@@ -833,8 +880,15 @@ export function ReportingProvider({
   }, [])
 
   const applyServerSnapshot = useCallback((nextData: unknown, version?: number) => {
+    if (pendingDebouncedTimerRef.current !== null) {
+      window.clearTimeout(pendingDebouncedTimerRef.current)
+      pendingDebouncedTimerRef.current = null
+    }
     if (typeof version === "number") {
-      remoteVersionRef.current = version
+      remoteVersionRef.current =
+        remoteVersionRef.current === null
+          ? version
+          : Math.max(remoteVersionRef.current, version)
     }
     if (!nextData) return
     const raw = JSON.stringify(nextData)
@@ -960,7 +1014,27 @@ export function ReportingProvider({
           version?: number
           data?: unknown
         }
-        if (cancelled || !body?.ok || !body.hasState || !body.data) return
+        if (
+          cancelled ||
+          !body?.ok ||
+          !body.hasState ||
+          !body.data ||
+          inFlightSavesRef.current > 0 ||
+          pendingDebouncedTimerRef.current !== null ||
+          hasUnsyncedChangesRef.current ||
+          sessionMismatchRef.current
+        ) {
+          if (
+            !cancelled &&
+            body?.ok &&
+            (inFlightSavesRef.current > 0 ||
+              pendingDebouncedTimerRef.current !== null ||
+              hasUnsyncedChangesRef.current)
+          ) {
+            deferredPullRef.current = true
+          }
+          return
+        }
         if (
           typeof body.version === "number" &&
           remoteVersionRef.current !== null &&
@@ -1141,7 +1215,11 @@ export function ReportingProvider({
           version?: number
           data?: unknown
         }
-        if (cancelled || !body?.ok) return
+        if (cancelled) return
+        if (!body?.ok) {
+          setInitialStateLoaded(true)
+          return
+        }
         serverOutageRef.current = false
         setDbHealth({ status: "healthy", checkedAt: new Date().toISOString() })
         if (typeof body.version === "number") {
@@ -1160,15 +1238,25 @@ export function ReportingProvider({
             lastRemoteSerializedRef.current = JSON.stringify(parsed.data)
             setLoadError(false)
             setData(parsed.data)
+          } else {
+            setInitialStateLoaded(true)
           }
         } else {
           remoteReadyRef.current = true
           setServerConnected(true)
           setInitialStateLoaded(true)
+          const seedHeaders: Record<string, string> = {
+            "Content-Type": "application/json",
+          }
+          const expectedSeedUser =
+            sessionRef.current?.username?.trim().toLowerCase() ?? ""
+          if (expectedSeedUser) {
+            seedHeaders["X-Expected-User"] = expectedSeedUser
+          }
           const putRes = await fetch("/api/state", {
             method: "PUT",
             credentials: "include",
-            headers: { "Content-Type": "application/json" },
+            headers: seedHeaders,
             body: JSON.stringify({
               data: latestDataRef.current,
               baseVersion: remoteVersionRef.current,

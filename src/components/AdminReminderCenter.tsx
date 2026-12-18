@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useAuth } from "../AuthContext"
 import { useReporting } from "../ReportingContext"
 import type {
@@ -44,17 +44,21 @@ function computeReminderReadProgress(item: AppNotification): {
   if (totalCount === 0) {
     return { readCount: 0, totalCount: 0, percent: 0 }
   }
-  const targetSet = new Set(targetUnits.map((u) => u.trim().toUpperCase()))
+  const canonicalUpper = (u: string) => {
+    const raw = u.trim()
+    return (raw ? (getOrganizationNode(raw)?.id ?? raw) : "").trim().toUpperCase()
+  }
+  const targetSet = new Set(targetUnits.map(canonicalUpper).filter(Boolean))
   const readSet = new Set<string>()
   for (const unitCode of item.readByUnits ?? []) {
-    const upper = unitCode.trim().toUpperCase()
+    const upper = canonicalUpper(unitCode)
     if (upper && targetSet.has(upper)) {
       readSet.add(upper)
     }
   }
   if (item.acknowledgedByUnits) {
     for (const unitCode of Object.keys(item.acknowledgedByUnits)) {
-      const upper = unitCode.trim().toUpperCase()
+      const upper = canonicalUpper(unitCode)
       if (upper && targetSet.has(upper)) {
         readSet.add(upper)
       }
@@ -62,7 +66,7 @@ function computeReminderReadProgress(item: AppNotification): {
   }
   // Backward compatibility for single-unit reminders that only set item.read
   if (readSet.size === 0 && item.read && item.targetUnit) {
-    const upper = item.targetUnit.trim().toUpperCase()
+    const upper = canonicalUpper(item.targetUnit)
     if (targetSet.has(upper)) readSet.add(upper)
   }
   const clamped = Math.min(totalCount, readSet.size)
@@ -84,9 +88,10 @@ export function AdminReminderModal({
   notify: NotifyFn
   presetRequest?: ReminderPresetRequest
 }) {
-  const { data, saveStateNow, directoryUsers, directoryVersion } = useReporting()
+  const { data, saveStateNow, directoryUsers, directoryVersion, nowMs } = useReporting()
   const { session } = useAuth()
   const [sendingReminder, setSendingReminder] = useState(false)
+  const actionBusyRef = useRef(false)
 
   const [modalTab, setModalTab] = useState<"compose" | "history">("compose")
   const [scopeYear, setScopeYear] = useState(data.year)
@@ -130,10 +135,28 @@ export function AdminReminderModal({
     ".admin-reminder-delete-overlay",
   )
 
+  const prevOpenRef = useRef(false)
   useEffect(() => {
-    if (open && !presetRequest) {
+    const justOpened = open && !prevOpenRef.current
+    prevOpenRef.current = open
+    if (!justOpened) return
+    setFormError("")
+    setDeleteConfirmTarget(null)
+    if (!presetRequest) {
+      setModalTab("compose")
       setScopeYear(data.year)
       setScopeQuarter(data.quarter)
+      setRecipientSelectValue("all")
+      setTargetScope("all")
+      setSelectedUnits([])
+      setUnitSearch("")
+      setPriority("urgent")
+      setTargetMenu("Isi Laporan Triwulan")
+      setExpiresAt("")
+      setTitle("")
+      setMessage("")
+      setAppliedTemplateLabel("")
+      setHistoryTab("Semua")
     }
   }, [open, presetRequest, data.year, data.quarter])
 
@@ -141,6 +164,10 @@ export function AdminReminderModal({
     setLastPresetSeq(presetRequest.seq)
     setModalTab("compose")
     setFormError("")
+    setDeleteConfirmTarget(null)
+    setExpiresAt("")
+    setUnitSearch("")
+    setSelectedUnits([])
     setScopeYear(presetRequest.year || data.year)
     setScopeQuarter(presetRequest.quarter || data.quarter)
 
@@ -186,7 +213,11 @@ export function AdminReminderModal({
     } else {
       setRecipientSelectValue(presetRequest.scope)
       setTargetScope(presetRequest.scope)
-      setAppliedTemplateLabel("")
+      setPriority(presetRequest.priority ?? "urgent")
+      setTargetMenu(presetRequest.targetMenu ?? "Isi Laporan Triwulan")
+      setTitle(presetRequest.title ?? "")
+      setMessage(presetRequest.message ?? "")
+      setAppliedTemplateLabel(presetRequest.templateLabel ?? "")
     }
   }
 
@@ -201,8 +232,11 @@ export function AdminReminderModal({
         year: effectiveYear,
         quarter: effectiveQuarter,
         periods: data.periods,
+        activeYear: data.year,
+        deletedYears: data.deletedYears,
+        nowMs,
       }),
-    [data.records, effectiveYear, effectiveQuarter, data.periods],
+    [data.records, effectiveYear, effectiveQuarter, data.periods, data.year, data.deletedYears, nowMs],
   )
 
   const missingUnits = useMemo(
@@ -236,6 +270,9 @@ export function AdminReminderModal({
         quarter: effectiveQuarter,
         periods: data.periods,
         specificUnits: selectedUnits,
+        activeYear: data.year,
+        deletedYears: data.deletedYears,
+        nowMs,
       }),
     [
       targetScope,
@@ -244,6 +281,9 @@ export function AdminReminderModal({
       effectiveQuarter,
       data.periods,
       selectedUnits,
+      data.year,
+      data.deletedYears,
+      nowMs,
     ],
   )
 
@@ -312,13 +352,13 @@ export function AdminReminderModal({
   )
 
   const activeReminders = useMemo(
-    () => allReminders.filter((item) => isAdminReminderActive(item)),
-    [allReminders],
+    () => allReminders.filter((item) => isAdminReminderActive(item, nowMs)),
+    [allReminders, nowMs],
   )
 
   const archivedReminders = useMemo(
-    () => allReminders.filter((item) => !isAdminReminderActive(item)),
-    [allReminders],
+    () => allReminders.filter((item) => !isAdminReminderActive(item, nowMs)),
+    [allReminders, nowMs],
   )
 
   if (!open) return null
@@ -448,19 +488,33 @@ export function AdminReminderModal({
   }
 
   const handleToggleActive = async (id: string, nextActive: boolean) => {
-    if (actionBusy || sendingReminder) return
+    if (actionBusyRef.current || actionBusy || sendingReminder) return
+    actionBusyRef.current = true
     setActionBusy(true)
     let saved: { ok: boolean; error?: string } = { ok: false }
     try {
-      saved = await saveStateNow((current) => ({
-        ...current,
-        notifications: setAdminReminderActive(
-          current.notifications,
-          id,
-          nextActive,
-        ),
-      }))
+      saved = await saveStateNow(
+        (current) => ({
+          ...current,
+          notifications: setAdminReminderActive(
+            current.notifications,
+            id,
+            nextActive,
+          ).map((n) =>
+            n.id === id && nextActive ? { ...n, expiresAt: undefined } : n,
+          ),
+        }),
+        {
+          action: "reminder_broadcast",
+          entityType: "notification",
+          entityId: id,
+          summary: nextActive
+            ? `Mengaktifkan kembali pengingat (${id})`
+            : `Mengarsipkan pengingat (${id})`,
+        },
+      )
     } finally {
+      actionBusyRef.current = false
       setActionBusy(false)
     }
     if (!saved.ok) {
@@ -478,20 +532,30 @@ export function AdminReminderModal({
   }
 
   const commitDeleteReminder = async (id: string): Promise<boolean> => {
-    if (actionBusy || sendingReminder) return false
+    if (actionBusyRef.current || actionBusy || sendingReminder) return false
+    actionBusyRef.current = true
     setActionBusy(true)
     let saved: { ok: boolean; error?: string } = { ok: false }
     try {
       const deletedAt = new Date().toISOString()
-      saved = await saveStateNow((current) => ({
-        ...current,
-        notifications: deleteAdminReminder(current.notifications, id),
-        deletedNotificationIds: {
-          ...(current.deletedNotificationIds ?? {}),
-          [id]: deletedAt,
+      saved = await saveStateNow(
+        (current) => ({
+          ...current,
+          notifications: deleteAdminReminder(current.notifications, id),
+          deletedNotificationIds: {
+            ...(current.deletedNotificationIds ?? {}),
+            [id]: deletedAt,
+          },
+        }),
+        {
+          action: "reminder_broadcast",
+          entityType: "notification",
+          entityId: id,
+          summary: `Menghapus pengingat (${id})`,
         },
-      }))
+      )
     } finally {
+      actionBusyRef.current = false
       setActionBusy(false)
     }
     if (!saved.ok) {
@@ -508,6 +572,7 @@ export function AdminReminderModal({
   }
 
   const handleDelete = (id: string, titleText: string, stillActive: boolean) => {
+    if (actionBusyRef.current || actionBusy || sendingReminder) return
     if (stillActive) {
       setDeleteConfirmTarget({ id, title: titleText })
       return
@@ -543,7 +608,10 @@ export function AdminReminderModal({
             type="button"
             className="admin-reminder-close is-icon-close"
             aria-label="Tutup siaran pengingat"
-            onClick={onClose}
+            disabled={sendingReminder || actionBusy}
+            onClick={() => {
+              if (!sendingReminder && !actionBusy) onClose()
+            }}
           >
             <Icon name="x" size={18} />
           </button>
@@ -914,7 +982,10 @@ export function AdminReminderModal({
               <button
                 type="button"
                 className="admin-reminder-cancel-btn"
-                onClick={onClose}
+                disabled={sendingReminder || actionBusy}
+                onClick={() => {
+                  if (!sendingReminder && !actionBusy) onClose()
+                }}
               >
                 Batal
               </button>
@@ -972,7 +1043,7 @@ export function AdminReminderModal({
               ) : (
                 <ul className="admin-reminder-list">
                   {displayedReminders.map((item) => {
-                    const activeNow = isAdminReminderActive(item)
+                    const activeNow = isAdminReminderActive(item, nowMs)
                     const progress = computeReminderReadProgress(item)
                     return (
                       <li
@@ -992,21 +1063,19 @@ export function AdminReminderModal({
                             <button
                               type="button"
                               className="admin-reminder-icon-btn"
+                              disabled={actionBusy || sendingReminder}
                               title={
-                                item.active === false
+                                !activeNow
                                   ? "Aktifkan kembali pengingat"
                                   : "Arsipkan pengingat"
                               }
                               aria-label={
-                                item.active === false
+                                !activeNow
                                   ? `Aktifkan kembali ${item.title}`
                                   : `Arsipkan ${item.title}`
                               }
                               onClick={() =>
-                                handleToggleActive(
-                                  item.id,
-                                  item.active === false,
-                                )
+                                handleToggleActive(item.id, !activeNow)
                               }
                             >
                               <Icon name="archive" size={16} />
@@ -1014,6 +1083,7 @@ export function AdminReminderModal({
                             <button
                               type="button"
                               className="admin-reminder-icon-btn is-danger"
+                              disabled={actionBusy || sendingReminder}
                               title="Hapus pengingat"
                               aria-label={`Hapus ${item.title}`}
                               onClick={() =>
@@ -1083,8 +1153,8 @@ export function AdminReminderModal({
                 disabled={actionBusy}
                 onClick={async () => {
                   const id = deleteConfirmTarget.id
-                  await commitDeleteReminder(id)
-                  setDeleteConfirmTarget(null)
+                  const ok = await commitDeleteReminder(id)
+                  if (ok) setDeleteConfirmTarget(null)
                 }}
               >
                 {actionBusy ? "Menghapus..." : "Ya, Hapus Pengingat"}

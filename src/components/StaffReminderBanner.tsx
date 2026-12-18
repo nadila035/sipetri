@@ -1,3 +1,4 @@
+import { useRef, useState } from "react"
 import { useAuth } from "../AuthContext"
 import { useReporting } from "../ReportingContext"
 import type { AppNotification } from "../types"
@@ -13,10 +14,12 @@ export function StaffReminderBanner({
   onAcknowledge,
 }: {
   onOpenTarget: (notification: AppNotification) => void
-  onAcknowledge: (id: string) => void
+  onAcknowledge: (id: string) => void | Promise<void>
 }) {
   const { data, nowMs } = useReporting()
   const { session } = useAuth()
+  const [ackBusy, setAckBusy] = useState(false)
+  const ackBusyRef = useRef(false)
   const activeReminders = collectActiveStaffReminders({
     storedNotifications: data.notifications,
     unitKey: session?.subUnit || session?.username,
@@ -78,9 +81,20 @@ export function StaffReminderBanner({
         <button
           type="button"
           className="staff-reminder-ack-btn"
-          onClick={() => onAcknowledge(primary.id)}
+          disabled={ackBusy}
+          onClick={async () => {
+            if (ackBusyRef.current) return
+            ackBusyRef.current = true
+            setAckBusy(true)
+            try {
+              await onAcknowledge(primary.id)
+            } finally {
+              ackBusyRef.current = false
+              setAckBusy(false)
+            }
+          }}
         >
-          Tandai dibaca
+          {ackBusy ? "Menyimpan..." : "Tandai dibaca"}
         </button>
       </div>
     </section>

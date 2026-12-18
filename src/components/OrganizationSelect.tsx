@@ -85,7 +85,11 @@ export function OrganizationSelect({ label, value, options, disabled = false, on
         </svg>
       </div>
       {!disabled && open && (
-        <div className="organization-select-panel">
+        <div
+          className="organization-select-panel"
+          data-lenis-prevent
+          onMouseDown={(event) => event.preventDefault()}
+        >
           <ul id={`${id}-list`} role="listbox" aria-label={label} ref={list}>
             {filtered.map((option, index) => (
               <li

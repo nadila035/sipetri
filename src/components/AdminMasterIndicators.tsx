@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { useAuth } from "../AuthContext"
 import { useReporting } from "../ReportingContext"
 import type { MasterStrategicGoal, NotifyFn } from "../types"
@@ -45,10 +45,13 @@ export function AdminMasterSasaranStrategis({
   )
   const [deactivateTarget, setDeactivateTarget] =
     useState<MasterStrategicGoal | null>(null)
+  const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
 
   useDialog(
     Boolean(modalState),
     () => {
+      if (busy) return
       setModalState(null)
       setModalError("")
     },
@@ -58,6 +61,7 @@ export function AdminMasterSasaranStrategis({
   useDialog(
     Boolean(deleteTarget),
     () => {
+      if (busy) return
       setDeleteTarget(null)
     },
     ".master-goal-delete-overlay",
@@ -66,6 +70,7 @@ export function AdminMasterSasaranStrategis({
   useDialog(
     Boolean(deactivateTarget),
     () => {
+      if (busy) return
       setDeactivateTarget(null)
     },
     ".master-goal-deactivate-overlay",
@@ -127,57 +132,70 @@ export function AdminMasterSasaranStrategis({
     })
   }
 
-  const handleToggleGoalActive = async (goal: MasterStrategicGoal) => {
+  const handleToggleGoalActive = async (goal: MasterStrategicGoal): Promise<boolean> => {
+    if (busyRef.current) return false
+    busyRef.current = true
+    setBusy(true)
     const nowIso = new Date().toISOString()
     const nextActive = goal.active === false
     let errorMsg = ""
-    const saved = await saveStateNow(
-      (current) => {
-        const res = updateMasterStrategicGoal(
-          current.strategicGoals ?? [],
-          goal.id,
-          {
-            code: goal.code,
-            name: goal.name,
-            description: goal.description ?? "",
-            active: nextActive,
-          },
-          nowIso,
-        )
-        if (!res.ok) {
-          errorMsg = res.error
-          return current
-        }
-        return {
-          ...current,
-          strategicGoals: res.list,
-        }
-      },
-      {
-        action: nextActive ? "master_goal_activated" : "master_goal_deactivated",
-        entityType: "strategic_goal",
-        entityId: goal.id,
-        summary: `Admin ${nextActive ? "mengaktifkan" : "menonaktifkan"} Sasaran Strategis [${goal.code}] ${goal.name}.`,
-      },
-    )
-    if (errorMsg) {
-      notify(errorMsg, "error")
-      return
+    let applied = false
+    try {
+      const saved = await saveStateNow(
+        (current) => {
+          errorMsg = ""
+          applied = false
+          const res = updateMasterStrategicGoal(
+            current.strategicGoals ?? [],
+            goal.id,
+            {
+              code: goal.code,
+              name: goal.name,
+              description: goal.description ?? "",
+              active: nextActive,
+            },
+            nowIso,
+          )
+          if (!res.ok) {
+            errorMsg = res.error
+            return current
+          }
+          applied = true
+          return {
+            ...current,
+            strategicGoals: res.list,
+          }
+        },
+        {
+          action: nextActive ? "master_goal_activated" : "master_goal_deactivated",
+          entityType: "strategic_goal",
+          entityId: goal.id,
+          summary: `Admin ${nextActive ? "mengaktifkan" : "menonaktifkan"} Sasaran Strategis [${goal.code}] ${goal.name}.`,
+        },
+      )
+      if (!applied || errorMsg) {
+        notify(errorMsg || "Sasaran Strategis sudah berubah atau tidak ditemukan.", "error")
+        return false
+      }
+      if (!saved.ok) {
+        notify(saved.error || "Gagal menyimpan perubahan Master Sasaran Strategis.", "error")
+        return false
+      }
+      notify(
+        nextActive
+          ? `Sasaran Strategis [${goal.code}] diaktifkan kembali pada dropdown unit.`
+          : `Sasaran Strategis [${goal.code}] dinonaktifkan dari dropdown pengisian baru.`,
+      )
+      return true
+    } finally {
+      busyRef.current = false
+      setBusy(false)
     }
-    if (!saved.ok) {
-      notify(saved.error || "Gagal menyimpan perubahan Master Sasaran Strategis.", "error")
-      return
-    }
-    notify(
-      nextActive
-        ? `Sasaran Strategis [${goal.code}] diaktifkan kembali pada dropdown unit.`
-        : `Sasaran Strategis [${goal.code}] dinonaktifkan dari dropdown pengisian baru.`,
-    )
   }
 
   const handleSaveGoal = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!modalState) return
+    if (!modalState || busyRef.current) return
     const nowIso = new Date().toISOString()
     const actor = session?.displayName || "Admin"
 
@@ -196,6 +214,11 @@ export function AdminMasterSasaranStrategis({
         setModalError(checkRes.error)
         return
       }
+      busyRef.current = true
+      setBusy(true)
+      let freshError = ""
+      let applied = false
+      let createdGoal = checkRes.created
       const notif = createAppNotification({
         recipient: "staff",
         category: "master_strategy_updated",
@@ -205,44 +228,64 @@ export function AdminMasterSasaranStrategis({
         createdAt: nowIso,
         targetMenu: "Isi Sasaran Kinerja",
       })
-      const saved = await saveStateNow(
-        (current) => {
-          const fresh = addMasterStrategicGoal(
-            current.strategicGoals ?? [],
-            {
-              code: modalState.code,
-              name: modalState.name,
-              description: modalState.description,
-              active: modalState.active,
-            },
-            nowIso,
-          )
-          if (!fresh.ok) return current
-          const nextDeleted = { ...(current.deletedGoalIds ?? {}) }
-          delete nextDeleted[fresh.created.id]
-          return {
-            ...current,
-            strategicGoals: fresh.list,
-            deletedGoalIds: nextDeleted,
-            notifications: appendNotifications(current.notifications, notif),
-          }
-        },
-        {
-          action: "master_goal_created",
-          entityType: "strategic_goal",
-          entityId: checkRes.created.id,
-          summary: `Admin menambahkan Master Sasaran Strategis [${checkRes.created.code}] ${checkRes.created.name}.`,
-        },
-      )
-      if (!saved.ok) {
-        setModalError(saved.error || "Gagal menyimpan ke server.")
-        return
+      try {
+        const saved = await saveStateNow(
+          (current) => {
+            freshError = ""
+            applied = false
+            const fresh = addMasterStrategicGoal(
+              current.strategicGoals ?? [],
+              {
+                code: modalState.code,
+                name: modalState.name,
+                description: modalState.description,
+                active: modalState.active,
+              },
+              nowIso,
+            )
+            if (!fresh.ok) {
+              freshError = fresh.error
+              return current
+            }
+            const stableCreated = { ...fresh.created, id: checkRes.created.id }
+            const stableList = fresh.list.map((item) =>
+              item.id === fresh.created.id ? stableCreated : item,
+            )
+            createdGoal = stableCreated
+            applied = true
+            const nextDeleted = { ...(current.deletedGoalIds ?? {}) }
+            delete nextDeleted[stableCreated.id]
+            return {
+              ...current,
+              strategicGoals: stableList,
+              deletedGoalIds: nextDeleted,
+              notifications: appendNotifications(current.notifications, notif),
+            }
+          },
+          {
+            action: "master_goal_created",
+            entityType: "strategic_goal",
+            entityId: checkRes.created.id,
+            summary: `Admin menambahkan Master Sasaran Strategis [${checkRes.created.code}] ${checkRes.created.name}.`,
+          },
+        )
+        if (!applied || freshError) {
+          setModalError(freshError || "Data Master Sasaran Strategis berubah. Periksa ulang lalu coba lagi.")
+          return
+        }
+        if (!saved.ok) {
+          setModalError(saved.error || "Gagal menyimpan ke server.")
+          return
+        }
+        setModalState(null)
+        setModalError("")
+        notify(
+          `Master Sasaran Strategis [${createdGoal.code}] berhasil ditambahkan.`,
+        )
+      } finally {
+        busyRef.current = false
+        setBusy(false)
       }
-      setModalState(null)
-      setModalError("")
-      notify(
-        `Master Sasaran Strategis [${checkRes.created.code}] berhasil ditambahkan.`,
-      )
       return
     }
 
@@ -262,70 +305,91 @@ export function AdminMasterSasaranStrategis({
         setModalError(checkRes.error)
         return
       }
-      const renamed = checkRes.previous.name !== checkRes.updated.name
-      const saved = await saveStateNow(
-        (current) => {
-          const fresh = updateMasterStrategicGoal(
-            current.strategicGoals ?? [],
-            modalState.id!,
-            {
-              code: modalState.code,
-              name: modalState.name,
-              description: modalState.description,
-              active: modalState.active,
-            },
-            nowIso,
-          )
-          if (!fresh.ok) return current
-          const nextRecords = renamed
-            ? propagateStrategicGoalRename(
-                current.records,
-                fresh.updated.id,
-                fresh.previous.name,
-                fresh.updated.name,
-              )
-            : current.records
-          const notif = renamed
-            ? createAppNotification({
-                recipient: "staff",
-                category: "master_strategy_updated",
-                title: `Pembaruan Sasaran Strategis ${fresh.updated.code}`,
-                message: `Pilihan "${fresh.previous.name}" diperbarui menjadi "${fresh.updated.name}".`,
-                actor,
-                createdAt: nowIso,
-                targetMenu: "Isi Sasaran Kinerja",
-              })
-            : null
-          return {
-            ...current,
-            strategicGoals: fresh.list,
-            records: nextRecords,
-            notifications: notif
-              ? appendNotifications(current.notifications, notif)
-              : current.notifications,
-          }
-        },
-        {
-          action: "master_goal_updated",
-          entityType: "strategic_goal",
-          entityId: checkRes.updated.id,
-          summary: `Admin memperbarui Master Sasaran Strategis [${checkRes.updated.code}] ${checkRes.updated.name}.`,
-        },
-      )
-      if (!saved.ok) {
-        setModalError(saved.error || "Gagal menyimpan perubahan ke server.")
-        return
+      busyRef.current = true
+      setBusy(true)
+      let freshError = ""
+      let applied = false
+      let updatedGoal = checkRes.updated
+      try {
+        const saved = await saveStateNow(
+          (current) => {
+            freshError = ""
+            applied = false
+            const fresh = updateMasterStrategicGoal(
+              current.strategicGoals ?? [],
+              modalState.id!,
+              {
+                code: modalState.code,
+                name: modalState.name,
+                description: modalState.description,
+                active: modalState.active,
+              },
+              nowIso,
+            )
+            if (!fresh.ok) {
+              freshError = fresh.error
+              return current
+            }
+            const renamed = fresh.previous.name !== fresh.updated.name
+            const nextRecords = renamed
+              ? propagateStrategicGoalRename(
+                  current.records,
+                  fresh.updated.id,
+                  fresh.previous.name,
+                  fresh.updated.name,
+                )
+              : current.records
+            const notif = renamed
+              ? createAppNotification({
+                  recipient: "staff",
+                  category: "master_strategy_updated",
+                  title: `Pembaruan Sasaran Strategis ${fresh.updated.code}`,
+                  message: `Pilihan "${fresh.previous.name}" diperbarui menjadi "${fresh.updated.name}".`,
+                  actor,
+                  createdAt: nowIso,
+                  targetMenu: "Isi Sasaran Kinerja",
+                })
+              : null
+            updatedGoal = fresh.updated
+            applied = true
+            return {
+              ...current,
+              strategicGoals: fresh.list,
+              records: nextRecords,
+              notifications: notif
+                ? appendNotifications(current.notifications, notif)
+                : current.notifications,
+            }
+          },
+          {
+            action: "master_goal_updated",
+            entityType: "strategic_goal",
+            entityId: checkRes.updated.id,
+            summary: `Admin memperbarui Master Sasaran Strategis [${checkRes.updated.code}] ${checkRes.updated.name}.`,
+          },
+        )
+        if (!applied || freshError) {
+          setModalError(freshError || "Data Master Sasaran Strategis berubah atau tidak ditemukan.")
+          return
+        }
+        if (!saved.ok) {
+          setModalError(saved.error || "Gagal menyimpan perubahan ke server.")
+          return
+        }
+        setModalState(null)
+        setModalError("")
+        notify(
+          `Master Sasaran Strategis [${updatedGoal.code}] berhasil diperbarui.`,
+        )
+      } finally {
+        busyRef.current = false
+        setBusy(false)
       }
-      setModalState(null)
-      setModalError("")
-      notify(
-        `Master Sasaran Strategis [${checkRes.updated.code}] berhasil diperbarui.`,
-      )
     }
   }
 
   const confirmDeleteGoal = async () => {
-    if (!deleteTarget) return
+    if (!deleteTarget || busyRef.current) return
     const target = deleteTarget
     const nowIso = new Date().toISOString()
     const checkRes = removeMasterStrategicGoal(goals, target.id)
@@ -334,40 +398,67 @@ export function AdminMasterSasaranStrategis({
       setDeleteTarget(null)
       return
     }
-    const saved = await saveStateNow(
-      (current) => {
-        const fresh = removeMasterStrategicGoal(
-          current.strategicGoals ?? [],
-          target.id,
-        )
-        if (!fresh.ok) return current
-        return {
-          ...current,
-          strategicGoals: fresh.list,
-          deletedGoalIds: {
-            ...(current.deletedGoalIds ?? {}),
-            [target.id]: nowIso,
-          },
-        }
-      },
-      {
-        action: "master_goal_deleted",
-        entityType: "strategic_goal",
-        entityId: target.id,
-        summary: `Admin menghapus Master Sasaran Strategis [${target.code}] ${target.name}.`,
-      },
-    )
-    setDeleteTarget(null)
-    if (!saved.ok) {
-      notify(
-        saved.error || "Gagal menghapus Master Sasaran Strategis di server.",
-        "error",
+    busyRef.current = true
+    setBusy(true)
+    let freshError = ""
+    let applied = false
+    try {
+      const saved = await saveStateNow(
+        (current) => {
+          freshError = ""
+          applied = false
+          const usageNow = countStrategicGoalUsage(current.records, target)
+          if (usageNow > 0 && (usageById.get(target.id) ?? 0) === 0) {
+            freshError = `Sasaran Strategis [${target.code}] baru saja dipakai pada ${usageNow} entri dokumen unit. Muat ulang dan konfirmasi lagi jika tetap ingin menghapus.`
+            return current
+          }
+          const fresh = removeMasterStrategicGoal(
+            current.strategicGoals ?? [],
+            target.id,
+          )
+          if (!fresh.ok) {
+            freshError = fresh.error
+            return current
+          }
+          applied = true
+          return {
+            ...current,
+            strategicGoals: fresh.list,
+            deletedGoalIds: {
+              ...(current.deletedGoalIds ?? {}),
+              [target.id]: nowIso,
+            },
+          }
+        },
+        {
+          action: "master_goal_deleted",
+          entityType: "strategic_goal",
+          entityId: target.id,
+          summary: `Admin menghapus Master Sasaran Strategis [${target.code}] ${target.name}.`,
+        },
       )
-      return
+      setDeleteTarget(null)
+      if (!applied || freshError) {
+        notify(
+          freshError || "Master Sasaran Strategis sudah berubah atau tidak ditemukan.",
+          "error",
+        )
+        return
+      }
+      if (!saved.ok) {
+        notify(
+          saved.error || "Gagal menghapus Master Sasaran Strategis di server.",
+          "error",
+        )
+        return
+      }
+      notify(
+        `Pilihan Sasaran Strategis [${checkRes.removed.code}] telah dihapus permanen dari daftar master.`,
+      )
+    } finally {
+      busyRef.current = false
+      setBusy(false)
     }
-    notify(
-      `Pilihan Sasaran Strategis [${checkRes.removed.code}] telah dihapus permanen dari daftar master.`,
-    )
   }
 
   return (
@@ -745,17 +836,21 @@ export function AdminMasterSasaranStrategis({
               <button
                 type="button"
                 className="secondary-button"
+                disabled={busy}
                 onClick={() => {
+                  if (busy) return
                   setModalState(null)
                   setModalError("")
                 }}
               >
                 Batal
               </button>
-              <button type="submit" className="primary-button">
-                {modalState.mode === "create"
-                  ? "Simpan Sasaran"
-                  : "Simpan Perubahan"}
+              <button type="submit" className="primary-button" disabled={busy}>
+                {busy
+                  ? "Menyimpan..."
+                  : modalState.mode === "create"
+                    ? "Simpan Sasaran"
+                    : "Simpan Perubahan"}
               </button>
             </footer>
           </form>
@@ -763,7 +858,9 @@ export function AdminMasterSasaranStrategis({
             type="button"
             className="overlay-close"
             aria-label="Tutup modal"
+            disabled={busy}
             onClick={() => {
+              if (busy) return
               setModalState(null)
               setModalError("")
             }}
@@ -792,6 +889,7 @@ export function AdminMasterSasaranStrategis({
               <button
                 type="button"
                 className="secondary-button"
+                disabled={busy}
                 onClick={() => setDeleteTarget(null)}
               >
                 Batal
@@ -799,9 +897,10 @@ export function AdminMasterSasaranStrategis({
               <button
                 type="button"
                 className="primary-button is-danger-btn"
+                disabled={busy}
                 onClick={confirmDeleteGoal}
               >
-                Ya, Hapus Pilihan
+                {busy ? "Menghapus..." : "Ya, Hapus Pilihan"}
               </button>
             </div>
           </div>
@@ -809,6 +908,7 @@ export function AdminMasterSasaranStrategis({
             type="button"
             className="overlay-close"
             aria-label="Tutup konfirmasi hapus"
+            disabled={busy}
             onClick={() => setDeleteTarget(null)}
           />
         </div>
@@ -833,6 +933,7 @@ export function AdminMasterSasaranStrategis({
               <button
                 type="button"
                 className="secondary-button"
+                disabled={busy}
                 onClick={() => setDeactivateTarget(null)}
               >
                 Batal
@@ -840,13 +941,14 @@ export function AdminMasterSasaranStrategis({
               <button
                 type="button"
                 className="primary-button is-danger-btn"
-                onClick={() => {
+                disabled={busy}
+                onClick={async () => {
                   const target = deactivateTarget
-                  setDeactivateTarget(null)
-                  void handleToggleGoalActive(target)
+                  const ok = await handleToggleGoalActive(target)
+                  if (ok) setDeactivateTarget(null)
                 }}
               >
-                Ya, Nonaktifkan
+                {busy ? "Memproses..." : "Ya, Nonaktifkan"}
               </button>
             </div>
           </div>
@@ -854,6 +956,7 @@ export function AdminMasterSasaranStrategis({
             type="button"
             className="overlay-close"
             aria-label="Tutup konfirmasi nonaktifkan"
+            disabled={busy}
             onClick={() => setDeactivateTarget(null)}
           />
         </div>

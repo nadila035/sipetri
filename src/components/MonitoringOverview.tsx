@@ -94,7 +94,7 @@ export function IndukUnitReportingChart({
             <div className="monitoring-unit-heading">
               <strong>{group.label}</strong>
               <span>
-                {group.submitted}/{group.expected} mengirim ·{" "}
+                {group.submitted}/{group.expected} unit mengirim ·{" "}
                 <b>{Math.round(group.percent)}%</b>
               </span>
             </div>
@@ -169,7 +169,11 @@ export function MonitoringOverview({
   unit?: string
   periods: Record<string, Period>
   onReview: (record: HistoryRecord) => void
-  onRemindScope?: (scope: "missing_report" | "revision_only") => void
+  onRemindScope?: (
+    scope: "missing_report" | "revision_only",
+    year?: string,
+    quarter?: string,
+  ) => void
 }) {
   const [activeTab, setActiveTab] = useState<FollowUpTab>("Belum")
   const [matrixExpanded, setMatrixExpanded] = useState(false)
@@ -236,6 +240,15 @@ export function MonitoringOverview({
   const parentOptions = Array.from(
     new Set(coverage.rows.map((row) => row.parentUnit)),
   )
+  const parentOptionsKey = parentOptions.join("|")
+  const subUnitOptionsKey = coverage.rows.map((row) => row.subUnit).join("|")
+  useEffect(() => {
+    if (!matrixParent) return
+    const valid =
+      parentOptions.includes(matrixParent) ||
+      coverage.rows.some((row) => row.subUnit === matrixParent)
+    if (!valid) setMatrixParent("")
+  }, [matrixParent, parentOptionsKey, subUnitOptionsKey])
   const normalizedQuery = matrixQuery.trim().toLowerCase()
   const filteredMatrixRows = coverage.rows.filter((row) => {
     if (
@@ -312,7 +325,9 @@ export function MonitoringOverview({
             <div>
               <h2 className="admin-card-title">Perlu Tindak Lanjut</h2>
               <p className="admin-card-subtitle">
-                Triwulan {quarter} · {year}
+                {activeTab === "Belum"
+                  ? `Cakupan unit · Triwulan ${quarter} ${year}`
+                  : `Cakupan dokumen (SK & TW) · Tahun ${year}`}
               </p>
             </div>
             {onRemindScope && (
@@ -322,6 +337,8 @@ export function MonitoringOverview({
                 onClick={() =>
                   onRemindScope(
                     activeTab === "Revisi" ? "revision_only" : "missing_report",
+                    year,
+                    quarter,
                   )
                 }
               >
@@ -364,7 +381,11 @@ export function MonitoringOverview({
           {activeTab === "Belum" &&
             (isPeriodCompletelyEmpty ? (
               <div className="monitoring-followup-empty">
-                <p>{missingRows.length} unit belum melapor pada awal periode.</p>
+                <p>
+                  {isClosedPeriod
+                    ? `${missingRows.length} unit tercatat Tidak Terlaporkan karena periode telah berakhir/ditutup tanpa kiriman.`
+                    : `${missingRows.length} unit belum melapor pada Triwulan ${quarter} ${year}.`}
+                </p>
               </div>
             ) : missingRows.length ? (
               <ul className="monitoring-follow-up">
@@ -448,7 +469,7 @@ export function MonitoringOverview({
                         className="monitoring-row-remind-btn"
                         onClick={() =>
                           onRemindScope
-                            ? onRemindScope("revision_only")
+                            ? onRemindScope("revision_only", year, quarter)
                             : onReview(doc)
                         }
                       >

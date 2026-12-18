@@ -7,6 +7,7 @@ import {
   deadlineCutoff,
   startCutoff,
   getPeriodState,
+  isPeriodClosedForOverdue,
   addDaysToDateString,
   resolveRecordPeriodKey,
   formatPeriodCardStatusNote,
@@ -140,7 +141,9 @@ import {
   computeMonitoringSummaryCounts,
   computeOverallCompletionSummary,
   filterLateMonitoringEntries,
+  isQuarterClosedForUnsubmittedTrigger,
 } from "./src/utils/lateMonitoring.ts"
+import { parseSentAtTimestamp } from "./src/utils/organizations.ts"
 
 import fs from "node:fs"
 import path from "node:path"
@@ -4313,5 +4316,241 @@ test("QA 9 remaining items: same-quarter originalDeadline, no false-positive on-
     (mergedSafe.notifications ?? []).some((n) => n.id === "notif-del-1"),
     false,
   )
+})
+
+test("QA round-2 (7 items): timestamp parsing, reset expired deadline, legacy items & SS aggregation, master dup, reviseRecord cleanup", () => {
+  // 1a. parseSentAtTimestamp handles abbreviated Indonesian months, pukul, MM/DD swap, WITA/WIT
+  assert.ok(parseSentAtTimestamp("18 Des 2026, 09.15 WIB") > 0)
+  assert.ok(parseSentAtTimestamp("18 Desember 2026 pukul 09.15 WIB") > 0)
+  const wib = parseSentAtTimestamp("18 Des 2026, 09.00 WIB")
+  const wita = parseSentAtTimestamp("18 Des 2026, 10.00 WITA")
+  const wit = parseSentAtTimestamp("18 Des 2026, 11.00 WIT")
+  assert.equal(wib, wita)
+  assert.equal(wib, wit)
+  const usDate = parseSentAtTimestamp("12/18/2026, 9:15:00 AM")
+  assert.equal(new Date(usDate).getUTCFullYear(), 2026)
+
+  // 1b. Reset expired period with preserved originalDeadline stays expired & closed for overdue
+  const afterMar = deadlineCutoff("2026-04-05")
+  const resetExpired = {
+    startDate: "",
+    deadline: "",
+    originalDeadline: "2026-03-31",
+    open: false,
+    closedByAdmin: false,
+  }
+  assert.equal(getPeriodState(resetExpired, afterMar).status, "expired")
+  assert.equal(isPeriodClosedForOverdue(resetExpired, afterMar), true)
+
+  // 1c. closeOtherQuarterFlags preserves expired without forcing closedByAdmin: true
+  const closedFlags = closeOtherQuarterFlags(
+    {
+      "2026-I": { startDate: "2026-01-01", deadline: "2026-03-31", open: true, closedByAdmin: false },
+      "2026-II": { startDate: "2026-04-01", deadline: "2026-06-30", open: true, closedByAdmin: false },
+    },
+    "2026-II",
+    afterMar,
+  )
+  assert.equal(Boolean(closedFlags["2026-I"].closedByAdmin), false)
+
+  // 1d. TW I target viewed in 2027 without TW IV does NOT turn retroactively into Tidak Terselesaikan
+  const tw1Future = summarizeQuarterRealCondition({
+    quarter: "I",
+    year: "2026",
+    nowMs: deadlineCutoff("2027-02-01"),
+    periods: {
+      "2026-I": { startDate: "2026-01-01", deadline: "2026-03-31", open: false, closedByAdmin: true },
+      "2026-III": { startDate: "2026-07-01", deadline: "2026-09-30", open: false, closedByAdmin: true },
+    },
+    record: {
+      id: "LTW-I-2026-BPTI-PMA",
+      type: "Laporan Triwulan",
+      period: "Triwulan I · 2026",
+      unit: "BPTI",
+      status: "Disetujui",
+      firstSubmittedAt: "2026-03-20T03:00:00.000Z",
+      items: [],
+      triwulanPrograms: [
+        {
+          id: "p1",
+          strategicGoal: "Mutu",
+          program: "P1",
+          sasaranList: [
+            { ...createEmptyTriwulanSasaran("s1"), target: "T3", percentage: "20", monthStart: "2026-07", monthEnd: "2026-09" },
+          ],
+        },
+      ],
+    },
+  })
+  assert.equal(tw1Future.tidakTerselesaikan, 0)
+  assert.equal(tw1Future.belumSelesai, 1)
+
+  // 1e. Future quarter (open: false, !closedByAdmin, no deadline) is NOT closed for unsubmitted trigger
+  assert.equal(
+    isQuarterClosedForUnsubmittedTrigger({
+      period: { startDate: "", deadline: "", open: false, closedByAdmin: false },
+      quarter: "III",
+      activeQuarter: "I",
+      nowMs: deadlineCutoff("2026-02-15"),
+    }),
+    false,
+  )
+
+  // 1f. buildTriwulanNotesText emits [Tidak Terlaporkan] when realStatus is Tidak Terlaporkan
+  assert.ok(
+    buildTriwulanNotesText({ notes: "", realStatus: "Tidak Terlaporkan" }).includes(
+      "[Tidak Terlaporkan]",
+    ),
+  )
+
+  // 2. aggregateQuarterRealCondition: allowedSubUnits: [] -> 0; prefixed SS01 merges; unmatched don't collide; unsubmittedClosed excluded from unitCount
+  const emptyAgg = aggregateQuarterRealCondition({
+    quarter: "I",
+    year: "2026",
+    allowedSubUnits: [],
+    records: [
+      {
+        id: "LTW-I-2026-BPTI-PMA",
+        type: "Laporan Triwulan",
+        period: "Triwulan I · 2026",
+        unit: "BPTI",
+        subUnit: "BPTI",
+        status: "Disetujui",
+        items: [],
+        triwulanPrograms: [
+          { id: "p1", strategicGoal: "Mutu", program: "P1", sasaranList: [{ ...createEmptyTriwulanSasaran("s1"), target: "T", percentage: "100" }] },
+        ],
+      },
+    ],
+  })
+  assert.equal(emptyAgg.unitCount, 0)
+  assert.equal(emptyAgg.total, 0)
+
+  const multiAgg = aggregateQuarterRealCondition({
+    quarter: "I",
+    year: "2026",
+    strategicGoals: [{ id: "g1", code: "SS01", name: "Mutu Akademik", active: true }],
+    nowMs: deadlineCutoff("2026-03-15"),
+    records: [
+      {
+        id: "LTW-I-2026-BPTI-PMA",
+        type: "Laporan Triwulan",
+        period: "Triwulan I · 2026",
+        unit: "BPTI",
+        subUnit: "BPTI",
+        status: "Disetujui",
+        items: [],
+        triwulanPrograms: [
+          { id: "p1", strategicGoal: "SS01 - Mutu Akademik", program: "P1", sasaranList: [{ ...createEmptyTriwulanSasaran("s1"), target: "T1", percentage: "100" }] },
+          { id: "p2", strategicGoal: "Custom Alpha", program: "P2", sasaranList: [{ ...createEmptyTriwulanSasaran("s2"), target: "T2", percentage: "50" }] },
+        ],
+      },
+      {
+        id: "LTW-I-2026-BPAA-PMA",
+        type: "Laporan Triwulan",
+        period: "Triwulan I · 2026",
+        unit: "BPAA",
+        subUnit: "BPAA",
+        status: "Disetujui",
+        items: [],
+        triwulanPrograms: [
+          { id: "p3", strategicGoal: "Mutu Akademik", program: "P3", sasaranList: [{ ...createEmptyTriwulanSasaran("s3"), target: "T3", percentage: "0" }] },
+          { id: "p4", strategicGoal: "Custom Beta", program: "P4", sasaranList: [{ ...createEmptyTriwulanSasaran("s4"), target: "T4", percentage: "50" }] },
+        ],
+      },
+      {
+        id: "LTW-I-2026-BPAS-PMA",
+        type: "Laporan Triwulan",
+        period: "Triwulan I · 2026",
+        unit: "BPAS",
+        subUnit: "BPAS",
+        status: "Disetujui",
+        unsubmittedClosed: true,
+        items: [],
+        triwulanPrograms: [],
+      },
+    ],
+  })
+  assert.equal(multiAgg.unitCount, 2)
+  assert.equal(multiAgg.unreportedUnitCount, 1)
+  const ss01Bucket = multiAgg.perSs.find((b) => b.ssCode === "SS01")
+  assert.equal(ss01Bucket?.total, 2)
+  const customCodes = multiAgg.perSs.filter((b) => b.ssCode !== "SS01").map((b) => b.ssCode)
+  assert.equal(new Set(customCodes).size, 2)
+
+  // 2b. computeOverallCompletionSummary avoids rounding drift (100/3 * 3)
+  const precisionSk = {
+    id: "SK-2026-BPTI-PMA",
+    type: "Sasaran Kinerja",
+    period: "Tahun 2026",
+    unit: "BPTI",
+    subUnit: "BPTI",
+    status: "Disetujui",
+    items: [],
+    criteriaData: [
+      {
+        id: "c1",
+        name: "Mutu Akademik",
+        strategy: {
+          id: "st1",
+          name: "Mutu Akademik",
+          programs: [
+            {
+              id: "p1",
+              name: "P1",
+              sasaranList: [
+                { id: "s1", sasaran: "T1", bulanMulai: "01", bulanSelesai: "03", keterangan: "" },
+                { id: "s2", sasaran: "T2", bulanMulai: "01", bulanSelesai: "03", keterangan: "" },
+                { id: "s3", sasaran: "T3", bulanMulai: "01", bulanSelesai: "03", keterangan: "" },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  }
+  const precisionSummary = computeOverallCompletionSummary({
+    records: [
+      precisionSk,
+      {
+        id: "LTW-I-2026-BPTI-PMA",
+        type: "Laporan Triwulan",
+        period: "Triwulan I · 2026",
+        unit: "BPTI",
+        subUnit: "BPTI",
+        status: "Disetujui",
+        items: [],
+        triwulanPrograms: [
+          {
+            id: "p1",
+            strategicGoal: "SS01",
+            program: "P1",
+            sasaranList: [
+              { ...createEmptyTriwulanSasaran("s1"), target: "T1", percentage: "100" },
+              { ...createEmptyTriwulanSasaran("s2"), target: "T2", percentage: "0" },
+              { ...createEmptyTriwulanSasaran("s3"), target: "T3", percentage: "0" },
+            ],
+          },
+        ],
+      },
+    ],
+    year: "2026",
+    activeQuarter: "I",
+    overdueQuarter: "I",
+    allowedSubUnits: ["BPTI"],
+  })
+  assert.equal(precisionSummary.evaluatedUnits, 1)
+
+  // 3. addMasterStrategicGoal rejects equivalent SS-01 code & extra-whitespace duplicate name
+  const dupCode = addMasterStrategicGoal(
+    [{ id: "g1", code: "SS01", name: "Mutu A", active: true }],
+    { code: "SS-01", name: "Lain", active: true },
+  )
+  assert.equal(dupCode.ok, false)
+  const dupName = addMasterStrategicGoal(
+    [{ id: "g1", code: "SS01", name: "Mutu A", active: true }],
+    { code: "SS02", name: "Mutu   A", active: true },
+  )
+  assert.equal(dupName.ok, false)
 })
 

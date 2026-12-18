@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { useAuth } from "../AuthContext"
 import { useReporting } from "../ReportingContext"
 import type { AppNotification, NotificationRecipient } from "../types"
@@ -269,7 +270,7 @@ export function NotificationBell({
               Status baca gagal disimpan ke server. Periksa koneksi lalu coba lagi.
             </p>
           )}
-          <div className="staff-notification-list">
+          <div className="staff-notification-list" data-lenis-prevent>
             {previewItems.length === 0 && <p>{emptyText}</p>}
             {previewItems.map(renderNotificationItem)}
           </div>
@@ -279,6 +280,7 @@ export function NotificationBell({
                 type="button"
                 onClick={() => {
                   if (detailsRef.current) detailsRef.current.open = false
+                  setSaveError(false)
                   setFilterTab("Semua")
                   setAllOpen(true)
                 }}
@@ -291,13 +293,15 @@ export function NotificationBell({
         </section>
       </details>
 
-      {allOpen && (
-        <div
-          className="notification-all-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="notification-all-title"
-        >
+      {allOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="notification-all-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="notification-all-title"
+          >
           <div className="notification-all-dialog">
             <div className="notification-all-head">
               <div>
@@ -370,7 +374,8 @@ export function NotificationBell({
             aria-label="Tutup semua notifikasi"
             onClick={() => setAllOpen(false)}
           />
-        </div>
+        </div>,
+        document.querySelector(".app-shell") ?? document.body,
       )}
     </>
   )

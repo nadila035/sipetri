@@ -11,6 +11,10 @@ import {
   resolveOrganization,
 } from "./organizations.ts"
 import {
+  extractStrategicGoalCodePrefix,
+  formatStrategicGoalCode,
+} from "./strategicGoals.ts"
+import {
   compareQuarters,
   deadlineCutoff,
   isPeriodClosedForOverdue,
@@ -70,16 +74,26 @@ export function deriveTargetRealStatus(
     typeof input.submittedAtMs === "number" && Number.isFinite(input.submittedAtMs) && input.submittedAtMs > 0
       ? input.submittedAtMs
       : null
+  const isReachedOrPastTarget = compareQuarters(currentQ, targetQ) >= 0
   const isNowPastOrigDeadline =
-    hasValidOrigCutoff && typeof input.nowMs === "number" && input.nowMs > origCutoff
+    isReachedOrPastTarget &&
+    hasValidOrigCutoff &&
+    typeof input.nowMs === "number" &&
+    input.nowMs > origCutoff
   const isSubmittedPastOrigDeadline =
-    hasValidOrigCutoff && submittedMs !== null && submittedMs > origCutoff
+    isReachedOrPastTarget &&
+    hasValidOrigCutoff &&
+    submittedMs !== null &&
+    submittedMs > origCutoff
   const isSubmittedOnTimeOrigDeadline =
-    hasValidOrigCutoff && submittedMs !== null && submittedMs <= origCutoff
+    isReachedOrPastTarget &&
+    hasValidOrigCutoff &&
+    submittedMs !== null &&
+    submittedMs <= origCutoff
 
   const isPastTargetQuarter =
     compareQuarters(currentQ, targetQ) > 0 ||
-    Boolean(input.isTargetPeriodClosed) ||
+    (isReachedOrPastTarget && Boolean(input.isTargetPeriodClosed)) ||
     isNowPastOrigDeadline
 
   if (input.adminLateStatus === "Tidak Terselesaikan" && pct < 100) {
@@ -253,13 +267,184 @@ export function resolveRecordSubmittedTimestamp(
   record?: Pick<HistoryRecord, "submittedAt" | "firstSubmittedAt" | "sentAt"> | null,
 ): number | null {
   if (!record) return null
-  const isoCandidate = record.firstSubmittedAt || record.submittedAt
-  if (isoCandidate) {
-    const parsed = Date.parse(isoCandidate)
-    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  for (const isoCandidate of [record.firstSubmittedAt, record.submittedAt]) {
+    if (isoCandidate) {
+      const parsed = Date.parse(isoCandidate)
+      if (Number.isFinite(parsed) && parsed > 0) return parsed
+    }
   }
   const sentMs = parseSentAtTimestamp(record.sentAt || "")
   return sentMs > 0 ? sentMs : null
+}
+
+const LEGACY_MONTH_NAME_MAP: Record<string, number> = {
+  januari: 1,
+  jan: 1,
+  februari: 2,
+  feb: 2,
+  maret: 3,
+  mar: 3,
+  april: 4,
+  apr: 4,
+  mei: 5,
+  may: 5,
+  juni: 6,
+  jun: 6,
+  juli: 7,
+  jul: 7,
+  agustus: 8,
+  agu: 8,
+  agt: 8,
+  aug: 8,
+  september: 9,
+  sep: 9,
+  sept: 9,
+  oktober: 10,
+  okt: 10,
+  oct: 10,
+  november: 11,
+  nov: 11,
+  desember: 12,
+  des: 12,
+  dec: 12,
+}
+
+/** Parses legacy month range strings (YYYY-MM or Indonesian month names) into monthStart/monthEnd/targetQuarter. */
+export function parseLegacyMonthRange(
+  raw?: string | null,
+  fallbackYear?: string,
+  fallbackQuarter?: string,
+): { monthStart: string; monthEnd: string; targetQuarter: string } {
+  const cleaned = (raw ?? "").trim()
+  const yr = fallbackYear && /^\d{4}$/.test(fallbackYear) ? fallbackYear : "2026"
+  if (cleaned && cleaned !== "-") {
+    const ymMatches = Array.from(cleaned.matchAll(/\b(\d{4})-(\d{1,2})\b/g))
+    if (ymMatches.length > 0) {
+      const first = ymMatches[0]
+      const last = ymMatches[ymMatches.length - 1]
+      const mStart = `${first[1]}-${String(Math.min(12, Math.max(1, Number(first[2])))).padStart(2, "0")}`
+      const mEnd = `${last[1]}-${String(Math.min(12, Math.max(1, Number(last[2])))).padStart(2, "0")}`
+      return {
+        monthStart: mStart,
+        monthEnd: mEnd,
+        targetQuarter: quarterFromMonth(mEnd) || fallbackQuarter || "I",
+      }
+    }
+    const qMatch = cleaned.match(/\b(?:TW|Triwulan)\s*(IV|III|II|I)\b/gi)
+    if (qMatch && qMatch.length > 0) {
+      const lastQ = qMatch[qMatch.length - 1].replace(/^(?:TW|Triwulan)\s*/i, "").toUpperCase()
+      return { monthStart: "", monthEnd: "", targetQuarter: lastQ }
+    }
+    const tokens = cleaned
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+    const foundMonths: number[] = []
+    for (const tok of tokens) {
+      if (LEGACY_MONTH_NAME_MAP[tok] !== undefined) {
+        foundMonths.push(LEGACY_MONTH_NAME_MAP[tok])
+      }
+    }
+    if (foundMonths.length > 0) {
+      const firstM = foundMonths[0]
+      const lastM = foundMonths[foundMonths.length - 1]
+      const mStart = `${yr}-${String(firstM).padStart(2, "0")}`
+      const mEnd = `${yr}-${String(lastM).padStart(2, "0")}`
+      return {
+        monthStart: mStart,
+        monthEnd: mEnd,
+        targetQuarter: quarterFromMonth(mEnd) || fallbackQuarter || "I",
+      }
+    }
+  }
+  return { monthStart: "", monthEnd: "", targetQuarter: fallbackQuarter || "I" }
+}
+
+/** Reconstructs TriwulanProgramItem[] from legacy record.items when triwulanPrograms is absent/empty. */
+export function reconstructTriwulanProgramsFromItems(
+  record?: HistoryRecord | null,
+  fallbackYear?: string,
+  fallbackQuarter?: string,
+): TriwulanProgramItem[] {
+  if (!record || !Array.isArray(record.items) || record.items.length === 0) return []
+  const items = record.items
+  let stride = 12
+  const firstGoal = items.findIndex((it) => it.label === "Sasaran Strategis")
+  if (firstGoal >= 0) {
+    const secondGoal = items.findIndex(
+      (it, idx) => idx > firstGoal && it.label === "Sasaran Strategis",
+    )
+    if (secondGoal > firstGoal) stride = secondGoal - firstGoal
+    else if (items.length <= 14) stride = items.length
+  } else if (items.length <= 14) {
+    stride = items.length
+  }
+  const yr = fallbackYear || record.period?.match(/\b(\d{4})\b/)?.[1] || "2026"
+  const q =
+    fallbackQuarter ||
+    record.period?.match(/Triwulan\s+(IV|III|II|I)\b/i)?.[1]?.toUpperCase() ||
+    "I"
+  const programs: TriwulanProgramItem[] = []
+  for (let i = 0; i < items.length; i += stride) {
+    const chunk = items.slice(i, i + stride)
+    const goalVal = chunk.find((c) => c.label === "Sasaran Strategis")?.value?.trim() ?? ""
+    const progVal = chunk.find((c) => c.label === "Program Kerja")?.value?.trim() ?? ""
+    const targetVal = chunk.find((c) => c.label === "Sasaran")?.value?.trim() ?? ""
+    const monthVal = chunk.find((c) => c.label.includes("Bulan"))?.value?.trim() ?? ""
+    const stageVal = chunk.find((c) => c.label.includes("Tahap"))?.value?.trim() ?? ""
+    const realVal =
+      chunk.find(
+        (c) => c.label.includes("Realisasi Pelaksanaan") || c.label === "Realisasi",
+      )?.value?.trim() ?? ""
+    const pctVal = chunk.find((c) => c.label.includes("(%)"))?.value?.trim() ?? ""
+    const obsVal =
+      chunk.find(
+        (c) => c.label.includes("Kendala") && !c.label.includes("Penyelesaian"),
+      )?.value?.trim() ?? ""
+    const solVal = chunk.find((c) => c.label.includes("Rencana"))?.value?.trim() ?? ""
+    const solTimeVal = chunk.find((c) => c.label.includes("Waktu"))?.value?.trim() ?? ""
+    const noteVal = chunk.find((c) => c.label.includes("Keterangan"))?.value?.trim() ?? ""
+    const evVal = chunk.find((c) => c.label.includes("Evidence"))?.value?.trim() ?? ""
+    const hasMeaningful = Boolean(
+      (goalVal && goalVal !== "-") ||
+        (progVal && progVal !== "-") ||
+        (targetVal && targetVal !== "-") ||
+        (pctVal && pctVal !== "-"),
+    )
+    if (!hasMeaningful) continue
+    const parsedMonth = parseLegacyMonthRange(monthVal, yr, q)
+    const sasId = `sas-${i}`
+    const sasItem = {
+      id: sasId,
+      strategicGoal: goalVal || "-",
+      target: targetVal || "-",
+      monthStart: parsedMonth.monthStart,
+      monthEnd: parsedMonth.monthEnd,
+      startQuarter: quarterFromMonth(parsedMonth.monthStart) || q,
+      targetQuarter: parsedMonth.targetQuarter,
+      stage: stageVal === "-" ? "" : stageVal,
+      stageTargetTime: "",
+      realization: realVal === "-" ? "" : realVal,
+      percentage: pctVal === "-" ? "" : pctVal.replace("%", "").trim(),
+      obstacle: obsVal === "-" ? "" : obsVal,
+      solution: solVal === "-" ? "" : solVal,
+      solutionTime: solTimeVal === "-" ? "" : solTimeVal,
+      notes: noteVal === "-" ? "" : noteVal,
+      evidence: evVal === "-" ? "" : evVal,
+    }
+    const last = programs[programs.length - 1]
+    if (last && last.strategicGoal === (goalVal || "-") && last.program === (progVal || "-")) {
+      last.sasaranList.push(sasItem)
+    } else {
+      programs.push({
+        id: `prog-${programs.length + 1}`,
+        strategicGoal: goalVal || "-",
+        program: progVal || "-",
+        sasaranList: [sasItem],
+      })
+    }
+  }
+  return programs
 }
 
 export function summarizeQuarterRealCondition({
@@ -291,42 +476,95 @@ export function summarizeQuarterRealCondition({
     perSs: [],
     perSasaran: [],
   }
-  const sourcePrograms = programs ?? record?.triwulanPrograms ?? []
-  if (!sourcePrograms.length) return empty
-
   const qCode = (quarter || "I").toUpperCase()
-  const isTw4Ended = isTw4PeriodFinalized(year, periods, nowMs)
+  const rawPrograms =
+    programs ??
+    (record?.triwulanPrograms && record.triwulanPrograms.length > 0
+      ? record.triwulanPrograms
+      : reconstructTriwulanProgramsFromItems(record, year, qCode))
+  if (!rawPrograms.length) return empty
+  const sourcePrograms = rawPrograms
+
+  const tw4Period = periods?.[`${year}-IV`]
+  const tw4OrigStr = resolveEffectiveOriginalDeadline(tw4Period)
+  const tw4OrigCutoff = tw4OrigStr ? deadlineCutoff(tw4OrigStr) : NaN
+  const isTw4Ended =
+    qCode === "IV" &&
+    ((Boolean(record) && record!.status !== "Draf") ||
+      isTw4PeriodFinalized(year, periods, nowMs) ||
+      (Number.isFinite(tw4OrigCutoff) && nowMs > tw4OrigCutoff))
   const submittedAtMs =
-    record && record.status !== "Draf"
+    record && record.status !== "Draf" && !record.unsubmittedClosed
       ? resolveRecordSubmittedTimestamp(record)
       : null
 
   const codeById = new Map<string, string>()
   const codeByName = new Map<string, string>()
+  const masterNameByCode = new Map<string, string>()
   const usedCodes = new Set<string>()
-  for (const g of strategicGoals) {
-    const c = compactSsCode(g.code)
+  strategicGoals.forEach((g, idx) => {
+    const c = formatStrategicGoalCode(g.code, idx + 1)
     usedCodes.add(c)
     if (g.id) codeById.set(g.id, c)
-    if (g.name) codeByName.set(g.name.trim().toLowerCase(), c)
-  }
+    if (g.name) {
+      const strippedLower = extractStrategicGoalCodePrefix(g.name).stripped.toLowerCase()
+      const fullLower = g.name.trim().replace(/\s+/g, " ").toLowerCase()
+      if (g.active !== false || !codeByName.has(strippedLower)) {
+        codeByName.set(strippedLower, c)
+      }
+      if (g.active !== false || !codeByName.has(fullLower)) {
+        codeByName.set(fullLower, c)
+      }
+      if (g.active !== false || !masterNameByCode.has(c)) {
+        masterNameByCode.set(c, g.name.trim())
+      }
+    }
+  })
   const fallbackCodeMap = new Map<string, string>()
   let nextFallback = 1
-  const resolveCode = (goalId?: string, goalName?: string): string => {
-    const hit =
-      (goalId ? codeById.get(goalId) : undefined) ||
-      (goalName ? codeByName.get(goalName.trim().toLowerCase()) : undefined)
-    if (hit) return hit
-    const key = (goalName ?? "").trim().toLowerCase() || "__default__"
+  const resolveCode = (
+    goalId?: string,
+    goalName?: string,
+  ): { code: string; isMaster: boolean; displayName: string } => {
+    const parsed = extractStrategicGoalCodePrefix(goalName)
+    const strippedLower = parsed.stripped.toLowerCase()
+    const fullLower = (goalName ?? "").trim().replace(/\s+/g, " ").toLowerCase()
+    const hitById = goalId ? codeById.get(goalId) : undefined
+    const hitByName =
+      (strippedLower ? codeByName.get(strippedLower) : undefined) ||
+      (fullLower ? codeByName.get(fullLower) : undefined)
+    const hitByPrefixCode =
+      parsed.code && masterNameByCode.has(parsed.code) ? parsed.code : undefined
+    const masterHit = hitById || hitByName || hitByPrefixCode
+    if (masterHit) {
+      return {
+        code: masterHit,
+        isMaster: true,
+        displayName: masterNameByCode.get(masterHit) || parsed.stripped || goalName || "Sasaran Strategis",
+      }
+    }
+    const key = strippedLower || fullLower || "__default__"
     const existing = fallbackCodeMap.get(key)
-    if (existing) return existing
-    let candidate = compactSsCode("", nextFallback++)
+    if (existing) {
+      return {
+        code: existing,
+        isMaster: false,
+        displayName: parsed.stripped || goalName || "Sasaran Strategis",
+      }
+    }
+    let candidate = parsed.code && !usedCodes.has(parsed.code)
+      ? parsed.code
+      : compactSsCode("", nextFallback++)
     while (usedCodes.has(candidate)) {
       candidate = compactSsCode("", nextFallback++)
     }
     usedCodes.add(candidate)
     fallbackCodeMap.set(key, candidate)
-    return candidate
+    return {
+      code: candidate,
+      isMaster: false,
+      displayName: parsed.stripped || goalName || "Sasaran Strategis",
+    }
   }
 
   let total = 0
@@ -400,13 +638,17 @@ export function summarizeQuarterRealCondition({
         sas.annualSource?.strategicGoal ||
         prog.strategicGoal ||
         "Sasaran Strategis"
-      const ssCode = resolveCode(goalId, goalName)
-      const ssKey = `${ssCode}||${goalName.trim().toLowerCase()}`
+      const resolvedGoal = resolveCode(goalId, goalName)
+      const ssCode = resolvedGoal.code
+      const displayGoalName = resolvedGoal.displayName
+      const ssKey = resolvedGoal.isMaster
+        ? `master::${ssCode}`
+        : `custom::${ssCode}||${displayGoalName.trim().toLowerCase()}`
       let acc = ssMap.get(ssKey)
       if (!acc) {
         acc = {
           ssCode,
-          strategicGoal: goalName,
+          strategicGoal: displayGoalName,
           total: 0,
           selesai: 0,
           selesaiTerlambat: 0,
@@ -434,7 +676,7 @@ export function summarizeQuarterRealCondition({
       perSasaran.push({
         id: sas.id || `${prog.id}-${total}`,
         ssCode,
-        strategicGoal: goalName,
+        strategicGoal: displayGoalName,
         program: prog.program || "Program Kerja",
         target: sas.target || "-",
         percentage: pct,
@@ -485,6 +727,7 @@ export type AggregatedQuarterCondition = Omit<
   "perSs" | "perSasaran"
 > & {
   unitCount: number
+  unreportedUnitCount: number
   averagePercent: number
   completionPercent: number
   perSs: AggregatedSsConditionRow[]
@@ -513,21 +756,21 @@ export function aggregateQuarterRealCondition({
   nowMs?: number
 }): AggregatedQuarterCondition {
   const qCode = (quarter || "I").trim().toUpperCase()
-  const targetPeriodLabel = `Triwulan ${qCode} · ${year}`
-  const allowedSet =
-    allowedSubUnits && allowedSubUnits.length > 0
-      ? new Set(
-          allowedSubUnits.map((id) =>
-            (getOrganizationNode(id)?.id ?? id).trim().toLowerCase(),
-          ),
-        )
-      : null
+  const periodRegex = new RegExp(`^Triwulan\\s+${qCode}\\b.*\\b${year}\\b`, "i")
+  const allowedSet = Array.isArray(allowedSubUnits)
+    ? new Set(
+        allowedSubUnits.map((id) =>
+          (getOrganizationNode(id)?.id ?? id).trim().toLowerCase(),
+        ),
+      )
+    : null
 
-  const latestByUnit = new Map<string, { rec: HistoryRecord; ts: number }>()
+  const statusRank = (s: HistoryRecord["status"]) =>
+    s === "Disetujui" ? 3 : s === "Menunggu" ? 2 : s === "Revisi" ? 1 : 0
+  const latestByUnit = new Map<string, { rec: HistoryRecord; ts: number; rank: number; isManual: boolean }>()
   for (const rec of records) {
     if (rec.type !== "Laporan Triwulan" || rec.status === "Draf") continue
-    if (rec.period !== targetPeriodLabel) continue
-    if (!rec.triwulanPrograms || rec.triwulanPrograms.length === 0) continue
+    if (!periodRegex.test((rec.period ?? "").trim())) continue
     const rawUnit =
       resolveOrganization(rec)?.subUnit || rec.subUnit || rec.unit || ""
     const unitKey = (getOrganizationNode(rawUnit)?.id ?? rawUnit)
@@ -538,24 +781,40 @@ export function aggregateQuarterRealCondition({
     const ts =
       (rec.updatedAt ? Date.parse(rec.updatedAt) : 0) ||
       parseSentAtTimestamp(rec.sentAt || "")
+    const rank = statusRank(rec.status)
+    const isManual = !rec.unsubmittedClosed
     const prev = latestByUnit.get(unitKey)
-    if (!prev || ts >= prev.ts) {
-      latestByUnit.set(unitKey, { rec, ts })
+    if (
+      !prev ||
+      (isManual && !prev.isManual) ||
+      (isManual === prev.isManual &&
+        (ts > prev.ts || (ts === prev.ts && rank > prev.rank)))
+    ) {
+      latestByUnit.set(unitKey, { rec, ts, rank, isManual })
     }
   }
 
   const masterNameByCode = new Map<string, string>()
-  for (const g of strategicGoals) {
+  const masterCodeByName = new Map<string, string>()
+  const usedMasterCodes = new Set<string>()
+  strategicGoals.forEach((g, idx) => {
     if (g.name) {
-      const code = compactSsCode(g.code)
+      const code = formatStrategicGoalCode(g.code, idx + 1)
+      usedMasterCodes.add(code)
       if (!masterNameByCode.has(code) || g.active !== false) {
-        masterNameByCode.set(code, g.name)
+        masterNameByCode.set(code, g.name.trim())
+      }
+      const strippedLower = extractStrategicGoalCodePrefix(g.name).stripped.toLowerCase()
+      if (!masterCodeByName.has(strippedLower) || g.active !== false) {
+        masterCodeByName.set(strippedLower, code)
       }
     }
-  }
+  })
 
-  type Acc = SsConditionBreakdown & { pctSum: number; units: Set<string> }
+  type Acc = SsConditionBreakdown & { pctSum: number; units: Set<string>; isMaster: boolean }
   const ssMap = new Map<string, Acc>()
+  const countedUnits = new Set<string>()
+  const unreportedUnits = new Set<string>()
   let total = 0
   let totalPctSum = 0
   let selesai = 0
@@ -566,6 +825,10 @@ export function aggregateQuarterRealCondition({
   let tidakTerlaporkan = 0
 
   for (const [unitKey, { rec }] of latestByUnit.entries()) {
+    if (rec.unsubmittedClosed) {
+      unreportedUnits.add(unitKey)
+      continue
+    }
     const breakdown = summarizeQuarterRealCondition({
       record: rec,
       quarter: qCode,
@@ -574,6 +837,8 @@ export function aggregateQuarterRealCondition({
       strategicGoals,
       nowMs,
     })
+    if (breakdown.perSasaran.length === 0) continue
+    countedUnits.add(unitKey)
     for (const item of breakdown.perSasaran) {
       total += 1
       totalPctSum += item.percentage
@@ -587,12 +852,20 @@ export function aggregateQuarterRealCondition({
         tidakTerselesaikan += 1
       else if (item.realStatus === "Tidak Terlaporkan") tidakTerlaporkan += 1
 
-      const code = item.ssCode || "SS01"
-      let acc = ssMap.get(code)
+      const isMaster = Boolean(item.ssCode && masterNameByCode.has(item.ssCode))
+      const strippedLower = extractStrategicGoalCodePrefix(item.strategicGoal).stripped.toLowerCase()
+      const matchedMaster = isMaster ? item.ssCode : masterCodeByName.get(strippedLower)
+      const bucketKey = matchedMaster
+        ? `master::${matchedMaster}`
+        : `custom::${strippedLower || "sasaran-strategis"}`
+      let acc = ssMap.get(bucketKey)
       if (!acc) {
         acc = {
-          ssCode: code,
-          strategicGoal: masterNameByCode.get(code) || item.strategicGoal,
+          ssCode: matchedMaster || "",
+          strategicGoal: matchedMaster
+            ? (masterNameByCode.get(matchedMaster) || item.strategicGoal)
+            : (extractStrategicGoalCodePrefix(item.strategicGoal).stripped || item.strategicGoal),
+          isMaster: Boolean(matchedMaster),
           total: 0,
           selesai: 0,
           selesaiTerlambat: 0,
@@ -605,7 +878,7 @@ export function aggregateQuarterRealCondition({
           pctSum: 0,
           units: new Set<string>(),
         }
-        ssMap.set(code, acc)
+        ssMap.set(bucketKey, acc)
       }
       acc.total += 1
       acc.pctSum += item.percentage
@@ -624,8 +897,23 @@ export function aggregateQuarterRealCondition({
     }
   }
 
+  // Assign deterministic sequential fallback SS codes to unmatched goals after sorting alphabetically
+  const usedAggCodes = new Set<string>(usedMasterCodes)
+  const customBuckets = Array.from(ssMap.values())
+    .filter((b) => !b.isMaster)
+    .sort((a, b) => a.strategicGoal.localeCompare(b.strategicGoal, "id"))
+  let nextCustomIdx = 1
+  for (const bucket of customBuckets) {
+    let candidate = compactSsCode("", nextCustomIdx++)
+    while (usedAggCodes.has(candidate)) {
+      candidate = compactSsCode("", nextCustomIdx++)
+    }
+    usedAggCodes.add(candidate)
+    bucket.ssCode = candidate
+  }
+
   const perSs: AggregatedSsConditionRow[] = Array.from(ssMap.values())
-    .map(({ pctSum, units, ...rest }) => {
+    .map(({ pctSum, units, isMaster: _isMaster, ...rest }) => {
       const doneCount = rest.selesai + rest.selesaiTerlambat
       return {
         ...rest,
@@ -643,7 +931,8 @@ export function aggregateQuarterRealCondition({
 
   const doneTotal = selesai + selesaiTerlambat
   return {
-    unitCount: latestByUnit.size,
+    unitCount: countedUnits.size,
+    unreportedUnitCount: unreportedUnits.size,
     total,
     selesai,
     selesaiTerlambat,

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import type { EvidenceAttachment } from "../types"
 import { useDialog } from "../utils/useDialog"
-import { isUploadedEvidenceUrl } from "../utils/triwulanInput"
+import { isUploadedEvidenceUrl, isValidEvidenceLink } from "../utils/triwulanInput"
 import { Icon } from "./Icon"
 
 export type EvidencePreviewTarget = {
@@ -69,6 +69,8 @@ export function EvidencePreviewModal({
       : target?.attachment
   const url = (attachment?.url || target?.url || "").trim()
   const isUploaded = isUploadedEvidenceUrl(url)
+  const isSafeExternal = !isUploaded && Boolean(url) && isValidEvidenceLink(url)
+  const hasSafeHref = isUploaded || isSafeExternal
 
   // Sniff Content-Type for uploaded files when attachment metadata was omitted
   useEffect(() => {
@@ -107,9 +109,11 @@ export function EvidencePreviewModal({
   const mime = (attachment?.mimeType || detectedMime || inferMimeFromName(attachment?.name || url)).toLowerCase()
   const isImage = mime.startsWith("image/")
   const isPdf = mime === "application/pdf"
-  const downloadHref = isUploaded
-    ? `${url}${url.includes("?") ? "&" : "?"}download=1`
-    : url
+  const downloadHref = !hasSafeHref
+    ? "#"
+    : isUploaded
+      ? `${url}${url.includes("?") ? "&" : "?"}download=1`
+      : url
   const downloadFilename = attachment?.name || "berkas-eviden"
 
   const handleToggleVerify = async () => {
@@ -200,7 +204,16 @@ export function EvidencePreviewModal({
             </div>
           )}
 
-          {previewError ? (
+          {!hasSafeHref ? (
+            <div className="evidence-preview-external-box" role="alert">
+              <Icon name="alert" size={28} />
+              <strong>Tautan bukti tidak aman atau tidak valid</strong>
+              <p className="evidence-preview-url">
+                Tautan tidak diawali https:// yang valid atau mengandung pola path
+                yang tidak diizinkan sehingga diblokir oleh sistem.
+              </p>
+            </div>
+          ) : previewError ? (
             <div className="evidence-preview-external-box" role="alert">
               <Icon name="alert" size={28} />
               <strong>Pratinjau tidak dapat ditampilkan</strong>
@@ -262,17 +275,19 @@ export function EvidencePreviewModal({
 
         <footer className="evidence-preview-foot">
           <div className="evidence-preview-foot-left">
-            <a
-              href={downloadHref}
-              download={isUploaded ? downloadFilename : undefined}
-              target={isUploaded ? undefined : "_blank"}
-              rel={isUploaded ? undefined : "noopener noreferrer"}
-              className="secondary-button"
-            >
-              <Icon name="download" size={14} />
-              <span>{isUploaded ? "Unduh Berkas" : "Buka di Tab Baru"}</span>
-            </a>
-            {isUploaded && (
+            {hasSafeHref && (
+              <a
+                href={downloadHref}
+                download={isUploaded ? downloadFilename : undefined}
+                target={isUploaded ? undefined : "_blank"}
+                rel={isUploaded ? undefined : "noopener noreferrer"}
+                className="secondary-button"
+              >
+                <Icon name="download" size={14} />
+                <span>{isUploaded ? "Unduh Berkas" : "Buka di Tab Baru"}</span>
+              </a>
+            )}
+            {isUploaded && hasSafeHref && (
               <a
                 href={url}
                 target="_blank"

@@ -104,6 +104,26 @@ const DANGEROUS_INNER_EXTENSIONS = new Set([
   "cgi",
   "pl",
   "py",
+  "docm",
+  "xlsm",
+  "pptm",
+  "dotm",
+  "xltm",
+  "xml",
+  "shtml",
+  "php3",
+  "php4",
+  "php5",
+  "php7",
+  "phar",
+  "rb",
+  "wsf",
+  "wsh",
+  "lnk",
+  "msi",
+  "reg",
+  "cer",
+  "asa",
 ])
 
 export function hasDangerousDoubleExtension(filename: string): boolean {
@@ -124,13 +144,15 @@ export function sanitizeEvidenceFilename(rawName: string): string {
       if (next === decoded) break
       decoded = next
     } catch {
-      // Keep current string when encountering incomplete/invalid percent sequences
-      decoded = decoded
+      // Expand known percent escapes and keep looping so %252e%252e%252f%ZZ cannot leak
+      const next = decoded
         .replace(/%00/gi, "")
         .replace(/%2f/gi, "/")
         .replace(/%5c/gi, "\\")
         .replace(/%2e/gi, ".")
-      break
+        .replace(/%25/gi, "%")
+      if (next === decoded) break
+      decoded = next
     }
   }
 
@@ -175,54 +197,250 @@ function startsWithBytes(buf: Buffer, bytes: number[], offset = 0): boolean {
   return true
 }
 
-function isValidZipOoxml(buf: Buffer, requiredDirMarker: string): boolean {
-  // PK\x03\x04 local file header + PK\x01\x02 Central Directory + PK\x05\x06 End of Central Directory
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256)
+  for (let i = 0; i < 256; i += 1) {
+    let c = i
+    for (let j = 0; j < 8; j += 1) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    }
+    table[i] = c >>> 0
+  }
+  return table
+})()
+
+function crc32(buf: Buffer, start: number, end: number): number {
+  let c = 0xffffffff
+  for (let i = start; i < end; i += 1) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)
+  }
+  return (c ^ 0xffffffff) >>> 0
+}
+
+function isSafeZipEntryName(entryNameRaw: string): boolean {
+  const entryName = entryNameRaw.replace(/\\/g, "/")
+  const lower = entryName.toLowerCase()
+  if (
+    !entryName ||
+    entryName.startsWith("/") ||
+    /(?:^|\/)\.\.(?:\/|$)/.test(entryName) ||
+    /^[a-z]:/i.test(entryName) ||
+    entryName.includes("\u0000") ||
+    /[\u202A-\u202E\u2066-\u2069]/.test(entryName) ||
+    lower.includes("vbaproject.bin")
+  ) {
+    return false
+  }
+  return true
+}
+
+function isValidZipOoxml(
+  buf: Buffer,
+  requiredEntryPath: string,
+): boolean {
+  // PK\x03\x04 local file header + EOCD located from end + strict Central Directory bounds
   if (buf.length < 64) return false
   if (!startsWithBytes(buf, [0x50, 0x4b, 0x03, 0x04])) return false
-  const hasCd = buf.includes(Buffer.from([0x50, 0x4b, 0x01, 0x02]))
-  const hasEocd = buf.includes(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
-  if (!hasCd || !hasEocd) return false
-
-  // Inspect local & central directory headers to reject zip-slip traversal or macro payloads
-  let hasContentTypes = false
-  let hasPayloadDir = false
-  const lowerRequired = requiredDirMarker.toLowerCase()
-  const inspectEntryName = (nameBuf: Buffer): boolean => {
-    const entryName = nameBuf.toString("utf8").replace(/\\/g, "/")
-    const lower = entryName.toLowerCase()
-    if (
-      entryName.startsWith("/") ||
-      /(?:^|\/)\.\.(?:\/|$)/.test(entryName) ||
-      /^[a-z]:/i.test(entryName) ||
-      entryName.includes("\u0000")
-    ) {
-      return false
-    }
-    if (lower.includes("vbaproject.bin")) return false
-    if (lower === "[content_types].xml") hasContentTypes = true
-    if (lower.startsWith(lowerRequired)) hasPayloadDir = true
-    return true
-  }
-
-  let cdOffset = buf.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]))
-  let guard = 0
-  while (cdOffset >= 0 && cdOffset + 46 <= buf.length && guard < 2000) {
-    guard += 1
-    if (!startsWithBytes(buf, [0x50, 0x4b, 0x01, 0x02], cdOffset)) break
-    const nameLen = buf.readUInt16LE(cdOffset + 28)
-    const extraLen = buf.readUInt16LE(cdOffset + 30)
-    const commentLen = buf.readUInt16LE(cdOffset + 32)
-    if (cdOffset + 46 + nameLen > buf.length) return false
-    if (!inspectEntryName(buf.subarray(cdOffset + 46, cdOffset + 46 + nameLen))) {
-      return false
-    }
-    cdOffset += 46 + nameLen + extraLen + commentLen
-  }
-
   if (buf.toString("latin1").toLowerCase().includes("vbaproject.bin")) {
     return false
   }
-  return hasContentTypes && hasPayloadDir
+
+  const minEocdOffset = Math.max(0, buf.length - 65557)
+  let eocdOffset = -1
+  for (let pos = buf.length - 22; pos >= minEocdOffset; pos -= 1) {
+    if (startsWithBytes(buf, [0x50, 0x4b, 0x05, 0x06], pos)) {
+      const commentLen = buf.readUInt16LE(pos + 20)
+      if (pos + 22 + commentLen === buf.length) {
+        eocdOffset = pos
+        break
+      }
+    }
+  }
+  if (eocdOffset < 0) return false
+
+  const totalEntries = buf.readUInt16LE(eocdOffset + 10)
+  const cdSize = buf.readUInt32LE(eocdOffset + 12)
+  const cdStart = buf.readUInt32LE(eocdOffset + 16)
+  if (
+    totalEntries < 2 ||
+    totalEntries > 2000 ||
+    cdStart >= eocdOffset ||
+    cdSize === 0 ||
+    cdStart + cdSize > eocdOffset
+  ) {
+    return false
+  }
+
+  let hasContentTypes = false
+  let hasRequiredEntry = false
+  const lowerRequired = requiredEntryPath.toLowerCase()
+  let offset = cdStart
+  for (let i = 0; i < totalEntries; i += 1) {
+    if (offset + 46 > cdStart + cdSize) return false
+    if (!startsWithBytes(buf, [0x50, 0x4b, 0x01, 0x02], offset)) return false
+    const nameLen = buf.readUInt16LE(offset + 28)
+    const extraLen = buf.readUInt16LE(offset + 30)
+    const commentLen = buf.readUInt16LE(offset + 32)
+    const localHeaderOffset = buf.readUInt32LE(offset + 42)
+    if (offset + 46 + nameLen + extraLen + commentLen > cdStart + cdSize) {
+      return false
+    }
+    const cdName = buf.subarray(offset + 46, offset + 46 + nameLen).toString("utf8")
+    if (!isSafeZipEntryName(cdName)) return false
+
+    if (localHeaderOffset + 30 > cdStart) return false
+    if (!startsWithBytes(buf, [0x50, 0x4b, 0x03, 0x04], localHeaderOffset)) {
+      return false
+    }
+    const localNameLen = buf.readUInt16LE(localHeaderOffset + 26)
+    if (localHeaderOffset + 30 + localNameLen > cdStart) return false
+    const localName = buf
+      .subarray(localHeaderOffset + 30, localHeaderOffset + 30 + localNameLen)
+      .toString("utf8")
+    if (localName !== cdName || !isSafeZipEntryName(localName)) return false
+
+    const lower = cdName.replace(/\\/g, "/").toLowerCase()
+    if (lower === "[content_types].xml") hasContentTypes = true
+    if (lower === lowerRequired) hasRequiredEntry = true
+    offset += 46 + nameLen + extraLen + commentLen
+  }
+  if (offset !== cdStart + cdSize) return false
+  return hasContentTypes && hasRequiredEntry
+}
+
+function isValidPngBuffer(buf: Buffer): boolean {
+  if (buf.length < 57) return false
+  if (!startsWithBytes(buf, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+    return false
+  }
+  let offset = 8
+  let sawIhdr = false
+  let sawIdat = false
+  let sawIend = false
+  const validColorTypes = new Set([0, 2, 3, 4, 6])
+  const validBitDepths = new Set([1, 2, 4, 8, 16])
+  while (offset + 12 <= buf.length) {
+    const length = buf.readUInt32BE(offset)
+    const dataStart = offset + 8
+    const dataEnd = dataStart + length
+    if (length > 0x7fffffff || dataEnd + 4 > buf.length) return false
+    const type = buf.subarray(offset + 4, offset + 8).toString("ascii")
+    const expectedCrc = buf.readUInt32BE(dataEnd)
+    const actualCrc = crc32(buf, offset + 4, dataEnd)
+    if (expectedCrc !== actualCrc) return false
+    if (offset === 8) {
+      if (type !== "IHDR" || length !== 13) return false
+      const width = buf.readUInt32BE(dataStart)
+      const height = buf.readUInt32BE(dataStart + 4)
+      const bitDepth = buf[dataStart + 8]
+      const colorType = buf[dataStart + 9]
+      const compression = buf[dataStart + 10]
+      const filter = buf[dataStart + 11]
+      const interlace = buf[dataStart + 12]
+      if (
+        width === 0 ||
+        height === 0 ||
+        !validBitDepths.has(bitDepth) ||
+        !validColorTypes.has(colorType) ||
+        compression !== 0 ||
+        filter !== 0 ||
+        (interlace !== 0 && interlace !== 1)
+      ) {
+        return false
+      }
+      sawIhdr = true
+    } else if (type === "IDAT") {
+      sawIdat = true
+    } else if (type === "IEND") {
+      if (length !== 0 || dataEnd + 4 !== buf.length) return false
+      sawIend = true
+      break
+    }
+    offset = dataEnd + 4
+  }
+  return sawIhdr && sawIdat && sawIend
+}
+
+function isValidJpegBuffer(buf: Buffer): boolean {
+  if (buf.length < 32 || !startsWithBytes(buf, [0xff, 0xd8, 0xff])) return false
+  let offset = 2
+  let sawSof = false
+  let sawSos = false
+  const sofMarkers = new Set([0xc0, 0xc1, 0xc2, 0xc3])
+  while (offset + 2 <= buf.length) {
+    if (buf[offset] !== 0xff) return false
+    while (offset < buf.length && buf[offset] === 0xff) offset += 1
+    if (offset >= buf.length) return false
+    const marker = buf[offset]
+    offset += 1
+    if (marker === 0xd9) return false
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue
+    if (offset + 2 > buf.length) return false
+    const segLen = buf.readUInt16BE(offset)
+    if (segLen < 2 || offset + segLen > buf.length) return false
+    if (sofMarkers.has(marker)) {
+      if (segLen < 8) return false
+      const height = buf.readUInt16BE(offset + 3)
+      const width = buf.readUInt16BE(offset + 5)
+      if (width === 0 || height === 0) return false
+      sawSof = true
+    } else if (marker === 0xda) {
+      sawSos = true
+      const scanStart = offset + segLen
+      // Trailing EOI marker FF D9 (allowing optional trailing whitespace/zero padding)
+      let tail = buf.length
+      while (tail > scanStart + 2 && (buf[tail - 1] === 0x00 || buf[tail - 1] <= 0x20)) {
+        tail -= 1
+      }
+      return sawSof && sawSos && tail >= scanStart + 2 && buf[tail - 2] === 0xff && buf[tail - 1] === 0xd9
+    }
+    offset += segLen
+  }
+  return false
+}
+
+function isValidWebpBuffer(buf: Buffer): boolean {
+  if (buf.length < 28) return false
+  if (
+    !startsWithBytes(buf, [0x52, 0x49, 0x46, 0x46], 0) ||
+    !startsWithBytes(buf, [0x57, 0x45, 0x42, 0x50], 8)
+  ) {
+    return false
+  }
+  const riffSize = buf.readUInt32LE(4)
+  if (riffSize < 20 || riffSize + 8 !== buf.length) return false
+  const fourCc = buf.subarray(12, 16).toString("ascii")
+  const chunkSize = buf.readUInt32LE(16)
+  if (chunkSize < 4 || 20 + chunkSize > buf.length) return false
+  if (fourCc === "VP8 ") {
+    return chunkSize >= 10 && startsWithBytes(buf, [0x9d, 0x01, 0x2a], 23)
+  }
+  if (fourCc === "VP8L") {
+    return chunkSize >= 5 && buf[20] === 0x2f
+  }
+  if (fourCc === "VP8X") {
+    return chunkSize === 10
+  }
+  return false
+}
+
+function isValidOle2Buffer(buf: Buffer): boolean {
+  if (
+    buf.length < 512 ||
+    !startsWithBytes(buf, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
+  ) {
+    return false
+  }
+  const byteOrder = buf.readUInt16LE(28)
+  const sectorShift = buf.readUInt16LE(30)
+  const miniSectorShift = buf.readUInt16LE(32)
+  if (byteOrder !== 0xfffe) return false
+  if (sectorShift !== 9 && sectorShift !== 12) return false
+  if (miniSectorShift !== 6) return false
+  for (let i = 34; i < 40; i += 1) {
+    if (buf[i] !== 0) return false
+  }
+  return true
 }
 
 export function verifyEvidenceMagicBytes(
@@ -256,32 +474,46 @@ export function verifyEvidenceMagicBytes(
       const minorByte = buf[offset + 7]
       const afterVer = buf[offset + 8]
       const validVersion =
-        (majorByte === 0x31 || majorByte === 0x32) &&
+        ((majorByte === 0x31 && minorByte >= 0x30 && minorByte <= 0x37) ||
+          (majorByte === 0x32 && minorByte === 0x30)) &&
         dotByte === 0x2e &&
-        minorByte >= 0x30 &&
-        minorByte <= 0x39 &&
         (afterVer === 0x0a ||
           afterVer === 0x0d ||
           afterVer === 0x20 ||
           afterVer === 0x09 ||
           afterVer === 0x25)
-      if (!hasPrefix || !validVersion || buf.length < offset + 9) {
+      if (!hasPrefix || !validVersion || buf.length < offset + 24) {
         return {
           ok: false,
           error:
-            "Isi berkas bukan PDF yang valid (header %PDF-1.x/%PDF-2.x tidak sesuai). Unggah berkas PDF asli.",
+            "Isi berkas bukan PDF yang valid (header %PDF-1.0..1.7/%PDF-2.0 tidak sesuai). Unggah berkas PDF asli.",
+        }
+      }
+      const headText = buf.subarray(offset, Math.min(buf.length, offset + 2048)).toString("latin1")
+      if (/<\s*(?:!doctype|html|script|svg)\b/i.test(headText)) {
+        return {
+          ok: false,
+          error: "Isi berkas PDF tidak valid karena mengandung markup HTML/skrip.",
+        }
+      }
+      const hasObj =
+        buf.includes(Buffer.from(" obj")) ||
+        buf.includes(Buffer.from("\nobj")) ||
+        buf.includes(Buffer.from("\robj"))
+      const hasEndObj = buf.includes(Buffer.from("endobj"))
+      const tailSlice = buf.subarray(Math.max(0, buf.length - 1024))
+      const hasEof = tailSlice.includes(Buffer.from("%%EOF"))
+      if (!hasObj || !hasEndObj || !hasEof) {
+        return {
+          ok: false,
+          error:
+            "Isi berkas PDF tidak lengkap atau palsu (struktur obj/endobj/%%EOF tidak ditemukan). Unggah berkas PDF asli.",
         }
       }
       return { ok: true }
     }
     case "image/png": {
-      const hasSig = startsWithBytes(buf, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-      const hasIhdrLen = startsWithBytes(buf, [0x00, 0x00, 0x00, 0x0d], 8)
-      const hasIhdr = startsWithBytes(buf, [0x49, 0x48, 0x44, 0x52], 12)
-      const hasValidDims =
-        buf.length >= 24 && buf.readUInt32BE(16) > 0 && buf.readUInt32BE(20) > 0
-      const hasIend = buf.includes(Buffer.from([0x49, 0x45, 0x4e, 0x44]))
-      if (!hasSig || !hasIhdrLen || !hasIhdr || !hasValidDims || !hasIend || buf.length < 33) {
+      if (!isValidPngBuffer(buf)) {
         return {
           ok: false,
           error:
@@ -291,14 +523,7 @@ export function verifyEvidenceMagicBytes(
       return { ok: true }
     }
     case "image/jpeg": {
-      const hasEoi = buf.includes(Buffer.from([0xff, 0xd9]), 4)
-      if (
-        !startsWithBytes(buf, [0xff, 0xd8, 0xff]) ||
-        buf.length < 6 ||
-        buf[3] < 0xc0 ||
-        buf[3] > 0xfe ||
-        !hasEoi
-      ) {
+      if (!isValidJpegBuffer(buf)) {
         return {
           ok: false,
           error:
@@ -308,13 +533,7 @@ export function verifyEvidenceMagicBytes(
       return { ok: true }
     }
     case "image/webp": {
-      const hasRiff = startsWithBytes(buf, [0x52, 0x49, 0x46, 0x46], 0)
-      const hasWebp = startsWithBytes(buf, [0x57, 0x45, 0x42, 0x50], 8)
-      const hasVp8 =
-        startsWithBytes(buf, [0x56, 0x50, 0x38, 0x20], 12) ||
-        startsWithBytes(buf, [0x56, 0x50, 0x38, 0x4c], 12) ||
-        startsWithBytes(buf, [0x56, 0x50, 0x38, 0x58], 12)
-      if (!hasRiff || !hasWebp || !hasVp8 || buf.length < 20) {
+      if (!isValidWebpBuffer(buf)) {
         return {
           ok: false,
           error:
@@ -325,11 +544,7 @@ export function verifyEvidenceMagicBytes(
     }
     case "application/msword":
     case "application/vnd.ms-excel": {
-      // OLE2 Compound File Binary Format: D0 CF 11 E0 A1 B1 1A E1 (standard 512-byte header)
-      if (
-        buf.length < 512 ||
-        !startsWithBytes(buf, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
-      ) {
+      if (!isValidOle2Buffer(buf)) {
         return {
           ok: false,
           error:
@@ -339,7 +554,7 @@ export function verifyEvidenceMagicBytes(
       return { ok: true }
     }
     case "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
-      if (!isValidZipOoxml(buf, "word/")) {
+      if (!isValidZipOoxml(buf, "word/document.xml")) {
         return {
           ok: false,
           error:
@@ -349,7 +564,7 @@ export function verifyEvidenceMagicBytes(
       return { ok: true }
     }
     case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
-      if (!isValidZipOoxml(buf, "xl/")) {
+      if (!isValidZipOoxml(buf, "xl/workbook.xml")) {
         return {
           ok: false,
           error:
@@ -379,9 +594,19 @@ export function validateEvidenceUploadPayload(input: {
       cleanBase64: string
     }
   | { ok: false; error: string } {
-  const cleanName = sanitizeEvidenceFilename(input.filename || "")
-  if (!cleanName) {
-    return { ok: false, error: "Nama berkas bukti tidak boleh kosong." }
+  const rawFilename = String(input.filename || "")
+  if (/[\u0000\u202A-\u202E\u2066-\u2069]|%00|%c0%a[ef]|%c1%9c/i.test(rawFilename)) {
+    return {
+      ok: false,
+      error: "Nama berkas mengandung karakter kontrol, null-byte, atau encoding tidak valid.",
+    }
+  }
+  const cleanName = sanitizeEvidenceFilename(rawFilename)
+  if (!cleanName || /%(?![0-9a-fA-F]{2})|%(?:2e|2f|5c|00|c0|c1)/i.test(cleanName)) {
+    return {
+      ok: false,
+      error: "Nama berkas bukti tidak boleh kosong atau mengandung encoding berbahaya.",
+    }
   }
   if (hasDangerousDoubleExtension(cleanName)) {
     return {
@@ -404,10 +629,10 @@ export function validateEvidenceUploadPayload(input: {
   }
 
   const rawData = input.dataBase64 || ""
-  const dataUriMatch = rawData.match(/^data:([^;]+);base64,/i)
+  const dataUriMatch = rawData.match(/^data:([^;]*);base64,/i)
   if (dataUriMatch) {
     const uriMime = dataUriMatch[1].trim().toLowerCase()
-    if (uriMime && uriMime !== mimeType) {
+    if (uriMime && uriMime !== "application/octet-stream" && uriMime !== mimeType) {
       return {
         ok: false,
         error: "Tipe MIME pada data berkas tidak cocok dengan ekstensi yang dipilih.",
@@ -415,7 +640,7 @@ export function validateEvidenceUploadPayload(input: {
     }
   }
   const stripped = rawData
-    .replace(/^data:[^;]+;base64,/i, "")
+    .replace(/^data:[^;]*;base64,/i, "")
     .replace(/\s+/g, "")
   if (
     !stripped ||
@@ -471,12 +696,24 @@ export function isSafeEvidenceAttachment(attachment: {
   mimeType?: unknown
 }): { ok: true } | { ok: false; error: string } {
   const url = typeof attachment.url === "string" ? attachment.url.trim() : ""
-  if (!/^\/api\/evidence\/[a-zA-Z0-9_-]{4,80}$/.test(url)) {
+  const urlMatch = url.match(/^\/api\/evidence\/([a-zA-Z0-9_-]{4,80})$/)
+  if (!urlMatch) {
     return {
       ok: false,
       error: "URL lampiran berkas harus berasal dari unggahan server (/api/evidence/<id>).",
     }
   }
+  const urlFileId = urlMatch[1]
+  if (attachment.id !== undefined) {
+    const idStr = typeof attachment.id === "string" ? attachment.id.trim() : ""
+    if (!isValidEvidenceFileId(idStr) || idStr !== urlFileId) {
+      return {
+        ok: false,
+        error: "ID berkas lampiran tidak cocok dengan URL unggahan server.",
+      }
+    }
+  }
+  let cleanExt = ""
   if (attachment.name !== undefined) {
     const rawName = typeof attachment.name === "string" ? attachment.name.trim() : ""
     const clean = sanitizeEvidenceFilename(rawName)
@@ -485,23 +722,26 @@ export function isSafeEvidenceAttachment(attachment: {
       !clean ||
       rawName !== clean ||
       hasDangerousDoubleExtension(clean) ||
-      /[\\/\u0000\u202A-\u202E\u2066-\u2069]/.test(rawName)
+      /[\\/\u0000\u202A-\u202E\u2066-\u2069]|%00|%c0%a[ef]|%c1%9c/i.test(rawName)
     ) {
       return {
         ok: false,
         error: "Nama berkas lampiran tidak valid atau mengandung pola path traversal.",
       }
     }
-    if (typeof attachment.mimeType === "string" && attachment.mimeType.trim()) {
-      const mime = attachment.mimeType.split(";")[0].trim().toLowerCase()
-      const allowedExts = ALLOWED_EVIDENCE_MIME[mime]
-      const dotIdx = clean.toLowerCase().lastIndexOf(".")
-      const ext = dotIdx >= 0 ? clean.toLowerCase().slice(dotIdx) : ""
-      if (!allowedExts || !allowedExts.includes(ext)) {
-        return {
-          ok: false,
-          error: "Ekstensi berkas lampiran tidak cocok dengan tipe MIME yang diizinkan.",
-        }
+    const dotIdx = clean.toLowerCase().lastIndexOf(".")
+    cleanExt = dotIdx >= 0 ? clean.toLowerCase().slice(dotIdx) : ""
+  }
+  if (attachment.mimeType !== undefined) {
+    const mime =
+      typeof attachment.mimeType === "string"
+        ? attachment.mimeType.split(";")[0].trim().toLowerCase()
+        : ""
+    const allowedExts = ALLOWED_EVIDENCE_MIME[mime]
+    if (!allowedExts || (cleanExt && !allowedExts.includes(cleanExt))) {
+      return {
+        ok: false,
+        error: "Tipe MIME atau ekstensi berkas lampiran tidak diizinkan.",
       }
     }
   }

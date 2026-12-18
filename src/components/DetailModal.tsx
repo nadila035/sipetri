@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { AnnualSourceSummary } from "./AnnualSourceSummary"
 import { useReporting } from "../ReportingContext"
 import { formatUpdatedAtLabel } from "../utils/drafts"
@@ -68,6 +68,9 @@ export function DetailModal({
   const { data, nowMs } = useReporting()
   const [evidencePreview, setEvidencePreview] =
     useState<EvidencePreviewTarget | null>(null)
+  useEffect(() => {
+    setEvidencePreview(null)
+  }, [record?.id])
   useDialog(
     !!record,
     () => {
@@ -325,7 +328,9 @@ export function DetailModal({
           <div className="detail-meta">
             <div>
               <span>Status</span>
-              <b className={`status-chip ${record.status.toLowerCase()}`}>
+              <b
+                className={`status-chip ${record.unsubmittedClosed ? "revisi" : record.status.toLowerCase()}`}
+              >
                 {statusDisplay}
               </b>
             </div>
@@ -723,7 +728,8 @@ export function DetailModal({
                                             : "Selesai Terlambat"),
                                     )} ${
                                       sas.lateStatus === "Terlambat" ||
-                                      sas.lateStatus === "Tidak Terselesaikan"
+                                      sas.lateStatus === "Tidak Terselesaikan" ||
+                                      sas.realStatus === "Tidak Terlaporkan"
                                         ? "is-overdue"
                                         : "is-late-done"
                                     }`}

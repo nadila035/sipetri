@@ -228,6 +228,9 @@ function AppWorkspace({
             seq: (prev?.seq ?? 0) + 1,
           }))
         }
+      } else {
+        setAdminRecordRequest(null)
+        setStaffRecordRequest(null)
       }
     }
     window.addEventListener("popstate", handlePopState)
@@ -457,6 +460,7 @@ function AppWorkspace({
     setResumeDraftId(null)
     setRequestedTriwulanPeriod(null)
     setStaffRecordRequest(null)
+    setAdminRecordRequest(null)
     setFormSession((value) => value + 1)
     setHistoryStatusFilter("Semua")
     setHistoryScopeFilter("all")
@@ -577,6 +581,8 @@ function AppWorkspace({
         ...normalized,
         seq: (current?.seq ?? 0) + 1,
       }))
+    } else {
+      setBroadcastPreset(null)
     }
     setBroadcastOpen(true)
   }
@@ -584,6 +590,11 @@ function AppWorkspace({
   useEffect(() => {
     const handleGlobalShortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        if (
+          document.querySelector(".sop-guide-overlay, .sop-print-overlay")
+        ) {
+          return
+        }
         event.preventDefault()
         setCommandPaletteOpen((prev) => !prev)
       }
@@ -603,8 +614,12 @@ function AppWorkspace({
       if (payload.action === "broadcast") {
         openAdminBroadcast()
       } else if (payload.action === "help") {
+        setBroadcastOpen(false)
+        setAccountInfoOpen(false)
         setHelpGuideOpen(true)
       } else if (payload.action === "account") {
+        setBroadcastOpen(false)
+        setHelpGuideOpen(false)
         setAccountInfoOpen(true)
       }
       return
@@ -652,6 +667,8 @@ function AppWorkspace({
       }
       setHistoryStatusFilter("Semua")
       setHistoryScopeFilter("all")
+      setStaffRecordRequest(null)
+      setHistorySession((value) => value + 1)
       setActive("Riwayat")
       setNotice(null)
       setStaffUnitRequest((current) => ({
@@ -828,7 +845,7 @@ function AppWorkspace({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
                 transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                className={`notice${notice.tone === "error"
+                className={`notice is-floating-toast${notice.tone === "error"
                   ? " is-error"
                   : notice.priority === "urgent"
                     ? " is-urgent"
@@ -1063,6 +1080,7 @@ function AuthGate() {
 
   useEffect(() => {
     const onPopState = () => {
+      if (prevSessionRef.current) return
       setAuthView(readInitialAuthView())
     }
     window.addEventListener("popstate", onPopState)
@@ -1094,10 +1112,34 @@ function AuthGate() {
     if (!confirmNavigation()) return
     loggingOutRef.current = true
     try {
-      await Promise.race([
-        flushPendingSave().catch(() => {}),
-        new Promise<void>((resolve) => window.setTimeout(resolve, 4_000)),
+      const flushResult = await Promise.race([
+        flushPendingSave().catch((err) => ({
+          ok: false as const,
+          error:
+            err instanceof Error
+              ? err.message
+              : "Gagal menyimpan perubahan tertunda.",
+        })),
+        new Promise<{ ok: false; timedOut: true }>((resolve) =>
+          window.setTimeout(
+            () => resolve({ ok: false, timedOut: true }),
+            4_000,
+          ),
+        ),
       ])
+      if (!flushResult.ok) {
+        const isTimedOut = "timedOut" in flushResult && flushResult.timedOut
+        const errDetail =
+          "error" in flushResult && typeof flushResult.error === "string"
+            ? flushResult.error
+            : "gangguan koneksi"
+        const proceed = window.confirm(
+          isTimedOut
+            ? "Sinkronisasi perubahan terakhir ke server masih berlangsung. Tetap keluar sekarang? Perubahan yang belum tersimpan dapat hilang."
+            : `Perubahan terakhir gagal disimpan ke server (${errDetail}). Tetap keluar sekarang?`,
+        )
+        if (!proceed) return
+      }
       setAuthView("login")
       syncAuthUrl("login")
       await logout()

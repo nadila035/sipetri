@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAuth } from "../AuthContext"
+import { useReporting } from "../ReportingContext"
 import type {
   AuditLogEntry,
   ManagedUserAccount,
@@ -13,6 +14,7 @@ import {
   getValidParentUnitOptions,
   isLeaderUnit,
   ORGANIZATION_NODES,
+  syncDynamicOrganizationNodes,
 } from "../utils/organizations"
 import { useDialog } from "../utils/useDialog"
 import { Icon } from "./Icon"
@@ -85,6 +87,8 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   master_goal_created: "Tambah Master SS",
   master_goal_updated: "Ubah Master SS",
   master_goal_deleted: "Hapus Master SS",
+  master_goal_activated: "Aktifkan Master SS",
+  master_goal_deactivated: "Nonaktifkan Master SS",
   reminder_broadcast: "Siaran Pengingat",
   user_created: "Buat Akun Baru",
   user_updated: "Ubah Data Akun",
@@ -205,6 +209,7 @@ export function AdminUserManagement({
   onUsersChanged?: (users: ManagedUserAccount[]) => void
 }) {
   const { session } = useAuth()
+  const { directoryVersion } = useReporting()
   const onUsersChangedRef = useRef(onUsersChanged)
   onUsersChangedRef.current = onUsersChanged
   const [activeTab, setActiveTab] = useState<ManagementTab>("users")
@@ -238,11 +243,16 @@ export function AdminUserManagement({
   const [deactivateTarget, setDeactivateTarget] =
     useState<ManagedUserAccount | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const savingRef = useRef(false)
+  const deletingRef = useRef(false)
+  const usersReqSeqRef = useRef(0)
+  const auditReqSeqRef = useRef(0)
 
   const validParentOptions = useMemo(() => {
     void users
+    void directoryVersion
     return getValidParentUnitOptions()
-  }, [users])
+  }, [users, directoryVersion])
 
   const leaderUnitOptions = validParentOptions
 
@@ -268,46 +278,65 @@ export function AdminUserManagement({
   }, [presetQuery, form.role])
 
   const loadUsers = useCallback(async () => {
+    const seq = ++usersReqSeqRef.current
     setUsersLoading(true)
     setUsersError("")
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), 20_000)
     try {
       const res = await fetch("/api/admin/users", {
-        credentials: "same-origin",
+        credentials: "include",
+        cache: "no-store",
         headers: { Accept: "application/json" },
+        signal: controller.signal,
       })
       const payload = (await res.json().catch(() => null)) as
         | { ok?: boolean; users?: ManagedUserAccount[]; error?: string }
         | null
+      if (seq !== usersReqSeqRef.current) return
       if (!res.ok || !payload?.ok) {
         throw new Error(
           payload?.error || `Gagal memuat daftar akun (HTTP ${res.status}).`,
         )
       }
       const nextUsers = Array.isArray(payload.users) ? payload.users : []
+      syncDynamicOrganizationNodes(nextUsers)
       setUsers(nextUsers)
       onUsersChangedRef.current?.(nextUsers)
     } catch (err) {
+      if (seq !== usersReqSeqRef.current) return
       setUsersError(
-        err instanceof Error
-          ? err.message
-          : "Gagal terhubung ke server akun.",
+        err instanceof Error && err.name === "AbortError"
+          ? "Permintaan daftar akun melebihi batas waktu (20 detik). Coba muat ulang."
+          : err instanceof Error
+            ? err.message
+            : "Gagal terhubung ke server akun.",
       )
     } finally {
-      setUsersLoading(false)
+      window.clearTimeout(timer)
+      if (seq === usersReqSeqRef.current) {
+        setUsersLoading(false)
+      }
     }
   }, [])
 
   const loadAuditLogs = useCallback(async () => {
+    const seq = ++auditReqSeqRef.current
     setAuditLoading(true)
     setAuditError("")
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), 20_000)
     try {
       const res = await fetch("/api/admin/audit-logs?limit=250", {
-        credentials: "same-origin",
+        credentials: "include",
+        cache: "no-store",
         headers: { Accept: "application/json" },
+        signal: controller.signal,
       })
       const payload = (await res.json().catch(() => null)) as
         | { ok?: boolean; logs?: AuditLogEntry[]; error?: string }
         | null
+      if (seq !== auditReqSeqRef.current) return
       if (!res.ok || !payload?.ok) {
         throw new Error(
           payload?.error || `Gagal memuat log audit (HTTP ${res.status}).`,
@@ -315,25 +344,29 @@ export function AdminUserManagement({
       }
       setAuditLogs(Array.isArray(payload.logs) ? payload.logs : [])
     } catch (err) {
+      if (seq !== auditReqSeqRef.current) return
       setAuditError(
-        err instanceof Error
-          ? err.message
-          : "Gagal terhubung ke server log audit.",
+        err instanceof Error && err.name === "AbortError"
+          ? "Permintaan log audit melebihi batas waktu (20 detik). Coba muat ulang."
+          : err instanceof Error
+            ? err.message
+            : "Gagal terhubung ke server log audit.",
       )
     } finally {
-      setAuditLoading(false)
+      window.clearTimeout(timer)
+      if (seq === auditReqSeqRef.current) {
+        setAuditLoading(false)
+      }
     }
   }, [])
 
   useEffect(() => {
-    void loadUsers()
-  }, [loadUsers])
-
-  useEffect(() => {
     if (activeTab === "audit") {
       void loadAuditLogs()
+    } else {
+      void loadUsers()
     }
-  }, [activeTab, loadAuditLogs])
+  }, [activeTab, loadAuditLogs, loadUsers])
 
   useDialog(
     modalMode !== null,
@@ -385,7 +418,7 @@ export function AdminUserManagement({
         .toLowerCase()
       return hay.includes(q)
     })
-  }, [users, userQuery, roleFilter, statusFilter, mappingFilter])
+  }, [users, directoryVersion, userQuery, roleFilter, statusFilter, mappingFilter])
 
   const hasActiveUserFilters = Boolean(
     userQuery.trim() || roleFilter || statusFilter || mappingFilter,
@@ -419,7 +452,7 @@ export function AdminUserManagement({
       unmappedCount,
       attentionCount,
     }
-  }, [users])
+  }, [users, directoryVersion])
 
   const availableAuditActions = useMemo(
     () => Array.from(new Set(auditLogs.map((l) => l.action))).sort(),
@@ -603,7 +636,7 @@ export function AdminUserManagement({
 
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (saving) return
+    if (savingRef.current || saving) return
     setFormError("")
 
     const username = form.username.trim().toLowerCase()
@@ -684,6 +717,7 @@ export function AdminUserManagement({
             return chain
           })()
 
+    savingRef.current = true
     setSaving(true)
     try {
       const endpoint =
@@ -740,6 +774,24 @@ export function AdminUserManagement({
         )
       }
 
+      if (payload.user) {
+        const savedUser = payload.user
+        setUsers((prev) => {
+          const exists = prev.some(
+            (u) => u.username.toLowerCase() === savedUser.username.toLowerCase(),
+          )
+          const reconciled = exists
+            ? prev.map((u) =>
+                u.username.toLowerCase() === savedUser.username.toLowerCase()
+                  ? savedUser
+                  : u,
+              )
+            : [...prev, savedUser]
+          syncDynamicOrganizationNodes(reconciled)
+          onUsersChangedRef.current?.(reconciled)
+          return reconciled
+        })
+      }
       setModalMode(null)
       notify(
         modalMode === "create"
@@ -757,12 +809,16 @@ export function AdminUserManagement({
             : "Gagal menyimpan data akun.",
       )
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
 
   const commitToggleActive = async (target: ManagedUserAccount) => {
-    if (target.username === session?.username || saving) return false
+    if (target.username === session?.username || savingRef.current || saving) {
+      return false
+    }
+    savingRef.current = true
     setSaving(true)
     const controller = new AbortController()
     const timer = window.setTimeout(() => controller.abort(), 25_000)
@@ -771,7 +827,7 @@ export function AdminUserManagement({
         `/api/admin/users/${encodeURIComponent(target.username)}`,
         {
           method: "PUT",
-          credentials: "same-origin",
+          credentials: "include",
           headers: {
             "Content-Type": "application/json",
             Accept: "application/json",
@@ -781,17 +837,28 @@ export function AdminUserManagement({
         },
       )
       const payload = (await res.json().catch(() => null)) as
-        | { ok?: boolean; error?: string }
+        | { ok?: boolean; user?: ManagedUserAccount; error?: string }
         | null
       if (!res.ok || !payload?.ok) {
         throw new Error(
           payload?.error || `Gagal memperbarui status (HTTP ${res.status}).`,
         )
       }
+      setUsers((prev) => {
+        const reconciled = prev.map((u) =>
+          u.username.toLowerCase() === target.username.toLowerCase()
+            ? payload.user ?? { ...u, active: !target.active }
+            : u,
+        )
+        syncDynamicOrganizationNodes(reconciled)
+        onUsersChangedRef.current?.(reconciled)
+        return reconciled
+      })
       notify(
         `Akun @${target.username} ${!target.active ? "diaktifkan kembali" : "dinonaktifkan dan seluruh sesinya dicabut"}.`,
       )
       await loadUsers()
+      if (activeTab === "audit") void loadAuditLogs()
       return true
     } catch (err) {
       notify(
@@ -805,21 +872,25 @@ export function AdminUserManagement({
       return false
     } finally {
       window.clearTimeout(timer)
+      savingRef.current = false
       setSaving(false)
     }
   }
 
   const handleConfirmDelete = async () => {
-    if (!deleteTarget || deleting) return
+    if (!deleteTarget || deletingRef.current || deleting) return
+    deletingRef.current = true
     setDeleting(true)
+    const removedUsername = deleteTarget.username
+    const removedDisplayName = deleteTarget.displayName
     const controller = new AbortController()
     const timer = window.setTimeout(() => controller.abort(), 25_000)
     try {
       const res = await fetch(
-        `/api/admin/users/${encodeURIComponent(deleteTarget.username)}`,
+        `/api/admin/users/${encodeURIComponent(removedUsername)}`,
         {
           method: "DELETE",
-          credentials: "same-origin",
+          credentials: "include",
           headers: { Accept: "application/json" },
           signal: controller.signal,
         },
@@ -832,12 +903,21 @@ export function AdminUserManagement({
           payload?.error || `Gagal menghapus akun (HTTP ${res.status}).`,
         )
       }
+      setUsers((prev) => {
+        const reconciled = prev.filter(
+          (u) => u.username.toLowerCase() !== removedUsername.toLowerCase(),
+        )
+        syncDynamicOrganizationNodes(reconciled)
+        onUsersChangedRef.current?.(reconciled)
+        return reconciled
+      })
       notify(
-        `Akun @${deleteTarget.username} (${deleteTarget.displayName}) dihapus permanen dari server dan tercatat di log audit.`,
+        `Akun @${removedUsername} (${removedDisplayName}) dihapus permanen dari server dan tercatat di log audit.`,
         "info",
       )
       setDeleteTarget(null)
       await loadUsers()
+      if (activeTab === "audit") void loadAuditLogs()
     } catch (err) {
       notify(
         err instanceof Error && err.name === "AbortError"
@@ -849,6 +929,7 @@ export function AdminUserManagement({
       )
     } finally {
       window.clearTimeout(timer)
+      deletingRef.current = false
       setDeleting(false)
     }
   }
@@ -1214,6 +1295,7 @@ export function AdminUserManagement({
                               <button
                                 type="button"
                                 className="aum-icon-btn"
+                                disabled={saving || deleting}
                                 title="Ubah Data atau Reset Kata Sandi"
                                 aria-label={`Ubah akun ${u.username}`}
                                 onClick={() => openEditModal(u)}
@@ -1223,7 +1305,7 @@ export function AdminUserManagement({
                               <button
                                 type="button"
                                 className="aum-icon-btn"
-                                disabled={isSelf}
+                                disabled={isSelf || saving || deleting}
                                 title={
                                   isSelf
                                     ? "Tidak dapat menonaktifkan akun sendiri"
@@ -1252,7 +1334,7 @@ export function AdminUserManagement({
                               <button
                                 type="button"
                                 className="aum-icon-btn is-danger"
-                                disabled={isSelf}
+                                disabled={isSelf || saving || deleting}
                                 title={
                                   isSelf
                                     ? "Tidak dapat menghapus akun sendiri"
