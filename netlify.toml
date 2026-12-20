@@ -1,0 +1,32 @@
+# Temporary Netlify hosting for SIPETRI.
+# Keep this file only on the netlify-sementara branch. The main/BPTI code
+# remains a Vite frontend plus the existing Node.js API handler.
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions]
+  node_bundler = "esbuild"
+  external_node_modules = ["pg"]
+
+# The frontend calls /api/* on the same origin. Force this rule so an SPA
+# fallback or a static file can never swallow an API request. The adapter
+# normalizes /.netlify/functions/api/* back to /api/* before invoking the
+# existing handler, preserving path and query string.
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+  force = true
+
+# Vite/React SPA fallback. Static assets in dist are still served first;
+# this rule only handles client-side routes that have no matching file.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
