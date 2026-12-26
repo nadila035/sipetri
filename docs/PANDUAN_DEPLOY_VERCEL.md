@@ -39,7 +39,7 @@ sipetri/
 `-- src/                              # Frontend React 19 + Vite + TypeScript
 ```
 
-> **Auto-Bootstrap Database:** Anda **tidak perlu** mengimpor file SQL manual ke database cloud. Begitu aplikasi pertama kali menerima request di Vercel (misalnya membuka `/api/health` atau halaman login), backend otomatis membuat 7 tabel PostgreSQL, 44 akun unit + Admin PRP, dan Master Sasaran Strategis awal.
+> **Auto-Bootstrap Database:** Anda **tidak perlu** mengimpor file SQL manual ke database cloud. Begitu aplikasi pertama kali menerima request di Vercel (misalnya membuka `/api/health` atau halaman login), backend otomatis membuat tabel PostgreSQL, 82 akun (80 akun unit/pimpinan + 2 Admin), dan Master Sasaran Strategis awal.
 
 ---
 
@@ -76,7 +76,7 @@ Buka bagian **Environment Variables** (centang *Production and Preview*), lalu m
 | :--- | :--- | :--- | :--- |
 | `AUTH_SESSION_SECRET` | `sipetri_itpln_2026_kunci_rahasia_panjang_minimal_32_karakter` | **Ya** | Kunci penandatanganan sesi login (buat acak minimal 32 karakter). |
 | `ADMIN_PASSWORD` | `AdminSipetri#2026` | **Ya** | Kata sandi login akun `admin` dan `renbang` (jangan pakai password lemah). |
-| `DEFAULT_USER_PASSWORD` | `UnitItpln#2026` | **Ya** | Kata sandi awal untuk 42 akun Pimpinan/Unit/Prodi. |
+| `DEFAULT_USER_PASSWORD` | `UnitItpln#2026` | **Ya** | Kata sandi awal untuk 80 akun Pimpinan/Unit/Prodi/Laboratorium. |
 | `COOKIE_SECURE` | `true` | Opsional | Otomatis `true` di Vercel (HTTPS). |
 | `DATABASE_URL` | *(isi jika pakai Supabase; kosongkan dulu jika mau pakai Neon lewat Tab Storage Vercel)* | **Ya (salah satu)** | Connection string PostgreSQL cloud (`postgresql://...`). |
 
@@ -153,7 +153,7 @@ Setelah status deployment **Ready**, lakukan 4 pengecekan cepat berikut:
 | `/api/v1/integration/strategic-goals` | `GET` | API Key | Tarik Master Sasaran Strategis |
 | `/api/v1/integration/sasaran-kinerja` | `GET` | API Key | Tarik Sasaran Kinerja unit (filter `year`, `unit`, `role`) |
 | `/api/v1/integration/snapshot` | `GET` | API Key | Tarik gabungan Sasaran Strategis + Sasaran Kinerja |
-| `/api/v1/integration/units` | `GET` | API Key | Daftar 42 unit organisasi resmi ITPLN |
+| `/api/v1/integration/units` | `GET` | API Key | Daftar 80 unit organisasi resmi ITPLN |
 | `/api/v1/integration/stream` | `GET` | API Key | Stream realtime SSE (penuh di BPTI; snapshot di Vercel) |
 
 ---

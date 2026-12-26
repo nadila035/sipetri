@@ -49,7 +49,7 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
   role: "staff",
   docCode: "MB-SIPETRI-USER-01",
   shortLabel: "Manual Book User (Unit & Pimpinan)",
-  roleBadge: "Unit Pelapor & Pimpinan (75 Unit Kerja)",
+  roleBadge: "Unit Pelapor & Pimpinan (80 Unit Kerja)",
   title: "Manual Book & Panduan Operasional User SIPETRI",
   subtitle:
     "Panduan lengkap mulai dari masuk sistem, ganti kata sandi mandiri, penyusunan Sasaran Kinerja Tahunan (RKA), pelaporan realisasi Triwulan I sampai IV beserta bukti dukung, pemahaman 6 aturan status laporan, perbaikan revisi, monitoring keterlambatan, hingga cetak PDF/Excel resmi.",
@@ -68,7 +68,7 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
         'Untuk mengganti kata sandi secara mandiri: klik menu profil akun di pojok kiri bawah sidebar -> pilih "Info Akun" -> klik tombol "Ganti Kata Sandi" -> masukkan Kata Sandi Saat Ini, Kata Sandi Baru (minimal 6 karakter), dan Konfirmasi Kata Sandi Baru -> klik "Simpan Kata Sandi Baru".',
         'Pada menu "Dashboard", baca kartu sambutan untuk melihat periode aktif (Tahun dan Triwulan) serta kartu "Batas pengumpulan" di sisi kanan atas. Jika Admin belum menjadwalkan tanggal tenggat, sistem menampilkan label "Belum Dijadwalkan".',
         'Periksa bagian "Alur & Status Dokumen" pada Dashboard: status laporan yang telah disahkan tampil sebagai "Sudah Dilaporkan", disertai kondisi nyata per sasaran (contoh: "1 selesai, 3 belum selesai" atau "1 selesai, 1 terlambat").',
-        'Khusus akun Pimpinan (Rektor, Wakil Rektor, Dekan/Direktur): gunakan 2 tab di atas Dashboard untuk berpindah antara "Kinerja Saya" dan "Pantauan Unit Naungan". Rektor memantau seluruh 75 unit pelapor, sedangkan Wakil Rektor I memantau 10 unit di bawah koordinasinya (antara lain BPM, LPPM, PKA, BAA, BPAK, BPP, BPUB, BKAN, BKAI, dan Perpustakaan).',
+        'Khusus akun Pimpinan (Rektor, Wakil Rektor, Dekan/Direktur): gunakan 2 tab di atas Dashboard untuk berpindah antara "Kinerja Saya" dan "Pantauan Unit Naungan". Rektor memantau seluruh 80 unit pelapor (79 unit bawahan dan unit Rektor sendiri), sedangkan Wakil Rektor I memantau 10 unit di bawah koordinasinya (antara lain BPM, LPPM, PKA, BAA, BPAK, BPP, BPUB, BKAN, BKAI, dan Perpustakaan).',
         'Jika muncul banner "Pengingat Mendesak" (merah) atau "Pengingat Penting" (kuning) dari Admin, klik tombol pintas menu tujuan untuk segera menindaklanjuti atau klik "Tandai dibaca" setelah instruksi dipahami. Status baca dicatat per masing-masing unit di server.',
       ],
       mandatoryTitle: "Aturan Keamanan Akun, Waktu WIB, & 6 Status Laporan",
@@ -260,9 +260,9 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
   roleBadge: "Admin SIPETRI",
   title: "Manual Book & Panduan Operasional Admin SIPETRI",
   subtitle:
-    "Panduan resmi pengelolaan Master Sasaran Strategis, jadwal periode WIB (aturan 1 triwulan aktif), verifikasi dokumen & Batal Validasi, siaran pengingat 75 unit, manajemen akun & log audit, arsip eviden, rekap master, serta integrasi API BPTI.",
+    "Panduan resmi pengelolaan Master Sasaran Strategis, jadwal periode WIB (aturan 1 triwulan aktif), verifikasi dokumen & Batal Validasi, siaran pengingat 80 unit, manajemen akun & log audit, arsip eviden, rekap master, serta integrasi API BPTI.",
   audience: "Admin Sistem Pelaporan Triwulan ITPLN",
-  scopeSummary: "6 Bab Operasional · Kendali 75 Unit Kerja & Prodi ITPLN",
+  scopeSummary: "6 Bab Operasional · Kendali 80 Unit Kerja & Prodi ITPLN",
   chapters: [
     {
       id: "admin-bab-1-periode-tenggat",
@@ -276,7 +276,7 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
         'Buka menu "Master Sasaran Strategis" untuk menambah, mengubah, mengaktifkan, atau menghapus kode Sasaran Strategis (SS01, SS02, SS03, SS04, dst.). Master yang dihapus otomatis hilang dari dropdown SK unit dan tidak akan muncul kembali setelah muat ulang.',
         'Buka menu "Periode dan Tenggat Waktu" untuk mengelola tahun pelaporan. Klik "+ Tambah Tahun" untuk membuat slot baru (Sasaran Kinerja + Triwulan I-IV), atau klik "Hapus Tahun" pada tahun nonaktif yang belum memiliki dokumen arsip resmi.',
         'Aturan 1 Triwulan Aktif: hanya 1 periode Triwulan yang boleh berstatus dibuka dalam satu waktu. Untuk berpindah dari Triwulan I ke Triwulan II, matikan sakelar Triwulan I terlebih dahulu, lalu nyalakan sakelar Triwulan II.',
-        'Isi tanggal "Mulai Pengisian (00:00 WIB)" dan "Tenggat Waktu (23:59 WIB)" lalu klik "Simpan Jadwal". Membuka Triwulan baru tidak akan membuat 75 dokumen Menunggu palsu; seluruh unit otomatis dimulai berstatus "Belum Melapor" hingga unit mengisi laporannya.',
+        'Isi tanggal "Mulai Pengisian (00:00 WIB)" dan "Tenggat Waktu (23:59 WIB)" lalu klik "Simpan Jadwal". Membuka Triwulan baru tidak akan membuat 80 dokumen Menunggu palsu; seluruh unit otomatis dimulai berstatus "Belum Melapor" hingga unit mengisi laporannya.',
         'Gunakan tombol "Tampilkan di Unit" untuk mengarahkan tampilan utama beranda unit ke triwulan tertentu, atau "Reset Jadwal" untuk mengosongkan tanggal dan mengunci kembali slot.',
       ],
       mandatoryTitle: "Aturan Penjadwalan WIB & Penghapusan Terkontrol",
@@ -300,13 +300,13 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
       id: "admin-bab-2-dashboard-monitoring",
       number: "Bab 2",
       menuRef: "Menu: Dashboard Monitoring & Monitoring Keterlambatan",
-      title: "Memantau Kepatuhan 75 Unit & Monitoring Keterlambatan",
+      title: "Memantau Kepatuhan 80 Unit & Monitoring Keterlambatan",
       purpose:
-        "Memantau tingkat kepatuhan pelaporan lintas 75 unit kerja per tahun dan triwulan, menganalisis tren antartriwulan, serta mengawasi pekerjaan tidak terselesaikan dan terlambat.",
+        "Memantau tingkat kepatuhan pelaporan lintas 80 unit kerja per tahun dan triwulan, menganalisis tren antartriwulan, serta mengawasi pekerjaan tidak terselesaikan dan terlambat.",
       steps: [
         'Buka menu "Dashboard Monitoring" untuk melihat Cakupan Pelaporan Unit, Antrean Verifikasi, Dokumen Sudah Dilaporkan, serta Revisi & Tidak Terselesaikan yang dipisah ketat berdasarkan tahun aktif.',
         'Periksa grafik "Status Pelaporan per Induk Unit", panel "Perlu Tindak Lanjut" (tab Belum, Menunggu, Revisi), dan "Matriks Kepatuhan Pelaporan" sepanjang tahun (SK serta TW I sampai TW IV).',
-        'Klik tombol "Unduh Ringkasan (CSV)" untuk mengunduh tabel kepatuhan 75 unit secara cepat.',
+        'Klik tombol "Unduh Ringkasan (CSV)" untuk mengunduh tabel kepatuhan 80 unit secara cepat.',
         'Buka menu "Monitoring Keterlambatan" untuk memantau 2 pemicu resmi: (1) unit tidak melapor hingga periode ditutup (Tidak Terlaporkan) dan (2) program kerja melewati target waktu dengan capaian < 100% (Tidak Terselesaikan) atau selesai 100% melewati batas waktu (Terlambat).',
         'Amati 4 kartu KPI ("Tidak Terlaporkan", "Tidak Terselesaikan", "Terlambat", dan "Ketuntasan" yang menampilkan total keseluruhan sasaran) serta pita narasi tindak lanjut di bawah kartu KPI.',
       ],
@@ -364,21 +364,21 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
       id: "admin-bab-4-siaran-pengingat",
       number: "Bab 4",
       menuRef: "Tombol Siaran Pengingat di Header Atas",
-      title: "Mengirim Siaran Pengingat 75 Unit & Memantau Status Baca Akurat",
+      title: "Mengirim Siaran Pengingat 80 Unit & Memantau Status Baca Akurat",
       purpose:
-        "Menyiarkan instruksi atau pengingat tenggat 1 arah kepada seluruh 75 unit, unit belum melapor, unit revisi, atau unit spesifik dengan pelacakan status baca per unit yang akurat di server.",
+        "Menyiarkan instruksi atau pengingat tenggat 1 arah kepada seluruh 80 unit, unit belum melapor, unit revisi, atau unit spesifik dengan pelacakan status baca per unit yang akurat di server.",
       steps: [
         'Klik tombol siaran pengingat di bilah atas halaman Admin.',
-        'Pilih "Template Cepat (1-Klik)" bila diperlukan, lalu tentukan "Tujuan Penerima": "Semua Unit (75 Unit Pelapor)", "Unit Belum Melapor", "Unit Status Revisi", atau "Pilih Unit Tertentu".',
+        'Pilih "Template Cepat (1-Klik)" bila diperlukan, lalu tentukan "Tujuan Penerima": "Semua Unit (80 Unit Pelapor)", "Unit Belum Melapor", "Unit Status Revisi", atau "Pilih Unit Tertentu".',
         'Tentukan "Tingkat Prioritas" ("Mendesak" untuk banner merah, "Penting" untuk banner kuning, atau "Informasi Umum" untuk lonceng notifikasi), "Pintasan Menu Tujuan", dan tanggal "Berlaku Hingga" (opsional, s.d. 23:59:59 WIB).',
         'Periksa judul serta isi pesan pengingat lalu klik "Kirim Pengingat Realtime". Sistem menunggu konfirmasi server sebelum menampilkan notifikasi sukses.',
-        'Pantau progres baca pada tab "Daftar Pengingat & Status Baca": hitungan seperti "12/75 unit membaca" dihitung berdasarkan catatan baca individual tiap unit di server (1 unit membaca tidak akan menandai baca bagi 74 unit lainnya).',
+        'Pantau progres baca pada tab "Daftar Pengingat & Status Baca": hitungan seperti "12/80 unit membaca" dihitung berdasarkan catatan baca individual tiap unit di server (1 unit membaca tidak akan menandai baca bagi 79 unit lainnya).',
         'Gunakan tombol "Arsipkan" untuk menghentikan tampilan banner pengingat di layar unit atau "Hapus" untuk menghapus riwayat pengingat.',
       ],
       mandatoryTitle: "Aturan Pelacakan Baca Per Unit",
       mandatoryRules: [
         "Pengingat siaran tersimpan di database server sehingga benar-benar diterima pada lonceng dan banner setiap akun unit tujuan, lintas perangkat maupun browser.",
-        "Status baca dicatat per masing-masing kode unit (readByUnits) sehingga angka progres X/75 selalu akurat.",
+        "Status baca dicatat per masing-masing kode unit (readByUnits) sehingga angka progres X/80 selalu akurat.",
         "Gunakan prioritas Mendesak secara terukur hanya untuk tenggat kritis atau instruksi mendesak pimpinan.",
       ],
       quickFixes: [
@@ -425,7 +425,7 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
           extension: ".xlsx",
           purpose: "Olah data komprehensif & evaluasi pimpinan",
           contents:
-            "Workbook Excel multi-sheet berisi Ringkasan Kepatuhan 75 Unit, Daftar Dokumen Terfilter, Rincian Laporan Triwulan (13 kolom), dan Rincian Sasaran Kinerja/RKA (6 kolom).",
+            "Workbook Excel multi-sheet berisi Ringkasan Kepatuhan 80 Unit, Daftar Dokumen Terfilter, Rincian Laporan Triwulan (13 kolom), dan Rincian Sasaran Kinerja/RKA (6 kolom).",
         },
         {
           label: "Arsip Paket Unit",

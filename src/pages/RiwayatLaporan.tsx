@@ -112,14 +112,15 @@ export function RiwayatLaporan({
     )
     : []
   const monitoredUnits = session?.monitoredSubUnits ?? []
+  const hasMonitoredUnits = isPimpinan && monitoredUnits.length > 0
   const canonicalOwnSubUnit =
     getOrganizationNode(session?.subUnit ?? "")?.id ?? session?.subUnit ?? ""
   const monitoredGroups = useMemo(
     () =>
-      isPimpinan && monitoredUnits.length > 0
+      hasMonitoredUnits
         ? getGroupedMonitoredUnitOptions(canonicalOwnSubUnit, monitoredUnits)
         : [],
-    [isPimpinan, canonicalOwnSubUnit, monitoredUnits, directoryVersion],
+    [hasMonitoredUnits, canonicalOwnSubUnit, monitoredUnits, directoryVersion],
   )
   const useMonitoredOptgroup =
     monitoredGroups.length > 1 ||
@@ -177,7 +178,7 @@ export function RiwayatLaporan({
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
 
-  const scopedRecords = !isPimpinan
+  const scopedRecords = !hasMonitoredUnits
     ? ownRecords
     : scope === "own"
       ? ownRecords
@@ -702,7 +703,7 @@ export function RiwayatLaporan({
             />
           </div>
           <span className="unit-page-meta-right">
-            {isPimpinan
+            {hasMonitoredUnits
               ? scope === "own"
                 ? `Kelola draf & arsip resmi ${session?.subUnit}`
                 : scope === "children"
@@ -712,7 +713,7 @@ export function RiwayatLaporan({
           </span>
         </div>
 
-        {isPimpinan && (
+        {hasMonitoredUnits && (
           <div
             className="unit-page-hero-scope leader-scope-bar"
             role="region"
@@ -835,10 +836,10 @@ export function RiwayatLaporan({
       </div>
 
       <section
-        className={`history-panel${isPimpinan ? " is-pimpinan-history" : ""}`}
+        className={`history-panel${hasMonitoredUnits ? " is-pimpinan-history" : ""}`}
       >
         <div className="history-toolbar">
-          {isPimpinan ? (
+          {hasMonitoredUnits ? (
             <span className="late-toolbar-count">
               {tab === "Arsip Eviden" ? (
                 <>
@@ -889,7 +890,7 @@ export function RiwayatLaporan({
                 placeholder="Cari dokumen atau kode..."
               />
             </label>
-            {isPimpinan && (
+            {hasMonitoredUnits && (
               <select
                 id="riwayat-doc-type"
                 name="docTypeFilter"

@@ -35,8 +35,15 @@ export function Header({
 }: HeaderProps) {
   const role = session.role
   const isUnitRole = role !== "admin"
+  const hasMonitoredUnits =
+    role === "pimpinan" && (session.monitoredSubUnits?.length ?? 0) > 0
   const title = isUnitRole && active === "Riwayat" ? "Riwayat Dokumen" : active
-  const rolePrefix = role === "pimpinan" ? "Pimpinan · Pantauan Induk & Unit" : ""
+  const rolePrefix =
+    role === "pimpinan"
+      ? hasMonitoredUnits
+        ? "Pimpinan · Pantauan Induk & Unit"
+        : "Pimpinan · Ringkasan Kinerja & Progres Tahunan"
+      : ""
   const staffBreadcrumb =
     active === "Dashboard"
       ? rolePrefix || "Ringkasan Kinerja & Progres Tahunan"
@@ -45,13 +52,17 @@ export function Header({
         : active === "Isi Sasaran Kinerja"
           ? "Perencanaan Tahunan · RKA Unit"
           : active === "Monitoring Keterlambatan"
-            ? role === "pimpinan"
+            ? hasMonitoredUnits
               ? "Pimpinan · Pantauan Keterlambatan Induk & Unit"
-              : "Pemantauan Pekerjaan Tidak Terselesaikan & Keterlambatan"
+              : role === "pimpinan"
+                ? "Pimpinan · Pemantauan Pekerjaan Tidak Terselesaikan & Keterlambatan"
+                : "Pemantauan Pekerjaan Tidak Terselesaikan & Keterlambatan"
             : active === "Riwayat"
-              ? role === "pimpinan"
+              ? hasMonitoredUnits
                 ? "Pimpinan · Arsip Dokumen Induk & Unit"
-                : "Arsip & Status Verifikasi Dokumen"
+                : role === "pimpinan"
+                  ? "Pimpinan · Arsip & Status Verifikasi Dokumen"
+                  : "Arsip & Status Verifikasi Dokumen"
               : `Beranda / ${title}`
   const adminBreadcrumb =
     active === "Dashboard Monitoring"

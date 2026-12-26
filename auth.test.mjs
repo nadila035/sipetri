@@ -6,9 +6,12 @@ import {
   authenticateCredentials,
   canNotificationReachSession,
   filterRecordsForSession,
+  getRoleDisplayLabel,
   getSessionLockedOrganization,
   getUserInitials,
   getUserReadStorageKey,
+  listLeaderAccounts,
+  listStaffUnitAccounts,
   parseStoredSession,
   recordBelongsToSession,
 } from "./src/utils/auth.ts"
@@ -41,8 +44,10 @@ const sampleRecord = (overrides = {}) => ({
   ...overrides,
 })
 
-test("authenticateCredentials supports admin, renbang, and all 75 locked unit accounts", () => {
-  assert.equal(UNIT_ACCOUNTS.length, 75)
+test("authenticateCredentials supports admin, renbang, and all 80 locked unit accounts (23 pimpinan + 57 staff)", () => {
+  assert.equal(UNIT_ACCOUNTS.length, 80)
+  assert.equal(listLeaderAccounts().length, 23)
+  assert.equal(listStaffUnitAccounts().length, 57)
   assert.equal(authenticateCredentials("", "bebas123").ok, false)
   assert.equal(authenticateCredentials("admin", "").ok, false)
   assert.equal(authenticateCredentials("unit", "bebas123").ok, false)
@@ -102,6 +107,43 @@ test("authenticateCredentials supports admin, renbang, and all 75 locked unit ac
       unitLabel: "Rektorat · BAUM",
     })
   }
+
+  // 5 new laboratory accounts authenticate as staff under their respective faculties/school
+  const expectedLabs = [
+    { username: "lab-fket", subUnit: "LAB FKET", parentUnit: "FKET" },
+    { username: "lab-ftbe", subUnit: "LAB FTBE", parentUnit: "FTBE" },
+    { username: "lab-ftik", subUnit: "LAB FTIK", parentUnit: "FTIK" },
+    { username: "lab-ften", subUnit: "LAB FTEN", parentUnit: "FTEN" },
+    { username: "lab-svk", subUnit: "LAB SVK", parentUnit: "SVK" },
+  ]
+  for (const lab of expectedLabs) {
+    const res = authenticateCredentials(lab.username, "sipetri2026")
+    assert.equal(res.ok, true)
+    if (res.ok) {
+      assert.equal(res.session.role, "staff")
+      assert.equal(res.session.username, lab.username)
+      assert.equal(res.session.subUnit, lab.subUnit)
+      assert.equal(res.session.parentUnit, lab.parentUnit)
+    }
+  }
+
+  // SPI, PJM, and Perpustakaan authenticate as pimpinan (tier 2) with 0 subordinate units
+  const leafLeaders = [
+    { username: "spi", subUnit: "SPI", displayName: "Kepala SPI" },
+    { username: "pjm", subUnit: "PJM", displayName: "Direktur PJM" },
+    { username: "perpustakaan", subUnit: "Perpustakaan", displayName: "Kepala Perpustakaan" },
+  ]
+  for (const leader of leafLeaders) {
+    const res = authenticateCredentials(leader.username, "sipetri2026")
+    assert.equal(res.ok, true)
+    if (res.ok) {
+      assert.equal(res.session.role, "pimpinan")
+      assert.equal(res.session.subUnit, leader.subUnit)
+      assert.equal(res.session.displayName, leader.displayName)
+      assert.deepEqual(res.session.monitoredSubUnits ?? [], [])
+    }
+  }
+  assert.equal(getRoleDisplayLabel("pimpinan", false), "Pimpinan Unit Mandiri")
 })
 
 test("parseStoredSession validates locked unit sessions and rejects tampered unit payloads", () => {

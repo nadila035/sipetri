@@ -360,7 +360,7 @@ test("resolveTargetUnitsForScope computes all, missing_report, revision_only, an
     year: "2026",
     quarter: "III",
   })
-  assert.equal(allUnits.length, 75)
+  assert.equal(allUnits.length, 80)
 
   const missingUnits = resolveTargetUnitsForScope({
     scope: "missing_report",
@@ -368,7 +368,7 @@ test("resolveTargetUnitsForScope computes all, missing_report, revision_only, an
     year: "2026",
     quarter: "III",
   })
-  assert.equal(missingUnits.length, 73)
+  assert.equal(missingUnits.length, 78)
   assert.equal(missingUnits.includes("FKET"), false)
   assert.equal(missingUnits.includes("BPK"), false)
 

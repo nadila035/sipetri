@@ -273,7 +273,11 @@ export function AdminUserManagement({
     return getValidParentUnitOptions()
   }, [users, directoryVersion])
 
-  const leaderUnitOptions = validParentOptions
+  const leaderUnitOptions = useMemo(() => {
+    void users
+    void directoryVersion
+    return ORGANIZATION_NODES.filter((n) => isLeaderUnit(n.id))
+  }, [users, directoryVersion])
 
   const selectableParentOptions = useMemo(() => {
     const currentSub = form.subUnit.trim().toLowerCase()
@@ -1917,8 +1921,9 @@ export function AdminUserManagement({
                         </select>
                         {form.subUnit && (
                           <small className="aum-field-hint">
-                            Memantau {leaderDescendantCount} unit naungan secara
-                            otomatis
+                            {leaderDescendantCount > 0
+                              ? `Memantau ${leaderDescendantCount} unit naungan secara otomatis`
+                              : "Pimpinan unit mandiri (tidak membawahi unit turunan)"}
                           </small>
                         )}
                       </div>

@@ -891,6 +891,75 @@ export const ORGANIZATION_NODES: OrgNode[] = [
     parentId: "SVK",
     bidangId: "Rektor",
   },
+
+  // Tingkat 3: Laboratorium di bawah Fakultas & Sekolah Vokasi (5)
+  {
+    id: "LAB FKET",
+    username: "lab-fket",
+    aliases: ["laboratorium-fket", "laboratorium fket", "laboraturium fket"],
+    name: "Laboratorium FKET",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Laboratorium",
+    parentId: "FKET",
+    bidangId: "Rektor",
+  },
+  {
+    id: "LAB FTBE",
+    username: "lab-ftbe",
+    aliases: ["laboratorium-ftbe", "laboratorium ftbe", "laboraturium ftbe"],
+    name: "Laboratorium FTBE",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Laboratorium",
+    parentId: "FTBE",
+    bidangId: "Rektor",
+  },
+  {
+    id: "LAB FTIK",
+    username: "lab-ftik",
+    aliases: ["laboratorium-ftik", "laboratorium ftik", "laboraturium ftik"],
+    name: "Laboratorium FTIK",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Laboratorium",
+    parentId: "FTIK",
+    bidangId: "Rektor",
+  },
+  {
+    id: "LAB FTEN",
+    username: "lab-ften",
+    aliases: ["laboratorium-ften", "laboratorium ften", "laboraturium ften"],
+    name: "Laboratorium FTEN",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Laboratorium",
+    parentId: "FTEN",
+    bidangId: "Rektor",
+  },
+  {
+    id: "LAB SVK",
+    username: "lab-svk",
+    aliases: [
+      "lab-vokasi",
+      "laboratorium-svk",
+      "laboratorium svk",
+      "laboratorium-vokasi",
+      "laboratorium sekolah vokasi",
+      "laboraturium sekolah vokasi",
+    ],
+    name: "Laboratorium Sekolah Vokasi",
+    officialCode: "-",
+    tier: 3,
+    tierLabel: "Unit Kerja",
+    positionTitle: "Kepala Laboratorium",
+    parentId: "SVK",
+    bidangId: "Rektor",
+  },
 ]
 
 const BASE_ORGANIZATION_NODES: readonly OrgNode[] = ORGANIZATION_NODES.map(
@@ -968,8 +1037,21 @@ export function getHierarchyPath(unitId: string): string[] {
   return path
 }
 
-export function isLeaderUnit(unitId: string): boolean {
+/**
+ * Menandakan apakah unit memiliki unit bawahan langsung (layak menjadi induk
+ * koordinasi di dropdown pemetaan akun dan filter "Semua Subunit").
+ */
+export function hasSubordinateUnits(unitId: string): boolean {
   return getDirectChildUnitIds(unitId).length > 0
+}
+
+/**
+ * Peran pimpinan ditentukan berdasarkan tingkat struktur (Tier 1 dan Tier 2 = pimpinan,
+ * mencakup Rektor, WR I-IV, dan 18 kepala unit induk termasuk SPI, PJM, dan Perpustakaan).
+ */
+export function isLeaderUnit(unitId: string): boolean {
+  const node = getOrganizationNode(unitId)
+  return Boolean(node && node.tier <= 2)
 }
 
 export const unitOptions: Record<string, string[]> = Object.fromEntries(
@@ -1052,10 +1134,11 @@ export function getUniqueUnitFilterGroups(): UniqueUnitFilterGroup[] {
         if (seen.has(key)) continue
         seen.add(key)
         const leader = isLeaderUnit(node.id)
+        const hasChildren = hasSubordinateUnits(node.id)
         const indent = node.tier === 3 ? "  " : node.tier === 2 ? " " : ""
         options.push({
           value: node.id,
-          label: `${indent}${node.id}${leader ? " (Semua Subunit)" : ""}`,
+          label: `${indent}${node.id}${hasChildren ? " (Semua Subunit)" : ""}`,
           isLeader: leader,
           tier: node.tier,
         })
@@ -1066,10 +1149,11 @@ export function getUniqueUnitFilterGroups(): UniqueUnitFilterGroup[] {
 }
 
 /**
- * Daftar induk unit / atasan yang valid untuk pemetaan akun baru (hanya unit yang memiliki koordinasi atau Rektor/WR/Fakultas/Unit Induk, mengecualikan leaf SPI/PJM/Perpustakaan).
+ * Daftar induk unit / atasan yang valid untuk pemetaan akun baru (hanya unit yang
+ * benar-benar memiliki bawahan, mengecualikan leaf Tier 2 seperti SPI/PJM/Perpustakaan).
  */
 export function getValidParentUnitOptions(): OrgNode[] {
-  return ORGANIZATION_NODES.filter((node) => isLeaderUnit(node.id))
+  return ORGANIZATION_NODES.filter((node) => hasSubordinateUnits(node.id))
 }
 
 export type MonitoredUnitSelectOption = {

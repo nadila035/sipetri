@@ -452,8 +452,10 @@ export function LoginPage({
                             </em>
                           </div>
                           <span>
-                            {node?.name ?? acc.displayName} · Pantau{" "}
-                            {acc.monitoredSubUnits?.length ?? 0} unit
+                            {node?.name ?? acc.displayName}
+                            {(acc.monitoredSubUnits?.length ?? 0) > 0
+                              ? ` · Pantau ${acc.monitoredSubUnits!.length} unit`
+                              : " · Pimpinan unit mandiri"}
                           </span>
                         </button>
                       )
@@ -589,7 +591,9 @@ export function LoginPage({
                     {matchedPreview.role === "admin"
                       ? "Akses Admin"
                       : matchedPreview.role === "pimpinan"
-                        ? "Akses Pimpinan / Induk Unit"
+                        ? (matchedPreview.monitoredSubUnits?.length ?? 0) > 0
+                          ? "Akses Pimpinan / Induk Unit"
+                          : "Akses Pimpinan Unit Mandiri"
                         : "Akses Staf Unit / Prodi"}
                   </span>
                 </div>
@@ -600,7 +604,9 @@ export function LoginPage({
                   {matchedPreview.role === "admin"
                     ? "Verifikasi dokumen seluruh unit, kelola Master Sasaran Strategis, dan atur jadwal periode."
                     : matchedPreview.role === "pimpinan"
-                      ? `Unit terkunci: ${matchedPreview.subUnit} · Dapat memantau ${matchedPreview.monitoredSubUnits?.length ?? 0} unit bawahan`
+                      ? (matchedPreview.monitoredSubUnits?.length ?? 0) > 0
+                        ? `Unit terkunci: ${matchedPreview.subUnit} · Dapat memantau ${matchedPreview.monitoredSubUnits!.length} unit bawahan`
+                        : `Unit terkunci: ${matchedPreview.subUnit} · Pimpinan unit mandiri (tanpa unit bawahan)`
                       : `Unit terkunci: ${matchedPreview.hierarchyPath?.join(" > ") ?? matchedPreview.subUnit}`}
                 </small>
               </div>

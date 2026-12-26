@@ -62,7 +62,9 @@ export function AccountInfoModal({
     session.role === "admin"
       ? "Seluruh bagian, prodi, dan unit kerja (Verifikasi & Master Data)"
       : session.role === "pimpinan"
-        ? `Isi dan kelola dokumen ${session.subUnit}, serta pantau (hanya lihat) ${monitoredList.length} unit naungan`
+        ? monitoredList.length > 0
+          ? `Isi dan kelola dokumen ${session.subUnit}, serta pantau (hanya lihat) ${monitoredList.length} unit naungan`
+          : `Terkunci otomatis pada pimpinan ${session.subUnit} untuk mengisi dan mengelola dokumen unit sendiri`
         : `Terkunci otomatis pada unit ${session.subUnit || session.parentUnit} sesuai sesi login aktif`
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -156,7 +158,9 @@ export function AccountInfoModal({
         <dl className="submit-success-meta">
           <div>
             <dt>Peran Akun</dt>
-            <dd>{getRoleDisplayLabel(session.role)}</dd>
+            <dd>
+              {getRoleDisplayLabel(session.role, monitoredList.length > 0)}
+            </dd>
           </div>
           {session.role !== "admin" && session.tier && (
             <div>
