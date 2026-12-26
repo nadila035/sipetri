@@ -1909,6 +1909,14 @@ async function deliverRiskWebhook(options) {
 		clearTimeout(timeout);
 	}
 }
+// src/utils/periodRules.ts
+/**
+* Mengidentifikasi dokumen otomatis "Tidak Terlaporkan" versi lama (legacy)
+* yang belum disetujui agar tidak lagi ikut memblokir atau mengotori antrean.
+*/
+function isLegacyPendingUnsubmittedRecord(record) {
+	return record.type === "Laporan Triwulan" && Boolean(record.unsubmittedClosed) && record.status !== "Disetujui";
+}
 // server/stateMerge.ts
 const STATUS_WORKFLOW_RANK = {
 	Draf: 0,
@@ -2021,6 +2029,7 @@ function mergeReportingStates(current, incoming, options) {
 		recordMap.set(rec.id, existing ? pickNewerRecord(existing, rec) : rec);
 	}
 	const mergedRecords = Array.from(recordMap.values()).filter((rec) => {
+		if (isLegacyPendingUnsubmittedRecord(rec)) return false;
 		const yMatch = (rec.period ?? "").match(/\b(\d{4})\b/);
 		if (yMatch && !isNonAdmin && deletedYearsSet.has(yMatch[1])) return false;
 		if (yMatch && isNonAdmin && currentDeletedYears.has(yMatch[1])) return false;

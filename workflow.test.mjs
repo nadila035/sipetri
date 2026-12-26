@@ -80,6 +80,7 @@ import {
   clearUnvalidatedClosedRecords,
   closeOtherQuarterFlags,
   finalizeClosedQuarterRecords,
+  stripLegacyPendingUnsubmittedRecords,
   validateQuarterOpenRequest,
 } from "./src/utils/periodRules.ts"
 import { computeIndukReportingSummaries } from "./src/utils/indukReporting.ts"
@@ -113,6 +114,7 @@ import {
 import {
   aggregateQuarterRealCondition,
   deriveTargetRealStatus,
+  formatQuarterStepCondition,
   summarizeQuarterRealCondition,
 } from "./src/utils/statusRules.ts"
 import { mergeReportingStates } from "./server/stateMerge.ts"
@@ -3236,39 +3238,73 @@ test("Revisi Final 12/10/2026: A2/A3 single active TW & validation gate, B4-B6 c
     items: buildTriwulanItems(tw1FketProgs),
   }
 
-  // Closing TW I auto-generates 0% empty unsubmittedClosed record for Perpustakaan (B4 & B5)
+  // Closing TW I does NOT auto-generate synthetic unsubmittedClosed records;
+  // it only clears local Draf and legacy pending unsubmittedClosed rows.
   const closedTw1Periods = {
     ...closeOtherQuarterFlags(openTw1Periods, "none"),
     "2026-I": { startDate: "", deadline: "", open: false, closedByAdmin: true },
   }
+  const perpusDraftTw1 = {
+    id: "DRAF-I-2026-Perpustakaan",
+    type: "Laporan Triwulan",
+    title: "Laporan Realisasi Triwulan I",
+    period: "Triwulan I · 2026",
+    unit: "Perpustakaan",
+    subUnit: "Perpustakaan",
+    parentUnit: "WR I",
+    sentAt: "18/03/2026, 08.00.00",
+    status: "Draf",
+    progress: 10,
+    items: [],
+  }
   const finalized = finalizeClosedQuarterRecords({
-    records: [skFket, skPerpus, tw1FketPending],
+    records: [skFket, skPerpus, tw1FketPending, perpusDraftTw1],
     year: "2026",
     quarter: "I",
     sentAtLabel: "31/03/2026, 23.59.59",
     nowIso: "2026-03-31T16:59:59.000Z",
   })
-  assert.equal(finalized.createdCount, 1)
-  const perpusAutoClosed = finalized.nextRecords.find((r) => r.unsubmittedClosed)
-  assert.ok(perpusAutoClosed)
-  assert.equal(perpusAutoClosed.unit, "Perpustakaan")
-  assert.equal(perpusAutoClosed.triwulanPrograms[0].sasaranList[0].percentage, "0")
-  assert.equal(perpusAutoClosed.triwulanPrograms[0].sasaranList[0].obstacle, "")
+  assert.equal(finalized.createdCount, 0)
+  assert.equal(finalized.removedDraftCount, 1)
+  assert.equal(
+    finalized.nextRecords.some((r) => r.unsubmittedClosed),
+    false,
+  )
+  assert.equal(
+    finalized.nextRecords.some((r) => r.id === "DRAF-I-2026-Perpustakaan"),
+    false,
+  )
 
-  // Single active quarter rule: once TW I is turned OFF, Admin can immediately open TW II
-  // (or TW III / IV) without being blocked by pending TW I validations.
-  const openTw2AfterClosingTw1 = validateQuarterOpenRequest({
+  // Pending validation rule: submitted TW I report still Menunggu blocks opening TW II
+  const blockedByPendingTw1 = validateQuarterOpenRequest({
     targetSlotKey: "2026-II",
     nextPeriod: { startDate: "", deadline: "", open: true },
     periods: closedTw1Periods,
     records: finalized.nextRecords,
     now,
   })
-  assert.equal(openTw2AfterClosingTw1.ok, true)
+  assert.equal(blockedByPendingTw1.ok, false)
+  assert.equal(blockedByPendingTw1.code, "pending_validation")
+  assert.equal(blockedByPendingTw1.waitingCount, 1)
+  assert.equal(blockedByPendingTw1.revisionCount, 0)
 
   // Re-opening a closed quarter clears unvalidated auto-closed ghost records but keeps real & validated records
+  const legacyGhostTw1 = {
+    id: "LTW-I-2026-Perpustakaan-WR I",
+    type: "Laporan Triwulan",
+    title: "Laporan Realisasi Triwulan I",
+    period: "Triwulan I · 2026",
+    unit: "Perpustakaan",
+    subUnit: "Perpustakaan",
+    parentUnit: "WR I",
+    sentAt: "31/03/2026, 23.59.59",
+    status: "Menunggu",
+    unsubmittedClosed: true,
+    progress: 0,
+    items: [],
+  }
   const reopenedRecords = clearUnvalidatedClosedRecords(
-    finalized.nextRecords,
+    [...finalized.nextRecords, legacyGhostTw1],
     "2026",
     "I",
   )
@@ -3284,11 +3320,12 @@ test("Revisi Final 12/10/2026: A2/A3 single active TW & validation gate, B4-B6 c
   const allValidatedRecords = finalized.nextRecords.map((r) =>
     r.type === "Laporan Triwulan" ? { ...r, status: "Disetujui" } : r,
   )
+  // Legacy unsubmittedClosed ghost record must NOT block opening TW II once real reports are approved
   const gateAfterValidateAll = validateQuarterOpenRequest({
     targetSlotKey: "2026-II",
     nextPeriod: { startDate: "", deadline: "", open: true },
     periods: closedTw1Periods,
-    records: allValidatedRecords,
+    records: [...allValidatedRecords, legacyGhostTw1],
     now,
   })
   assert.equal(gateAfterValidateAll.ok, true)
@@ -4856,5 +4893,175 @@ test("QA round-3 (6 remaining items): reporting-deadline lateness, shortening, c
     nowMs: Date.parse("2026-04-10T10:00:00+07:00"),
   })
   assert.equal(noOrigRes, "Selesai")
+})
+
+test("Period rules: Revisi blocks opening, 0 submissions & quarter jumps allowed, legacy ghosts stripped", () => {
+  const now = Date.parse("2026-06-10T10:00:00+07:00")
+  const closedPeriods = {
+    "2026-I": { startDate: "", deadline: "", open: false, closedByAdmin: true },
+    "2026-II": { startDate: "", deadline: "", open: false, closedByAdmin: true },
+    "2026-III": { startDate: "", deadline: "", open: false },
+    "2026-IV": { startDate: "", deadline: "", open: false },
+  }
+
+  // 1. 0 units reported in TW I -> jumping straight to TW III is allowed
+  const jumpZero = validateQuarterOpenRequest({
+    targetSlotKey: "2026-III",
+    nextPeriod: { startDate: "", deadline: "", open: true },
+    periods: closedPeriods,
+    records: [],
+    now,
+  })
+  assert.equal(jumpZero.ok, true)
+
+  // 2. Revisi report in TW I blocks opening TW II and TW III
+  const revRecord = {
+    id: "LTW-I-2026-BAUM-Rektorat",
+    type: "Laporan Triwulan",
+    title: "Laporan Realisasi Triwulan I",
+    period: "Triwulan I · 2026",
+    unit: "BAUM",
+    subUnit: "BAUM",
+    parentUnit: "Rektorat",
+    sentAt: "20/03/2026, 09.00.00",
+    status: "Revisi",
+    progress: 50,
+    items: [],
+  }
+  const blockedByRev = validateQuarterOpenRequest({
+    targetSlotKey: "2026-III",
+    nextPeriod: { startDate: "", deadline: "", open: true },
+    periods: closedPeriods,
+    records: [revRecord],
+    now,
+  })
+  assert.equal(blockedByRev.ok, false)
+  assert.equal(blockedByRev.code, "pending_validation")
+  assert.equal(blockedByRev.revisionCount, 1)
+  assert.equal(blockedByRev.waitingCount, 0)
+  assert.deepEqual(blockedByRev.pendingQuarters, ["I"])
+
+  // 3. Pending report in a different year (2025) does NOT block opening 2026-II
+  const pending2025 = {
+    ...revRecord,
+    id: "LTW-IV-2025-BAUM-Rektorat",
+    period: "Triwulan IV · 2025",
+    status: "Menunggu",
+  }
+  const otherYearAllowed = validateQuarterOpenRequest({
+    targetSlotKey: "2026-II",
+    nextPeriod: { startDate: "", deadline: "", open: true },
+    periods: closedPeriods,
+    records: [pending2025],
+    now,
+  })
+  assert.equal(otherYearAllowed.ok, true)
+
+  // 4. stripLegacyPendingUnsubmittedRecords and mergeReportingStates drop legacy unsubmittedClosed Menunggu rows
+  const legacyPending = {
+    ...revRecord,
+    id: "LTW-I-2026-SPI-Rektor",
+    unit: "SPI",
+    subUnit: "SPI",
+    status: "Menunggu",
+    unsubmittedClosed: true,
+  }
+  const approvedLegacy = {
+    ...legacyPending,
+    id: "LTW-I-2026-PJM-Rektor",
+    unit: "PJM",
+    subUnit: "PJM",
+    status: "Disetujui",
+    unsubmittedClosed: true,
+  }
+  const stripped = stripLegacyPendingUnsubmittedRecords([
+    revRecord,
+    legacyPending,
+    approvedLegacy,
+  ])
+  assert.equal(stripped.length, 2)
+  assert.equal(stripped.some((r) => r.id === legacyPending.id), false)
+  assert.equal(stripped.some((r) => r.id === approvedLegacy.id), true)
+
+  const merged = mergeReportingStates(
+    {
+      year: "2026",
+      quarter: "I",
+      availableYears: ["2026"],
+      strategicGoals: [],
+      records: [legacyPending],
+      notifications: [],
+      periods: closedPeriods,
+    },
+    {
+      year: "2026",
+      quarter: "I",
+      availableYears: ["2026"],
+      strategicGoals: [],
+      records: [revRecord, approvedLegacy],
+      notifications: [],
+      periods: closedPeriods,
+    },
+  )
+  assert.equal(merged.records.some((r) => r.id === legacyPending.id), false)
+  assert.equal(merged.records.some((r) => r.id === revRecord.id), true)
+  assert.equal(merged.records.some((r) => r.id === approvedLegacy.id), true)
+})
+
+test("formatQuarterStepCondition formats total sasaran + breakdown and semantic tones for Dashboard cards", () => {
+  const allDone = formatQuarterStepCondition({
+    total: 4,
+    selesai: 4,
+    selesaiTerlambat: 0,
+    belumSelesai: 0,
+    belumSelesaiTerlewat: 0,
+    tidakTerselesaikan: 0,
+    tidakTerlaporkan: 0,
+    summaryText: "4 selesai",
+  })
+  assert.equal(allDone.text, "4 sasaran: semua selesai")
+  assert.equal(allDone.tone, "ok")
+
+  const mixedLate = formatQuarterStepCondition({
+    total: 4,
+    selesai: 1,
+    selesaiTerlambat: 1,
+    belumSelesai: 2,
+    belumSelesaiTerlewat: 0,
+    tidakTerselesaikan: 0,
+    tidakTerlaporkan: 0,
+    summaryText: "1 selesai, 1 selesai terlambat, 2 belum selesai",
+  })
+  assert.equal(
+    mixedLate.text,
+    "4 sasaran: 1 selesai, 1 selesai terlambat, 2 belum selesai",
+  )
+  assert.equal(mixedLate.tone, "warn")
+
+  const onTimeProgress = formatQuarterStepCondition({
+    total: 4,
+    selesai: 2,
+    selesaiTerlambat: 0,
+    belumSelesai: 2,
+    belumSelesaiTerlewat: 0,
+    tidakTerselesaikan: 0,
+    tidakTerlaporkan: 0,
+    summaryText: "2 selesai, 2 belum selesai",
+  })
+  assert.equal(onTimeProgress.text, "4 sasaran: 2 selesai, 2 belum selesai")
+  assert.equal(onTimeProgress.tone, "neutral")
+
+  const empty = formatQuarterStepCondition({
+    total: 0,
+    selesai: 0,
+    selesaiTerlambat: 0,
+    belumSelesai: 0,
+    belumSelesaiTerlewat: 0,
+    tidakTerselesaikan: 0,
+    tidakTerlaporkan: 0,
+    summaryText: "",
+  })
+  assert.equal(empty.text, "")
+  assert.equal(empty.tone, "neutral")
 })
 

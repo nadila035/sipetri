@@ -4,6 +4,7 @@ import type {
   MasterStrategicGoal,
 } from "../src/types/index.ts"
 import { parseSentAtTimestamp } from "../src/utils/organizations.ts"
+import { isLegacyPendingUnsubmittedRecord } from "../src/utils/periodRules.ts"
 import type { PersistedReportingState } from "./db.ts"
 
 const STATUS_WORKFLOW_RANK: Record<string, number> = {
@@ -195,6 +196,7 @@ export function mergeReportingStates(
 
   const mergedRecords = Array.from(recordMap.values())
     .filter((rec) => {
+      if (isLegacyPendingUnsubmittedRecord(rec)) return false
       const yMatch = (rec.period ?? "").match(/\b(\d{4})\b/)
       if (yMatch && !isNonAdmin && deletedYearsSet.has(yMatch[1])) return false
       if (yMatch && isNonAdmin && currentDeletedYears.has(yMatch[1])) return false

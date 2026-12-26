@@ -4246,8 +4246,21 @@ footer {
   margin-top: 3px;
   font-size: 11.5px;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.35;
+  color: #475569;
+  overflow-wrap: anywhere;
+}
+
+#root .app-shell .unit-step-condition-note.is-ok {
+  color: #14775f;
+}
+
+#root .app-shell .unit-step-condition-note.is-warn {
   color: #b4232e;
+}
+
+#root .app-shell .unit-step-condition-note.is-neutral {
+  color: #475569;
 }
 
 #root .app-shell .late-kpi-grid.is-three-cards {
@@ -10160,6 +10173,12 @@ footer {
   border-color: #9f1239;
 }
 
+#root .app-shell .admin-slot-gate-btn:focus-visible,
+#root .app-shell .admin-slot-gate-dismiss:focus-visible {
+  outline: 2px solid #881337;
+  outline-offset: 2px;
+}
+
 #root .app-shell .admin-slot-gate-dismiss {
   min-height: 32px;
   padding: 4px 10px;
@@ -10174,6 +10193,14 @@ footer {
 
 #root .app-shell .admin-slot-gate-dismiss:hover {
   background: #ffe4e6;
+}
+
+@media (max-width: 760px) {
+  #root .app-shell .admin-slot-gate-btn,
+  #root .app-shell .admin-slot-gate-dismiss {
+    min-height: 44px;
+    padding: 8px 14px;
+  }
 }
 
 
@@ -12962,6 +12989,12 @@ footer {
     right: 12px;
     left: 12px;
     max-width: none;
+  }
+}
+
+@media print {
+  #root .app-shell .notice.is-floating-toast {
+    display: none !important;
   }
 }
 

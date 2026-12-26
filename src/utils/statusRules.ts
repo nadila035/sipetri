@@ -864,6 +864,54 @@ export function summarizeQuarterRealCondition({
   }
 }
 
+export type QuarterStepConditionTone = "ok" | "warn" | "neutral"
+
+export function formatQuarterStepCondition(
+  breakdown: Pick<
+    QuarterConditionBreakdown,
+    | "total"
+    | "selesai"
+    | "selesaiTerlambat"
+    | "belumSelesai"
+    | "belumSelesaiTerlewat"
+    | "tidakTerselesaikan"
+    | "tidakTerlaporkan"
+    | "summaryText"
+  >,
+): { text: string; tone: QuarterStepConditionTone } {
+  if (!breakdown || breakdown.total <= 0) {
+    return { text: "", tone: "neutral" }
+  }
+  const hasProblem =
+    breakdown.selesaiTerlambat > 0 ||
+    breakdown.belumSelesaiTerlewat > 0 ||
+    breakdown.tidakTerselesaikan > 0 ||
+    breakdown.tidakTerlaporkan > 0
+
+  if (breakdown.selesai === breakdown.total) {
+    return {
+      text: `${breakdown.total} sasaran: semua selesai`,
+      tone: "ok",
+    }
+  }
+
+  const detail =
+    breakdown.summaryText ||
+    formatConditionParts({
+      selesai: breakdown.selesai,
+      selesaiTerlambat: breakdown.selesaiTerlambat,
+      belumSelesai: breakdown.belumSelesai,
+      belumSelesaiTerlewat: breakdown.belumSelesaiTerlewat,
+      tidakTerselesaikan: breakdown.tidakTerselesaikan,
+      tidakTerlaporkan: breakdown.tidakTerlaporkan,
+    })
+
+  return {
+    text: detail ? `${breakdown.total} sasaran: ${detail}` : `${breakdown.total} sasaran`,
+    tone: hasProblem ? "warn" : "neutral",
+  }
+}
+
 export type AggregatedSsConditionRow = SsConditionBreakdown & {
   unitCount: number
   completionPercent: number

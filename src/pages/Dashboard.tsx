@@ -8,8 +8,10 @@ import {
 } from "../utils/workflow"
 import {
   aggregateQuarterRealCondition,
+  formatQuarterStepCondition,
   realStatusCssTone,
   summarizeQuarterRealCondition,
+  type QuarterStepConditionTone,
 } from "../utils/statusRules"
 import { extractDashboardAnnualMetrics } from "../utils/drafts"
 import {
@@ -580,6 +582,7 @@ export function Dashboard({
     status: string
     displayStatus: string
     conditionNote: string
+    conditionTone: QuarterStepConditionTone
   }> = [
     {
       title: "Sasaran Kinerja",
@@ -589,6 +592,7 @@ export function Dashboard({
           ? "Sudah Dilaporkan"
           : formatStatusLabel(annualRawStatus),
       conditionNote: "",
+      conditionTone: "neutral",
     },
     ...quarters.map((q) => {
       const submitted = unitRecords.find(
@@ -654,26 +658,29 @@ export function Dashboard({
           : formatStatusLabel(rawStatus)
 
       const conditionRecord = submitted ?? draftRecord
-      const conditionNote = isClosedUnsubmitted
-        ? "Periode sudah tutup"
+      const conditionDisplay = isClosedUnsubmitted
+        ? { text: "Periode sudah tutup", tone: "warn" as QuarterStepConditionTone }
         : conditionRecord
-          ? summarizeQuarterRealCondition({
-              record: conditionRecord,
-              quarter: q,
-              year,
-              periods: data.periods,
-              strategicGoals: data.strategicGoals ?? [],
-              allRecords: data.records,
-              nowMs,
-            }).summaryText
-          : ""
+          ? formatQuarterStepCondition(
+              summarizeQuarterRealCondition({
+                record: conditionRecord,
+                quarter: q,
+                year,
+                periods: data.periods,
+                strategicGoals: data.strategicGoals ?? [],
+                allRecords: data.records,
+                nowMs,
+              }),
+            )
+          : { text: "", tone: "neutral" as QuarterStepConditionTone }
 
       return {
         title: `Triwulan ${q}`,
         quarterCode: q,
         status: rawStatus,
         displayStatus,
-        conditionNote,
+        conditionNote: conditionDisplay.text,
+        conditionTone: conditionDisplay.tone,
       }
     }),
   ]
@@ -1088,7 +1095,9 @@ export function Dashboard({
                     {document.title}
                   </strong>
                   {document.conditionNote && (
-                    <small className="unit-step-condition-note">
+                    <small
+                      className={`unit-step-condition-note is-${document.conditionTone}`}
+                    >
                       {document.conditionNote}
                     </small>
                   )}

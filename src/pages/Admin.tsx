@@ -56,6 +56,7 @@ import {
 import {
   clearUnvalidatedClosedRecords,
   closeOtherQuarterFlags,
+  isLegacyPendingUnsubmittedRecord,
   validateQuarterOpenRequest,
 } from "../utils/periodRules"
 import {
@@ -280,9 +281,12 @@ export function Admin({
   const qaCleanupBusyRef = useRef(false)
   const [periodGateAlert, setPeriodGateAlert] = useState<{
     slotKey: string
+    code: "concurrent_open" | "pending_validation"
     reason: string
-    activeQuarter: string
-    activeYear: string
+    activeQuarter?: string
+    activeYear?: string
+    pendingYear?: string
+    pendingQuarter?: string
   } | null>(null)
   const [masterExportOpen, setMasterExportOpen] = useState(false)
   const [selectedArchiveIds, setSelectedArchiveIds] = useState<string[]>([])
@@ -1529,24 +1533,39 @@ export function Admin({
         targetSlotKey: slotKey,
         nextPeriod: safeNextPeriod,
         periods: data.periods,
+        records: data.records,
         now: nowMs,
       })
       if (!gate.ok) {
-        setPeriodGateAlert({
-          slotKey,
-          reason: gate.reason,
-          activeQuarter: gate.activeQuarter,
-          activeYear: gate.activeYear,
-        })
+        setPeriodGateAlert(
+          gate.code === "concurrent_open"
+            ? {
+                slotKey,
+                code: gate.code,
+                reason: gate.reason,
+                activeQuarter: gate.activeQuarter,
+                activeYear: gate.activeYear,
+              }
+            : {
+                slotKey,
+                code: gate.code,
+                reason: gate.reason,
+                pendingYear: gate.targetYear,
+                pendingQuarter: gate.pendingQuarters[0],
+              },
+        )
         return notify(gate.reason, "error")
       }
     }
 
     setBusy(true)
     let gateError: {
+      code: "concurrent_open" | "pending_validation"
       reason: string
-      activeQuarter: string
-      activeYear: string
+      activeQuarter?: string
+      activeYear?: string
+      pendingYear?: string
+      pendingQuarter?: string
     } | null = null
     let syncedMessage = ""
     let saveResult: Awaited<ReturnType<typeof saveStateNow>> = { ok: false }
@@ -1564,14 +1583,24 @@ export function Admin({
             targetSlotKey: slotKey,
             nextPeriod: mergedSlot,
             periods: current.periods,
+            records: current.records,
             now: nowMs,
           })
           if (!liveGate.ok) {
-            gateError = {
-              reason: liveGate.reason,
-              activeQuarter: liveGate.activeQuarter,
-              activeYear: liveGate.activeYear,
-            }
+            gateError =
+              liveGate.code === "concurrent_open"
+                ? {
+                    code: liveGate.code,
+                    reason: liveGate.reason,
+                    activeQuarter: liveGate.activeQuarter,
+                    activeYear: liveGate.activeYear,
+                  }
+                : {
+                    code: liveGate.code,
+                    reason: liveGate.reason,
+                    pendingYear: liveGate.targetYear,
+                    pendingQuarter: liveGate.pendingQuarters[0],
+                  }
             return current
           }
         }
@@ -1593,8 +1622,7 @@ export function Admin({
               if (
                 rec.type === "Laporan Triwulan" &&
                 rec.period === periodLabel &&
-                Boolean(rec.unsubmittedClosed) &&
-                rec.status !== "Disetujui"
+                isLegacyPendingUnsubmittedRecord(rec)
               ) {
                 removedIds.push(rec.id)
               }
@@ -1606,12 +1634,12 @@ export function Admin({
             )
           } else {
             finalizedRecords = current.records.filter((rec) => {
-              const dropDraft =
+              const dropOnClose =
                 rec.type === "Laporan Triwulan" &&
                 rec.period === periodLabel &&
-                rec.status === "Draf"
-              if (dropDraft) removedIds.push(rec.id)
-              return !dropDraft
+                (rec.status === "Draf" || isLegacyPendingUnsubmittedRecord(rec))
+              if (dropOnClose) removedIds.push(rec.id)
+              return !dropOnClose
             })
           }
         }
@@ -1683,9 +1711,12 @@ export function Admin({
 
     if (gateError) {
       const ge = gateError as {
+        code: "concurrent_open" | "pending_validation"
         reason: string
-        activeQuarter: string
-        activeYear: string
+        activeQuarter?: string
+        activeYear?: string
+        pendingYear?: string
+        pendingQuarter?: string
       }
       setPeriodGateAlert({ slotKey, ...ge })
       notify(ge.reason, "error")
@@ -1875,23 +1906,38 @@ export function Admin({
         targetSlotKey: slotKey,
         nextPeriod,
         periods: data.periods,
+        records: data.records,
         now: nowMs,
       })
       if (!gate.ok) {
-        setPeriodGateAlert({
-          slotKey,
-          reason: gate.reason,
-          activeQuarter: gate.activeQuarter,
-          activeYear: gate.activeYear,
-        })
+        setPeriodGateAlert(
+          gate.code === "concurrent_open"
+            ? {
+                slotKey,
+                code: gate.code,
+                reason: gate.reason,
+                activeQuarter: gate.activeQuarter,
+                activeYear: gate.activeYear,
+              }
+            : {
+                slotKey,
+                code: gate.code,
+                reason: gate.reason,
+                pendingYear: gate.targetYear,
+                pendingQuarter: gate.pendingQuarters[0],
+              },
+        )
         return notify(gate.reason, "error")
       }
     }
     setBusy(true)
     let gateError: {
+      code: "concurrent_open" | "pending_validation"
       reason: string
-      activeQuarter: string
-      activeYear: string
+      activeQuarter?: string
+      activeYear?: string
+      pendingYear?: string
+      pendingQuarter?: string
     } | null = null
     let syncedMessage = ""
     let saveResult: Awaited<ReturnType<typeof saveStateNow>> = { ok: false }
@@ -1909,14 +1955,24 @@ export function Admin({
             targetSlotKey: slotKey,
             nextPeriod: mergedSlot,
             periods: current.periods,
+            records: current.records,
             now: nowMs,
           })
           if (!liveGate.ok) {
-            gateError = {
-              reason: liveGate.reason,
-              activeQuarter: liveGate.activeQuarter,
-              activeYear: liveGate.activeYear,
-            }
+            gateError =
+              liveGate.code === "concurrent_open"
+                ? {
+                    code: liveGate.code,
+                    reason: liveGate.reason,
+                    activeQuarter: liveGate.activeQuarter,
+                    activeYear: liveGate.activeYear,
+                  }
+                : {
+                    code: liveGate.code,
+                    reason: liveGate.reason,
+                    pendingYear: liveGate.targetYear,
+                    pendingQuarter: liveGate.pendingQuarters[0],
+                  }
             return current
           }
         }
@@ -1938,8 +1994,7 @@ export function Admin({
               if (
                 rec.type === "Laporan Triwulan" &&
                 rec.period === periodLabel &&
-                Boolean(rec.unsubmittedClosed) &&
-                rec.status !== "Disetujui"
+                isLegacyPendingUnsubmittedRecord(rec)
               ) {
                 removedIds.push(rec.id)
               }
@@ -1951,12 +2006,12 @@ export function Admin({
             )
           } else {
             finalizedRecords = current.records.filter((rec) => {
-              const dropDraft =
+              const dropOnClose =
                 rec.type === "Laporan Triwulan" &&
                 rec.period === periodLabel &&
-                rec.status === "Draf"
-              if (dropDraft) removedIds.push(rec.id)
-              return !dropDraft
+                (rec.status === "Draf" || isLegacyPendingUnsubmittedRecord(rec))
+              if (dropOnClose) removedIds.push(rec.id)
+              return !dropOnClose
             })
           }
         }
@@ -2028,9 +2083,12 @@ export function Admin({
 
     if (gateError) {
       const ge = gateError as {
+        code: "concurrent_open" | "pending_validation"
         reason: string
-        activeQuarter: string
-        activeYear: string
+        activeQuarter?: string
+        activeYear?: string
+        pendingYear?: string
+        pendingQuarter?: string
       }
       setPeriodGateAlert({ slotKey, ...ge })
       notify(ge.reason, "error")
@@ -2826,13 +2884,31 @@ export function Admin({
                 <span>{periodGateAlert.reason}</span>
               </div>
               <div className="admin-slot-gate-actions">
-                {periodGateAlert.activeYear !== periodYear && (
+                {periodGateAlert.code === "concurrent_open" &&
+                  periodGateAlert.activeYear &&
+                  periodGateAlert.activeYear !== periodYear && (
+                    <button
+                      type="button"
+                      className="admin-slot-gate-btn"
+                      onClick={() => selectPeriodYear(periodGateAlert.activeYear!)}
+                    >
+                      Lihat Tahun {periodGateAlert.activeYear}
+                    </button>
+                  )}
+                {periodGateAlert.code === "pending_validation" && onSelectMenu && (
                   <button
                     type="button"
                     className="admin-slot-gate-btn"
-                    onClick={() => selectPeriodYear(periodGateAlert.activeYear)}
+                    onClick={() => {
+                      pendingNavFilterRef.current = {
+                        year: periodGateAlert.pendingYear,
+                        quarter: periodGateAlert.pendingQuarter,
+                      }
+                      setPeriodGateAlert(null)
+                      onSelectMenu("Verifikasi Laporan Triwulan")
+                    }}
                   >
-                    Lihat Tahun {periodGateAlert.activeYear}
+                    Buka Verifikasi Laporan Triwulan
                   </button>
                 )}
                 <button
