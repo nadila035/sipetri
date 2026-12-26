@@ -19,11 +19,11 @@ Zona Waktu Sistem: **Asia/Jakarta (WIB, UTC+07:00)**
    - [2.6 Monitoring Keterlambatan, Arsip Eviden, & Cetak PDF/Excel](#26-monitoring-keterlambatan-arsip-eviden--cetak-pdfexcel)
    - [2.7 Panduan Khusus Akun Pimpinan (Rektor & Wakil Rektor I)](#27-panduan-khusus-akun-pimpinan-rektor--wakil-rektor-i)
 3. [Bagian II: Panduan Admin](#3-bagian-ii-panduan-admin)
-   - [3.1 Masuk Panel Admin & Dashboard Monitoring 75 Unit](#31-masuk-panel-admin--dashboard-monitoring-75-unit)
+   - [3.1 Masuk Panel Admin & Dashboard Monitoring 80 Unit](#31-masuk-panel-admin--dashboard-monitoring-80-unit)
    - [3.2 Mengelola Master Sasaran Strategis](#32-mengelola-master-sasaran-strategis)
    - [3.3 Mengatur Tahun, Periode, & Tenggat Waktu (Aturan 1 Triwulan Aktif)](#33-mengatur-tahun-periode--tenggat-waktu-aturan-1-triwulan-aktif)
    - [3.4 Verifikasi Sasaran Kinerja, Verifikasi Laporan Triwulan, & Batal Validasi](#34-verifikasi-sasaran-kinerja-verifikasi-laporan-triwulan--batal-validasi)
-   - [3.5 Siaran Pengingat 75 Unit & Status Baca Per Unit](#35-siaran-pengingat-75-unit--status-baca-per-unit)
+   - [3.5 Siaran Pengingat 80 Unit & Status Baca Per Unit](#35-siaran-pengingat-80-unit--status-baca-per-unit)
    - [3.6 Arsip Dokumen, Arsip Eviden, Draf Unit, & Unduh Rekap Master](#36-arsip-dokumen-arsip-eviden-draf-unit--unduh-rekap-master)
    - [3.7 Manajemen Akun Pengguna (Tambah, Ubah, Reset Sandi, Hapus) & Log Audit](#37-manajemen-akun-pengguna-tambah-ubah-reset-sandi-hapus--log-audit)
    - [3.8 Integrasi API Realtime untuk Manajemen Risiko & BPTI](#38-integrasi-api-realtime-untuk-manajemen-risiko--bpti)
@@ -33,13 +33,13 @@ Zona Waktu Sistem: **Asia/Jakarta (WIB, UTC+07:00)**
 
 ## 1. Gambaran Umum Sistem & Peran Pengguna
 
-SIPETRI (Sistem Pelaporan Triwulan) adalah aplikasi pelaporan kinerja resmi Institut Teknologi PLN yang menghubungkan 75 unit pelapor (Pimpinan, Fakultas/Sekolah, Program Studi, Biro, Pusat, dan Lembaga) dengan Admin verifikator secara terpusat berbasis server database PostgreSQL.
+SIPETRI (Sistem Pelaporan Triwulan) adalah aplikasi pelaporan kinerja resmi Institut Teknologi PLN yang menghubungkan 80 unit pelapor (Pimpinan, Fakultas/Sekolah, Program Studi, Laboratorium, Biro, Pusat, dan Lembaga) dengan Admin verifikator secara terpusat berbasis server database PostgreSQL.
 
 | Peran | Ruang Lingkup Hak Akses |
 | :--- | :--- |
 | **Unit Pelapor (`staff`)** | Mengelola Sasaran Kinerja Tahunan (RKA) dan Laporan Realisasi Triwulan I-IV untuk unit kerjanya sendiri, mengunggah atau menautkan bukti eviden, memantau Monitoring Keterlambatan, mencetak PDF/Excel, serta mengganti kata sandi secara mandiri. |
-| **Pimpinan (`pimpinan`)** | Memiliki seluruh fitur Unit Pelapor untuk unitnya sendiri sekaligus tab **Pantauan Unit Naungan** (mode baca-saja). **Rektor** melihat seluruh 75 unit pelapor; **WR I** melihat 10 unit di bawah koordinasinya (`LPPM`, `PKA`, `Perpustakaan`, `BAA`, `BPAK`, `BPP`, `BPM`, `BPUB`, `BKAN`, `BKAI`). |
-| **Admin (`admin`)** | Mengelola Master Sasaran Strategis, membuka/mengunci Periode & Tenggat Waktu, memverifikasi dokumen unit (baca-saja, tanpa tombol edit data unit), memberi catatan revisi per baris, melakukan Batal Validasi, menyiarkan pengingat ke 75 unit, mengelola Arsip Dokumen/Eviden/Draf, mengelola seluruh akun pengguna (termasuk buat/hapus/reset sandi), memantau Log Audit, dan mengatur Integrasi API. |
+| **Pimpinan (`pimpinan`)** | Memiliki seluruh fitur Unit Pelapor untuk unitnya sendiri sekaligus tab **Pantauan Unit Naungan** (mode baca-saja) bagi pimpinan yang memiliki unit bawahan. **Rektor** melihat seluruh 80 unit pelapor (79 unit bawahan ditambah unit Rektor sendiri); **WR I** melihat 10 unit di bawah koordinasinya (`LPPM`, `PKA`, `Perpustakaan`, `BAA`, `BPAK`, `BPP`, `BPM`, `BPUB`, `BKAN`, `BKAI`). |
+| **Admin (`admin`)** | Mengelola Master Sasaran Strategis, membuka/mengunci Periode & Tenggat Waktu, memverifikasi dokumen unit (baca-saja, tanpa tombol edit data unit), memberi catatan revisi per baris, melakukan Batal Validasi, menyiarkan pengingat ke 80 unit, mengelola Arsip Dokumen/Eviden/Draf, mengelola seluruh akun pengguna (termasuk buat/hapus/reset sandi), memantau Log Audit, dan mengatur Integrasi API. |
 
 ---
 
@@ -47,7 +47,7 @@ SIPETRI (Sistem Pelaporan Triwulan) adalah aplikasi pelaporan kinerja resmi Inst
 
 ### 2.1 Masuk Sistem, URL Menu, & Ganti Kata Sandi Mandiri
 
-1. Buka halaman utama Portal SIPETRI. Untuk melihat daftar 75 unit pelapor, klik **Daftar 75 Unit** dan gunakan kolom pencarian direktori.
+1. Buka halaman utama Portal SIPETRI. Untuk melihat daftar 80 unit pelapor, klik **Daftar 80 Unit** dan gunakan kolom pencarian direktori.
 2. Klik tombol **Masuk Aplikasi** (URL berubah ke `/login`).
 3. Masukkan **Username Akun / Kode Unit** (huruf kecil tanpa spasi, contoh: `bpti`, `bpk`, `baum`, `s1-ti`, `wr1`, `rektor`) dan **Kata Sandi**, lalu klik **Masuk**.
 4. Setelah berhasil masuk, URL peramban otomatis mengikuti menu aktif (`/dashboard`, `/sasaran-kinerja`, `/laporan-triwulan`, `/monitoring-keterlambatan`, `/riwayat`) sehingga tombol kembali/maju peramban berfungsi normal.
@@ -143,7 +143,7 @@ Dashboard menampilkan ringkasan kinerja **khusus untuk Tahun aktif** (data dan d
 ### 2.7 Panduan Khusus Akun Pimpinan (Rektor & Wakil Rektor I)
 
 - Pada Dashboard, Pimpinan memiliki tab **Kinerja Saya** (untuk melaporkan kinerja unit pimpinan sendiri) dan **Pantauan Unit Naungan** (mode baca-saja untuk memantau kepatuhan unit di bawah koordinasinya).
-- **Rektor** dapat melihat grafik status pelaporan dan matriks seluruh 75 unit kerja ITPLN.
+- **Rektor** dapat melihat grafik status pelaporan dan matriks seluruh 80 unit kerja ITPLN (79 unit bawahan ditambah unit Rektor sendiri).
 - **Wakil Rektor I (WR I)** hanya melihat 10 unit kerja di bawah koordinasinya (`LPPM`, `PKA`, `Perpustakaan`, `BAA`, `BPAK`, `BPP`, `BPM`, `BPUB`, `BKAN`, `BKAI`).
 - Pada level Fakultas/Direktorat, pelaporan triwulan dilaksanakan di tingkat Program Studi/Kaprodi (penyesuaian struktur kompilasi Dekan/Direktur mengikuti kesepakatan pimpinan).
 
@@ -151,11 +151,11 @@ Dashboard menampilkan ringkasan kinerja **khusus untuk Tahun aktif** (data dan d
 
 ## 3. Bagian II: Panduan Admin
 
-### 3.1 Masuk Panel Admin & Dashboard Monitoring 75 Unit
+### 3.1 Masuk Panel Admin & Dashboard Monitoring 80 Unit
 
 1. Masuk pada halaman `/login` menggunakan username `admin` dan kata sandi Admin.
 2. Pada **Dashboard Monitoring** (`/admin`), pantau 4 KPI utama yang disaring ketat per Tahun:
-   - **Cakupan Pelaporan Unit** (`X / 75` unit melapor pada triwulan terpilih).
+   - **Cakupan Pelaporan Unit** (`X / 80` unit melapor pada triwulan terpilih).
    - **Antrean Verifikasi** (dokumen SK & TW berstatus `Menunggu`).
    - **Dokumen Sudah Sesuai**.
    - **Revisi & Tidak Terselesaikan**.
@@ -176,7 +176,7 @@ Dashboard menampilkan ringkasan kinerja **khusus untuk Tahun aktif** (data dan d
 3. **Aturan Tunggal Pembukaan Triwulan:**
    - Sistem hanya mengizinkan **1 periode Triwulan aktif dibuka** dalam satu waktu.
    - Untuk berpindah dari TW I ke TW II: matikan sakelar **Triwulan I** terlebih dahulu, lalu nyalakan sakelar **Triwulan II**.
-   - Membuka TW II tidak akan membuat 75 dokumen `Menunggu` palsu; seluruh unit berstatus awal **Belum Melapor** dan dokumen hanya dibuat saat unit mulai mengisi.
+   - Membuka TW II tidak akan membuat 80 dokumen `Menunggu` palsu; seluruh unit berstatus awal **Belum Melapor** dan dokumen hanya dibuat saat unit mulai mengisi.
 4. **Mengatur Tanggal Mulai & Tenggat:**
    - Isi **Mulai Pengisian (00:00 WIB)** dan **Tenggat Waktu (23:59 WIB)** lalu klik **Simpan Jadwal**.
    - Gunakan **Tampilkan di Unit** untuk mengarahkan tampilan utama beranda unit, atau **Reset Jadwal** untuk mengosongkan tanggal dan mengunci kembali slot.
@@ -193,12 +193,12 @@ Dashboard menampilkan ringkasan kinerja **khusus untuk Tahun aktif** (data dan d
    - Isi alasan pembatalan (opsional) lalu klik **Ya, Batalkan Validasi**.
    - Status dokumen langsung kembali dari `Sudah Sesuai` menjadi `Revisi`, formulir unit otomatis terbuka kembali (walau periode sudah tutup), 1 notifikasi terkirim ke unit terkait, dan peristiwa dicatat ke Log Audit.
 
-### 3.5 Siaran Pengingat 75 Unit & Status Baca Per Unit
+### 3.5 Siaran Pengingat 80 Unit & Status Baca Per Unit
 
 1. Klik tombol siaran pengingat di bilah atas Admin.
-2. Pilih penerima (`Semua Unit (75 Unit Pelapor)`, `Unit Belum Melapor`, `Unit Status Revisi`, atau `Pilih Unit Tertentu`), prioritas (`Mendesak`, `Penting`, `Informasi Umum`), pintasan menu, dan batas berlaku (opsional).
+2. Pilih penerima (`Semua Unit (80 Unit Pelapor)`, `Unit Belum Melapor`, `Unit Status Revisi`, atau `Pilih Unit Tertentu`), prioritas (`Mendesak`, `Penting`, `Informasi Umum`), pintasan menu, dan batas berlaku (opsional).
 3. Klik **Kirim Pengingat Realtime**.
-4. Pantau progres baca di daftar riwayat siaran (`X/75 unit membaca`). Pelacakan baca disimpan terpisah per unit di server sehingga 1 unit yang menandai dibaca tidak akan mengubah status baca 74 unit lainnya.
+4. Pantau progres baca di daftar riwayat siaran (`X/80 unit membaca`). Pelacakan baca disimpan terpisah per unit di server sehingga 1 unit yang menandai dibaca tidak akan mengubah status baca 79 unit lainnya.
 
 ### 3.6 Arsip Dokumen, Arsip Eviden, Draf Unit, & Unduh Rekap Master
 

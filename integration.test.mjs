@@ -28,6 +28,7 @@ import {
   resolveRequestUrl,
 } from "./server/middleware/http.ts"
 import { createApiApp } from "./server/app.ts"
+import { seedDefaultUsers } from "./server/db.ts"
 
 test("API key generator produces sip_live_ key, SHA-256 hash, and fail-closed verification", () => {
   const generated = generateIntegrationApiKey()
@@ -558,7 +559,7 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
       return { rows: [], rowCount: 0 }
     }
     if (q.includes("SELECT key FROM sipetri_app_meta WHERE key IN")) {
-      const matched = ["users_seeded_v1", "users_seeded_v2"]
+      const matched = ["users_seeded_v1", "users_seeded_v2", "users_seeded_v3"]
         .filter((k) => metaTable.has(k))
         .map((key) => ({ key }))
       return { rows: matched, rowCount: matched.length }
@@ -573,6 +574,7 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
       } else {
         if (q.includes("users_seeded_v1")) metaTable.set("users_seeded_v1", { seeded: true })
         if (q.includes("users_seeded_v2")) metaTable.set("users_seeded_v2", { seeded: true })
+        if (q.includes("users_seeded_v3")) metaTable.set("users_seeded_v3", { seeded: true })
       }
       return { rows: [], rowCount: 1 }
     }
@@ -625,6 +627,41 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
       return { rows: inserted, rowCount: inserted.length }
     }
     if (q.startsWith("UPDATE sipetri_users AS u SET") && q.includes("FROM UNNEST")) {
+      if (params.length === 8) {
+        const [
+          usernames,
+          roles,
+          displayNames,
+          tiers,
+          tierLabels,
+          positionTitles,
+          hierarchyPaths,
+          monitoredSubUnitsList,
+        ] = params
+        let updated = 0
+        for (let i = 0; i < usernames.length; i += 1) {
+          const key = String(usernames[i]).toLowerCase()
+          const row = usersTable.get(key)
+          if (!row || row.is_custom) continue
+          const roleChanged = row.role !== roles[i]
+          row.role = roles[i]
+          if (roleChanged || !row.display_name) row.display_name = displayNames[i]
+          row.tier = tiers[i]
+          if (!row.tier_label) row.tier_label = tierLabels[i]
+          if (!row.position_title) row.position_title = positionTitles[i]
+          if (!Array.isArray(row.hierarchy_path) || row.hierarchy_path.length === 0) {
+            row.hierarchy_path = JSON.parse(hierarchyPaths[i])
+          }
+          row.monitored_sub_units = JSON.parse(monitoredSubUnitsList[i])
+          if (roleChanged) row.token_version = Number(row.token_version ?? 1) + 1
+          row.updated_at = new Date()
+          updated += 1
+        }
+        return { rows: [], rowCount: updated }
+      }
+      return { rows: [], rowCount: 0 }
+    }
+    if (q.startsWith("UPDATE sipetri_annual_targets") && q.includes("SET is_leader = TRUE")) {
       return { rows: [], rowCount: 0 }
     }
     if (q.startsWith("INSERT INTO sipetri_users")) {
@@ -2234,4 +2271,196 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
     await new Promise((resolve) => server.close(resolve))
     await app.close()
   }
+})
+
+test("seedDefaultUsers v3 seeds 82 accounts cleanly on fresh DB and upgrades v2 DB idempotently without overwriting passwords", async () => {
+  const cfg = loadServerConfig({
+    NODE_ENV: "test",
+    DEFAULT_USER_PASSWORD: "seed-test-unit-pw",
+    ADMIN_PASSWORD: "seed-test-admin-pw",
+  })
+
+  function createSeedTestPool() {
+    const meta = new Map()
+    const users = new Map()
+    const annualTargets = [
+      { unit_code: "SPI", is_leader: false },
+      { unit_code: "PJM", is_leader: false },
+      { unit_code: "Perpustakaan", is_leader: false },
+      { unit_code: "BAUM", is_leader: false },
+    ]
+    const pool = {
+      meta,
+      users,
+      annualTargets,
+      async query(sql, params = []) {
+        const q = String(sql).replace(/\s+/g, " ").trim()
+        if (q.includes("SELECT key FROM sipetri_app_meta WHERE key IN")) {
+          const rows = ["users_seeded_v1", "users_seeded_v2", "users_seeded_v3"]
+            .filter((k) => meta.has(k))
+            .map((key) => ({ key }))
+          return { rows, rowCount: rows.length }
+        }
+        if (q.startsWith("INSERT INTO sipetri_app_meta")) {
+          if (q.includes("users_seeded_v1")) meta.set("users_seeded_v1", true)
+          if (q.includes("users_seeded_v2")) meta.set("users_seeded_v2", true)
+          if (q.includes("users_seeded_v3")) meta.set("users_seeded_v3", true)
+          return { rows: [], rowCount: 1 }
+        }
+        if (q.startsWith("INSERT INTO sipetri_users") && q.includes("FROM UNNEST")) {
+          const [
+            usernames,
+            passwordHashes,
+            roles,
+            displayNames,
+            parentUnits,
+            subUnits,
+            unitCodes,
+            tiers,
+            tierLabels,
+            positionTitles,
+            hierarchyPaths,
+            monitoredLists,
+          ] = params
+          let inserted = 0
+          for (let i = 0; i < usernames.length; i += 1) {
+            const key = String(usernames[i]).toLowerCase()
+            if (users.has(key)) continue
+            users.set(key, {
+              username: key,
+              password_hash: passwordHashes[i],
+              role: roles[i],
+              display_name: displayNames[i],
+              parent_unit: parentUnits[i],
+              sub_unit: subUnits[i],
+              unit_code: unitCodes[i],
+              tier: tiers[i],
+              tier_label: tierLabels[i],
+              position_title: positionTitles[i],
+              hierarchy_path: JSON.parse(hierarchyPaths[i]),
+              monitored_sub_units: JSON.parse(monitoredLists[i]),
+              is_custom: false,
+              active: true,
+              token_version: 1,
+            })
+            inserted += 1
+          }
+          return { rows: [], rowCount: inserted }
+        }
+        if (q.startsWith("UPDATE sipetri_users AS u SET") && q.includes("FROM UNNEST") && params.length === 8) {
+          const [
+            usernames,
+            roles,
+            displayNames,
+            tiers,
+            tierLabels,
+            positionTitles,
+            hierarchyPaths,
+            monitoredLists,
+          ] = params
+          let updated = 0
+          for (let i = 0; i < usernames.length; i += 1) {
+            const key = String(usernames[i]).toLowerCase()
+            const row = users.get(key)
+            if (!row || row.is_custom) continue
+            const roleChanged = row.role !== roles[i]
+            row.role = roles[i]
+            if (roleChanged || !row.display_name) row.display_name = displayNames[i]
+            row.tier = tiers[i]
+            if (!row.tier_label) row.tier_label = tierLabels[i]
+            if (!row.position_title) row.position_title = positionTitles[i]
+            if (!Array.isArray(row.hierarchy_path) || row.hierarchy_path.length === 0) {
+              row.hierarchy_path = JSON.parse(hierarchyPaths[i])
+            }
+            row.monitored_sub_units = JSON.parse(monitoredLists[i])
+            if (roleChanged) row.token_version += 1
+            updated += 1
+          }
+          return { rows: [], rowCount: updated }
+        }
+        if (q.startsWith("UPDATE sipetri_annual_targets") && q.includes("SET is_leader = TRUE")) {
+          let changed = 0
+          for (const t of annualTargets) {
+            if (["spi", "pjm", "perpustakaan"].includes(t.unit_code.toLowerCase()) && !t.is_leader) {
+              t.is_leader = true
+              changed += 1
+            }
+          }
+          return { rows: [], rowCount: changed }
+        }
+        return { rows: [], rowCount: 0 }
+      },
+    }
+    return pool
+  }
+
+  // Case 1: Fresh DB seeds 82 accounts (2 Admin + 23 pimpinan + 57 staff) and is idempotent on repeat
+  const freshPool = createSeedTestPool()
+  await seedDefaultUsers(freshPool, cfg)
+  assert.equal(freshPool.users.size, 82)
+  const freshValues = Array.from(freshPool.users.values())
+  assert.equal(freshValues.filter((u) => u.role === "admin").length, 2)
+  assert.equal(freshValues.filter((u) => u.role === "pimpinan").length, 23)
+  assert.equal(freshValues.filter((u) => u.role === "staff").length, 57)
+  assert.equal(freshPool.meta.has("users_seeded_v3"), true)
+  assert.equal(freshPool.users.get("rektor").monitored_sub_units.length, 79)
+  assert.equal(freshPool.users.get("spi").role, "pimpinan")
+  assert.equal(freshPool.users.get("pjm").role, "pimpinan")
+  assert.equal(freshPool.users.get("perpustakaan").role, "pimpinan")
+  assert.ok(freshPool.users.has("lab-fket"))
+  assert.ok(freshPool.users.has("lab-svk"))
+
+  // Repeat call must be a no-op
+  const spiHashBeforeRepeat = freshPool.users.get("spi").password_hash
+  await seedDefaultUsers(freshPool, cfg)
+  assert.equal(freshPool.users.size, 82)
+  assert.equal(freshPool.users.get("spi").password_hash, spiHashBeforeRepeat)
+
+  // Case 2: Upgrade from existing users_seeded_v2 DB (77 accounts, SPI/PJM/Perpustakaan as staff, custom hashes)
+  const v2Pool = createSeedTestPool()
+  await seedDefaultUsers(v2Pool, cfg)
+  // Simulate pre-v3 state: remove the 5 labs, revert SPI/PJM/Perpustakaan to staff with custom hashes, remove v3 marker
+  for (const labUser of ["lab-fket", "lab-ftbe", "lab-ftik", "lab-ften", "lab-svk"]) {
+    v2Pool.users.delete(labUser)
+  }
+  for (const [uname, oldName] of [
+    ["spi", "SPI"],
+    ["pjm", "PJM"],
+    ["perpustakaan", "Perpustakaan"],
+  ]) {
+    const row = v2Pool.users.get(uname)
+    row.role = "staff"
+    row.display_name = oldName
+    row.password_hash = `custom-preserved-hash-${uname}`
+    row.token_version = 3
+  }
+  v2Pool.users.get("admin").password_hash = "custom-preserved-admin-hash"
+  v2Pool.meta.delete("users_seeded_v3")
+  assert.equal(v2Pool.users.size, 77)
+
+  await seedDefaultUsers(v2Pool, cfg)
+  assert.equal(v2Pool.users.size, 82)
+  assert.equal(v2Pool.meta.has("users_seeded_v3"), true)
+  assert.equal(v2Pool.users.get("admin").password_hash, "custom-preserved-admin-hash")
+  for (const [uname, expectedName] of [
+    ["spi", "Kepala SPI"],
+    ["pjm", "Direktur PJM"],
+    ["perpustakaan", "Kepala Perpustakaan"],
+  ]) {
+    const row = v2Pool.users.get(uname)
+    assert.equal(row.role, "pimpinan")
+    assert.equal(row.display_name, expectedName)
+    assert.equal(row.password_hash, `custom-preserved-hash-${uname}`)
+    assert.equal(row.token_version, 4)
+  }
+  assert.equal(v2Pool.users.get("rektor").monitored_sub_units.length, 79)
+  assert.equal(v2Pool.annualTargets.find((t) => t.unit_code === "SPI").is_leader, true)
+  assert.equal(v2Pool.annualTargets.find((t) => t.unit_code === "PJM").is_leader, true)
+  assert.equal(v2Pool.annualTargets.find((t) => t.unit_code === "Perpustakaan").is_leader, true)
+  assert.equal(v2Pool.annualTargets.find((t) => t.unit_code === "BAUM").is_leader, false)
+
+  // Repeat upgrade call must be a complete no-op
+  await seedDefaultUsers(v2Pool, cfg)
+  assert.equal(v2Pool.users.size, 82)
+  assert.equal(v2Pool.users.get("spi").token_version, 4)
 })

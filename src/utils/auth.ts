@@ -146,9 +146,16 @@ export function resolveUnitAccountByCode(
   return UNIT_ACCOUNT_BY_USERNAME.get(cleaned) ?? null
 }
 
-export function getRoleDisplayLabel(role: AuthSession["role"]): string {
+export function getRoleDisplayLabel(
+  role: AuthSession["role"],
+  hasSubordinates = true,
+): string {
   if (role === "admin") return "Admin"
-  if (role === "pimpinan") return "Pimpinan / Induk Unit (Isi & Pantau Bawahan)"
+  if (role === "pimpinan") {
+    return hasSubordinates
+      ? "Pimpinan / Induk Unit (Isi & Pantau Bawahan)"
+      : "Pimpinan Unit Mandiri"
+  }
   return "Unit Kerja / Pelaksana"
 }
 

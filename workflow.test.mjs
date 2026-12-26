@@ -1021,7 +1021,7 @@ test("Master Recap .xlsx and Unit Package .zip builders produce valid PKZIP cont
   assert.equal(xlsxBytes[2], 0x03)
   assert.equal(xlsxBytes[3], 0x04)
   const xlsxText = new TextDecoder().decode(xlsxBytes)
-  assert.ok(xlsxText.includes("Ringkasan 75 Unit"))
+  assert.ok(xlsxText.includes("Ringkasan 80 Unit"))
   assert.ok(xlsxText.includes("Daftar Dokumen"))
   assert.ok(xlsxText.includes("Rincian Triwulan"))
   assert.ok(xlsxText.includes("Rincian Sasaran RKA"))
@@ -1654,9 +1654,22 @@ test("Sidebar profile labels, role subtitles, and avatar initials are clean acro
   assert.equal(getSessionRoleSubtitle(prpAuth.session), "Pimpinan Unit")
   assert.equal(getUserInitials(prpAuth.session), "PR")
 
-  assert.equal(spiAuth.session.displayName, "SPI")
-  assert.equal(getSessionRoleSubtitle(spiAuth.session), "Unit Pelapor")
+  assert.equal(spiAuth.session.role, "pimpinan")
+  assert.equal(spiAuth.session.displayName, "Kepala SPI")
+  assert.equal(getSessionRoleSubtitle(spiAuth.session), "Pimpinan Unit")
   assert.equal(getUserInitials(spiAuth.session), "SP")
+
+  const pjmAuth = authenticateCredentials("pjm", "sipetri2026")
+  const perpusAuth = authenticateCredentials("perpustakaan", "sipetri2026")
+  assert.ok(pjmAuth.ok && perpusAuth.ok)
+  if (pjmAuth.ok && perpusAuth.ok) {
+    assert.equal(pjmAuth.session.role, "pimpinan")
+    assert.equal(pjmAuth.session.displayName, "Direktur PJM")
+    assert.equal(getSessionRoleSubtitle(pjmAuth.session), "Pimpinan Unit")
+    assert.equal(perpusAuth.session.role, "pimpinan")
+    assert.equal(perpusAuth.session.displayName, "Kepala Perpustakaan")
+    assert.equal(getSessionRoleSubtitle(perpusAuth.session), "Pimpinan Unit")
+  }
 
   assert.equal(tiAuth.session.displayName, "PRODI S1-TI")
   assert.equal(getSessionRoleSubtitle(tiAuth.session), "Unit Pelapor")
@@ -1835,7 +1848,7 @@ test("Pimpinan late monitoring scopes own and submitted subordinate units withou
   assert.equal(ftenGroups.length, 1)
   assert.deepEqual(
     ftenGroups[0].options.map((o) => o.value),
-    ["unit:PRODI S1-TI", "unit:PRODI S1-SI", "unit:PRODI S1-SD"],
+    ["unit:PRODI S1-TI", "unit:PRODI S1-SI", "unit:PRODI S1-SD", "unit:LAB FTEN"],
   )
 
   const rektorGroups = getGroupedMonitoredUnitOptions(
@@ -1849,7 +1862,8 @@ test("Pimpinan late monitoring scopes own and submitted subordinate units withou
   const ftenSubGroup = rektorGroups.find((g) => g.label === "FTEN")
   assert.ok(
     ftenSubGroup?.options.some((o) => o.value === "scope:FTEN") &&
-      ftenSubGroup?.options.some((o) => o.value === "unit:PRODI S1-TI"),
+      ftenSubGroup?.options.some((o) => o.value === "unit:PRODI S1-TI") &&
+      ftenSubGroup?.options.some((o) => o.value === "unit:LAB FTEN"),
   )
 })
 
@@ -3398,7 +3412,7 @@ test("Revisi Final 12/10/2026: A2/A3 single active TW & validation gate, B4-B6 c
   assert.equal(fketOverall.capaianPercent, 90)
   assert.equal(fketOverall.totalSasaran, 2)
 
-  // C3: Rektor sees all 75 reporting units across institutional Induks; WR I sees ONLY WR I coordinated units
+  // C3: Rektor sees all 80 reporting units across institutional Induks; WR I sees ONLY WR I coordinated units
   const rektorChart = computeIndukReportingSummaries({
     records: allValidatedRecords,
     year: "2026",
@@ -3411,7 +3425,7 @@ test("Revisi Final 12/10/2026: A2/A3 single active TW & validation gate, B4-B6 c
     quarter: "I",
     leaderUnitId: "WR I",
   })
-  assert.equal(rektorChart.totalExpected, 75)
+  assert.equal(rektorChart.totalExpected, 80)
   assert.ok(wr1Chart.totalExpected > 0 && wr1Chart.totalExpected < 20)
   assert.ok(wr1Chart.summaries.some((s) => s.key === "Perpustakaan"))
   assert.equal(wr1Chart.summaries.some((s) => s.key === "FTEN"), false)
@@ -3824,7 +3838,7 @@ test("P0-P3 & Revisi 1-3: tombstones, negative percent rejection, per-unit read 
   })
   assert.equal(cond.summaryText, "1 selesai, 3 belum selesai")
 
-  // Revisi 3: WR I sees strictly 10 units; Rektor sees all 75 units
+  // Revisi 3: WR I sees strictly 10 units; Rektor sees all 80 units
   const wr1Chart = computeIndukReportingSummaries({
     records: [],
     year: "2026",
@@ -3838,7 +3852,7 @@ test("P0-P3 & Revisi 1-3: tombstones, negative percent rejection, per-unit read 
     leaderUnitId: "Rektor",
   })
   assert.equal(wr1Chart.totalExpected, 10)
-  assert.equal(rektorChart.totalExpected, 75)
+  assert.equal(rektorChart.totalExpected, 80)
 
   // P1.7: URL route round-trip for staff and admin menus
   assert.equal(menuToUrlPath("Isi Laporan Triwulan", "staff"), "/laporan-triwulan")

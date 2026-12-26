@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { unitOptions, reportingUnits, resolveOrganization, matchesOrganization, parseSentAtTimestamp, reportingCoverage, getDescendantUnitIds, getUniqueUnitFilterGroups, getValidParentUnitOptions, syncDynamicOrganizationNodes } from "./src/utils/organizations.ts"
+import { ORGANIZATION_NODES, unitOptions, reportingUnits, resolveOrganization, matchesOrganization, parseSentAtTimestamp, reportingCoverage, getDescendantUnitIds, getUniqueUnitFilterGroups, getValidParentUnitOptions, hasSubordinateUnits, isLeaderUnit, syncDynamicOrganizationNodes } from "./src/utils/organizations.ts"
 import { computeLeaderMonitoringSummary, buildLeaderMonitoringCsv } from "./src/utils/leaderMonitor.ts"
 
 const record = (unit, overrides = {}) => ({ id: unit, unit, type: "Laporan Triwulan", period: "Triwulan I · 2026", sentAt: "11/11/2026, 10.00.00", status: "Menunggu", items: [], ...overrides })
@@ -13,7 +13,17 @@ test("getUniqueUnitFilterGroups has zero duplicates, valid parents exclude leave
   assert.equal(flatIds.filter((id) => id === "PJM").length, 1)
   assert.equal(flatIds.filter((id) => id === "Perpustakaan").length, 1)
 
+  const flatOptions = groups.flatMap((g) => g.options)
+  for (const leafLeaderId of ["SPI", "PJM", "Perpustakaan"]) {
+    assert.equal(isLeaderUnit(leafLeaderId), true)
+    assert.equal(hasSubordinateUnits(leafLeaderId), false)
+    const opt = flatOptions.find((o) => o.value === leafLeaderId)
+    assert.ok(opt)
+    assert.equal(opt.label.includes("Semua Subunit"), false)
+  }
+
   const parentIds = getValidParentUnitOptions().map((n) => n.id)
+  assert.equal(parentIds.length, 20)
   assert.equal(parentIds.includes("SPI"), false)
   assert.equal(parentIds.includes("PJM"), false)
   assert.equal(parentIds.includes("Perpustakaan"), false)
@@ -30,20 +40,43 @@ test("getUniqueUnitFilterGroups has zero duplicates, valid parents exclude leave
         active: true,
       },
     ])
-    assert.equal(reportingUnits.length, 76)
+    assert.equal(reportingUnits.length, 81)
     assert.equal(getDescendantUnitIds("PMA").includes("UNIT-DYN-QA"), true)
     assert.equal(getDescendantUnitIds("Rektor").includes("UNIT-DYN-QA"), true)
     assert.equal(resolveOrganization(record("UNIT-DYN-QA")).parentUnit, "PMA")
   } finally {
     syncDynamicOrganizationNodes([])
-    assert.equal(reportingUnits.length, 75)
+    assert.equal(reportingUnits.length, 80)
   }
 })
 
-test("master contains 23 parents and 75 unique reporters", () => {
+test("master contains 80 unique reporters (5 tier-1, 18 tier-2, 57 tier-3), 23 leaders, and 5 laboratories", () => {
   assert.equal(Object.keys(unitOptions).length, 23)
-  assert.equal(reportingUnits.length, 75)
-  assert.equal(new Set(reportingUnits.map(row => row.subUnit)).size, 75)
+  assert.equal(ORGANIZATION_NODES.length, 80)
+  assert.equal(reportingUnits.length, 80)
+  assert.equal(new Set(reportingUnits.map(row => row.subUnit)).size, 80)
+  assert.equal(ORGANIZATION_NODES.filter(n => n.tier === 1).length, 5)
+  assert.equal(ORGANIZATION_NODES.filter(n => n.tier === 2).length, 18)
+  assert.equal(ORGANIZATION_NODES.filter(n => n.tier === 3).length, 57)
+  assert.equal(reportingUnits.filter(u => u.isLeader).length, 23)
+  assert.equal(reportingUnits.filter(u => !u.isLeader).length, 57)
+  assert.equal(getDescendantUnitIds("Rektor").length, 79)
+
+  // Verify all 5 laboratories exist under their exact parents and SPS has no laboratory
+  const expectedLabs = [
+    ["LAB FKET", "FKET"],
+    ["LAB FTBE", "FTBE"],
+    ["LAB FTIK", "FTIK"],
+    ["LAB FTEN", "FTEN"],
+    ["LAB SVK", "SVK"],
+  ]
+  for (const [labId, parentId] of expectedLabs) {
+    assert.equal(resolveOrganization(record(labId))?.parentUnit, parentId)
+    assert.equal(getDescendantUnitIds(parentId).includes(labId), true)
+    assert.equal(getDescendantUnitIds("Rektor").includes(labId), true)
+  }
+  assert.equal(getDescendantUnitIds("SPS").some((id) => id.startsWith("LAB")), false)
+
   assert.equal(resolveOrganization(record("PJM")).parentUnit, "Rektor")
   assert.equal(resolveOrganization(record("BAUM")).parentUnit, "Rektorat")
   assert.equal(resolveOrganization(record("Unknown")), undefined)
@@ -52,9 +85,9 @@ test("master contains 23 parents and 75 unique reporters", () => {
 
 test("coverage includes missing reporters, isolates periods and excludes unknown/annual documents", () => {
   const result = reportingCoverage([record("BAUM"), record("Unknown"), record("PJM", { type: "Sasaran Kinerja" }), record("SPI", { period: "Triwulan II · 2026" }), record("FKET", { period: "Triwulan I · 2025" })], "2026", "I")
-  assert.equal(result.expected, 75)
+  assert.equal(result.expected, 80)
   assert.equal(result.submitted, 1)
-  assert.equal(result.missing, 74)
+  assert.equal(result.missing, 79)
   assert.equal(result.unmapped, 1)
   assert.equal(result.rows.find(row => row.subUnit === "SPI").record, undefined)
 })
@@ -94,10 +127,12 @@ test("parseSentAtTimestamp normalizes numeric and Indonesian month formats for c
   assert.equal(mixed.rows.find((row) => row.subUnit === "BPK").record.status, "Disetujui")
 })
 
-test("leader monitoring summary scopes Rektor to all 75 units and Dekan/WR to subordinate units only", () => {
+test("leader monitoring summary scopes Rektor to all 80 units (79 subordinates) and Dekan/WR to subordinate units only", () => {
   const ftenSubs = getDescendantUnitIds("FTEN")
   const wr1Subs = getDescendantUnitIds("WR I")
   const rektorSubs = getDescendantUnitIds("Rektor")
+  assert.equal(rektorSubs.length, 79)
+  assert.equal(ftenSubs.length, 4)
   const records = [
     record("FTEN", { id: "rec-ften-tw", status: "Disetujui", period: "Triwulan IV · 2026" }),
     record("PRODI S1-TI", { id: "rec-ti-sk", type: "Sasaran Kinerja", status: "Menunggu", period: "Tahun 2026" }),
@@ -115,7 +150,7 @@ test("leader monitoring summary scopes Rektor to all 75 units and Dekan/WR to su
     monitoredSubUnits: rektorSubs,
   })
   assert.equal(rektorSummary.isInstitutionWide, true)
-  assert.equal(rektorSummary.coverage.expected, 75)
+  assert.equal(rektorSummary.coverage.expected, 80)
   assert.equal(rektorSummary.coverage.submitted, 3)
   assert.equal(rektorSummary.waitingCount, 1)
   assert.equal(rektorSummary.approvedCount, 2)
