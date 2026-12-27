@@ -39,7 +39,7 @@ sipetri/
 `-- src/                              # Frontend React 19 + Vite + TypeScript
 ```
 
-> **Auto-Bootstrap Database:** Anda **tidak perlu** mengimpor file SQL manual ke database cloud. Begitu aplikasi pertama kali menerima request di Vercel (misalnya membuka `/api/health` atau halaman login), backend otomatis membuat tabel PostgreSQL, 82 akun (80 akun unit/pimpinan + 2 Admin), dan Master Sasaran Strategis awal.
+> **Auto-Bootstrap Database:** Anda **tidak perlu** mengimpor file SQL manual ke database cloud. Begitu aplikasi pertama kali menerima request di Vercel (misalnya membuka `/api/health` atau halaman login), backend otomatis membuat tabel PostgreSQL, 81 akun (80 akun unit/pimpinan + 1 Admin), dan Master Sasaran Strategis awal.
 
 ---
 
@@ -75,7 +75,7 @@ Buka bagian **Environment Variables** (centang *Production and Preview*), lalu m
 | Key | Contoh Value | Wajib? | Keterangan |
 | :--- | :--- | :--- | :--- |
 | `AUTH_SESSION_SECRET` | `sipetri_itpln_2026_kunci_rahasia_panjang_minimal_32_karakter` | **Ya** | Kunci penandatanganan sesi login (buat acak minimal 32 karakter). |
-| `ADMIN_PASSWORD` | `AdminSipetri#2026` | **Ya** | Kata sandi login akun `admin` dan `renbang` (jangan pakai password lemah). |
+| `ADMIN_PASSWORD` | `AdminSipetri#2026` | **Ya** | Kata sandi login akun `admin` (jangan pakai password lemah). |
 | `DEFAULT_USER_PASSWORD` | `UnitItpln#2026` | **Ya** | Kata sandi awal untuk 80 akun Pimpinan/Unit/Prodi/Laboratorium. |
 | `COOKIE_SECURE` | `true` | Opsional | Otomatis `true` di Vercel (HTTPS). |
 | `DATABASE_URL` | *(isi jika pakai Supabase; kosongkan dulu jika mau pakai Neon lewat Tab Storage Vercel)* | **Ya (salah satu)** | Connection string PostgreSQL cloud (`postgresql://...`). |

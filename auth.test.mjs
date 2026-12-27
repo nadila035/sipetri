@@ -44,7 +44,7 @@ const sampleRecord = (overrides = {}) => ({
   ...overrides,
 })
 
-test("authenticateCredentials supports admin, renbang, and all 80 locked unit accounts (23 pimpinan + 57 staff)", () => {
+test("authenticateCredentials supports admin and all 80 locked unit accounts (23 pimpinan + 57 staff) and rejects removed renbang", () => {
   assert.equal(UNIT_ACCOUNTS.length, 80)
   assert.equal(listLeaderAccounts().length, 23)
   assert.equal(listStaffUnitAccounts().length, 57)
@@ -53,6 +53,7 @@ test("authenticateCredentials supports admin, renbang, and all 80 locked unit ac
   assert.equal(authenticateCredentials("unit", "bebas123").ok, false)
   assert.equal(authenticateCredentials("staff", "bebas123").ok, false)
   assert.equal(authenticateCredentials("unknown", "random-pass").ok, false)
+  assert.equal(authenticateCredentials("renbang", "renbang123").ok, false)
 
   const adminRes = authenticateCredentials(
     "  ADMIN  ",
@@ -64,18 +65,6 @@ test("authenticateCredentials supports admin, renbang, and all 80 locked unit ac
     assert.equal(adminRes.session.role, "admin")
     assert.equal(adminRes.session.username, "admin")
     assert.equal(adminRes.session.displayName, "Admin")
-  }
-
-  const renbangRes = authenticateCredentials(
-    "renbang",
-    "renbang123",
-    "2026-11-17T00:00:00.000Z",
-  )
-  assert.equal(renbangRes.ok, true)
-  if (renbangRes.ok) {
-    assert.equal(renbangRes.session.role, "admin")
-    assert.equal(renbangRes.session.username, "renbang")
-    assert.equal(renbangRes.session.displayName, "Admin")
   }
 
   const fketRes = authenticateCredentials(
