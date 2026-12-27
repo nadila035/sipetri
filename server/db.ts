@@ -483,31 +483,28 @@ export async function seedDefaultUsers(
   config: ServerConfig,
 ): Promise<void> {
   const metaCheck = await pool.query<{ key: string }>(
-    "SELECT key FROM sipetri_app_meta WHERE key IN ('users_seeded_v1', 'users_seeded_v2', 'users_seeded_v3')",
+    "SELECT key FROM sipetri_app_meta WHERE key IN ('users_seeded_v1', 'users_seeded_v2', 'users_seeded_v3', 'users_seeded_v4')",
   )
   const seededKeys = new Set(metaCheck.rows.map((row) => row.key))
-  if (seededKeys.has("users_seeded_v3")) {
+  if (seededKeys.has("users_seeded_v4")) {
     return
   }
+  const userCountCheck = await pool.query<{ count: string }>(
+    "SELECT COUNT(*)::text AS count FROM sipetri_users",
+  )
+  const existingUserCount = Number(userCountCheck.rows[0]?.count ?? 0)
+  const alreadySeededV3 = seededKeys.has("users_seeded_v3")
   const alreadySeededV2 = seededKeys.has("users_seeded_v2")
   const alreadySeededV1 = seededKeys.has("users_seeded_v1")
+  const hasExistingUsers =
+    existingUserCount > 0 ||
+    alreadySeededV1 ||
+    alreadySeededV2 ||
+    alreadySeededV3
 
   const seedAccounts = [
     {
       username: "admin",
-      role: "admin" as UserRole,
-      displayName: "Admin",
-      parentUnit: "",
-      subUnit: "",
-      unitCode: "ADM",
-      tier: 2 as OrgTier,
-      tierLabel: "Admin",
-      positionTitle: "Admin",
-      hierarchyPath: ["Admin"],
-      monitoredSubUnits: reportingUnits.map((u) => u.subUnit),
-    },
-    {
-      username: "renbang",
       role: "admin" as UserRole,
       displayName: "Admin",
       parentUnit: "",
@@ -547,9 +544,9 @@ export async function seedDefaultUsers(
     JSON.stringify(u.monitoredSubUnits),
   )
 
-  if (alreadySeededV1 || alreadySeededV2) {
-    // 1. Backfill metadata kosong untuk database lama v1 -> v3
-    if (alreadySeededV1 && !alreadySeededV2) {
+  if (hasExistingUsers) {
+    // 1. Backfill metadata kosong untuk database lama (meta kosong atau v1 -> v4)
+    if (!alreadySeededV2) {
       await pool.query(
         `
         UPDATE sipetri_users AS u
@@ -579,99 +576,117 @@ export async function seedDefaultUsers(
       )
     }
 
-    // 2. Sisipkan 5 akun laboratorium baru secara idempoten (tidak menimpa password/akun eksisting)
-    const labAccounts = seedAccounts.filter((u) =>
-      V3_NEW_LAB_USERNAMES.has(u.username),
-    )
-    if (labAccounts.length > 0) {
-      const unitHash = hashPassword(config.auth.defaultUserPassword)
+    // 2. Upgrade struktur 80 unit untuk database yang belum menjalankan v3
+    //    (termasuk DB lama 77 akun tanpa meta, v1, maupun v2)
+    if (!alreadySeededV3) {
+      const labAccounts = seedAccounts.filter((u) =>
+        V3_NEW_LAB_USERNAMES.has(u.username),
+      )
+      if (labAccounts.length > 0) {
+        const unitHash = hashPassword(config.auth.defaultUserPassword)
+        await pool.query(
+          `
+          INSERT INTO sipetri_users (
+            username, password_hash, role, display_name, parent_unit, sub_unit,
+            unit_code, tier, tier_label, position_title, hierarchy_path,
+            monitored_sub_units, is_custom, active, updated_at
+          )
+          SELECT
+            v.username, v.password_hash, v.role, v.display_name, v.parent_unit, v.sub_unit,
+            v.unit_code, v.tier, v.tier_label, v.position_title, v.hierarchy_path::jsonb,
+            v.monitored_sub_units::jsonb, FALSE, TRUE, NOW()
+          FROM UNNEST(
+            $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
+            $7::text[], $8::smallint[], $9::text[], $10::text[], $11::text[], $12::text[]
+          ) AS v(
+            username, password_hash, role, display_name, parent_unit, sub_unit,
+            unit_code, tier, tier_label, position_title, hierarchy_path, monitored_sub_units
+          )
+          ON CONFLICT (username) DO NOTHING
+          `,
+          [
+            labAccounts.map((u) => u.username),
+            labAccounts.map(() => unitHash),
+            labAccounts.map((u) => u.role),
+            labAccounts.map((u) => u.displayName),
+            labAccounts.map((u) => u.parentUnit),
+            labAccounts.map((u) => u.subUnit),
+            labAccounts.map((u) => u.unitCode),
+            labAccounts.map((u) => u.tier),
+            labAccounts.map((u) => u.tierLabel),
+            labAccounts.map((u) => u.positionTitle),
+            labAccounts.map((u) => JSON.stringify(u.hierarchyPath)),
+            labAccounts.map((u) => JSON.stringify(u.monitoredSubUnits)),
+          ],
+        )
+      }
+
+      // Perbarui peran SPI/PJM/Perpustakaan menjadi pimpinan & perbarui cakupan pantauan
+      // master non-custom tanpa pernah menyentuh password_hash atau status active.
       await pool.query(
         `
-        INSERT INTO sipetri_users (
-          username, password_hash, role, display_name, parent_unit, sub_unit,
-          unit_code, tier, tier_label, position_title, hierarchy_path,
-          monitored_sub_units, is_custom, active, updated_at
-        )
-        SELECT
-          v.username, v.password_hash, v.role, v.display_name, v.parent_unit, v.sub_unit,
-          v.unit_code, v.tier, v.tier_label, v.position_title, v.hierarchy_path::jsonb,
-          v.monitored_sub_units::jsonb, FALSE, TRUE, NOW()
+        UPDATE sipetri_users AS u
+        SET
+          role = v.role,
+          display_name = CASE
+            WHEN u.role <> v.role THEN v.display_name
+            WHEN u.display_name = '' THEN v.display_name
+            ELSE u.display_name
+          END,
+          tier = v.tier,
+          tier_label = CASE WHEN u.tier_label = '' THEN v.tier_label ELSE u.tier_label END,
+          position_title = CASE WHEN u.position_title = '' THEN v.position_title ELSE u.position_title END,
+          hierarchy_path = CASE WHEN u.hierarchy_path = '[]'::jsonb THEN v.hierarchy_path::jsonb ELSE u.hierarchy_path END,
+          monitored_sub_units = v.monitored_sub_units::jsonb,
+          token_version = CASE
+            WHEN u.role <> v.role THEN COALESCE(u.token_version, 1) + 1
+            ELSE COALESCE(u.token_version, 1)
+          END,
+          updated_at = NOW()
         FROM UNNEST(
-          $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
-          $7::text[], $8::smallint[], $9::text[], $10::text[], $11::text[], $12::text[]
+          $1::text[], $2::text[], $3::text[], $4::smallint[],
+          $5::text[], $6::text[], $7::text[], $8::text[]
         ) AS v(
-          username, password_hash, role, display_name, parent_unit, sub_unit,
-          unit_code, tier, tier_label, position_title, hierarchy_path, monitored_sub_units
+          username, role, display_name, tier,
+          tier_label, position_title, hierarchy_path, monitored_sub_units
         )
-        ON CONFLICT (username) DO NOTHING
+        WHERE u.username = v.username AND u.is_custom = FALSE
         `,
         [
-          labAccounts.map((u) => u.username),
-          labAccounts.map(() => unitHash),
-          labAccounts.map((u) => u.role),
-          labAccounts.map((u) => u.displayName),
-          labAccounts.map((u) => u.parentUnit),
-          labAccounts.map((u) => u.subUnit),
-          labAccounts.map((u) => u.unitCode),
-          labAccounts.map((u) => u.tier),
-          labAccounts.map((u) => u.tierLabel),
-          labAccounts.map((u) => u.positionTitle),
-          labAccounts.map((u) => JSON.stringify(u.hierarchyPath)),
-          labAccounts.map((u) => JSON.stringify(u.monitoredSubUnits)),
+          usernames,
+          roles,
+          displayNames,
+          tiers,
+          tierLabels,
+          positionTitles,
+          hierarchyPaths,
+          monitoredLists,
         ],
+      )
+
+      // Sinkronkan flag is_leader pada arsip Sasaran Kinerja SPI, PJM, dan Perpustakaan
+      await pool.query(
+        `
+        UPDATE sipetri_annual_targets
+        SET is_leader = TRUE, updated_at = NOW()
+        WHERE LOWER(unit_code) IN ('spi', 'pjm', 'perpustakaan')
+          AND is_leader = FALSE
+        `,
       )
     }
 
-    // 3. Perbarui peran SPI/PJM/Perpustakaan menjadi pimpinan & perbarui cakupan pantauan
-    //    master non-custom tanpa pernah menyentuh password_hash atau status active.
+    // 3. Nonaktifkan akun Admin kedua bawaan "renbang" & cabut seluruh sesinya
+    //    (tetap menjaga keutuhan riwayat audit tanpa menghapus baris historis)
     await pool.query(
       `
-      UPDATE sipetri_users AS u
+      UPDATE sipetri_users
       SET
-        role = v.role,
-        display_name = CASE
-          WHEN u.role <> v.role THEN v.display_name
-          WHEN u.display_name = '' THEN v.display_name
-          ELSE u.display_name
-        END,
-        tier = v.tier,
-        tier_label = CASE WHEN u.tier_label = '' THEN v.tier_label ELSE u.tier_label END,
-        position_title = CASE WHEN u.position_title = '' THEN v.position_title ELSE u.position_title END,
-        hierarchy_path = CASE WHEN u.hierarchy_path = '[]'::jsonb THEN v.hierarchy_path::jsonb ELSE u.hierarchy_path END,
-        monitored_sub_units = v.monitored_sub_units::jsonb,
-        token_version = CASE
-          WHEN u.role <> v.role THEN COALESCE(u.token_version, 1) + 1
-          ELSE COALESCE(u.token_version, 1)
-        END,
+        active = FALSE,
+        token_version = COALESCE(token_version, 1) + 1,
         updated_at = NOW()
-      FROM UNNEST(
-        $1::text[], $2::text[], $3::text[], $4::smallint[],
-        $5::text[], $6::text[], $7::text[], $8::text[]
-      ) AS v(
-        username, role, display_name, tier,
-        tier_label, position_title, hierarchy_path, monitored_sub_units
-      )
-      WHERE u.username = v.username AND u.is_custom = FALSE
-      `,
-      [
-        usernames,
-        roles,
-        displayNames,
-        tiers,
-        tierLabels,
-        positionTitles,
-        hierarchyPaths,
-        monitoredLists,
-      ],
-    )
-
-    // 4. Sinkronkan flag is_leader pada arsip Sasaran Kinerja SPI, PJM, dan Perpustakaan
-    await pool.query(
-      `
-      UPDATE sipetri_annual_targets
-      SET is_leader = TRUE, updated_at = NOW()
-      WHERE LOWER(unit_code) IN ('spi', 'pjm', 'perpustakaan')
-        AND is_leader = FALSE
+      WHERE LOWER(username) = 'renbang'
+        AND is_custom = FALSE
+        AND active = TRUE
       `,
     )
 
@@ -679,8 +694,10 @@ export async function seedDefaultUsers(
       `
       INSERT INTO sipetri_app_meta (key, value, updated_at)
       VALUES
+        ('users_seeded_v1', '{"seeded":true}'::jsonb, NOW()),
         ('users_seeded_v2', '{"seeded":true}'::jsonb, NOW()),
-        ('users_seeded_v3', '{"seeded":true}'::jsonb, NOW())
+        ('users_seeded_v3', '{"seeded":true}'::jsonb, NOW()),
+        ('users_seeded_v4', '{"seeded":true}'::jsonb, NOW())
       ON CONFLICT (key) DO NOTHING
       `,
     )
@@ -708,14 +725,7 @@ export async function seedDefaultUsers(
       username, password_hash, role, display_name, parent_unit, sub_unit,
       unit_code, tier, tier_label, position_title, hierarchy_path, monitored_sub_units
     )
-    ON CONFLICT (username) DO UPDATE SET
-      parent_unit = CASE WHEN sipetri_users.parent_unit = '' THEN EXCLUDED.parent_unit ELSE sipetri_users.parent_unit END,
-      unit_code = CASE WHEN sipetri_users.unit_code = '' THEN EXCLUDED.unit_code ELSE sipetri_users.unit_code END,
-      tier = EXCLUDED.tier,
-      tier_label = CASE WHEN sipetri_users.tier_label = '' THEN EXCLUDED.tier_label ELSE sipetri_users.tier_label END,
-      position_title = CASE WHEN sipetri_users.position_title = '' THEN EXCLUDED.position_title ELSE sipetri_users.position_title END,
-      hierarchy_path = CASE WHEN sipetri_users.hierarchy_path = '[]'::jsonb THEN EXCLUDED.hierarchy_path ELSE sipetri_users.hierarchy_path END,
-      monitored_sub_units = CASE WHEN sipetri_users.monitored_sub_units = '[]'::jsonb THEN EXCLUDED.monitored_sub_units ELSE sipetri_users.monitored_sub_units END
+    ON CONFLICT (username) DO NOTHING
     `,
     [
       usernames,
@@ -739,7 +749,8 @@ export async function seedDefaultUsers(
     VALUES
       ('users_seeded_v1', '{"seeded":true}'::jsonb, NOW()),
       ('users_seeded_v2', '{"seeded":true}'::jsonb, NOW()),
-      ('users_seeded_v3', '{"seeded":true}'::jsonb, NOW())
+      ('users_seeded_v3', '{"seeded":true}'::jsonb, NOW()),
+      ('users_seeded_v4', '{"seeded":true}'::jsonb, NOW())
     ON CONFLICT (key) DO NOTHING
     `,
   )
