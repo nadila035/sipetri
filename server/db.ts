@@ -16,7 +16,14 @@ import {
   resolveOrganization,
 } from "../src/utils/organizations.ts"
 import { UNIT_ACCOUNTS, resolveAccountPreview } from "../src/utils/auth.ts"
-import { DEFAULT_STRATEGIC_GOALS } from "../src/utils/strategicGoals.ts"
+import {
+  DEFAULT_STRATEGIC_GOALS,
+  OFFICIAL_STRATEGIC_GOAL_IDS,
+  formatStrategicGoalCode,
+  formatStrategicGoalCodeDisplay,
+  normalizeStrategicGoalAlias,
+  preserveOmittedStrategicGoalsMetadataList,
+} from "../src/utils/strategicGoals.ts"
 import { hashPassword, verifyPassword } from "./auth.ts"
 import {
   computeDatasetFingerprint,
@@ -756,42 +763,249 @@ export async function seedDefaultUsers(
   )
 }
 
-export async function seedDefaultStrategicGoalsIfEmpty(
+export const STRATEGIC_GOALS_MIGRATION_META_KEY =
+  "strategic_goals_migrated_2026_v1"
+
+function isExactOfficialStrategicGoalsList(rawList: unknown): boolean {
+  if (
+    !Array.isArray(rawList) ||
+    rawList.length !== DEFAULT_STRATEGIC_GOALS.length
+  ) {
+    return false
+  }
+  const byId = new Map<string, MasterStrategicGoal>()
+  for (const item of rawList) {
+    if (!item || typeof item !== "object") return false
+    const goal = item as Partial<MasterStrategicGoal>
+    if (typeof goal.id !== "string" || !goal.id.trim()) return false
+    byId.set(goal.id.trim(), goal as MasterStrategicGoal)
+  }
+  if (byId.size !== DEFAULT_STRATEGIC_GOALS.length) return false
+
+  for (const expected of DEFAULT_STRATEGIC_GOALS) {
+    const actual = byId.get(expected.id)
+    if (!actual) return false
+    if (formatStrategicGoalCode(actual.code) !== expected.code) return false
+    if (normalizeStrategicGoalAlias(actual.alias) !== (expected.alias ?? "")) {
+      return false
+    }
+    if ((actual.longTermGoal ?? "").trim() !== (expected.longTermGoal ?? "")) {
+      return false
+    }
+    if ((actual.name ?? "").trim() !== expected.name) return false
+    if ((actual.description ?? "").trim() !== (expected.description ?? "")) {
+      return false
+    }
+    if (actual.active === false) return false
+  }
+  return true
+}
+
+/**
+ * Idempotently seeds or upgrades Master Sasaran Strategis to the 8 official
+ * 2026-2030 / 2026-2040 goals (IDs ss-itpln-2026-01..08), synchronizing both
+ * sipetri_strategic_goals and sipetri_app_state.state_json.strategicGoals while
+ * never modifying documents, annual targets, periods, notifications, audit logs, or users.
+ */
+export async function ensureOfficialStrategicGoals2026(
   pool: pg.Pool,
 ): Promise<number> {
-  const [stateCheck, goalsCheck] = await Promise.all([
-    pool.query<{ count: string }>(
-      "SELECT COUNT(*)::text AS count FROM sipetri_app_state WHERE id = 'primary'",
-    ),
-    pool.query<{ count: string }>(
-      "SELECT COUNT(*)::text AS count FROM sipetri_strategic_goals",
-    ),
-  ])
-  const hasState = Number(stateCheck.rows[0]?.count ?? 0) > 0
-  const hasGoals = Number(goalsCheck.rows[0]?.count ?? 0) > 0
-  if (hasState || hasGoals || DEFAULT_STRATEGIC_GOALS.length === 0) {
+  if (DEFAULT_STRATEGIC_GOALS.length === 0) return 0
+
+  const metaCheck = await pool.query<{ key: string }>(
+    "SELECT key FROM sipetri_app_meta WHERE key = $1 LIMIT 1",
+    [STRATEGIC_GOALS_MIGRATION_META_KEY],
+  )
+  if ((metaCheck.rowCount ?? 0) > 0) {
     return 0
   }
 
-  await pool.query(
-    `
-    INSERT INTO sipetri_strategic_goals (id, code, name, description, active, payload, updated_at)
-    SELECT v.id, v.code, v.name, v.description, v.active, v.payload::jsonb, NOW()
-    FROM UNNEST(
-      $1::text[], $2::text[], $3::text[], $4::text[], $5::boolean[], $6::text[]
-    ) AS v(id, code, name, description, active, payload)
-    ON CONFLICT (id) DO NOTHING
-    `,
-    [
-      DEFAULT_STRATEGIC_GOALS.map((g) => g.id),
-      DEFAULT_STRATEGIC_GOALS.map((g) => g.code),
-      DEFAULT_STRATEGIC_GOALS.map((g) => g.name),
-      DEFAULT_STRATEGIC_GOALS.map((g) => g.description ?? ""),
-      DEFAULT_STRATEGIC_GOALS.map((g) => g.active !== false),
-      DEFAULT_STRATEGIC_GOALS.map((g) => JSON.stringify(g)),
-    ],
-  )
-  return DEFAULT_STRATEGIC_GOALS.length
+  const hasConnect = typeof pool.connect === "function"
+  const client = hasConnect
+    ? await pool.connect()
+    : ({
+        query: pool.query.bind(pool),
+        release: () => {},
+      } as unknown as pg.PoolClient)
+  try {
+    if (hasConnect) await client.query("BEGIN")
+
+    const txMetaCheck = await client.query<{ key: string }>(
+      "SELECT key FROM sipetri_app_meta WHERE key = $1 LIMIT 1",
+      [STRATEGIC_GOALS_MIGRATION_META_KEY],
+    )
+    if ((txMetaCheck.rowCount ?? 0) > 0) {
+      if (hasConnect) await client.query("COMMIT")
+      return 0
+    }
+
+    const [goalsRes, stateRes] = await Promise.all([
+      client.query<{
+        id: string
+        code: string
+        name: string
+        description: string
+        active: boolean
+        payload: Partial<MasterStrategicGoal> | null
+      }>(
+        "SELECT id, code, name, description, active, payload FROM sipetri_strategic_goals ORDER BY code ASC, id ASC",
+      ),
+      client.query<{
+        state_json: PersistedReportingState
+        version: string | number
+      }>(
+        "SELECT state_json, version FROM sipetri_app_state WHERE id = 'primary' FOR UPDATE",
+      ),
+    ])
+
+    const currentTableGoals: MasterStrategicGoal[] = goalsRes.rows.map((row) => {
+      const payload =
+        row.payload && typeof row.payload === "object" ? row.payload : {}
+      return {
+        id: row.id,
+        code: row.code,
+        alias: typeof payload.alias === "string" ? payload.alias : "",
+        longTermGoal:
+          typeof payload.longTermGoal === "string"
+            ? payload.longTermGoal
+            : "",
+        name: row.name,
+        description: row.description ?? "",
+        active: row.active,
+        createdAt:
+          typeof payload.createdAt === "string" && payload.createdAt
+            ? payload.createdAt
+            : DEFAULT_STRATEGIC_GOALS[0].createdAt,
+        updatedAt:
+          typeof payload.updatedAt === "string" && payload.updatedAt
+            ? payload.updatedAt
+            : DEFAULT_STRATEGIC_GOALS[0].updatedAt,
+      }
+    })
+
+    const existingState = stateRes.rows[0]?.state_json ?? null
+    const existingDeletedGoals =
+      existingState?.deletedGoalIds &&
+      typeof existingState.deletedGoalIds === "object"
+        ? (existingState.deletedGoalIds as Record<string, string>)
+        : null
+    const hasBlockingTombstone = existingDeletedGoals
+      ? OFFICIAL_STRATEGIC_GOAL_IDS.some((id) => id in existingDeletedGoals)
+      : false
+
+    const tableAlreadyOfficial =
+      isExactOfficialStrategicGoalsList(currentTableGoals)
+    const stateAlreadyOfficial =
+      !existingState ||
+      (isExactOfficialStrategicGoalsList(existingState.strategicGoals) &&
+        !hasBlockingTombstone)
+
+    if (tableAlreadyOfficial && stateAlreadyOfficial) {
+      await client.query(
+        `
+        INSERT INTO sipetri_app_meta (key, value, updated_at)
+        VALUES ($1, $2::jsonb, NOW())
+        ON CONFLICT (key) DO NOTHING
+        `,
+        [
+          STRATEGIC_GOALS_MIGRATION_META_KEY,
+          JSON.stringify({
+            migrated: true,
+            version: 1,
+            count: DEFAULT_STRATEGIC_GOALS.length,
+            unchanged: true,
+          }),
+        ],
+      )
+      if (hasConnect) await client.query("COMMIT")
+      return 0
+    }
+
+    if (!tableAlreadyOfficial) {
+      if (currentTableGoals.length > 0) {
+        await client.query(
+          "DELETE FROM sipetri_strategic_goals WHERE NOT (id = ANY($1::text[]))",
+          [[...OFFICIAL_STRATEGIC_GOAL_IDS]],
+        )
+      }
+      await client.query(
+        `
+        INSERT INTO sipetri_strategic_goals (id, code, name, description, active, payload, updated_at)
+        SELECT v.id, v.code, v.name, v.description, v.active, v.payload::jsonb, NOW()
+        FROM UNNEST(
+          $1::text[], $2::text[], $3::text[], $4::text[], $5::boolean[], $6::text[]
+        ) AS v(id, code, name, description, active, payload)
+        ON CONFLICT (id) DO UPDATE SET
+          code = EXCLUDED.code,
+          name = EXCLUDED.name,
+          description = EXCLUDED.description,
+          active = EXCLUDED.active,
+          payload = EXCLUDED.payload,
+          updated_at = NOW()
+        `,
+        [
+          DEFAULT_STRATEGIC_GOALS.map((g) => g.id),
+          DEFAULT_STRATEGIC_GOALS.map((g) => g.code),
+          DEFAULT_STRATEGIC_GOALS.map((g) => g.name),
+          DEFAULT_STRATEGIC_GOALS.map((g) => g.description ?? ""),
+          DEFAULT_STRATEGIC_GOALS.map((g) => g.active !== false),
+          DEFAULT_STRATEGIC_GOALS.map((g) => JSON.stringify(g)),
+        ],
+      )
+    }
+
+    if (existingState && !stateAlreadyOfficial) {
+      const nextState: PersistedReportingState = {
+        ...existingState,
+        strategicGoals: structuredClone(DEFAULT_STRATEGIC_GOALS),
+      }
+      if (existingDeletedGoals) {
+        const cleanedDeleted = { ...existingDeletedGoals }
+        for (const officialId of OFFICIAL_STRATEGIC_GOAL_IDS) {
+          delete cleanedDeleted[officialId]
+        }
+        nextState.deletedGoalIds = cleanedDeleted
+      }
+      await client.query(
+        `
+        UPDATE sipetri_app_state
+        SET state_json = $1::jsonb, version = version + 1, updated_at = NOW()
+        WHERE id = 'primary'
+        `,
+        [JSON.stringify(nextState)],
+      )
+    }
+
+    await client.query(
+      `
+      INSERT INTO sipetri_app_meta (key, value, updated_at)
+      VALUES ($1, $2::jsonb, NOW())
+      ON CONFLICT (key) DO NOTHING
+      `,
+      [
+        STRATEGIC_GOALS_MIGRATION_META_KEY,
+        JSON.stringify({
+          migrated: true,
+          version: 1,
+          count: DEFAULT_STRATEGIC_GOALS.length,
+        }),
+      ],
+    )
+
+    if (hasConnect) await client.query("COMMIT")
+    return DEFAULT_STRATEGIC_GOALS.length
+  } catch (error) {
+    if (hasConnect) await client.query("ROLLBACK").catch(() => {})
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
+export async function seedDefaultStrategicGoalsIfEmpty(
+  pool: pg.Pool,
+): Promise<number> {
+  return ensureOfficialStrategicGoals2026(pool)
 }
 
 export async function verifyStoredUserCredentials(
@@ -1860,6 +2074,8 @@ function extractNormalizedStateRows(state: PersistedReportingState): {
       .map((g) => ({
         id: g.id,
         code: g.code,
+        alias: normalizeStrategicGoalAlias(g.alias),
+        longTermGoal: (g.longTermGoal ?? "").trim(),
         name: g.name,
         description: g.description ?? "",
         active: g.active !== false,
@@ -2458,16 +2674,31 @@ export async function saveReportingState(
           strategicGoals: existingState.strategicGoals ?? state.strategicGoals,
         }
         serverAdjusted = serializeStateWithoutWriteIds(state) !== prevCore
-      } else if (!isStaleWrite && existingState.periods && state.periods) {
-        const recs = Array.isArray(state.records) ? state.records : []
-        const preserved = preserveOriginalDatesOnPeriods(
-          existingState.periods as Record<string, unknown>,
-          state.periods as Record<string, unknown>,
-          buildNonDraftPeriodSlots(recs),
-        )
-        if (preserved.adjusted) {
-          state = { ...state, periods: preserved.periods }
-          serverAdjusted = true
+      } else if (!isStaleWrite) {
+        if (existingState.periods && state.periods) {
+          const recs = Array.isArray(state.records) ? state.records : []
+          const preserved = preserveOriginalDatesOnPeriods(
+            existingState.periods as Record<string, unknown>,
+            state.periods as Record<string, unknown>,
+            buildNonDraftPeriodSlots(recs),
+          )
+          if (preserved.adjusted) {
+            state = { ...state, periods: preserved.periods }
+            serverAdjusted = true
+          }
+        }
+        if (
+          Array.isArray(existingState.strategicGoals) &&
+          Array.isArray(state.strategicGoals)
+        ) {
+          const preservedGoals = preserveOmittedStrategicGoalsMetadataList(
+            state.strategicGoals,
+            existingState.strategicGoals,
+          )
+          if (preservedGoals.adjusted) {
+            state = { ...state, strategicGoals: preservedGoals.goals }
+            serverAdjusted = true
+          }
         }
       }
     }
@@ -2931,27 +3162,27 @@ export async function queryRiskIntegrationTargets(
 
   if (filter.year) {
     params.push(filter.year)
-    conditions.push(`year = $${params.length}`)
+    conditions.push(`t.year = $${params.length}`)
   }
 
   if (filter.unit) {
     params.push(filter.unit.toLowerCase())
     conditions.push(
-      `(LOWER(unit_code) = $${params.length} OR LOWER(official_unit_code) = $${params.length} OR LOWER(unit_name) = $${params.length} OR LOWER(parent_unit) = $${params.length})`,
+      `(LOWER(t.unit_code) = $${params.length} OR LOWER(t.official_unit_code) = $${params.length} OR LOWER(t.unit_name) = $${params.length} OR LOWER(t.parent_unit) = $${params.length})`,
     )
   }
 
   if (filter.role === "pimpinan") {
-    conditions.push(`is_leader = TRUE`)
+    conditions.push(`t.is_leader = TRUE`)
   } else if (filter.role === "unit") {
-    conditions.push(`is_leader = FALSE`)
+    conditions.push(`t.is_leader = FALSE`)
   }
 
   if (filter.status) {
     params.push(normalizeStatusFilter(filter.status))
-    conditions.push(`LOWER(status) = $${params.length}`)
+    conditions.push(`LOWER(t.status) = $${params.length}`)
   } else if (!filter.includeDraft) {
-    conditions.push(`status <> 'Draf'`)
+    conditions.push(`t.status <> 'Draf'`)
   }
 
   const whereClause =
@@ -2974,6 +3205,8 @@ export async function queryRiskIntegrationTargets(
     strategic_goal_id: string
     strategic_goal_code: string
     strategic_goal: string
+    strategic_goal_payload: Partial<MasterStrategicGoal> | null
+    strategic_goal_description: string | null
     program_id: string
     program_kerja: string
     target_id: string
@@ -2986,55 +3219,76 @@ export async function queryRiskIntegrationTargets(
   }>(
     `
     SELECT
-      target_key, record_id, year, unit_code, unit_name, official_unit_code,
-      parent_unit, bidang_id, tier, tier_label, is_leader, author,
-      status, strategic_goal_id, strategic_goal_code, strategic_goal,
-      program_id, program_kerja, target_id, sasaran_kinerja,
-      month_start, month_end, notes, captured_at, updated_at
-    FROM sipetri_annual_targets
+      t.target_key, t.record_id, t.year, t.unit_code, t.unit_name, t.official_unit_code,
+      t.parent_unit, t.bidang_id, t.tier, t.tier_label, t.is_leader, t.author,
+      t.status, t.strategic_goal_id, t.strategic_goal_code, t.strategic_goal,
+      sg.payload AS strategic_goal_payload,
+      sg.description AS strategic_goal_description,
+      t.program_id, t.program_kerja, t.target_id, t.sasaran_kinerja,
+      t.month_start, t.month_end, t.notes, t.captured_at, t.updated_at
+    FROM sipetri_annual_targets t
+    LEFT JOIN sipetri_strategic_goals sg ON sg.id = t.strategic_goal_id
     ${whereClause}
-    ORDER BY year DESC, tier ASC, official_unit_code ASC, unit_code ASC, strategic_goal_code ASC, program_kerja ASC
+    ORDER BY t.year DESC, t.tier ASC, t.official_unit_code ASC, t.unit_code ASC, t.strategic_goal_code ASC, t.program_kerja ASC
     `,
     params,
   )
 
-  return result.rows.map((row) => ({
-    id: row.target_key,
-    recordId: row.record_id,
-    tahun: row.year,
-    unit: {
-      kodeUnit: row.unit_code,
-      kodeResmi: row.official_unit_code,
-      namaUnit: row.unit_name,
-      unitInduk: row.parent_unit,
-      bidang: row.bidang_id,
-      tingkat: row.tier,
-      kategoriUnit: row.tier_label,
-      isPimpinan: row.is_leader,
-    },
-    pengisi: row.author,
-    statusDokumen: row.status,
-    statusLabel: formatStatusLabel(row.status),
-    sudahDisetujuiAdmin: row.status === "Disetujui",
-    sasaranStrategis: {
-      id: row.strategic_goal_id,
-      kode: row.strategic_goal_code,
-      nama: row.strategic_goal,
-    },
-    programKerja: {
-      id: row.program_id,
-      nama: row.program_kerja,
-    },
-    sasaranKinerja: {
-      id: row.target_id,
-      uraian: row.sasaran_kinerja,
-      bulanMulai: row.month_start,
-      bulanSelesai: row.month_end,
-      keterangan: row.notes,
-    },
-    waktuInput: row.captured_at,
-    updatedAt: row.updated_at.toISOString(),
-  }))
+  return result.rows.map((row) => {
+    const goalPayload =
+      row.strategic_goal_payload && typeof row.strategic_goal_payload === "object"
+        ? row.strategic_goal_payload
+        : null
+    const goalAlias = goalPayload
+      ? normalizeStrategicGoalAlias(
+          typeof goalPayload.alias === "string" ? goalPayload.alias : "",
+        )
+      : ""
+    const longTermGoal =
+      (goalPayload &&
+        typeof goalPayload.longTermGoal === "string" &&
+        goalPayload.longTermGoal.trim()) ||
+      (row.strategic_goal_description ?? "").trim()
+    return {
+      id: row.target_key,
+      recordId: row.record_id,
+      tahun: row.year,
+      unit: {
+        kodeUnit: row.unit_code,
+        kodeResmi: row.official_unit_code,
+        namaUnit: row.unit_name,
+        unitInduk: row.parent_unit,
+        bidang: row.bidang_id,
+        tingkat: row.tier,
+        kategoriUnit: row.tier_label,
+        isPimpinan: row.is_leader,
+      },
+      pengisi: row.author,
+      statusDokumen: row.status,
+      statusLabel: formatStatusLabel(row.status),
+      sudahDisetujuiAdmin: row.status === "Disetujui",
+      sasaranStrategis: {
+        id: row.strategic_goal_id,
+        kode: row.strategic_goal_code,
+        alias: goalAlias,
+        nama: row.strategic_goal,
+        sasaranJangkaPanjang: longTermGoal,
+      },
+      programKerja: {
+        id: row.program_id,
+        nama: row.program_kerja,
+      },
+      sasaranKinerja: {
+        id: row.target_id,
+        uraian: row.sasaran_kinerja,
+        bulanMulai: row.month_start,
+        bulanSelesai: row.month_end,
+        keterangan: row.notes,
+      },
+      waktuInput: row.captured_at,
+      updatedAt: row.updated_at.toISOString(),
+    }
+  })
 }
 
 export function listMasterUnits(role?: "pimpinan" | "unit") {
@@ -3064,24 +3318,40 @@ export async function queryStrategicGoals(pool: pg.Pool, onlyActive = false) {
     name: string
     description: string
     active: boolean
+    payload: Partial<MasterStrategicGoal> | null
     updated_at: Date
   }>(
     `
-    SELECT id, code, name, description, active, updated_at
+    SELECT id, code, name, description, active, payload, updated_at
     FROM sipetri_strategic_goals
     ${where}
     ORDER BY code ASC, name ASC
     `,
   )
 
-  return result.rows.map((row) => ({
-    id: row.id,
-    kode: row.code,
-    nama: row.name,
-    deskripsi: row.description,
-    aktif: row.active,
-    updatedAt: row.updated_at.toISOString(),
-  }))
+  return result.rows.map((row) => {
+    const payload =
+      row.payload && typeof row.payload === "object" ? row.payload : {}
+    const code = formatStrategicGoalCode(row.code)
+    const alias = normalizeStrategicGoalAlias(
+      typeof payload.alias === "string" ? payload.alias : "",
+    )
+    const longTermGoal =
+      (typeof payload.longTermGoal === "string" && payload.longTermGoal.trim()) ||
+      (row.description ?? "").trim()
+    return {
+      id: row.id,
+      kode: code,
+      alias,
+      kodeLengkap: formatStrategicGoalCodeDisplay({ code, alias }),
+      nama: row.name,
+      sasaranJangkaPanjang: longTermGoal,
+      sasaranJangkaMenengah: row.name,
+      deskripsi: row.description || longTermGoal,
+      aktif: row.active,
+      updatedAt: row.updated_at.toISOString(),
+    }
+  })
 }
 
 type IntegrationSettingsRow = {

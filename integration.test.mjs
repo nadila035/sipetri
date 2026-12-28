@@ -28,7 +28,19 @@ import {
   resolveRequestUrl,
 } from "./server/middleware/http.ts"
 import { createApiApp } from "./server/app.ts"
-import { seedDefaultUsers } from "./server/db.ts"
+import {
+  STRATEGIC_GOALS_MIGRATION_META_KEY,
+  ensureOfficialStrategicGoals2026,
+  queryStrategicGoals,
+  saveReportingState,
+  seedDefaultUsers,
+} from "./server/db.ts"
+import { mergeReportingStates } from "./server/stateMerge.ts"
+import { applyReportingStatePatch } from "./src/utils/statePatch.ts"
+import {
+  DEFAULT_STRATEGIC_GOALS,
+  OFFICIAL_STRATEGIC_GOAL_IDS,
+} from "./src/utils/strategicGoals.ts"
 
 test("API key generator produces sip_live_ key, SHA-256 hash, and fail-closed verification", () => {
   const generated = generateIntegrationApiKey()
@@ -145,10 +157,12 @@ test("Webhook URL & CORS origin validators enforce HTTPS for public BPTI deploym
 test("Local mirror payloads strictly enforce approved_only scope, activeGoalsOnly, and exclude Triwulan records", () => {
   const goals = [
     {
-      id: "ss-1",
-      code: "SS01",
-      name: "Mutu Akademik",
-      description: "Desc 1",
+      id: "ss-itpln-2026-06",
+      code: "SS06",
+      alias: "6a",
+      longTermGoal: "Good University Governance",
+      name: "Terwujudnya tata kelola institusi yang adaptif, terintegrasi, berbasis data, risiko, mutu, dan teknologi digital.",
+      description: "Good University Governance",
       active: true,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-02T00:00:00.000Z",
@@ -156,6 +170,8 @@ test("Local mirror payloads strictly enforce approved_only scope, activeGoalsOnl
     {
       id: "ss-2",
       code: "SS02",
+      alias: "",
+      longTermGoal: "Arsip Nonaktif",
       name: "Arsip Lama",
       description: "Nonaktif",
       active: false,
@@ -164,7 +180,14 @@ test("Local mirror payloads strictly enforce approved_only scope, activeGoalsOnl
     },
   ]
 
-  assert.equal(buildLocalStrategicGoalsPayload(goals, true).length, 1)
+  const activeGoalsPayload = buildLocalStrategicGoalsPayload(goals, true)
+  assert.equal(activeGoalsPayload.length, 1)
+  assert.equal(activeGoalsPayload[0].kode, "SS06")
+  assert.equal(activeGoalsPayload[0].alias, "6a")
+  assert.equal(activeGoalsPayload[0].kodeLengkap, "SS06 (6a)")
+  assert.equal(activeGoalsPayload[0].sasaranJangkaPanjang, "Good University Governance")
+  assert.equal(activeGoalsPayload[0].sasaranJangkaMenengah, goals[0].name)
+  assert.equal(activeGoalsPayload[0].deskripsi, "Good University Governance")
   assert.equal(buildLocalStrategicGoalsPayload(goals, false).length, 2)
 
   const makeSkRecord = (id, status, unitCode = "PRODI S1-TI", parent = "FTEN") => ({
@@ -184,12 +207,12 @@ test("Local mirror payloads strictly enforce approved_only scope, activeGoalsOnl
     criteriaData: [
       {
         id: "c1",
-        name: "Mutu Akademik",
+        name: goals[0].name,
         strategies: [
           {
             id: "s1",
-            name: "Mutu Akademik",
-            strategicGoalId: "ss-1",
+            name: goals[0].name,
+            strategicGoalId: "ss-itpln-2026-06",
             programs: [
               {
                 id: "p1",
@@ -238,7 +261,12 @@ test("Local mirror payloads strictly enforce approved_only scope, activeGoalsOnl
   assert.equal(approvedOnly[0].unit.kodeUnit, "PRODI S1-TI")
   assert.equal(approvedOnly[0].statusLabel, "Sudah Dilaporkan")
   assert.equal(approvedOnly[0].sudahDisetujuiAdmin, true)
-  assert.equal(approvedOnly[0].sasaranStrategis.kode, "SS01")
+  assert.equal(approvedOnly[0].sasaranStrategis.kode, "SS06")
+  assert.equal(approvedOnly[0].sasaranStrategis.alias, "6a")
+  assert.equal(
+    approvedOnly[0].sasaranStrategis.sasaranJangkaPanjang,
+    "Good University Governance",
+  )
 
   const nonDraft = buildLocalSasaranKinerjaPayload(records, goals, {
     year: "2026",
@@ -408,6 +436,9 @@ test("Modular ApiApp routes handle Vercel rewrite health, meta_only state, serve
           ],
         }
       }
+      if (normalized.includes("FROM sipetri_app_meta WHERE key = $1")) {
+        return { rowCount: 1, rows: [{ key: STRATEGIC_GOALS_MIGRATION_META_KEY }] }
+      }
       if (normalized.includes("SELECT COUNT(*)")) {
         return { rowCount: 1, rows: [{ count: "1" }] }
       }
@@ -415,6 +446,9 @@ test("Modular ApiApp routes handle Vercel rewrite health, meta_only state, serve
         return { rowCount: 0, rows: [] }
       }
       return { rowCount: 0, rows: [] }
+    },
+    async connect() {
+      return { query: mockPool.query, release() {} }
     },
     async end() {},
   }
@@ -516,7 +550,9 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
 
   // In-memory PostgreSQL-compatible mock pool supporting users, meta, state, evidence, and audit logs
   const usersTable = new Map()
-  const metaTable = new Map()
+  const metaTable = new Map([
+    [STRATEGIC_GOALS_MIGRATION_META_KEY, { migrated: true }],
+  ])
   const evidenceTable = new Map()
   const auditLogs = []
   let appStateRow = {
@@ -566,6 +602,10 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
     }
     if (q.includes("SELECT COUNT(*)::text AS count FROM sipetri_users")) {
       return { rows: [{ count: String(usersTable.size) }], rowCount: 1 }
+    }
+    if (q.includes("SELECT key FROM sipetri_app_meta WHERE key = $1")) {
+      const exists = metaTable.has(params[0])
+      return { rows: exists ? [{ key: params[0] }] : [], rowCount: exists ? 1 : 0 }
     }
     if (q.includes("SELECT value FROM sipetri_app_meta WHERE key = $1")) {
       const val = metaTable.get(params[0])
@@ -2660,4 +2700,498 @@ test("seedDefaultUsers v4 Case 3: DB with users_seeded_v2 or users_seeded_v3 upg
   await seedDefaultUsers(v3Pool, cfg)
   assert.equal(v3Pool.writeQueryCount, 0)
   assert.equal(v3Pool.users.get("renbang").active, false)
+})
+
+function createStrategicGoalsMigrationPool(initial = {}) {
+  const meta = new Map(Object.entries(initial.meta ?? {}))
+  const goals = new Map()
+  for (const g of initial.goals ?? []) {
+    goals.set(g.id, {
+      id: g.id,
+      code: g.code,
+      name: g.name,
+      description: g.description ?? "",
+      active: g.active !== false,
+      payload: g.payload ?? g,
+      updated_at: new Date("2026-01-01T00:00:00.000Z"),
+    })
+  }
+  let appStateRow = initial.appState
+    ? {
+        id: "primary",
+        state_json: structuredClone(initial.appState),
+        version: Number(initial.version ?? 1),
+        updated_at: new Date("2026-01-01T00:00:00.000Z"),
+      }
+    : null
+  const documents = structuredClone(initial.documents ?? [])
+  const annualTargets = structuredClone(initial.annualTargets ?? [])
+  const auditLogs = structuredClone(initial.auditLogs ?? [])
+  const users = structuredClone(initial.users ?? [])
+  let totalQueryCount = 0
+  let writeQueryCount = 0
+  let goalTableWriteCount = 0
+  let appStateWriteCount = 0
+
+  const runQuery = async (sql, params = []) => {
+    const q = String(sql).replace(/\s+/g, " ").trim()
+    totalQueryCount += 1
+    if (q === "BEGIN" || q === "COMMIT" || q === "ROLLBACK") {
+      return { rows: [], rowCount: 0 }
+    }
+    if (q.includes("SELECT key FROM sipetri_app_meta WHERE key = $1")) {
+      const key = params[0]
+      return {
+        rows: meta.has(key) ? [{ key }] : [],
+        rowCount: meta.has(key) ? 1 : 0,
+      }
+    }
+    if (q.startsWith("INSERT INTO sipetri_app_meta")) {
+      writeQueryCount += 1
+      const [key, val] = params
+      if (!meta.has(key)) {
+        meta.set(key, typeof val === "string" ? JSON.parse(val) : val)
+      }
+      return { rows: [], rowCount: 1 }
+    }
+    if (
+      q.startsWith("SELECT") &&
+      q.includes("FROM sipetri_strategic_goals")
+    ) {
+      const onlyActive = q.includes("WHERE active = TRUE")
+      const rows = Array.from(goals.values())
+        .filter((g) => !onlyActive || g.active)
+        .sort(
+          (a, b) =>
+            a.code.localeCompare(b.code, "id") ||
+            a.name.localeCompare(b.name, "id"),
+        )
+      return { rows, rowCount: rows.length }
+    }
+    if (
+      q.startsWith("DELETE FROM sipetri_strategic_goals WHERE NOT (id = ANY($1::text[]))")
+    ) {
+      writeQueryCount += 1
+      goalTableWriteCount += 1
+      const keep = new Set(params[0] ?? [])
+      let removed = 0
+      for (const id of Array.from(goals.keys())) {
+        if (!keep.has(id)) {
+          goals.delete(id)
+          removed += 1
+        }
+      }
+      return { rows: [], rowCount: removed }
+    }
+    if (q.startsWith("INSERT INTO sipetri_strategic_goals")) {
+      writeQueryCount += 1
+      goalTableWriteCount += 1
+      const [ids, codes, names, descriptions, actives, payloads] = params
+      for (let i = 0; i < ids.length; i += 1) {
+        goals.set(ids[i], {
+          id: ids[i],
+          code: codes[i],
+          name: names[i],
+          description: descriptions[i] ?? "",
+          active: Boolean(actives[i]),
+          payload:
+            typeof payloads[i] === "string"
+              ? JSON.parse(payloads[i])
+              : payloads[i],
+          updated_at: new Date(),
+        })
+      }
+      return { rows: [], rowCount: ids.length }
+    }
+    if (q.includes("FROM sipetri_app_state WHERE id = 'primary'")) {
+      return {
+        rows: appStateRow ? [appStateRow] : [],
+        rowCount: appStateRow ? 1 : 0,
+      }
+    }
+    if (q.startsWith("UPDATE sipetri_app_state SET state_json = $1::jsonb")) {
+      writeQueryCount += 1
+      appStateWriteCount += 1
+      if (appStateRow) {
+        appStateRow = {
+          ...appStateRow,
+          state_json:
+            typeof params[0] === "string" ? JSON.parse(params[0]) : params[0],
+          version: appStateRow.version + 1,
+          updated_at: new Date(),
+        }
+      }
+      return { rows: [], rowCount: appStateRow ? 1 : 0 }
+    }
+    throw new Error(`Unexpected SQL in strategic goals migration test: ${q}`)
+  }
+
+  return {
+    meta,
+    goals,
+    documents,
+    annualTargets,
+    auditLogs,
+    users,
+    get appStateRow() {
+      return appStateRow
+    },
+    get totalQueryCount() {
+      return totalQueryCount
+    },
+    get writeQueryCount() {
+      return writeQueryCount
+    },
+    get goalTableWriteCount() {
+      return goalTableWriteCount
+    },
+    get appStateWriteCount() {
+      return appStateWriteCount
+    },
+    resetCounts() {
+      totalQueryCount = 0
+      writeQueryCount = 0
+      goalTableWriteCount = 0
+      appStateWriteCount = 0
+    },
+    query: runQuery,
+    connect: async () => ({
+      query: runQuery,
+      release: () => {},
+    }),
+  }
+}
+
+test("ensureOfficialStrategicGoals2026 Case 1: empty DB seeds exact 8 official SS and repeat run is 1-query idempotent no-op", async () => {
+  const pool = createStrategicGoalsMigrationPool()
+  const count = await ensureOfficialStrategicGoals2026(pool)
+
+  assert.equal(count, 8)
+  assert.equal(pool.goals.size, 8)
+  assert.equal(pool.meta.has(STRATEGIC_GOALS_MIGRATION_META_KEY), true)
+  assert.deepEqual(
+    Array.from(pool.goals.keys()).sort(),
+    [...OFFICIAL_STRATEGIC_GOAL_IDS].sort(),
+  )
+
+  const apiGoals = await queryStrategicGoals(pool, true)
+  assert.equal(apiGoals.length, 8)
+  assert.equal(apiGoals[0].id, "ss-itpln-2026-01")
+  assert.equal(apiGoals[0].kode, "SS01")
+  assert.equal(apiGoals[0].alias, "")
+  assert.equal(apiGoals[0].kodeLengkap, "SS01")
+  assert.equal(apiGoals[0].sasaranJangkaPanjang, "Academic Excellence")
+  assert.equal(
+    apiGoals[0].nama,
+    "Terwujudnya pendidikan bermutu dan relevan yang menghasilkan lulusan kompeten dan berdaya saing nasional serta internasional dibidang energi.",
+  )
+  assert.equal(apiGoals[5].kode, "SS06")
+  assert.equal(apiGoals[5].alias, "6a")
+  assert.equal(apiGoals[5].kodeLengkap, "SS06 (6a)")
+  assert.equal(apiGoals[6].alias, "6b")
+  assert.equal(apiGoals[7].alias, "6c")
+
+  pool.resetCounts()
+  const repeat = await ensureOfficialStrategicGoals2026(pool)
+  assert.equal(repeat, 0)
+  assert.equal(pool.totalQueryCount, 1)
+  assert.equal(pool.writeQueryCount, 0)
+  assert.equal(pool.goals.size, 8)
+})
+
+test("ensureOfficialStrategicGoals2026 Case 2: legacy 6-SS DB with app_state & tombstones upgrades cleanly to 8 official SS without touching docs/periods/users", async () => {
+  const legacySixGoals = [1, 2, 3, 4, 5, 6].map((n) => ({
+    id: `ss-itpln-0${n}`,
+    code: `SS0${n}`,
+    name: `Contoh SS Lama #${n}`,
+    description: `Deskripsi lama #${n}`,
+    active: true,
+  }))
+  const existingDoc = {
+    id: "SK-2026-BPK-PRP",
+    type: "Sasaran Kinerja",
+    status: "Disetujui",
+    criteriaData: [
+      {
+        id: "c1",
+        name: "Contoh SS Lama #1",
+        strategies: [{ id: "s1", strategicGoalId: "ss-itpln-01", name: "Contoh SS Lama #1", programs: [] }],
+      },
+    ],
+  }
+  const pool = createStrategicGoalsMigrationPool({
+    meta: { users_seeded_v1: true, users_seeded_v2: true },
+    goals: legacySixGoals,
+    appState: {
+      year: "2026",
+      quarter: "I",
+      availableYears: ["2026"],
+      periods: {
+        "2026-annual": { open: true, startDate: "", deadline: "" },
+        "2026-I": { open: true, startDate: "", deadline: "" },
+      },
+      strategicGoals: legacySixGoals,
+      deletedGoalIds: {
+        "ss-itpln-2026-06": "2026-01-01T00:00:00.000Z",
+        "custom-removed": "2026-01-02T00:00:00.000Z",
+      },
+      records: [existingDoc],
+      notifications: [{ id: "notif-1", title: "Existing" }],
+    },
+    version: 5,
+    documents: [existingDoc],
+    annualTargets: [{ target_key: "t1", strategic_goal_id: "ss-itpln-01" }],
+    auditLogs: [{ id: "aud-1", action: "period_updated" }],
+    users: [{ username: "admin", active: true }],
+  })
+
+  const migrated = await ensureOfficialStrategicGoals2026(pool)
+  assert.equal(migrated, 8)
+  assert.equal(pool.goals.size, 8)
+  for (const oldId of ["ss-itpln-01", "ss-itpln-02", "ss-itpln-03", "ss-itpln-04", "ss-itpln-05", "ss-itpln-06"]) {
+    assert.equal(pool.goals.has(oldId), false, `Legacy goal ${oldId} must be removed`)
+  }
+  assert.equal(pool.appStateRow.version, 6)
+  assert.equal(pool.appStateRow.state_json.strategicGoals.length, 8)
+  assert.deepEqual(
+    pool.appStateRow.state_json.strategicGoals.map((g) => g.id),
+    [...OFFICIAL_STRATEGIC_GOAL_IDS],
+  )
+  // Blocking tombstone for new ID cleared while unrelated tombstone preserved
+  assert.equal("ss-itpln-2026-06" in pool.appStateRow.state_json.deletedGoalIds, false)
+  assert.equal(
+    pool.appStateRow.state_json.deletedGoalIds["custom-removed"],
+    "2026-01-02T00:00:00.000Z",
+  )
+  // Documents, periods, notifications, audit logs, users untouched; old doc ID never collides with new ID
+  assert.equal(pool.appStateRow.state_json.records.length, 1)
+  assert.equal(
+    pool.appStateRow.state_json.records[0].criteriaData[0].strategies[0].strategicGoalId,
+    "ss-itpln-01",
+  )
+  assert.equal(pool.appStateRow.state_json.periods["2026-annual"].open, true)
+  assert.equal(pool.appStateRow.state_json.periods["2026-I"].open, true)
+  assert.equal(pool.documents.length, 1)
+  assert.equal(pool.annualTargets.length, 1)
+  assert.equal(pool.auditLogs.length, 1)
+  assert.equal(pool.users.length, 1)
+
+  // Repeat run is a 1-query no-op and never resurrects legacy goals
+  pool.resetCounts()
+  const repeat = await ensureOfficialStrategicGoals2026(pool)
+  assert.equal(repeat, 0)
+  assert.equal(pool.totalQueryCount, 1)
+  assert.equal(pool.writeQueryCount, 0)
+  assert.equal(pool.appStateRow.version, 6)
+})
+
+test("ensureOfficialStrategicGoals2026 Case 3: DB with users_seeded_v4 and legacy 4 SS + QA custom SS (QA1) upgrades to exact 8 official SS", async () => {
+  const legacyWithQa = [
+    { id: "ss-itpln-01", code: "SS01", name: "Contoh Lama 1", description: "", active: true },
+    { id: "ss-itpln-02", code: "SS02", name: "Contoh Lama 2", description: "", active: true },
+    { id: "ss-itpln-03", code: "SS03", name: "Contoh Lama 3", description: "", active: true },
+    { id: "ss-itpln-04", code: "SS04", name: "Contoh Lama 4", description: "", active: true },
+    { id: "qa-custom-1", code: "QA1", name: "Master Uji QA1", description: "", active: true },
+  ]
+  const pool = createStrategicGoalsMigrationPool({
+    meta: {
+      users_seeded_v1: true,
+      users_seeded_v2: true,
+      users_seeded_v3: true,
+      users_seeded_v4: true,
+    },
+    goals: legacyWithQa,
+    appState: {
+      year: "2026",
+      quarter: "I",
+      strategicGoals: legacyWithQa,
+      records: [],
+      periods: { "2026-annual": { open: true }, "2026-I": { open: true } },
+    },
+    version: 8,
+  })
+
+  const migrated = await ensureOfficialStrategicGoals2026(pool)
+  assert.equal(migrated, 8)
+  assert.equal(pool.goals.size, 8)
+  assert.equal(pool.goals.has("qa-custom-1"), false)
+  assert.equal(pool.goals.has("ss-itpln-01"), false)
+  assert.equal(pool.appStateRow.state_json.strategicGoals.length, 8)
+  assert.equal(pool.appStateRow.version, 9)
+  assert.equal(pool.meta.has(STRATEGIC_GOALS_MIGRATION_META_KEY), true)
+})
+
+test("ensureOfficialStrategicGoals2026 Case 4: DB already containing exact 8 official SS performs zero SS/state rewrites and only records meta marker", async () => {
+  const pool = createStrategicGoalsMigrationPool({
+    goals: structuredClone(DEFAULT_STRATEGIC_GOALS),
+    appState: {
+      year: "2026",
+      quarter: "I",
+      strategicGoals: structuredClone(DEFAULT_STRATEGIC_GOALS),
+      records: [],
+      periods: { "2026-annual": { open: true }, "2026-I": { open: true } },
+    },
+    version: 12,
+  })
+
+  const migrated = await ensureOfficialStrategicGoals2026(pool)
+  assert.equal(migrated, 0)
+  assert.equal(pool.goalTableWriteCount, 0)
+  assert.equal(pool.appStateWriteCount, 0)
+  assert.equal(pool.appStateRow.version, 12)
+  assert.equal(pool.meta.has(STRATEGIC_GOALS_MIGRATION_META_KEY), true)
+
+  pool.resetCounts()
+  await ensureOfficialStrategicGoals2026(pool)
+  assert.equal(pool.totalQueryCount, 1)
+  assert.equal(pool.writeQueryCount, 0)
+})
+
+test("Server safeguard preserves stored alias and longTermGoal when stale browser tab omits them across delta patch, merge, and full snapshot save", async () => {
+  const officialGoals = structuredClone(DEFAULT_STRATEGIC_GOALS)
+  const baseState = {
+    year: "2026",
+    quarter: "I",
+    availableYears: ["2026"],
+    periods: { "2026-annual": { open: true }, "2026-I": { open: true } },
+    strategicGoals: officialGoals,
+    records: [],
+    notifications: [],
+  }
+
+  // 1. Delta patch (applyReportingStatePatch) from stale tab omitting alias & longTermGoal
+  const staleSs6Toggle = {
+    id: "ss-itpln-2026-06",
+    code: "SS06",
+    name: officialGoals[5].name,
+    description: "Good University Governance",
+    active: false,
+    createdAt: officialGoals[5].createdAt,
+    updatedAt: "2026-12-28T07:12:05.000Z",
+  }
+  const patched = applyReportingStatePatch(baseState, {
+    kind: "delta_v1",
+    goalsUpsert: [staleSs6Toggle],
+  })
+  assert.equal(patched.changed, true)
+  assert.equal(patched.serverAdjusted, true)
+  const patchedSs6 = patched.state.strategicGoals.find(
+    (g) => g.id === "ss-itpln-2026-06",
+  )
+  assert.equal(patchedSs6.active, false)
+  assert.equal(patchedSs6.alias, "6a")
+  assert.equal(patchedSs6.longTermGoal, "Good University Governance")
+
+  // Explicit clearing from a refreshed tab (empty string present) MUST still be honored
+  const explicitClear = applyReportingStatePatch(baseState, {
+    kind: "delta_v1",
+    goalsUpsert: [
+      {
+        ...officialGoals[5],
+        alias: "",
+        longTermGoal: "",
+        updatedAt: "2026-12-28T07:13:00.000Z",
+      },
+    ],
+  })
+  const clearedSs6 = explicitClear.state.strategicGoals.find(
+    (g) => g.id === "ss-itpln-2026-06",
+  )
+  assert.equal(clearedSs6.alias, "")
+  assert.equal(clearedSs6.longTermGoal, "")
+
+  // 2. Concurrent merge (mergeReportingStates) from stale tab with newer timestamp omitting alias & longTermGoal
+  const staleSs1Toggle = {
+    id: "ss-itpln-2026-01",
+    code: "SS01",
+    name: officialGoals[0].name,
+    description: "Academic Excellence",
+    active: false,
+    createdAt: officialGoals[0].createdAt,
+    updatedAt: "2026-12-28T07:12:05.000Z",
+  }
+  const merged = mergeReportingStates(baseState, {
+    ...baseState,
+    strategicGoals: officialGoals.map((g) =>
+      g.id === "ss-itpln-2026-01" ? staleSs1Toggle : g,
+    ),
+  })
+  const mergedSs1 = merged.strategicGoals.find((g) => g.id === "ss-itpln-2026-01")
+  assert.equal(mergedSs1.active, false)
+  assert.equal(mergedSs1.alias, "")
+  assert.equal(mergedSs1.longTermGoal, "Academic Excellence")
+
+  // 3. End-to-end saveReportingState (both delta patch and full snapshot) keeps alias & longTermGoal in app_state AND sipetri_strategic_goals
+  const pool = createStrategicGoalsMigrationPool({
+    meta: { [STRATEGIC_GOALS_MIGRATION_META_KEY]: { migrated: true } },
+    goals: officialGoals,
+    appState: baseState,
+    version: 10,
+  })
+  // Extend mock pool to support INSERT INTO sipetri_app_state and DELETE/INSERT goals in saveReportingState
+  const baseQuery = pool.query
+  const fullPoolQuery = async (sql, params = []) => {
+    const q = String(sql).replace(/\s+/g, " ").trim()
+    if (q.startsWith("INSERT INTO sipetri_app_state")) {
+      return baseQuery(
+        "UPDATE sipetri_app_state SET state_json = $1::jsonb, version = version + 1, updated_at = NOW() WHERE id = 'primary'",
+        [params[0]],
+      ).then(() => ({
+        rows: [{ updated_at: new Date(), version: pool.appStateRow.version }],
+        rowCount: 1,
+      }))
+    }
+    if (
+      q.startsWith("DELETE FROM sipetri_annual_targets") ||
+      q.startsWith("DELETE FROM sipetri_documents") ||
+      q.startsWith("INSERT INTO sipetri_documents")
+    ) {
+      return { rows: [], rowCount: 0 }
+    }
+    return baseQuery(sql, params)
+  }
+  const savePool = {
+    query: fullPoolQuery,
+    connect: async () => ({ query: fullPoolQuery, release: () => {} }),
+  }
+
+  // 3A. Delta patch save from stale tab toggling SS06 without alias/longTermGoal
+  const deltaSave = await saveReportingState(savePool, null, 10, undefined, {
+    actorRole: "admin",
+    patch: {
+      kind: "delta_v1",
+      goalsUpsert: [staleSs6Toggle],
+    },
+  })
+  assert.equal(deltaSave.serverAdjusted, true)
+  assert.equal(pool.goals.get("ss-itpln-2026-06").payload.alias, "6a")
+  assert.equal(
+    pool.goals.get("ss-itpln-2026-06").payload.longTermGoal,
+    "Good University Governance",
+  )
+
+  // 3B. Full snapshot save from stale tab toggling SS01 without alias/longTermGoal
+  const fullSnapshotSave = await saveReportingState(
+    savePool,
+    {
+      ...pool.appStateRow.state_json,
+      strategicGoals: pool.appStateRow.state_json.strategicGoals.map((g) =>
+        g.id === "ss-itpln-2026-01" ? staleSs1Toggle : g,
+      ),
+    },
+    deltaSave.version,
+    undefined,
+    { actorRole: "admin" },
+  )
+  assert.equal(fullSnapshotSave.serverAdjusted, true)
+  const storedSs1InState = pool.appStateRow.state_json.strategicGoals.find(
+    (g) => g.id === "ss-itpln-2026-01",
+  )
+  assert.equal(storedSs1InState.alias, "")
+  assert.equal(storedSs1InState.longTermGoal, "Academic Excellence")
+  assert.equal(pool.goals.get("ss-itpln-2026-01").payload.alias, "")
+  assert.equal(
+    pool.goals.get("ss-itpln-2026-01").payload.longTermGoal,
+    "Academic Excellence",
+  )
 })

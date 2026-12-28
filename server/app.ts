@@ -4,9 +4,9 @@ import { loadServerConfig, type ServerConfig } from "./config.ts"
 import {
   createDbPool,
   ensureDatabaseExists,
+  ensureOfficialStrategicGoals2026,
   initSchema,
   loadRiskIntegrationSettings,
-  seedDefaultStrategicGoalsIfEmpty,
   seedDefaultUsers,
   withTransientDbRetry,
 } from "./db.ts"
@@ -84,7 +84,7 @@ export function createApiApp(options?: {
         await ensureDatabaseExists(config)
         await initSchema(pool)
         await seedDefaultUsers(pool, config)
-        await seedDefaultStrategicGoalsIfEmpty(pool)
+        await ensureOfficialStrategicGoals2026(pool)
       })
 
       const loaded = await loadRiskIntegrationSettings(

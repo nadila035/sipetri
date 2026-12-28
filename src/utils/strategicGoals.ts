@@ -3,15 +3,42 @@ import type { HistoryRecord, MasterStrategicGoal } from "../types/index.ts"
 const DEFAULT_TIMESTAMP = "2026-01-01T00:00:00.000Z"
 
 /**
- * Standardizes any strategic goal code into compact SS01, SS02, SS03, SS04 format
- * (converting legacy hyphenated forms like "SS-01" or "ss 1" cleanly to "SS01").
+ * Normalizes optional legacy alias values (e.g. "(6a)", " 6A " -> "6a").
+ */
+export function normalizeStrategicGoalAlias(raw?: string | null): string {
+  const cleaned = (raw ?? "")
+    .trim()
+    .replace(/^\((.+)\)$/, "$1")
+    .trim()
+    .replace(/\s+/g, " ")
+  if (!cleaned) return ""
+  const ssAlias = cleaned.match(/^SS[\s_-]*0*(\d+[a-z])$/i)
+  if (ssAlias) return ssAlias[1].toLowerCase()
+  return cleaned.toLowerCase()
+}
+
+/**
+ * Extracts an inline parenthesized alias from a raw code string, e.g. "SS 6 (6a)" -> "6a".
+ */
+export function extractAliasFromRawCode(rawCode?: string | null): string {
+  const m = (rawCode ?? "").trim().match(/\(([^)]+)\)\s*$/)
+  return m ? normalizeStrategicGoalAlias(m[1]) : ""
+}
+
+/**
+ * Standardizes any strategic goal code into compact SS01..SS08 format
+ * (converting forms like "SS-01", "SS 1", or "SS 6 (6a)" cleanly to "SS01" / "SS06").
  */
 export function formatStrategicGoalCode(
   rawCode?: string | null,
   fallbackIndex = 1,
 ): string {
-  const cleaned = (rawCode ?? "").trim().toUpperCase()
-  const match = cleaned.match(/^SS[\s-]*0*(\d+)$/i)
+  const cleaned = (rawCode ?? "")
+    .trim()
+    .replace(/\s*\([^)]+\)\s*$/, "")
+    .trim()
+    .toUpperCase()
+  const match = cleaned.match(/^SS[\s_-]*0*(\d+)$/i)
   if (match) {
     return `SS${String(Number(match[1])).padStart(2, "0")}`
   }
@@ -25,42 +52,136 @@ export function formatStrategicGoalCode(
   return `SS${String(Math.max(1, fallbackIndex)).padStart(2, "0")}`
 }
 
-const GOAL_PREFIX_RE = /^\[?(SS[\s_-]*0*\d+)\]?\s*(?:[-:·\u2013\u2014]\s*|\s+)(.+)$/i
-const BARE_SS_CODE_RE = /^\[?(SS[\s_-]*0*\d+)\]?$/i
+/** Formats code with optional legacy alias for display, e.g. "SS06 (6a)" or "SS01". */
+export function formatStrategicGoalCodeDisplay(
+  goal: Pick<MasterStrategicGoal, "code" | "alias">,
+): string {
+  const compact = formatStrategicGoalCode(goal.code)
+  const alias = normalizeStrategicGoalAlias(goal.alias)
+  return alias ? `${compact} (${alias})` : compact
+}
 
-/** Extracts optional leading SSxx prefix and strips it from a strategic goal label. */
+/** Formats label for unit dropdown options, showing code, optional alias, long-term title, and medium-term statement. */
+export function formatStrategicGoalDropdownLabel(
+  goal: Pick<MasterStrategicGoal, "code" | "alias" | "longTermGoal" | "name">,
+): string {
+  const codeLabel = formatStrategicGoalCodeDisplay(goal)
+  const longTerm = (goal.longTermGoal ?? "").trim()
+  return longTerm
+    ? `${codeLabel} - ${longTerm}: ${goal.name}`
+    : `${codeLabel} - ${goal.name}`
+}
+
+const GOAL_PREFIX_RE =
+  /^\[?(SS[\s_-]*0*\d+)(?:\s*\(([^)]+)\))?\]?\s*(?:[-:·\u2013\u2014]\s*|\s+)(.+)$/i
+const BARE_SS_CODE_RE = /^\[?(SS[\s_-]*0*\d+)(?:\s*\(([^)]+)\))?\]?$/i
+
+/** Extracts optional leading SSxx (and optional alias) prefix and strips it from a strategic goal label. */
 export function extractStrategicGoalCodePrefix(raw?: string | null): {
   code?: string
+  alias?: string
   stripped: string
 } {
   const collapsed = (raw ?? "").trim().replace(/\s+/g, " ")
   if (!collapsed) return { stripped: "" }
   const m = collapsed.match(GOAL_PREFIX_RE)
   if (m) {
+    const alias = m[2] ? normalizeStrategicGoalAlias(m[2]) : undefined
     return {
       code: formatStrategicGoalCode(m[1]),
-      stripped: m[2].trim().replace(/\s+/g, " "),
+      ...(alias ? { alias } : {}),
+      stripped: m[3].trim().replace(/\s+/g, " "),
     }
   }
   const bare = collapsed.match(BARE_SS_CODE_RE)
   if (bare) {
+    const alias = bare[2] ? normalizeStrategicGoalAlias(bare[2]) : undefined
     return {
       code: formatStrategicGoalCode(bare[1]),
+      ...(alias ? { alias } : {}),
       stripped: "",
     }
   }
   return { stripped: collapsed }
 }
 
-/** Strips any known non-SS master code prefix such as "QA1 - Name" or "[QA1] Name". */
+/** Resolves a master strategic goal by code ("SS 6", "SS06", "SS 6 (6a)") or legacy alias ("6a", "6b", "6c"). */
+export function resolveStrategicGoalByCodeOrAlias(
+  rawQuery?: string | null,
+  strategicGoals: MasterStrategicGoal[] = DEFAULT_STRATEGIC_GOALS,
+): MasterStrategicGoal | undefined {
+  const trimmed = (rawQuery ?? "").trim()
+  if (!trimmed || strategicGoals.length === 0) return undefined
+  const aliasCandidate = normalizeStrategicGoalAlias(trimmed)
+  if (aliasCandidate) {
+    const byAlias =
+      strategicGoals.find(
+        (g) =>
+          g.active !== false &&
+          normalizeStrategicGoalAlias(g.alias) === aliasCandidate,
+      ) ??
+      strategicGoals.find(
+        (g) => normalizeStrategicGoalAlias(g.alias) === aliasCandidate,
+      )
+    if (byAlias) return byAlias
+  }
+  const parsed = extractStrategicGoalCodePrefix(trimmed)
+  if (parsed.alias) {
+    const byParsedAlias =
+      strategicGoals.find(
+        (g) =>
+          g.active !== false &&
+          normalizeStrategicGoalAlias(g.alias) === parsed.alias,
+      ) ??
+      strategicGoals.find(
+        (g) => normalizeStrategicGoalAlias(g.alias) === parsed.alias,
+      )
+    if (byParsedAlias) return byParsedAlias
+  }
+  const codeCandidate = parsed.code ?? formatStrategicGoalCode(trimmed)
+  return (
+    strategicGoals.find(
+      (g) => g.active !== false && formatStrategicGoalCode(g.code) === codeCandidate,
+    ) ??
+    strategicGoals.find((g) => formatStrategicGoalCode(g.code) === codeCandidate)
+  )
+}
+
+/** Strips any known non-SS master code or alias prefix such as "6a - Name", "QA1 - Name", or "[QA1] Name". */
 function stripCustomMasterCodePrefix(
   raw: string,
   strategicGoals: MasterStrategicGoal[],
-): { code?: string; stripped: string } {
+): { code?: string; alias?: string; stripped: string } {
   const collapsed = raw.trim().replace(/\s+/g, " ")
   if (!collapsed || strategicGoals.length === 0) return { stripped: collapsed }
+  const bareAlias = normalizeStrategicGoalAlias(collapsed)
+  if (bareAlias) {
+    const matchedBareAlias = strategicGoals.find(
+      (g) => normalizeStrategicGoalAlias(g.alias) === bareAlias,
+    )
+    if (matchedBareAlias) {
+      return {
+        code: formatStrategicGoalCode(matchedBareAlias.code),
+        alias: bareAlias,
+        stripped: "",
+      }
+    }
+  }
   const sepMatch = collapsed.match(/^\[?([A-Za-z0-9_-]{2,20})\]?\s*(?:[-:·\u2013\u2014]\s*|\s+)(.+)$/)
   if (sepMatch) {
+    const candidateAlias = normalizeStrategicGoalAlias(sepMatch[1])
+    const matchedAlias = candidateAlias
+      ? strategicGoals.find(
+          (g) => normalizeStrategicGoalAlias(g.alias) === candidateAlias,
+        )
+      : undefined
+    if (matchedAlias) {
+      return {
+        code: formatStrategicGoalCode(matchedAlias.code),
+        alias: candidateAlias,
+        stripped: sepMatch[2].trim().replace(/\s+/g, " "),
+      }
+    }
     const candidateCode = formatStrategicGoalCode(sepMatch[1])
     const matched = strategicGoals.find(
       (g) => formatStrategicGoalCode(g.code) === candidateCode,
@@ -150,40 +271,103 @@ export function areSasaranNotesConflicting(
   return na === nb || na === "" || nb === ""
 }
 
+export const OFFICIAL_STRATEGIC_GOAL_IDS: readonly string[] = [
+  "ss-itpln-2026-01",
+  "ss-itpln-2026-02",
+  "ss-itpln-2026-03",
+  "ss-itpln-2026-04",
+  "ss-itpln-2026-05",
+  "ss-itpln-2026-06",
+  "ss-itpln-2026-07",
+  "ss-itpln-2026-08",
+]
+
 export const DEFAULT_STRATEGIC_GOALS: MasterStrategicGoal[] = [
   {
-    id: "ss-itpln-01",
+    id: "ss-itpln-2026-01",
     code: "SS01",
-    name: "Peningkatan Mutu Pendidikan, Kurikulum, dan Akreditasi Unggul",
-    description:
-      "Pengembangan kualitas pembelajaran, akreditasi program studi, dan kompetensi lulusan.",
+    alias: "",
+    longTermGoal: "Academic Excellence",
+    name: "Terwujudnya pendidikan bermutu dan relevan yang menghasilkan lulusan kompeten dan berdaya saing nasional serta internasional dibidang energi.",
+    description: "Academic Excellence",
+    active: true,
     createdAt: DEFAULT_TIMESTAMP,
     updatedAt: DEFAULT_TIMESTAMP,
   },
   {
-    id: "ss-itpln-02",
+    id: "ss-itpln-2026-02",
     code: "SS02",
-    name: "Penguatan Riset Terapan Transisi Energi dan Inovasi Pengabdian",
-    description:
-      "Peningkatan publikasi ilmiah, hilirisasi inovasi ketenagalistrikan, dan kemitraan pengabdian masyarakat.",
+    alias: "",
+    longTermGoal: "Research & Publication",
+    name: "Meningkatnya keunggulan riset, publikasi, inovasi, dan hilirisasi bidang energi dan teknologi berkelanjutan.",
+    description: "Research & Publication",
+    active: true,
     createdAt: DEFAULT_TIMESTAMP,
     updatedAt: DEFAULT_TIMESTAMP,
   },
   {
-    id: "ss-itpln-03",
+    id: "ss-itpln-2026-03",
     code: "SS03",
-    name: "Pengembangan Kapasitas SDM dan Budaya Kerja Berkinerja Tinggi",
-    description:
-      "Peningkatan kualifikasi dosen, tenaga kependidikan, sertifikasi keahlian, dan kesejahteraan kerja.",
+    alias: "",
+    longTermGoal: "Community Engagement",
+    name: "Meningkatnya dampak pengabdian kepada masyarakat melalui penerapan riset, inovasi, dan teknologi di bidang energi yang berkelanjutan.",
+    description: "Community Engagement",
+    active: true,
     createdAt: DEFAULT_TIMESTAMP,
     updatedAt: DEFAULT_TIMESTAMP,
   },
   {
-    id: "ss-itpln-04",
+    id: "ss-itpln-2026-04",
     code: "SS04",
-    name: "Transformasi Digital, Tata Kelola Institusi, dan Penjaminan Mutu",
-    description:
-      "Integrasi sistem informasi kampus, pengawasan mutu internal, kearsipan, dan kepatuhan regulasi.",
+    alias: "",
+    longTermGoal: "Culture, Innovation & Competitiveness",
+    name: "Meningkatnya reputasi, rekognisi, budaya mutu, inovasi, dan daya saing ITPLN pada tingkat nasional dan internasional.",
+    description: "Culture, Innovation & Competitiveness",
+    active: true,
+    createdAt: DEFAULT_TIMESTAMP,
+    updatedAt: DEFAULT_TIMESTAMP,
+  },
+  {
+    id: "ss-itpln-2026-05",
+    code: "SS05",
+    alias: "",
+    longTermGoal: "Global Strategic Partnership",
+    name: "Terwujudnya kemitraan strategis nasional dan internasional yang produktif dan berkelanjutan dalam mendukung tridharma.",
+    description: "Global Strategic Partnership",
+    active: true,
+    createdAt: DEFAULT_TIMESTAMP,
+    updatedAt: DEFAULT_TIMESTAMP,
+  },
+  {
+    id: "ss-itpln-2026-06",
+    code: "SS06",
+    alias: "6a",
+    longTermGoal: "Good University Governance",
+    name: "Terwujudnya tata kelola institusi yang adaptif, terintegrasi, berbasis data, risiko, mutu, dan teknologi digital.",
+    description: "Good University Governance",
+    active: true,
+    createdAt: DEFAULT_TIMESTAMP,
+    updatedAt: DEFAULT_TIMESTAMP,
+  },
+  {
+    id: "ss-itpln-2026-07",
+    code: "SS07",
+    alias: "6b",
+    longTermGoal: "Independence & Sustainable",
+    name: "Meningkatnya kapasitas, ketahanan, dan kemandirian sumber daya institusi untuk menjamin keberlanjutan tridharma.",
+    description: "Independence & Sustainable",
+    active: true,
+    createdAt: DEFAULT_TIMESTAMP,
+    updatedAt: DEFAULT_TIMESTAMP,
+  },
+  {
+    id: "ss-itpln-2026-08",
+    code: "SS08",
+    alias: "6c",
+    longTermGoal: "Integrated Smart & Green Campus",
+    name: "Terwujudnya Integrated Smart & Green Campus sebagai Living Laboratory energi dan teknologi yang berkelanjutan.",
+    description: "Integrated Smart & Green Campus",
+    active: true,
     createdAt: DEFAULT_TIMESTAMP,
     updatedAt: DEFAULT_TIMESTAMP,
   },
@@ -222,16 +406,25 @@ export function normalizeStrategicGoals(
         ? obj.id.trim()
         : `${makeGoalId()}-${idx + 1}`
     seenIds.add(id)
-    const code = formatStrategicGoalCode(
-      typeof obj.code === "string" ? obj.code : "",
-      result.length + 1,
+    const rawCode = typeof obj.code === "string" ? obj.code : ""
+    const code = formatStrategicGoalCode(rawCode, result.length + 1)
+    const alias = normalizeStrategicGoalAlias(
+      typeof obj.alias === "string" && obj.alias.trim()
+        ? obj.alias
+        : extractAliasFromRawCode(rawCode),
     )
+    const longTermGoal =
+      typeof obj.longTermGoal === "string" ? obj.longTermGoal.trim() : ""
+    const rawDescription =
+      typeof obj.description === "string" ? obj.description.trim() : ""
+    const description = rawDescription || longTermGoal
     result.push({
       id,
       code,
+      ...(alias ? { alias } : { alias: "" }),
+      ...(longTermGoal ? { longTermGoal } : {}),
       name,
-      description:
-        typeof obj.description === "string" ? obj.description.trim() : "",
+      description,
       active: typeof obj.active === "boolean" ? obj.active : true,
       createdAt:
         typeof obj.createdAt === "string" && obj.createdAt
@@ -248,14 +441,26 @@ export function normalizeStrategicGoals(
 
 export function addMasterStrategicGoal(
   list: MasterStrategicGoal[],
-  input: { code?: string; name: string; description?: string; active?: boolean },
+  input: {
+    code?: string
+    alias?: string
+    longTermGoal?: string
+    name: string
+    description?: string
+    active?: boolean
+  },
   nowIso = new Date().toISOString(),
 ):
   | { ok: true; list: MasterStrategicGoal[]; created: MasterStrategicGoal }
   | { ok: false; error: string } {
   const name = input.name.trim().replace(/\s+/g, " ")
-  const code = formatStrategicGoalCode(input.code?.trim() || nextStrategicGoalCode(list), list.length + 1)
-  const description = input.description?.trim() ?? ""
+  const rawCode = input.code?.trim() || nextStrategicGoalCode(list)
+  const code = formatStrategicGoalCode(rawCode, list.length + 1)
+  const alias = normalizeStrategicGoalAlias(
+    input.alias?.trim() || extractAliasFromRawCode(rawCode),
+  )
+  const longTermGoal = (input.longTermGoal ?? "").trim().replace(/\s+/g, " ")
+  const description = (input.description ?? "").trim() || longTermGoal
 
   if (!name) {
     return { ok: false, error: "Nama Sasaran Strategis wajib diisi." }
@@ -280,10 +485,21 @@ export function addMasterStrategicGoal(
       error: `Kode ${code} sudah digunakan pada Sasaran Strategis lain.`,
     }
   }
+  if (
+    alias &&
+    list.some((g) => normalizeStrategicGoalAlias(g.alias) === alias)
+  ) {
+    return {
+      ok: false,
+      error: `Alias ${alias} sudah digunakan pada Sasaran Strategis lain.`,
+    }
+  }
 
   const created: MasterStrategicGoal = {
     id: makeGoalId(),
     code,
+    alias,
+    ...(longTermGoal ? { longTermGoal } : {}),
     name,
     description,
     active: typeof input.active === "boolean" ? input.active : true,
@@ -296,7 +512,14 @@ export function addMasterStrategicGoal(
 export function updateMasterStrategicGoal(
   list: MasterStrategicGoal[],
   id: string,
-  input: { code?: string; name: string; description?: string; active?: boolean },
+  input: {
+    code?: string
+    alias?: string
+    longTermGoal?: string
+    name: string
+    description?: string
+    active?: boolean
+  },
   nowIso = new Date().toISOString(),
 ):
   | {
@@ -311,8 +534,22 @@ export function updateMasterStrategicGoal(
     return { ok: false, error: "Data Sasaran Strategis tidak ditemukan." }
   }
   const name = input.name.trim().replace(/\s+/g, " ")
-  const code = formatStrategicGoalCode(input.code?.trim() || existing.code)
-  const description = input.description?.trim() ?? ""
+  const rawCode = input.code?.trim() || existing.code
+  const code = formatStrategicGoalCode(rawCode)
+  const alias =
+    input.alias !== undefined
+      ? normalizeStrategicGoalAlias(input.alias)
+      : normalizeStrategicGoalAlias(
+          extractAliasFromRawCode(rawCode) || existing.alias,
+        )
+  const longTermGoal =
+    input.longTermGoal !== undefined
+      ? input.longTermGoal.trim().replace(/\s+/g, " ")
+      : (existing.longTermGoal ?? "").trim()
+  const description =
+    input.description !== undefined
+      ? input.description.trim() || longTermGoal
+      : longTermGoal || (existing.description ?? "").trim()
 
   if (!name) {
     return { ok: false, error: "Nama Sasaran Strategis wajib diisi." }
@@ -341,10 +578,23 @@ export function updateMasterStrategicGoal(
       error: `Kode ${code} sudah digunakan pada Sasaran Strategis lain.`,
     }
   }
+  if (
+    alias &&
+    list.some(
+      (g) => g.id !== id && normalizeStrategicGoalAlias(g.alias) === alias,
+    )
+  ) {
+    return {
+      ok: false,
+      error: `Alias ${alias} sudah digunakan pada Sasaran Strategis lain.`,
+    }
+  }
 
   const updated: MasterStrategicGoal = {
     ...existing,
     code,
+    alias,
+    ...(longTermGoal ? { longTermGoal } : { longTermGoal: "" }),
     name,
     description,
     active:
@@ -374,6 +624,62 @@ export function removeMasterStrategicGoal(
     list: list.filter((g) => g.id !== id),
     removed: target,
   }
+}
+
+/**
+ * Preserves stored alias and longTermGoal metadata when an incoming strategic goal
+ * payload from an older unrefreshed browser tab omits those keys (undefined).
+ * Explicit values (including "" when intentionally cleared) are honored.
+ */
+export function preserveOmittedStrategicGoalMetadata(
+  incoming: MasterStrategicGoal,
+  existing?: MasterStrategicGoal | null,
+): MasterStrategicGoal {
+  if (!existing) return incoming
+  const hasAlias =
+    Object.prototype.hasOwnProperty.call(incoming, "alias") &&
+    incoming.alias !== undefined
+  const hasLongTerm =
+    Object.prototype.hasOwnProperty.call(incoming, "longTermGoal") &&
+    incoming.longTermGoal !== undefined
+  if (hasAlias && hasLongTerm) return incoming
+  const next: MasterStrategicGoal = { ...incoming }
+  if (!hasAlias && existing.alias !== undefined) {
+    next.alias = existing.alias
+  }
+  if (!hasLongTerm && existing.longTermGoal !== undefined) {
+    next.longTermGoal = existing.longTermGoal
+  }
+  return next
+}
+
+export function preserveOmittedStrategicGoalsMetadataList(
+  incomingGoals: MasterStrategicGoal[] | undefined,
+  existingGoals: MasterStrategicGoal[] | undefined,
+): { goals: MasterStrategicGoal[] | undefined; adjusted: boolean } {
+  if (
+    !Array.isArray(incomingGoals) ||
+    !Array.isArray(existingGoals) ||
+    existingGoals.length === 0
+  ) {
+    return { goals: incomingGoals, adjusted: false }
+  }
+  const existingById = new Map<string, MasterStrategicGoal>()
+  for (const goal of existingGoals) {
+    if (goal && typeof goal.id === "string" && goal.id) {
+      existingById.set(goal.id, goal)
+    }
+  }
+  let adjusted = false
+  const nextGoals = incomingGoals.map((goal) => {
+    if (!goal || typeof goal.id !== "string") return goal
+    const prev = existingById.get(goal.id)
+    if (!prev) return goal
+    const merged = preserveOmittedStrategicGoalMetadata(goal, prev)
+    if (merged !== goal) adjusted = true
+    return merged
+  })
+  return { goals: adjusted ? nextGoals : incomingGoals, adjusted }
 }
 
 export function countStrategicGoalUsage(

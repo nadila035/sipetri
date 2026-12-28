@@ -98,6 +98,8 @@ export type ActionCardItem = {
 export type MasterStrategicGoal = {
   id: string
   code: string
+  alias?: string
+  longTermGoal?: string
   name: string
   description?: string
   active?: boolean
