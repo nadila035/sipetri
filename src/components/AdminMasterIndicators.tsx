@@ -5,6 +5,7 @@ import type { MasterStrategicGoal, NotifyFn } from "../types"
 import {
   addMasterStrategicGoal,
   countStrategicGoalUsage,
+  formatStrategicGoalCodeDisplay,
   nextStrategicGoalCode,
   propagateStrategicGoalRename,
   removeMasterStrategicGoal,
@@ -20,8 +21,9 @@ type GoalModalState = {
   mode: "create" | "edit"
   id?: string
   code: string
+  alias: string
+  longTermGoal: string
   name: string
-  description: string
   active: boolean
 }
 
@@ -103,7 +105,7 @@ export function AdminMasterSasaranStrategis({
       if (statusFilter === "Aktif" && !isActive) return false
       if (statusFilter === "Nonaktif" && isActive) return false
       if (!q) return true
-      return `${g.code} ${g.name} ${g.description ?? ""}`
+      return `${g.code} ${g.alias ?? ""} ${g.longTermGoal ?? ""} ${g.name} ${g.description ?? ""}`
         .toLowerCase()
         .includes(q)
     })
@@ -114,8 +116,9 @@ export function AdminMasterSasaranStrategis({
     setModalState({
       mode: "create",
       code: nextStrategicGoalCode(goals),
+      alias: "",
+      longTermGoal: "",
       name: "",
-      description: "",
       active: true,
     })
   }
@@ -126,8 +129,9 @@ export function AdminMasterSasaranStrategis({
       mode: "edit",
       id: goal.id,
       code: goal.code,
+      alias: goal.alias ?? "",
+      longTermGoal: goal.longTermGoal ?? goal.description ?? "",
       name: goal.name,
-      description: goal.description ?? "",
       active: goal.active !== false,
     })
   }
@@ -150,8 +154,10 @@ export function AdminMasterSasaranStrategis({
             goal.id,
             {
               code: goal.code,
+              alias: goal.alias ?? "",
+              longTermGoal: goal.longTermGoal ?? goal.description ?? "",
               name: goal.name,
-              description: goal.description ?? "",
+              description: goal.description ?? goal.longTermGoal ?? "",
               active: nextActive,
             },
             nowIso,
@@ -204,8 +210,10 @@ export function AdminMasterSasaranStrategis({
         goals,
         {
           code: modalState.code,
+          alias: modalState.alias,
+          longTermGoal: modalState.longTermGoal,
           name: modalState.name,
-          description: modalState.description,
+          description: modalState.longTermGoal,
           active: modalState.active,
         },
         nowIso,
@@ -219,10 +227,11 @@ export function AdminMasterSasaranStrategis({
       let freshError = ""
       let applied = false
       let createdGoal = checkRes.created
+      const createdCodeDisplay = formatStrategicGoalCodeDisplay(checkRes.created)
       const notif = createAppNotification({
         recipient: "staff",
         category: "master_strategy_updated",
-        title: `Sasaran Strategis Baru: ${checkRes.created.code}`,
+        title: `Sasaran Strategis Baru: ${createdCodeDisplay}`,
         message: `"${checkRes.created.name}" kini tersedia pada pilihan dropdown penyusunan Sasaran Kinerja.`,
         actor,
         createdAt: nowIso,
@@ -237,8 +246,10 @@ export function AdminMasterSasaranStrategis({
               current.strategicGoals ?? [],
               {
                 code: modalState.code,
+                alias: modalState.alias,
+                longTermGoal: modalState.longTermGoal,
                 name: modalState.name,
-                description: modalState.description,
+                description: modalState.longTermGoal,
                 active: modalState.active,
               },
               nowIso,
@@ -266,7 +277,7 @@ export function AdminMasterSasaranStrategis({
             action: "master_goal_created",
             entityType: "strategic_goal",
             entityId: checkRes.created.id,
-            summary: `Admin menambahkan Master Sasaran Strategis [${checkRes.created.code}] ${checkRes.created.name}.`,
+            summary: `Admin menambahkan Master Sasaran Strategis [${createdCodeDisplay}] ${checkRes.created.name}.`,
           },
         )
         if (!applied || freshError) {
@@ -280,7 +291,7 @@ export function AdminMasterSasaranStrategis({
         setModalState(null)
         setModalError("")
         notify(
-          `Master Sasaran Strategis [${createdGoal.code}] berhasil ditambahkan.`,
+          `Master Sasaran Strategis [${formatStrategicGoalCodeDisplay(createdGoal)}] berhasil ditambahkan.`,
         )
       } finally {
         busyRef.current = false
@@ -295,8 +306,10 @@ export function AdminMasterSasaranStrategis({
         modalState.id,
         {
           code: modalState.code,
+          alias: modalState.alias,
+          longTermGoal: modalState.longTermGoal,
           name: modalState.name,
-          description: modalState.description,
+          description: modalState.longTermGoal,
           active: modalState.active,
         },
         nowIso,
@@ -310,6 +323,7 @@ export function AdminMasterSasaranStrategis({
       let freshError = ""
       let applied = false
       let updatedGoal = checkRes.updated
+      const updatedCodeDisplay = formatStrategicGoalCodeDisplay(checkRes.updated)
       try {
         const saved = await saveStateNow(
           (current) => {
@@ -320,8 +334,10 @@ export function AdminMasterSasaranStrategis({
               modalState.id!,
               {
                 code: modalState.code,
+                alias: modalState.alias,
+                longTermGoal: modalState.longTermGoal,
                 name: modalState.name,
-                description: modalState.description,
+                description: modalState.longTermGoal,
                 active: modalState.active,
               },
               nowIso,
@@ -343,7 +359,7 @@ export function AdminMasterSasaranStrategis({
               ? createAppNotification({
                   recipient: "staff",
                   category: "master_strategy_updated",
-                  title: `Pembaruan Sasaran Strategis ${fresh.updated.code}`,
+                  title: `Pembaruan Sasaran Strategis ${formatStrategicGoalCodeDisplay(fresh.updated)}`,
                   message: `Pilihan "${fresh.previous.name}" diperbarui menjadi "${fresh.updated.name}".`,
                   actor,
                   createdAt: nowIso,
@@ -365,7 +381,7 @@ export function AdminMasterSasaranStrategis({
             action: "master_goal_updated",
             entityType: "strategic_goal",
             entityId: checkRes.updated.id,
-            summary: `Admin memperbarui Master Sasaran Strategis [${checkRes.updated.code}] ${checkRes.updated.name}.`,
+            summary: `Admin memperbarui Master Sasaran Strategis [${updatedCodeDisplay}] ${checkRes.updated.name}.`,
           },
         )
         if (!applied || freshError) {
@@ -379,7 +395,7 @@ export function AdminMasterSasaranStrategis({
         setModalState(null)
         setModalError("")
         notify(
-          `Master Sasaran Strategis [${updatedGoal.code}] berhasil diperbarui.`,
+          `Master Sasaran Strategis [${formatStrategicGoalCodeDisplay(updatedGoal)}] berhasil diperbarui.`,
         )
       } finally {
         busyRef.current = false
@@ -526,7 +542,7 @@ export function AdminMasterSasaranStrategis({
               id="master-goal-search"
               name="masterGoalSearch"
               type="search"
-              placeholder="Cari kode atau nama sasaran strategis..."
+              placeholder="Cari kode, alias (6a-6c), atau rumusan sasaran strategis..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -565,9 +581,9 @@ export function AdminMasterSasaranStrategis({
           <table>
             <thead>
               <tr>
-                <th style={{ width: "86px" }}>KODE</th>
-                <th>SASARAN STRATEGIS</th>
-                <th>DESKRIPSI / RUANG LINGKUP</th>
+                <th style={{ width: "112px" }}>KODE</th>
+                <th style={{ width: "220px" }}>SS 2026-2040 (JANGKA PANJANG)</th>
+                <th>SS 2026-2030 (JANGKA MENENGAH)</th>
                 <th style={{ width: "120px" }}>PEMAKAIAN</th>
                 <th style={{ width: "100px" }}>STATUS</th>
                 <th style={{ width: "145px" }}>DIPERBARUI</th>
@@ -622,13 +638,18 @@ export function AdminMasterSasaranStrategis({
                   return (
                     <tr key={goal.id}>
                       <td>
-                        <span className="goal-code-badge">{goal.code}</span>
+                        <span className="goal-code-cell">
+                          <span className="goal-code-badge">{goal.code}</span>
+                          {goal.alias ? (
+                            <span className="goal-alias-tag">({goal.alias})</span>
+                          ) : null}
+                        </span>
                       </td>
                       <td>
-                        <strong>{goal.name}</strong>
+                        <strong>{goal.longTermGoal || goal.description || "-"}</strong>
                       </td>
                       <td>
-                        <span>{goal.description || "-"}</span>
+                        <span>{goal.name}</span>
                       </td>
                       <td>
                         <span className="goal-usage-pill">
@@ -754,7 +775,7 @@ export function AdminMasterSasaranStrategis({
                 </div>
               )}
 
-              <div className="master-modal-row">
+              <div className="master-modal-row is-three-col">
                 <label className="modal-form-field" htmlFor="goal-code-input">
                   <span>
                     Kode <b>*</b>
@@ -763,7 +784,7 @@ export function AdminMasterSasaranStrategis({
                     id="goal-code-input"
                     name="goalCode"
                     type="text"
-                    placeholder="Contoh: SS05"
+                    placeholder="Contoh: SS09"
                     value={modalState.code}
                     onChange={(e) =>
                       setModalState((prev) =>
@@ -771,6 +792,22 @@ export function AdminMasterSasaranStrategis({
                       )
                     }
                     required
+                  />
+                </label>
+
+                <label className="modal-form-field" htmlFor="goal-alias-input">
+                  <span>Alias Lama</span>
+                  <input
+                    id="goal-alias-input"
+                    name="goalAlias"
+                    type="text"
+                    placeholder="Contoh: 6a"
+                    value={modalState.alias}
+                    onChange={(e) =>
+                      setModalState((prev) =>
+                        prev ? { ...prev, alias: e.target.value } : prev,
+                      )
+                    }
                   />
                 </label>
 
@@ -798,15 +835,31 @@ export function AdminMasterSasaranStrategis({
                 </label>
               </div>
 
+              <label className="modal-form-field" htmlFor="goal-longterm-input">
+                <span>Sasaran Strategis 2026-2040 (Jangka Panjang)</span>
+                <input
+                  id="goal-longterm-input"
+                  name="goalLongTerm"
+                  type="text"
+                  placeholder="Contoh: Academic Excellence"
+                  value={modalState.longTermGoal}
+                  onChange={(e) =>
+                    setModalState((prev) =>
+                      prev ? { ...prev, longTermGoal: e.target.value } : prev,
+                    )
+                  }
+                />
+              </label>
+
               <label className="modal-form-field" htmlFor="goal-name-input">
                 <span>
-                  Nama Sasaran Strategis <b>*</b>
+                  Sasaran Strategis 2026-2030 (Jangka Menengah) <b>*</b>
                 </span>
-                <input
+                <textarea
                   id="goal-name-input"
                   name="goalName"
-                  type="text"
-                  placeholder="Ketik rumusan Sasaran Strategis institusi..."
+                  rows={3}
+                  placeholder="Ketik rumusan Sasaran Strategis 2026-2030..."
                   value={modalState.name}
                   onChange={(e) =>
                     setModalState((prev) =>
@@ -814,22 +867,6 @@ export function AdminMasterSasaranStrategis({
                     )
                   }
                   required
-                />
-              </label>
-
-              <label className="modal-form-field" htmlFor="goal-desc-input">
-                <span>Deskripsi / Ruang Lingkup</span>
-                <textarea
-                  id="goal-desc-input"
-                  name="goalDescription"
-                  rows={3}
-                  placeholder="Penjelasan singkat ruang lingkup sasaran strategis (opsional)"
-                  value={modalState.description}
-                  onChange={(e) =>
-                    setModalState((prev) =>
-                      prev ? { ...prev, description: e.target.value } : prev,
-                    )
-                  }
                 />
               </label>
             </div>

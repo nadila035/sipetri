@@ -19,6 +19,7 @@ import {
 } from "./utils/strategicGoals"
 import { localNotificationTransport } from "./utils/notificationTransport"
 import { syncDynamicOrganizationNodes } from "./utils/organizations"
+import { stripLegacyPendingUnsubmittedRecords } from "./utils/periodRules"
 import {
   computeReportingStatePatch,
   isEmptyReportingStatePatch,
@@ -242,9 +243,10 @@ function parseStoredReportingData(
           : defaultInitialPeriods(safeYear, saved.quarter)
       const periods = basePeriods
       const shouldClearDefaults = !saved.defaultHistoryCleared
-      const cleanedRecords = shouldClearDefaults
+      const baseRecords = shouldClearDefaults
         ? saved.records.filter((record) => !DEFAULT_HISTORY_IDS.has(record.id))
         : saved.records
+      const cleanedRecords = stripLegacyPendingUnsubmittedRecords(baseRecords)
       const savedNotifications = Array.isArray(saved.notifications)
         ? saved.notifications
         : []

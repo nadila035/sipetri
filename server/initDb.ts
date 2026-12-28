@@ -2,9 +2,9 @@ import { loadServerConfig } from "./config.ts"
 import {
   createDbPool,
   ensureDatabaseExists,
+  ensureOfficialStrategicGoals2026,
   initSchema,
   queryStrategicGoals,
-  seedDefaultStrategicGoalsIfEmpty,
   seedDefaultUsers,
 } from "./db.ts"
 
@@ -22,12 +22,12 @@ async function main() {
     const versionRes = await pool.query<{ version: string }>("SELECT version()")
     await initSchema(pool)
     await seedDefaultUsers(pool, config)
-    const seededGoals = await seedDefaultStrategicGoalsIfEmpty(pool)
+    const seededGoals = await ensureOfficialStrategicGoals2026(pool)
     const existingGoals = await queryStrategicGoals(pool)
 
     if (seededGoals > 0) {
       console.log(
-        `[SIPETRI DB] Tabel PostgreSQL siap & ${seededGoals} Master Sasaran Strategis awal telah diisi.`,
+        `[SIPETRI DB] Tabel PostgreSQL siap & ${seededGoals} Master Sasaran Strategis resmi 2026-2030 telah disinkronkan.`,
       )
     } else {
       console.log(

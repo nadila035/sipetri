@@ -4,13 +4,11 @@ import type {
 } from "../types/index.ts"
 import {
   getUnitAnnualPrerequisiteState,
-  recordMatchesUnitCode,
   syncTriwulanFromApprovedAnnual,
 } from "./annualSources.ts"
-import { buildTriwulanItems } from "./drafts.ts"
-import { buildTriwulanDocumentCode } from "./format.ts"
 import {
-  reportingUnits,
+  getOrganizationNode,
+  parseSentAtTimestamp,
   resolveOrganization,
 } from "./organizations.ts"
 import {
@@ -20,6 +18,8 @@ import {
 } from "./workflow.ts"
 
 const QUARTER_SLOT_RE = /^(\d{4})-(I|II|III|IV)$/
+const QUARTER_PERIOD_RE = /^Triwulan\s+(I|II|III|IV)\s*[·-]\s*(\d{4})$/i
+const QUARTER_ORDER: QuarterCode[] = ["I", "II", "III", "IV"]
 
 export type QuarterOpenValidationResult =
   | { ok: true }
@@ -31,6 +31,50 @@ export type QuarterOpenValidationResult =
       activeYear: string
       activeSlotKey: string
     }
+  | {
+      ok: false
+      reason: string
+      code: "pending_validation"
+      pendingCount: number
+      waitingCount: number
+      revisionCount: number
+      pendingQuarters: QuarterCode[]
+      targetYear: string
+    }
+
+/**
+ * Mengidentifikasi dokumen otomatis "Tidak Terlaporkan" versi lama (legacy)
+ * yang belum disetujui agar tidak lagi ikut memblokir atau mengotori antrean.
+ */
+export function isLegacyPendingUnsubmittedRecord(
+  record: Pick<HistoryRecord, "type" | "unsubmittedClosed" | "status">,
+): boolean {
+  return (
+    record.type === "Laporan Triwulan" &&
+    Boolean(record.unsubmittedClosed) &&
+    record.status !== "Disetujui"
+  )
+}
+
+export function stripLegacyPendingUnsubmittedRecords(
+  records: HistoryRecord[],
+): HistoryRecord[] {
+  return records.filter((rec) => !isLegacyPendingUnsubmittedRecord(rec))
+}
+
+function getRecordTimestamp(record: HistoryRecord): number {
+  const upd = record.updatedAt ? Date.parse(record.updatedAt) : NaN
+  if (Number.isFinite(upd) && upd > 0) return upd
+  return parseSentAtTimestamp(record.sentAt)
+}
+
+function canonicalUnitKeyForRecord(record: HistoryRecord): string {
+  const org = resolveOrganization(record)
+  if (org?.subUnit) return org.subUnit.toLowerCase()
+  const raw = (record.subUnit || record.unit || "").trim()
+  if (!raw) return record.id.toLowerCase()
+  return (getOrganizationNode(raw)?.id ?? raw).toLowerCase()
+}
 
 /**
  * Mencari periode triwulan lain (lintas tahun/triwulan) yang sedang aktif dibuka.
@@ -83,15 +127,20 @@ export function closeOtherQuarterFlags(
 }
 
 /**
- * Memeriksa aturan tunggal pembukaan periode Triwulan oleh Admin:
- * Hanya boleh 1 periode Triwulan yang aktif dibuka dalam satu waktu.
- * Untuk membuka Triwulan lain, Admin cukup mematikan (OFF) Triwulan yang sedang
- * aktif terlebih dahulu, lalu menghidupkan (ON) Triwulan tujuan.
+ * Memeriksa aturan pembukaan periode Triwulan oleh Admin:
+ * 1. Hanya boleh 1 periode Triwulan yang aktif dibuka dalam satu waktu.
+ * 2. Unit yang sama sekali tidak melapor di triwulan lain TIDAK memblokir pembukaan
+ *    (langsung berstatus Tidak Terlaporkan saat periode ditutup) dan Admin bebas
+ *    membuka triwulan mana pun (tidak dipaksa berurutan I -> II -> III -> IV).
+ * 3. Namun jika sudah ada laporan yang dikirim pelapor di triwulan lain pada tahun
+ *    yang sama tetapi masih berstatus Menunggu atau Revisi (belum Disetujui),
+ *    pembukaan periode tujuan diblokir sampai seluruh laporan terkirim diverifikasi.
  */
 export function validateQuarterOpenRequest({
   targetSlotKey,
   nextPeriod,
   periods,
+  records = [],
   now = Date.now(),
 }: {
   targetSlotKey: string
@@ -126,6 +175,63 @@ export function validateQuarterOpenRequest({
     }
   }
 
+  // Ambil dokumen terbaru per (unit, triwulan lain) pada tahun yang sama;
+  // abaikan Draf serta catatan otomatis unsubmittedClosed versi lama.
+  const latestByUnitQuarter = new Map<
+    string,
+    { quarter: QuarterCode; record: HistoryRecord }
+  >()
+  for (const rec of records) {
+    if (rec.type !== "Laporan Triwulan") continue
+    if (rec.status === "Draf" || rec.unsubmittedClosed) continue
+    const periodMatch = (rec.period ?? "").trim().match(QUARTER_PERIOD_RE)
+    if (!periodMatch) continue
+    const recQuarter = periodMatch[1].toUpperCase() as QuarterCode
+    const recYear = periodMatch[2]
+    if (recYear !== year || recQuarter === quarter) continue
+    const key = `${recQuarter}::${canonicalUnitKeyForRecord(rec)}`
+    const prev = latestByUnitQuarter.get(key)
+    if (!prev || getRecordTimestamp(rec) > getRecordTimestamp(prev.record)) {
+      latestByUnitQuarter.set(key, { quarter: recQuarter, record: rec })
+    }
+  }
+
+  let waitingCount = 0
+  let revisionCount = 0
+  const pendingQuarterSet = new Set<QuarterCode>()
+
+  for (const entry of latestByUnitQuarter.values()) {
+    if (entry.record.status === "Menunggu") {
+      waitingCount += 1
+      pendingQuarterSet.add(entry.quarter)
+    } else if (entry.record.status === "Revisi") {
+      revisionCount += 1
+      pendingQuarterSet.add(entry.quarter)
+    }
+  }
+
+  const pendingCount = waitingCount + revisionCount
+  if (pendingCount > 0) {
+    const pendingQuarters = QUARTER_ORDER.filter((q) => pendingQuarterSet.has(q))
+    const quarterListText =
+      pendingQuarters.length === 1
+        ? `Triwulan ${pendingQuarters[0]}`
+        : `Triwulan ${pendingQuarters.join(", ")}`
+    const statusParts: string[] = []
+    if (waitingCount > 0) statusParts.push(`${waitingCount} Menunggu Verifikasi`)
+    if (revisionCount > 0) statusParts.push(`${revisionCount} Revisi`)
+    return {
+      ok: false,
+      code: "pending_validation",
+      pendingCount,
+      waitingCount,
+      revisionCount,
+      pendingQuarters,
+      targetYear: year,
+      reason: `Tidak dapat membuka Triwulan ${quarter} (${year}) karena masih ada ${pendingCount} laporan terkirim pada ${quarterListText} (${year}) yang belum selesai diverifikasi (${statusParts.join(" dan ")}). Selesaikan verifikasi hingga berstatus Sudah Dilaporkan terlebih dahulu.`,
+    }
+  }
+
   return { ok: true }
 }
 
@@ -152,7 +258,7 @@ export function clearUnvalidatedClosedRecords(
 
 /**
  * Membuat program kerja kosong (capaian 0%, tanpa kendala/uraian/bukti)
- * untuk unit yang tidak melakukan submit hingga batas periode ditutup (B4 & B5).
+ * untuk kebutuhan proyeksi/tampilan unit yang tidak melapor.
  */
 export function buildZeroedUnsubmittedPrograms({
   records,
@@ -196,105 +302,49 @@ export function buildZeroedUnsubmittedPrograms({
 }
 
 /**
- * Saat sebuah periode Triwulan ditutup oleh Admin, seluruh unit aktif yang belum
- * submit otomatis dikosongkan drafnya (capaian 0%, kendala kosong) dan dibuatkan
- * dokumen berstatus Tidak Terlaporkan (`unsubmittedClosed: true`) untuk divalidasi
- * Admin sebelum membuka TW berikutnya (A3, B4, B5).
+ * Saat sebuah periode Triwulan ditutup oleh Admin, sistem TIDAK lagi membuat
+ * dokumen otomatis "Tidak Terlaporkan" (0%) berstatus Menunggu untuk unit yang
+ * tidak melapor (unit langsung dihitung Tidak Terlaporkan dari status periode).
+ * Hanya draf lokal dan catatan otomatis legacy yang belum disetujui pada periode
+ * tersebut yang dibersihkan agar tidak membebani antrean verifikasi Admin.
  */
 export function finalizeClosedQuarterRecords({
   records,
   year,
   quarter,
-  sentAtLabel,
-  nowIso,
 }: {
   records: HistoryRecord[]
   year: string
   quarter: string
-  sentAtLabel: string
-  nowIso: string
-}): { nextRecords: HistoryRecord[]; createdCount: number } {
+  sentAtLabel?: string
+  nowIso?: string
+}): {
+  nextRecords: HistoryRecord[]
+  createdCount: number
+  removedDraftCount: number
+  removedLegacyCount: number
+} {
   const periodLabel = `Triwulan ${quarter} · ${year}`
+  let removedDraftCount = 0
+  let removedLegacyCount = 0
 
-  // Hapus draf lokal pada periode yang ditutup (tabel dikosongkan otomatis - B5)
-  const cleanedRecords = records.filter(
-    (r) =>
-      !(
-        r.type === "Laporan Triwulan" &&
-        r.period === periodLabel &&
-        r.status === "Draf"
-      ),
-  )
-
-  const unitsWithDraftBeforeClose = new Set<string>()
-  for (const r of records) {
-    if (
-      r.type === "Laporan Triwulan" &&
-      r.period === periodLabel &&
-      r.status === "Draf"
-    ) {
-      const org = resolveOrganization(r)
-      const code = (org?.subUnit ?? r.subUnit ?? r.unit).trim()
-      if (code) unitsWithDraftBeforeClose.add(code.toLowerCase())
+  const nextRecords = records.filter((r) => {
+    if (r.type !== "Laporan Triwulan" || r.period !== periodLabel) return true
+    if (r.status === "Draf") {
+      removedDraftCount += 1
+      return false
     }
-  }
-
-  let createdCount = 0
-  const additions: HistoryRecord[] = []
-
-  for (const u of reportingUnits) {
-    const hasSubmitted = cleanedRecords.some(
-      (r) =>
-        r.type === "Laporan Triwulan" &&
-        r.period === periodLabel &&
-        r.status !== "Draf" &&
-        recordMatchesUnitCode(r, u.subUnit),
-    )
-    if (hasSubmitted) continue
-
-    const prereq = getUnitAnnualPrerequisiteState(cleanedRecords, year, u.subUnit)
-    const shouldCreateEmptyRecord =
-      prereq.status === "approved" ||
-      unitsWithDraftBeforeClose.has(u.subUnit.toLowerCase())
-
-    if (!shouldCreateEmptyRecord) continue
-
-    const emptyPrograms = buildZeroedUnsubmittedPrograms({
-      records: cleanedRecords,
-      year,
-      quarter,
-      unitCode: u.subUnit,
-    })
-
-    const docCode = buildTriwulanDocumentCode({
-      year,
-      quarter,
-      subUnit: u.subUnit,
-      parentUnit: u.parentUnit,
-    })
-
-    additions.push({
-      id: docCode,
-      type: "Laporan Triwulan",
-      title: `Laporan Realisasi Triwulan ${quarter}`,
-      period: periodLabel,
-      unit: u.subUnit,
-      parentUnit: u.parentUnit,
-      subUnit: u.subUnit,
-      sentAt: sentAtLabel,
-      updatedAt: nowIso,
-      status: "Menunggu",
-      unsubmittedClosed: true,
-      progress: 0,
-      author: "Sistem (Periode Ditutup - Tidak Terlaporkan)",
-      triwulanPrograms: emptyPrograms,
-      items: buildTriwulanItems(emptyPrograms),
-    })
-    createdCount += 1
-  }
+    if (isLegacyPendingUnsubmittedRecord(r)) {
+      removedLegacyCount += 1
+      return false
+    }
+    return true
+  })
 
   return {
-    nextRecords: [...cleanedRecords, ...additions],
-    createdCount,
+    nextRecords,
+    createdCount: 0,
+    removedDraftCount,
+    removedLegacyCount,
   }
 }

@@ -251,7 +251,7 @@ export function buildCommandPaletteItems({
     })
   }
 
-  // Unit search: all 75 units for Admin, monitored subordinate units for Pimpinan
+  // Unit search: all 80 units for Admin, monitored subordinate units for Pimpinan
   if (isAdmin) {
     for (const node of ORGANIZATION_NODES) {
       const parentLabel = node.parentId ?? "Pimpinan Institusi"

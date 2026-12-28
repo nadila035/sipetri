@@ -264,7 +264,7 @@ export type LeaderMonitoringSummary = {
   activeCarryOverCount: number
 }
 
-// Rektor monitors all 75 institutional units; WR and Dekan scope to their subordinate units only.
+// Rektor monitors all 80 institutional units (79 subordinates + Rektor); WR and Dekan scope to their subordinate units only.
 export function computeLeaderMonitoringSummary({
   records,
   periods,

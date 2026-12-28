@@ -178,13 +178,29 @@ Seluruh respons REST menyertakan header:
   "dataset": "sasaran_strategis",
   "version": 14,
   "updatedAt": "2026-12-15T00:35:00.000Z",
-  "total": 2,
+  "total": 8,
   "data": [
     {
-      "id": "ss-itpln-01",
+      "id": "ss-itpln-2026-01",
       "kode": "SS01",
-      "nama": "Peningkatan Mutu Pendidikan dan Akreditasi Unggul",
-      "deskripsi": "Penguatan kurikulum berbasis energi dan ketenagalistrikan.",
+      "alias": "",
+      "kodeLengkap": "SS01",
+      "nama": "Terwujudnya pendidikan bermutu dan relevan yang menghasilkan lulusan kompeten dan berdaya saing nasional serta internasional dibidang energi.",
+      "sasaranJangkaPanjang": "Academic Excellence",
+      "sasaranJangkaMenengah": "Terwujudnya pendidikan bermutu dan relevan yang menghasilkan lulusan kompeten dan berdaya saing nasional serta internasional dibidang energi.",
+      "deskripsi": "Academic Excellence",
+      "aktif": true,
+      "updatedAt": "2026-12-15T00:35:00.000Z"
+    },
+    {
+      "id": "ss-itpln-2026-06",
+      "kode": "SS06",
+      "alias": "6a",
+      "kodeLengkap": "SS06 (6a)",
+      "nama": "Terwujudnya tata kelola institusi yang adaptif, terintegrasi, berbasis data, risiko, mutu, dan teknologi digital.",
+      "sasaranJangkaPanjang": "Good University Governance",
+      "sasaranJangkaMenengah": "Terwujudnya tata kelola institusi yang adaptif, terintegrasi, berbasis data, risiko, mutu, dan teknologi digital.",
+      "deskripsi": "Good University Governance",
       "aktif": true,
       "updatedAt": "2026-12-15T00:35:00.000Z"
     }
@@ -235,9 +251,11 @@ Seluruh respons REST menyertakan header:
       "statusLabel": "Sudah Sesuai",
       "sudahDisetujuiAdmin": true,
       "sasaranStrategis": {
-        "id": "ss-itpln-01",
+        "id": "ss-itpln-2026-01",
         "kode": "SS01",
-        "nama": "Peningkatan Mutu Pendidikan dan Akreditasi Unggul"
+        "alias": "",
+        "nama": "Terwujudnya pendidikan bermutu dan relevan yang menghasilkan lulusan kompeten dan berdaya saing nasional serta internasional dibidang energi.",
+        "sasaranJangkaPanjang": "Academic Excellence"
       },
       "programKerja": {
         "id": "p1",

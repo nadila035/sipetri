@@ -1,5 +1,8 @@
 import type { HistoryRecord, MasterStrategicGoal } from "../types/index.ts"
-import { DEFAULT_STRATEGIC_GOALS } from "./strategicGoals.ts"
+import {
+  DEFAULT_STRATEGIC_GOALS,
+  formatStrategicGoalCodeDisplay,
+} from "./strategicGoals.ts"
 import {
   buildTriwulanNotesText,
   computeTableMergeSpans,
@@ -47,9 +50,7 @@ function formatExcelGoalWithCode(
     (g) => g.name.trim().toLowerCase() === clean.toLowerCase(),
   )
   if (!matched) return clean
-  const m = matched.code.trim().toUpperCase().match(/^SS[\s_-]*0*(\d+)$/)
-  const compact = m ? `SS${m[1].padStart(2, "0")}` : matched.code.trim()
-  return `${compact} - ${clean}`
+  return `${formatStrategicGoalCodeDisplay(matched)} - ${clean}`
 }
 
 export function buildRecordRows(

@@ -4,6 +4,7 @@ import type {
   HistoryRecord,
   MasterStrategicGoal,
 } from "../types/index.ts"
+import { preserveOmittedStrategicGoalMetadata } from "./strategicGoals.ts"
 import type { Period } from "./workflow.ts"
 
 export type ReportingStatePatch = {
@@ -499,8 +500,12 @@ export function applyReportingStatePatch<T extends PatchableReportingState>(
           if (!g || typeof g.id !== "string") continue
           const old = byId.get(g.id)
           if (old) {
-            if (canonicalJson(old) !== canonicalJson(g)) {
-              byId.set(g.id, g)
+            const safeGoal = preserveOmittedStrategicGoalMetadata(g, old)
+            if (safeGoal !== g) {
+              serverAdjusted = true
+            }
+            if (canonicalJson(old) !== canonicalJson(safeGoal)) {
+              byId.set(g.id, safeGoal)
               changedGoalIds.add(g.id)
             }
           } else {

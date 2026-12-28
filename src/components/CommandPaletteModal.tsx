@@ -136,7 +136,7 @@ export function CommandPaletteModal({
   const placeholderText =
     session.role === "admin"
       ? "Cari menu, unit (mis. S1-TI, FTEN), atau kode dokumen (SK / LTW)..."
-      : session.role === "pimpinan"
+      : session.role === "pimpinan" && (session.monitoredSubUnits?.length ?? 0) > 0
         ? "Cari menu, unit binaan, atau kode dokumen..."
         : "Cari menu atau kode dokumen unit Anda..."
 

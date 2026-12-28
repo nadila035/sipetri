@@ -31,20 +31,6 @@ const ADMIN_ACCOUNTS: Record<string, AuthAccountSummary> = {
     hierarchyPath: ["Admin"],
     monitoredSubUnits: ORGANIZATION_NODES.map((n) => n.id),
   },
-  renbang: {
-    userId: "renbang",
-    username: "renbang",
-    displayName: "Admin",
-    role: "admin",
-    parentUnit: "",
-    subUnit: "",
-    unitCode: "ADM",
-    tier: 2,
-    tierLabel: "Admin",
-    positionTitle: "Admin",
-    hierarchyPath: ["Admin"],
-    monitoredSubUnits: ORGANIZATION_NODES.map((n) => n.id),
-  },
   "admin.prp": {
     userId: "admin",
     username: "admin",
@@ -146,9 +132,16 @@ export function resolveUnitAccountByCode(
   return UNIT_ACCOUNT_BY_USERNAME.get(cleaned) ?? null
 }
 
-export function getRoleDisplayLabel(role: AuthSession["role"]): string {
+export function getRoleDisplayLabel(
+  role: AuthSession["role"],
+  hasSubordinates = true,
+): string {
   if (role === "admin") return "Admin"
-  if (role === "pimpinan") return "Pimpinan / Induk Unit (Isi & Pantau Bawahan)"
+  if (role === "pimpinan") {
+    return hasSubordinates
+      ? "Pimpinan / Induk Unit (Isi & Pantau Bawahan)"
+      : "Pimpinan Unit Mandiri"
+  }
   return "Unit Kerja / Pelaksana"
 }
 

@@ -80,6 +80,7 @@ import {
   clearUnvalidatedClosedRecords,
   closeOtherQuarterFlags,
   finalizeClosedQuarterRecords,
+  stripLegacyPendingUnsubmittedRecords,
   validateQuarterOpenRequest,
 } from "./src/utils/periodRules.ts"
 import { computeIndukReportingSummaries } from "./src/utils/indukReporting.ts"
@@ -113,6 +114,7 @@ import {
 import {
   aggregateQuarterRealCondition,
   deriveTargetRealStatus,
+  formatQuarterStepCondition,
   summarizeQuarterRealCondition,
 } from "./src/utils/statusRules.ts"
 import { mergeReportingStates } from "./server/stateMerge.ts"
@@ -130,11 +132,16 @@ import {
 
 import {
   DEFAULT_STRATEGIC_GOALS,
+  OFFICIAL_STRATEGIC_GOAL_IDS,
   addMasterStrategicGoal,
   areSasaranNotesConflicting,
+  formatStrategicGoalCode,
+  formatStrategicGoalCodeDisplay,
+  formatStrategicGoalDropdownLabel,
   normalizeStrategicGoalMatchKey,
   propagateStrategicGoalRename,
   removeMasterStrategicGoal,
+  resolveStrategicGoalByCodeOrAlias,
   updateMasterStrategicGoal,
 } from "./src/utils/strategicGoals.ts"
 import {
@@ -643,28 +650,28 @@ test("formatDeadlineSummary keeps concise deadline-only labels across states", (
 
 test("getReviewPrograms groups multi-sasaran 13-column Laporan Triwulan programs cleanly", () => {
   const sas1 = createEmptyTriwulanSasaran("sas-1")
-  sas1.strategicGoal = "SS-04 Transformasi Digital"
+  sas1.strategicGoal = "SS06 (6a) - Good University Governance"
   sas1.target = "Sasaran Pertama"
   sas1.percentage = "80"
   const sas2 = createEmptyTriwulanSasaran("sas-2")
-  sas2.strategicGoal = "SS-04 Transformasi Digital"
+  sas2.strategicGoal = "SS06 (6a) - Good University Governance"
   sas2.target = "Sasaran Kedua"
   sas2.percentage = "95"
   const sas3 = createEmptyTriwulanSasaran("sas-3")
-  sas3.strategicGoal = "SS-03 Pengembangan SDM"
+  sas3.strategicGoal = "SS07 (6b) - Independence & Sustainable"
   sas3.target = "Sasaran Ketiga"
 
   const triwulanPrograms = [
     {
       id: "prog-1",
-      strategicGoal: "SS-04 Transformasi Digital",
+      strategicGoal: "SS06 (6a) - Good University Governance",
       program: "Digitalisasi Layanan",
       sasaranList: [sas1, sas2],
     },
     {
       id: "prog-2",
-      strategicGoal: "SS-03 Pengembangan SDM",
-      program: "Peningkatan SDM",
+      strategicGoal: "SS07 (6b) - Independence & Sustainable",
+      program: "Penguatan Kemandirian Sumber Daya",
       sasaranList: [sas3],
     },
   ]
@@ -1019,7 +1026,7 @@ test("Master Recap .xlsx and Unit Package .zip builders produce valid PKZIP cont
   assert.equal(xlsxBytes[2], 0x03)
   assert.equal(xlsxBytes[3], 0x04)
   const xlsxText = new TextDecoder().decode(xlsxBytes)
-  assert.ok(xlsxText.includes("Ringkasan 75 Unit"))
+  assert.ok(xlsxText.includes("Ringkasan 80 Unit"))
   assert.ok(xlsxText.includes("Daftar Dokumen"))
   assert.ok(xlsxText.includes("Rincian Triwulan"))
   assert.ok(xlsxText.includes("Rincian Sasaran RKA"))
@@ -1035,12 +1042,13 @@ test("Master Recap .xlsx and Unit Package .zip builders produce valid PKZIP cont
 })
 
 test("Independent Sasaran Strategis per row, merge spans, and XLSX mergeCells work accurately", () => {
-  // Step 1: Start with 2 rows sharing SS-05 and Program Kerja "hghgh", plus Row 3 under SS-05 with "jbbhbh"
+  const officialSs5 = DEFAULT_STRATEGIC_GOALS[4]
+  const officialSs2 = DEFAULT_STRATEGIC_GOALS[1]
+  // Step 1: Start with 2 rows sharing SS05 and Program Kerja "hghgh", plus Row 3 under SS05 with "jbbhbh"
   const initialCriteria = rebuildCriteriaFromFlatRows([
     {
-      strategicGoalId: "ss-itpln-05",
-      strategicGoal:
-        "Peningkatan Prestasi Kemahasiswaan, Karier Alumni, dan Kerjasama Industri",
+      strategicGoalId: officialSs5.id,
+      strategicGoal: officialSs5.name,
       programName: "hghgh",
       sasaranId: "sas-1",
       sasaranText: "bjbjjb",
@@ -1049,9 +1057,8 @@ test("Independent Sasaran Strategis per row, merge spans, and XLSX mergeCells wo
       keterangan: "jjjhhjb",
     },
     {
-      strategicGoalId: "ss-itpln-05",
-      strategicGoal:
-        "Peningkatan Prestasi Kemahasiswaan, Karier Alumni, dan Kerjasama Industri",
+      strategicGoalId: officialSs5.id,
+      strategicGoal: officialSs5.name,
       programName: "hghgh",
       sasaranId: "sas-2",
       sasaranText: "mmnkn",
@@ -1060,9 +1067,8 @@ test("Independent Sasaran Strategis per row, merge spans, and XLSX mergeCells wo
       keterangan: "nnnkm",
     },
     {
-      strategicGoalId: "ss-itpln-05",
-      strategicGoal:
-        "Peningkatan Prestasi Kemahasiswaan, Karier Alumni, dan Kerjasama Industri",
+      strategicGoalId: officialSs5.id,
+      strategicGoal: officialSs5.name,
       programName: "jbbhbh",
       sasaranId: "sas-3",
       sasaranText: "nknkkn",
@@ -1113,7 +1119,7 @@ test("Independent Sasaran Strategis per row, merge spans, and XLSX mergeCells wo
   assert.ok(skXlsxXml.includes('<mergeCell ref="C9:C10"/>'))
   assert.ok(skXlsxXml.includes("FF4ED64E"))
 
-  // Step 2: Edit ONLY Row 2 ("mmnkn") to choose a DIFFERENT Sasaran Strategis (SS-02) while keeping Program Kerja "hghgh"!
+  // Step 2: Edit ONLY Row 2 ("mmnkn") to choose a DIFFERENT Sasaran Strategis (SS02) while keeping Program Kerja "hghgh"!
   const extracted = extractFlatSasaranRows(initialCriteria)
   assert.equal(extracted.length, 3)
   extracted[1] = {
@@ -1121,34 +1127,24 @@ test("Independent Sasaran Strategis per row, merge spans, and XLSX mergeCells wo
     criteriaId: undefined,
     strategyId: undefined,
     programId: undefined,
-    strategicGoalId: "ss-itpln-02",
-    strategicGoal:
-      "Penguatan Riset Terapan Transisi Energi dan Inovasi Pengabdian",
+    strategicGoalId: officialSs2.id,
+    strategicGoal: officialSs2.name,
   }
 
   const afterEditCriteria = rebuildCriteriaFromFlatRows(extracted)
   const afterEditRows = extractFlatSasaranRows(afterEditCriteria)
   assert.equal(afterEditRows.length, 3)
-  // Row 1 MUST keep SS-05!
-  assert.equal(
-    afterEditRows[0].strategicGoal,
-    "Peningkatan Prestasi Kemahasiswaan, Karier Alumni, dan Kerjasama Industri",
-  )
+  // Row 1 MUST keep SS05!
+  assert.equal(afterEditRows[0].strategicGoal, officialSs5.name)
   assert.equal(afterEditRows[0].programName, "hghgh")
-  // Row 2 MUST keep its newly chosen SS-02 even though Program Kerja is also "hghgh"!
-  assert.equal(
-    afterEditRows[1].strategicGoal,
-    "Penguatan Riset Terapan Transisi Energi dan Inovasi Pengabdian",
-  )
+  // Row 2 MUST keep its newly chosen SS02 even though Program Kerja is also "hghgh"!
+  assert.equal(afterEditRows[1].strategicGoal, officialSs2.name)
   assert.equal(afterEditRows[1].programName, "hghgh")
-  // Row 3 MUST also remain untouched (SS-05, jbbhbh)!
-  assert.equal(
-    afterEditRows[2].strategicGoal,
-    "Peningkatan Prestasi Kemahasiswaan, Karier Alumni, dan Kerjasama Industri",
-  )
+  // Row 3 MUST also remain untouched (SS05, jbbhbh)!
+  assert.equal(afterEditRows[2].strategicGoal, officialSs5.name)
   assert.equal(afterEditRows[2].programName, "jbbhbh")
 
-  // Verify merge spans do NOT merge "hghgh" or "No" across SS-05 (Row 1) and SS-02 (Row 2)
+  // Verify merge spans do NOT merge "hghgh" or "No" across SS05 (Row 1) and SS02 (Row 2)
   const spansAfterEdit = computeTableMergeSpans(afterEditRows)
   assert.deepEqual(
     spansAfterEdit.map((s) => [
@@ -1190,40 +1186,49 @@ test("Independent Sasaran Strategis per row, merge spans, and XLSX mergeCells wo
     items: buildTriwulanItems(syncedTw),
     triwulanPrograms: syncedTw,
   })
-  assert.equal(
-    twDisplay[0].strategicGoal,
-    "Peningkatan Prestasi Kemahasiswaan, Karier Alumni, dan Kerjasama Industri",
-  )
-  assert.equal(
-    twDisplay[1].strategicGoal,
-    "Penguatan Riset Terapan Transisi Energi dan Inovasi Pengabdian",
-  )
+  assert.equal(twDisplay[0].strategicGoal, officialSs5.name)
+  assert.equal(twDisplay[1].strategicGoal, officialSs2.name)
 })
 
 
 test("Master Sasaran Strategis CRUD and rename propagation work end-to-end", () => {
   const initial = structuredClone(DEFAULT_STRATEGIC_GOALS)
-  assert.equal(initial.length, 4)
+  assert.equal(initial.length, 8)
 
   const added = addMasterStrategicGoal(initial, {
+    alias: "9a",
+    longTermGoal: "Energy Transition Lab Excellence",
     name: "Kemandirian Laboratorium Riset Energi Baru",
-    description: "Penguatan sertifikasi ISO laboratorium",
+    description: "Energy Transition Lab Excellence",
   })
   assert.equal(added.ok, true)
   if (!added.ok) return
-  assert.equal(added.created.code, "SS05")
-  assert.equal(added.list.length, 5)
+  assert.equal(added.created.code, "SS09")
+  assert.equal(added.created.alias, "9a")
+  assert.equal(added.created.longTermGoal, "Energy Transition Lab Excellence")
+  assert.equal(added.list.length, 9)
 
   const duplicate = addMasterStrategicGoal(added.list, {
     name: "kemandirian laboratorium riset energi baru",
   })
   assert.equal(duplicate.ok, false)
 
+  const dupAlias = addMasterStrategicGoal(added.list, {
+    alias: "6a",
+    name: "Sasaran Strategis Baru Berbeda",
+  })
+  assert.equal(dupAlias.ok, false)
+
   const edited = updateMasterStrategicGoal(added.list, added.created.id, {
+    alias: "9b",
+    longTermGoal: "Transition Lab Hub",
     name: "Keunggulan Laboratorium Riset Transisi Energi",
   })
   assert.equal(edited.ok, true)
   if (!edited.ok) return
+  assert.equal(edited.updated.alias, "9b")
+  assert.equal(edited.updated.longTermGoal, "Transition Lab Hub")
+  assert.equal(edited.updated.description, "Transition Lab Hub")
 
   const draftRecords = [
     {
@@ -1276,11 +1281,12 @@ test("Master Sasaran Strategis CRUD and rename propagation work end-to-end", () 
   const removed = removeMasterStrategicGoal(edited.list, edited.updated.id)
   assert.equal(removed.ok, true)
   if (removed.ok) {
-    assert.equal(removed.list.length, 4)
+    assert.equal(removed.list.length, 8)
   }
 })
 
 test("Prerequisite workflow, auto-populate after ACC, carry-over, 100% lock, and late monitoring work accurately", () => {
+  const officialSs1 = DEFAULT_STRATEGIC_GOALS[0]
   const skDraft = {
     id: "SK-2026-FKET",
     type: "Sasaran Kinerja",
@@ -1296,13 +1302,13 @@ test("Prerequisite workflow, auto-populate after ACC, carry-over, 100% lock, and
     criteriaData: [
       {
         id: "crit-1",
-        name: "Peningkatan Mutu Pendidikan",
-        strategy: { id: "st-1", name: "Peningkatan Mutu Pendidikan", programs: [] },
+        name: officialSs1.name,
+        strategy: { id: "st-1", name: officialSs1.name, programs: [] },
         strategies: [
           {
             id: "st-1",
-            strategicGoalId: "ss-itpln-01",
-            name: "Peningkatan Mutu Pendidikan",
+            strategicGoalId: officialSs1.id,
+            name: officialSs1.name,
             programs: [
               {
                 id: "prog-tw1-done",
@@ -1368,7 +1374,7 @@ test("Prerequisite workflow, auto-populate after ACC, carry-over, 100% lock, and
     unitCode: "FKET",
   })
   assert.equal(tw1Auto.length, 2)
-  assert.equal(tw1Auto[0].strategicGoal, "Peningkatan Mutu Pendidikan")
+  assert.equal(tw1Auto[0].strategicGoal, officialSs1.name)
   assert.equal(tw1Auto[0].sasaranList[0].isLockedCompleted, false)
 
   // Unit submits TW I: target-a = 100%, target-b = 60% (<100%), and Admin approves TW I
@@ -1652,9 +1658,22 @@ test("Sidebar profile labels, role subtitles, and avatar initials are clean acro
   assert.equal(getSessionRoleSubtitle(prpAuth.session), "Pimpinan Unit")
   assert.equal(getUserInitials(prpAuth.session), "PR")
 
-  assert.equal(spiAuth.session.displayName, "SPI")
-  assert.equal(getSessionRoleSubtitle(spiAuth.session), "Unit Pelapor")
+  assert.equal(spiAuth.session.role, "pimpinan")
+  assert.equal(spiAuth.session.displayName, "Kepala SPI")
+  assert.equal(getSessionRoleSubtitle(spiAuth.session), "Pimpinan Unit")
   assert.equal(getUserInitials(spiAuth.session), "SP")
+
+  const pjmAuth = authenticateCredentials("pjm", "sipetri2026")
+  const perpusAuth = authenticateCredentials("perpustakaan", "sipetri2026")
+  assert.ok(pjmAuth.ok && perpusAuth.ok)
+  if (pjmAuth.ok && perpusAuth.ok) {
+    assert.equal(pjmAuth.session.role, "pimpinan")
+    assert.equal(pjmAuth.session.displayName, "Direktur PJM")
+    assert.equal(getSessionRoleSubtitle(pjmAuth.session), "Pimpinan Unit")
+    assert.equal(perpusAuth.session.role, "pimpinan")
+    assert.equal(perpusAuth.session.displayName, "Kepala Perpustakaan")
+    assert.equal(getSessionRoleSubtitle(perpusAuth.session), "Pimpinan Unit")
+  }
 
   assert.equal(tiAuth.session.displayName, "PRODI S1-TI")
   assert.equal(getSessionRoleSubtitle(tiAuth.session), "Unit Pelapor")
@@ -1833,7 +1852,7 @@ test("Pimpinan late monitoring scopes own and submitted subordinate units withou
   assert.equal(ftenGroups.length, 1)
   assert.deepEqual(
     ftenGroups[0].options.map((o) => o.value),
-    ["unit:PRODI S1-TI", "unit:PRODI S1-SI", "unit:PRODI S1-SD"],
+    ["unit:PRODI S1-TI", "unit:PRODI S1-SI", "unit:PRODI S1-SD", "unit:LAB FTEN"],
   )
 
   const rektorGroups = getGroupedMonitoredUnitOptions(
@@ -1847,7 +1866,8 @@ test("Pimpinan late monitoring scopes own and submitted subordinate units withou
   const ftenSubGroup = rektorGroups.find((g) => g.label === "FTEN")
   assert.ok(
     ftenSubGroup?.options.some((o) => o.value === "scope:FTEN") &&
-      ftenSubGroup?.options.some((o) => o.value === "unit:PRODI S1-TI"),
+      ftenSubGroup?.options.some((o) => o.value === "unit:PRODI S1-TI") &&
+      ftenSubGroup?.options.some((o) => o.value === "unit:LAB FTEN"),
   )
 })
 
@@ -2033,13 +2053,13 @@ function buildRevisionSk() {
     criteriaData: [
       {
         id: "crit-rev",
-        name: "Mutu Pendidikan",
-        strategy: { id: "st-rev", name: "Mutu Pendidikan", programs: [] },
+        name: "Academic Excellence",
+        strategy: { id: "st-rev", name: "Academic Excellence", programs: [] },
         strategies: [
           {
             id: "st-rev",
-            strategicGoalId: "ss-01",
-            name: "Mutu Pendidikan",
+            strategicGoalId: "ss-itpln-2026-01",
+            name: "Academic Excellence",
             programs: [
               {
                 id: "prog-a",
@@ -2701,37 +2721,37 @@ test("Req 22 & 23: Dashboard Capaian uses (S1+...+SN)/N, dynamic latest opened q
   assert.equal(normalizeCompactSsCode("SS 2"), "SS02")
 
   const goals = [
-    { id: "ss-itpln-01", code: "SS-01", name: "Mutu Pendidikan", createdAt: "", updatedAt: "" },
-    { id: "ss-itpln-02", code: "SS-02", name: "Riset Terapan", createdAt: "", updatedAt: "" },
+    { id: "ss-itpln-2026-01", code: "SS01", name: "Academic Excellence", createdAt: "", updatedAt: "" },
+    { id: "ss-itpln-2026-02", code: "SS02", name: "Research & Publication", createdAt: "", updatedAt: "" },
   ]
 
   const multiPrograms = [
     {
       id: "p1",
-      strategicGoalId: "ss-itpln-01",
-      strategicGoal: "Mutu Pendidikan",
+      strategicGoalId: "ss-itpln-2026-01",
+      strategicGoal: "Academic Excellence",
       program: "Kurikulum OBE",
       sasaranList: [
-        { ...createEmptyTriwulanSasaran("s1"), strategicGoalId: "ss-itpln-01", strategicGoal: "Mutu Pendidikan", target: "RPS OBE", percentage: "80" },
-        { ...createEmptyTriwulanSasaran("s2"), strategicGoalId: "ss-itpln-01", strategicGoal: "Mutu Pendidikan", target: "Audit OBE", percentage: "60" },
+        { ...createEmptyTriwulanSasaran("s1"), strategicGoalId: "ss-itpln-2026-01", strategicGoal: "Academic Excellence", target: "RPS OBE", percentage: "80" },
+        { ...createEmptyTriwulanSasaran("s2"), strategicGoalId: "ss-itpln-2026-01", strategicGoal: "Academic Excellence", target: "Audit OBE", percentage: "60" },
       ],
     },
     {
       id: "p2",
-      strategicGoalId: "ss-itpln-01",
-      strategicGoal: "Mutu Pendidikan",
+      strategicGoalId: "ss-itpln-2026-01",
+      strategicGoal: "Academic Excellence",
       program: "Akreditasi Unggul",
       sasaranList: [
-        { ...createEmptyTriwulanSasaran("s3"), strategicGoalId: "ss-itpln-01", strategicGoal: "Mutu Pendidikan", target: "Borang Akreditasi", percentage: "100" },
+        { ...createEmptyTriwulanSasaran("s3"), strategicGoalId: "ss-itpln-2026-01", strategicGoal: "Academic Excellence", target: "Borang Akreditasi", percentage: "100" },
       ],
     },
     {
       id: "p3",
-      strategicGoalId: "ss-itpln-02",
-      strategicGoal: "Riset Terapan",
+      strategicGoalId: "ss-itpln-2026-02",
+      strategicGoal: "Research & Publication",
       program: "Publikasi Scopus",
       sasaranList: [
-        { ...createEmptyTriwulanSasaran("s4"), strategicGoalId: "ss-itpln-02", strategicGoal: "Riset Terapan", target: "10 Jurnal", percentage: "50" },
+        { ...createEmptyTriwulanSasaran("s4"), strategicGoalId: "ss-itpln-2026-02", strategicGoal: "Research & Publication", target: "10 Jurnal", percentage: "50" },
       ],
     },
   ]
@@ -3042,7 +3062,7 @@ test("Revision validation blocks invalid percentage/evidence and Mode A keeps da
     {
       id: "p-1",
       strategicGoalId: "sg-1",
-      strategicGoal: "Peningkatan Mutu",
+      strategicGoal: "Academic Excellence",
       program: "Prodi Baru",
       sasaranList: [
         {
@@ -3076,7 +3096,7 @@ test("Revision validation blocks invalid percentage/evidence and Mode A keeps da
     {
       id: "p-1",
       strategicGoalId: "sg-1",
-      strategicGoal: "Peningkatan Mutu",
+      strategicGoal: "Academic Excellence",
       program: "Prodi Baru",
       sasaranList: [
         ...twRec.triwulanPrograms[0].sasaranList,
@@ -3236,39 +3256,73 @@ test("Revisi Final 12/10/2026: A2/A3 single active TW & validation gate, B4-B6 c
     items: buildTriwulanItems(tw1FketProgs),
   }
 
-  // Closing TW I auto-generates 0% empty unsubmittedClosed record for Perpustakaan (B4 & B5)
+  // Closing TW I does NOT auto-generate synthetic unsubmittedClosed records;
+  // it only clears local Draf and legacy pending unsubmittedClosed rows.
   const closedTw1Periods = {
     ...closeOtherQuarterFlags(openTw1Periods, "none"),
     "2026-I": { startDate: "", deadline: "", open: false, closedByAdmin: true },
   }
+  const perpusDraftTw1 = {
+    id: "DRAF-I-2026-Perpustakaan",
+    type: "Laporan Triwulan",
+    title: "Laporan Realisasi Triwulan I",
+    period: "Triwulan I · 2026",
+    unit: "Perpustakaan",
+    subUnit: "Perpustakaan",
+    parentUnit: "WR I",
+    sentAt: "18/03/2026, 08.00.00",
+    status: "Draf",
+    progress: 10,
+    items: [],
+  }
   const finalized = finalizeClosedQuarterRecords({
-    records: [skFket, skPerpus, tw1FketPending],
+    records: [skFket, skPerpus, tw1FketPending, perpusDraftTw1],
     year: "2026",
     quarter: "I",
     sentAtLabel: "31/03/2026, 23.59.59",
     nowIso: "2026-03-31T16:59:59.000Z",
   })
-  assert.equal(finalized.createdCount, 1)
-  const perpusAutoClosed = finalized.nextRecords.find((r) => r.unsubmittedClosed)
-  assert.ok(perpusAutoClosed)
-  assert.equal(perpusAutoClosed.unit, "Perpustakaan")
-  assert.equal(perpusAutoClosed.triwulanPrograms[0].sasaranList[0].percentage, "0")
-  assert.equal(perpusAutoClosed.triwulanPrograms[0].sasaranList[0].obstacle, "")
+  assert.equal(finalized.createdCount, 0)
+  assert.equal(finalized.removedDraftCount, 1)
+  assert.equal(
+    finalized.nextRecords.some((r) => r.unsubmittedClosed),
+    false,
+  )
+  assert.equal(
+    finalized.nextRecords.some((r) => r.id === "DRAF-I-2026-Perpustakaan"),
+    false,
+  )
 
-  // Single active quarter rule: once TW I is turned OFF, Admin can immediately open TW II
-  // (or TW III / IV) without being blocked by pending TW I validations.
-  const openTw2AfterClosingTw1 = validateQuarterOpenRequest({
+  // Pending validation rule: submitted TW I report still Menunggu blocks opening TW II
+  const blockedByPendingTw1 = validateQuarterOpenRequest({
     targetSlotKey: "2026-II",
     nextPeriod: { startDate: "", deadline: "", open: true },
     periods: closedTw1Periods,
     records: finalized.nextRecords,
     now,
   })
-  assert.equal(openTw2AfterClosingTw1.ok, true)
+  assert.equal(blockedByPendingTw1.ok, false)
+  assert.equal(blockedByPendingTw1.code, "pending_validation")
+  assert.equal(blockedByPendingTw1.waitingCount, 1)
+  assert.equal(blockedByPendingTw1.revisionCount, 0)
 
   // Re-opening a closed quarter clears unvalidated auto-closed ghost records but keeps real & validated records
+  const legacyGhostTw1 = {
+    id: "LTW-I-2026-Perpustakaan-WR I",
+    type: "Laporan Triwulan",
+    title: "Laporan Realisasi Triwulan I",
+    period: "Triwulan I · 2026",
+    unit: "Perpustakaan",
+    subUnit: "Perpustakaan",
+    parentUnit: "WR I",
+    sentAt: "31/03/2026, 23.59.59",
+    status: "Menunggu",
+    unsubmittedClosed: true,
+    progress: 0,
+    items: [],
+  }
   const reopenedRecords = clearUnvalidatedClosedRecords(
-    finalized.nextRecords,
+    [...finalized.nextRecords, legacyGhostTw1],
     "2026",
     "I",
   )
@@ -3284,11 +3338,12 @@ test("Revisi Final 12/10/2026: A2/A3 single active TW & validation gate, B4-B6 c
   const allValidatedRecords = finalized.nextRecords.map((r) =>
     r.type === "Laporan Triwulan" ? { ...r, status: "Disetujui" } : r,
   )
+  // Legacy unsubmittedClosed ghost record must NOT block opening TW II once real reports are approved
   const gateAfterValidateAll = validateQuarterOpenRequest({
     targetSlotKey: "2026-II",
     nextPeriod: { startDate: "", deadline: "", open: true },
     periods: closedTw1Periods,
-    records: allValidatedRecords,
+    records: [...allValidatedRecords, legacyGhostTw1],
     now,
   })
   assert.equal(gateAfterValidateAll.ok, true)
@@ -3361,7 +3416,7 @@ test("Revisi Final 12/10/2026: A2/A3 single active TW & validation gate, B4-B6 c
   assert.equal(fketOverall.capaianPercent, 90)
   assert.equal(fketOverall.totalSasaran, 2)
 
-  // C3: Rektor sees all 75 reporting units across institutional Induks; WR I sees ONLY WR I coordinated units
+  // C3: Rektor sees all 80 reporting units across institutional Induks; WR I sees ONLY WR I coordinated units
   const rektorChart = computeIndukReportingSummaries({
     records: allValidatedRecords,
     year: "2026",
@@ -3374,7 +3429,7 @@ test("Revisi Final 12/10/2026: A2/A3 single active TW & validation gate, B4-B6 c
     quarter: "I",
     leaderUnitId: "WR I",
   })
-  assert.equal(rektorChart.totalExpected, 75)
+  assert.equal(rektorChart.totalExpected, 80)
   assert.ok(wr1Chart.totalExpected > 0 && wr1Chart.totalExpected < 20)
   assert.ok(wr1Chart.summaries.some((s) => s.key === "Perpustakaan"))
   assert.equal(wr1Chart.summaries.some((s) => s.key === "FTEN"), false)
@@ -3787,7 +3842,7 @@ test("P0-P3 & Revisi 1-3: tombstones, negative percent rejection, per-unit read 
   })
   assert.equal(cond.summaryText, "1 selesai, 3 belum selesai")
 
-  // Revisi 3: WR I sees strictly 10 units; Rektor sees all 75 units
+  // Revisi 3: WR I sees strictly 10 units; Rektor sees all 80 units
   const wr1Chart = computeIndukReportingSummaries({
     records: [],
     year: "2026",
@@ -3801,7 +3856,7 @@ test("P0-P3 & Revisi 1-3: tombstones, negative percent rejection, per-unit read 
     leaderUnitId: "Rektor",
   })
   assert.equal(wr1Chart.totalExpected, 10)
-  assert.equal(rektorChart.totalExpected, 75)
+  assert.equal(rektorChart.totalExpected, 80)
 
   // P1.7: URL route round-trip for staff and admin menus
   assert.equal(menuToUrlPath("Isi Laporan Triwulan", "staff"), "/laporan-triwulan")
@@ -4598,8 +4653,8 @@ test("QA round-3 (6 remaining items): reporting-deadline lateness, shortening, c
         strategies: [
           {
             id: "s1",
-            strategicGoalId: "ss-itpln-01",
-            name: "Mutu",
+            strategicGoalId: "ss-itpln-2026-01",
+            name: DEFAULT_STRATEGIC_GOALS[0].name,
             programs: [
               {
                 id: "p1",
@@ -4740,12 +4795,12 @@ test("QA round-3 (6 remaining items): reporting-deadline lateness, shortening, c
 
   // 6. normalizeStrategicGoalMatchKey ignores stale strategicGoalId when rawName disagrees
   const goals = [
-    { id: "ss-itpln-01", code: "SS01", name: "Mutu Pendidikan", active: true },
-    { id: "ss-itpln-02", code: "SS02", name: "Penguatan Riset", active: true },
+    { id: "ss-itpln-2026-01", code: "SS01", name: "Academic Excellence", active: true },
+    { id: "ss-itpln-2026-02", code: "SS02", name: "Research & Publication", active: true },
   ]
   assert.equal(
-    normalizeStrategicGoalMatchKey("Penguatan Riset", "ss-itpln-01", goals),
-    "penguatan riset",
+    normalizeStrategicGoalMatchKey("Research & Publication", "ss-itpln-2026-01", goals),
+    "research & publication",
   )
 
   // 7. reviseRecord clears strategicGoalId when Sasaran Strategis name changes
@@ -4753,7 +4808,7 @@ test("QA round-3 (6 remaining items): reporting-deadline lateness, shortening, c
   const ssIdx = skItems.findIndex((it) => it.label === "Sasaran Strategis")
   const revisedSk = reviseRecord(
     { ...sk2096, status: "Revisi", items: skItems },
-    { [ssIdx]: "Penguatan Riset" },
+    { [ssIdx]: "Research & Publication" },
     { actor: "BPTI" },
   )
   assert.equal(revisedSk.criteriaData[0].strategies[0].strategicGoalId, undefined)
@@ -4856,5 +4911,294 @@ test("QA round-3 (6 remaining items): reporting-deadline lateness, shortening, c
     nowMs: Date.parse("2026-04-10T10:00:00+07:00"),
   })
   assert.equal(noOrigRes, "Selesai")
+})
+
+test("Period rules: Revisi blocks opening, 0 submissions & quarter jumps allowed, legacy ghosts stripped", () => {
+  const now = Date.parse("2026-06-10T10:00:00+07:00")
+  const closedPeriods = {
+    "2026-I": { startDate: "", deadline: "", open: false, closedByAdmin: true },
+    "2026-II": { startDate: "", deadline: "", open: false, closedByAdmin: true },
+    "2026-III": { startDate: "", deadline: "", open: false },
+    "2026-IV": { startDate: "", deadline: "", open: false },
+  }
+
+  // 1. 0 units reported in TW I -> jumping straight to TW III is allowed
+  const jumpZero = validateQuarterOpenRequest({
+    targetSlotKey: "2026-III",
+    nextPeriod: { startDate: "", deadline: "", open: true },
+    periods: closedPeriods,
+    records: [],
+    now,
+  })
+  assert.equal(jumpZero.ok, true)
+
+  // 2. Revisi report in TW I blocks opening TW II and TW III
+  const revRecord = {
+    id: "LTW-I-2026-BAUM-Rektorat",
+    type: "Laporan Triwulan",
+    title: "Laporan Realisasi Triwulan I",
+    period: "Triwulan I · 2026",
+    unit: "BAUM",
+    subUnit: "BAUM",
+    parentUnit: "Rektorat",
+    sentAt: "20/03/2026, 09.00.00",
+    status: "Revisi",
+    progress: 50,
+    items: [],
+  }
+  const blockedByRev = validateQuarterOpenRequest({
+    targetSlotKey: "2026-III",
+    nextPeriod: { startDate: "", deadline: "", open: true },
+    periods: closedPeriods,
+    records: [revRecord],
+    now,
+  })
+  assert.equal(blockedByRev.ok, false)
+  assert.equal(blockedByRev.code, "pending_validation")
+  assert.equal(blockedByRev.revisionCount, 1)
+  assert.equal(blockedByRev.waitingCount, 0)
+  assert.deepEqual(blockedByRev.pendingQuarters, ["I"])
+
+  // 3. Pending report in a different year (2025) does NOT block opening 2026-II
+  const pending2025 = {
+    ...revRecord,
+    id: "LTW-IV-2025-BAUM-Rektorat",
+    period: "Triwulan IV · 2025",
+    status: "Menunggu",
+  }
+  const otherYearAllowed = validateQuarterOpenRequest({
+    targetSlotKey: "2026-II",
+    nextPeriod: { startDate: "", deadline: "", open: true },
+    periods: closedPeriods,
+    records: [pending2025],
+    now,
+  })
+  assert.equal(otherYearAllowed.ok, true)
+
+  // 4. stripLegacyPendingUnsubmittedRecords and mergeReportingStates drop legacy unsubmittedClosed Menunggu rows
+  const legacyPending = {
+    ...revRecord,
+    id: "LTW-I-2026-SPI-Rektor",
+    unit: "SPI",
+    subUnit: "SPI",
+    status: "Menunggu",
+    unsubmittedClosed: true,
+  }
+  const approvedLegacy = {
+    ...legacyPending,
+    id: "LTW-I-2026-PJM-Rektor",
+    unit: "PJM",
+    subUnit: "PJM",
+    status: "Disetujui",
+    unsubmittedClosed: true,
+  }
+  const stripped = stripLegacyPendingUnsubmittedRecords([
+    revRecord,
+    legacyPending,
+    approvedLegacy,
+  ])
+  assert.equal(stripped.length, 2)
+  assert.equal(stripped.some((r) => r.id === legacyPending.id), false)
+  assert.equal(stripped.some((r) => r.id === approvedLegacy.id), true)
+
+  const merged = mergeReportingStates(
+    {
+      year: "2026",
+      quarter: "I",
+      availableYears: ["2026"],
+      strategicGoals: [],
+      records: [legacyPending],
+      notifications: [],
+      periods: closedPeriods,
+    },
+    {
+      year: "2026",
+      quarter: "I",
+      availableYears: ["2026"],
+      strategicGoals: [],
+      records: [revRecord, approvedLegacy],
+      notifications: [],
+      periods: closedPeriods,
+    },
+  )
+  assert.equal(merged.records.some((r) => r.id === legacyPending.id), false)
+  assert.equal(merged.records.some((r) => r.id === revRecord.id), true)
+  assert.equal(merged.records.some((r) => r.id === approvedLegacy.id), true)
+})
+
+test("formatQuarterStepCondition formats total sasaran + breakdown and semantic tones for Dashboard cards", () => {
+  const allDone = formatQuarterStepCondition({
+    total: 4,
+    selesai: 4,
+    selesaiTerlambat: 0,
+    belumSelesai: 0,
+    belumSelesaiTerlewat: 0,
+    tidakTerselesaikan: 0,
+    tidakTerlaporkan: 0,
+    summaryText: "4 selesai",
+  })
+  assert.equal(allDone.text, "4 sasaran: semua selesai")
+  assert.equal(allDone.tone, "ok")
+
+  const mixedLate = formatQuarterStepCondition({
+    total: 4,
+    selesai: 1,
+    selesaiTerlambat: 1,
+    belumSelesai: 2,
+    belumSelesaiTerlewat: 0,
+    tidakTerselesaikan: 0,
+    tidakTerlaporkan: 0,
+    summaryText: "1 selesai, 1 selesai terlambat, 2 belum selesai",
+  })
+  assert.equal(
+    mixedLate.text,
+    "4 sasaran: 1 selesai, 1 selesai terlambat, 2 belum selesai",
+  )
+  assert.equal(mixedLate.tone, "warn")
+
+  const onTimeProgress = formatQuarterStepCondition({
+    total: 4,
+    selesai: 2,
+    selesaiTerlambat: 0,
+    belumSelesai: 2,
+    belumSelesaiTerlewat: 0,
+    tidakTerselesaikan: 0,
+    tidakTerlaporkan: 0,
+    summaryText: "2 selesai, 2 belum selesai",
+  })
+  assert.equal(onTimeProgress.text, "4 sasaran: 2 selesai, 2 belum selesai")
+  assert.equal(onTimeProgress.tone, "neutral")
+
+  const empty = formatQuarterStepCondition({
+    total: 0,
+    selesai: 0,
+    selesaiTerlambat: 0,
+    belumSelesai: 0,
+    belumSelesaiTerlewat: 0,
+    tidakTerselesaikan: 0,
+    tidakTerlaporkan: 0,
+    summaryText: "",
+  })
+  assert.equal(empty.text, "")
+  assert.equal(empty.tone, "neutral")
+})
+
+test("Official 8 Sasaran Strategis 2026-2030/2026-2040 verbatim texts, fresh IDs, and alias 6a/6b/6c recognition", () => {
+  assert.equal(DEFAULT_STRATEGIC_GOALS.length, 8)
+  assert.equal(OFFICIAL_STRATEGIC_GOAL_IDS.length, 8)
+
+  const expected = [
+    {
+      id: "ss-itpln-2026-01",
+      code: "SS01",
+      alias: "",
+      longTermGoal: "Academic Excellence",
+      name: "Terwujudnya pendidikan bermutu dan relevan yang menghasilkan lulusan kompeten dan berdaya saing nasional serta internasional dibidang energi.",
+    },
+    {
+      id: "ss-itpln-2026-02",
+      code: "SS02",
+      alias: "",
+      longTermGoal: "Research & Publication",
+      name: "Meningkatnya keunggulan riset, publikasi, inovasi, dan hilirisasi bidang energi dan teknologi berkelanjutan.",
+    },
+    {
+      id: "ss-itpln-2026-03",
+      code: "SS03",
+      alias: "",
+      longTermGoal: "Community Engagement",
+      name: "Meningkatnya dampak pengabdian kepada masyarakat melalui penerapan riset, inovasi, dan teknologi di bidang energi yang berkelanjutan.",
+    },
+    {
+      id: "ss-itpln-2026-04",
+      code: "SS04",
+      alias: "",
+      longTermGoal: "Culture, Innovation & Competitiveness",
+      name: "Meningkatnya reputasi, rekognisi, budaya mutu, inovasi, dan daya saing ITPLN pada tingkat nasional dan internasional.",
+    },
+    {
+      id: "ss-itpln-2026-05",
+      code: "SS05",
+      alias: "",
+      longTermGoal: "Global Strategic Partnership",
+      name: "Terwujudnya kemitraan strategis nasional dan internasional yang produktif dan berkelanjutan dalam mendukung tridharma.",
+    },
+    {
+      id: "ss-itpln-2026-06",
+      code: "SS06",
+      alias: "6a",
+      longTermGoal: "Good University Governance",
+      name: "Terwujudnya tata kelola institusi yang adaptif, terintegrasi, berbasis data, risiko, mutu, dan teknologi digital.",
+    },
+    {
+      id: "ss-itpln-2026-07",
+      code: "SS07",
+      alias: "6b",
+      longTermGoal: "Independence & Sustainable",
+      name: "Meningkatnya kapasitas, ketahanan, dan kemandirian sumber daya institusi untuk menjamin keberlanjutan tridharma.",
+    },
+    {
+      id: "ss-itpln-2026-08",
+      code: "SS08",
+      alias: "6c",
+      longTermGoal: "Integrated Smart & Green Campus",
+      name: "Terwujudnya Integrated Smart & Green Campus sebagai Living Laboratory energi dan teknologi yang berkelanjutan.",
+    },
+  ]
+
+  for (let i = 0; i < expected.length; i += 1) {
+    const actual = DEFAULT_STRATEGIC_GOALS[i]
+    const exp = expected[i]
+    assert.equal(actual.id, exp.id)
+    assert.equal(actual.code, exp.code)
+    assert.equal(actual.alias, exp.alias)
+    assert.equal(actual.longTermGoal, exp.longTermGoal)
+    assert.equal(actual.name, exp.name)
+    assert.equal(actual.description, exp.longTermGoal)
+    assert.equal(actual.active, true)
+    // Must not reuse legacy ss-itpln-01..06 IDs
+    assert.equal(/^ss-itpln-0[1-6]$/.test(actual.id), false)
+  }
+
+  // Alias 6a/6b/6c recognition and code formatting
+  assert.equal(formatStrategicGoalCode("SS 6 (6a)"), "SS06")
+  assert.equal(formatStrategicGoalCodeDisplay(DEFAULT_STRATEGIC_GOALS[0]), "SS01")
+  assert.equal(formatStrategicGoalCodeDisplay(DEFAULT_STRATEGIC_GOALS[5]), "SS06 (6a)")
+  assert.equal(formatStrategicGoalCodeDisplay(DEFAULT_STRATEGIC_GOALS[6]), "SS07 (6b)")
+  assert.equal(formatStrategicGoalCodeDisplay(DEFAULT_STRATEGIC_GOALS[7]), "SS08 (6c)")
+  assert.ok(
+    formatStrategicGoalDropdownLabel(DEFAULT_STRATEGIC_GOALS[5]).startsWith(
+      "SS06 (6a) - Good University Governance: Terwujudnya tata kelola",
+    ),
+  )
+
+  assert.equal(resolveStrategicGoalByCodeOrAlias("6a")?.id, "ss-itpln-2026-06")
+  assert.equal(resolveStrategicGoalByCodeOrAlias("(6b)")?.id, "ss-itpln-2026-07")
+  assert.equal(resolveStrategicGoalByCodeOrAlias("SS 6c")?.id, "ss-itpln-2026-08")
+  assert.equal(resolveStrategicGoalByCodeOrAlias("SS 6 (6a)")?.id, "ss-itpln-2026-06")
+  assert.equal(resolveStrategicGoalByCodeOrAlias("SS 8")?.id, "ss-itpln-2026-08")
+
+  // Match key recognizes alias and prefixed code+alias forms
+  const ss6Key = DEFAULT_STRATEGIC_GOALS[5].name.toLowerCase()
+  assert.equal(
+    normalizeStrategicGoalMatchKey("6a", undefined, DEFAULT_STRATEGIC_GOALS),
+    ss6Key,
+  )
+  assert.equal(
+    normalizeStrategicGoalMatchKey(
+      `SS06 (6a) - ${DEFAULT_STRATEGIC_GOALS[5].name}`,
+      undefined,
+      DEFAULT_STRATEGIC_GOALS,
+    ),
+    ss6Key,
+  )
+  assert.equal(
+    normalizeStrategicGoalMatchKey(
+      `6b - ${DEFAULT_STRATEGIC_GOALS[6].name}`,
+      undefined,
+      DEFAULT_STRATEGIC_GOALS,
+    ),
+    DEFAULT_STRATEGIC_GOALS[6].name.toLowerCase(),
+  )
 })
 
