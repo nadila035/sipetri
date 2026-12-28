@@ -94,12 +94,12 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
       menuRef: "Menu: Isi Sasaran Kinerja",
       title: "Menyusun Sasaran Kinerja Tahunan (RKA Unit)",
       purpose:
-        "Menyusun rencana program kerja dan sasaran kinerja tahunan (merujuk kode SS01, SS02, SS03, SS04) sebagai prasyarat utama sebelum lembar Laporan Triwulan I sampai IV terbuka otomatis.",
+        "Menyusun rencana program kerja dan sasaran kinerja tahunan (merujuk 8 Sasaran Strategis resmi SS01 sampai SS08, termasuk alias lama 6a/6b/6c pada SS06-SS08) sebagai prasyarat utama sebelum lembar Laporan Triwulan I sampai IV terbuka otomatis.",
       steps: [
         'Klik menu "Isi Sasaran Kinerja" pada sidebar kiri. Identitas Unit Pelapor terkunci otomatis sesuai akun yang sedang masuk.',
         'Pilih tahun pelaporan pada dropdown "Tahun RKA / Sasaran" yang berstatus "[Dibuka]".',
         'Klik "+ Tambah Program / Sasaran" untuk membuka formulir input baris pada tabel resmi 6 kolom berheader hijau.',
-        'Pilih "Sasaran Strategis" dari daftar aktif yang dikelola Admin (kode SS01, SS02, SS03, SS04, dst.). Master yang sudah dihapus Admin tidak lagi muncul pada pilihan dropdown.',
+        'Pilih "Sasaran Strategis" dari 8 daftar master aktif resmi yang dikelola Admin (kode SS01 sampai SS08, termasuk alias 6a/6b/6c pada SS06-SS08). Master yang sudah dihapus Admin tidak lagi muncul pada pilihan dropdown.',
         'Isi nama "Program Kerja", uraian "Sasaran Kinerja", "Bulan Mulai", "Bulan Selesai", serta "Keterangan" (opsional). Pada tahap penyusunan RKA/Sasaran Kinerja, lampiran bukti eviden tidak diwajibkan (bukti eviden wajib dilampirkan saat pelaporan realisasi Triwulan).',
         'Untuk menambahkan sasaran kinerja kedua pada Program Kerja yang sama, klik tombol tambah sasaran pada baris program terkait agar kolom No, Sasaran Strategis, dan Program Kerja otomatis tergabung (merge cell). Duplikat persis (SS + Program + Sasaran + Keterangan sama) otomatis ditolak sistem.',
         'Klik "Simpan Draf" untuk menyimpan progres ke server, cek tampilan berkop ITPLN lewat tombol "Pratinjau", lalu klik "Kirim Sasaran" setelah seluruh isian lengkap. Begitu berstatus "Sudah Dilaporkan" dari Admin, menu "Isi Laporan Triwulan" otomatis terbuka dan terisi dari data RKA ini.',
@@ -273,7 +273,7 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
         "Mengelola daftar resmi Sasaran Strategis, membuka/mengunci siklus tahun dan triwulan secara terkendali, serta memastikan hanya satu triwulan yang aktif dibuka dalam satu waktu tanpa membuat antrean palsu.",
       steps: [
         'Masuk menggunakan akun "admin" dan kata sandi Anda (Anda juga dapat mengganti kata sandi Admin secara mandiri melalui menu profil -> Informasi Akun -> Ganti Kata Sandi).',
-        'Buka menu "Master Sasaran Strategis" untuk menambah, mengubah, mengaktifkan, atau menghapus kode Sasaran Strategis (SS01, SS02, SS03, SS04, dst.). Master yang dihapus otomatis hilang dari dropdown SK unit dan tidak akan muncul kembali setelah muat ulang.',
+        'Buka menu "Master Sasaran Strategis" untuk menambah, mengubah, mengaktifkan, atau menghapus 8 kode Sasaran Strategis resmi (SS01 sampai SS08, termasuk alias lama 6a/6b/6c pada SS06-SS08 beserta rumusan jangka panjang 2026-2040 dan jangka menengah 2026-2030). Master yang dihapus otomatis hilang dari dropdown SK unit dan tidak akan muncul kembali setelah muat ulang.',
         'Buka menu "Periode dan Tenggat Waktu" untuk mengelola tahun pelaporan. Klik "+ Tambah Tahun" untuk membuat slot baru (Sasaran Kinerja + Triwulan I-IV), atau klik "Hapus Tahun" pada tahun nonaktif yang belum memiliki dokumen arsip resmi.',
         'Aturan 1 Triwulan Aktif: hanya 1 periode Triwulan yang boleh berstatus dibuka dalam satu waktu. Untuk berpindah dari Triwulan I ke Triwulan II, matikan sakelar Triwulan I terlebih dahulu, lalu nyalakan sakelar Triwulan II.',
         'Isi tanggal "Mulai Pengisian (00:00 WIB)" dan "Tenggat Waktu (23:59 WIB)" lalu klik "Simpan Jadwal". Membuka Triwulan baru tidak akan membuat 80 dokumen Menunggu palsu; seluruh unit otomatis dimulai berstatus "Belum Melapor" hingga unit mengisi laporannya.',

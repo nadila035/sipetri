@@ -25,7 +25,7 @@ test("empty initial forms report no unsaved content", () => {
   assert.equal(hasCriteriaContent(criteria, "Rektorat", ""), true)
   assert.equal(hasTriwulanContent(triwulan, "", ""), false)
 
-  criteria[0].strategies[0].name = "SS-01 Mutu Pendidikan"
+  criteria[0].strategies[0].name = "SS01 Academic Excellence"
   assert.equal(hasCriteriaContent(criteria), true)
 
   assert.equal(hasTriwulanContent(triwulan, "Rektorat", ""), true)
@@ -131,7 +131,7 @@ test("normalizers and item builders match 6-column Sasaran Kinerja and 13-column
   assert.equal(emptyC.length, 1)
   assert.equal(calculateSasaranKinerjaCompleteness(emptyC), 0)
 
-  emptyC[0].strategies[0].name = "SS-01 Mutu Pendidikan"
+  emptyC[0].strategies[0].name = "SS01 Academic Excellence"
   emptyC[0].strategies[0].programs[0].name = "Program A"
   emptyC[0].strategies[0].programs[0].sasaranList[0].sasaran = "Target A"
   emptyC[0].strategies[0].programs[0].sasaranList[0].bulan_mulai = "2026-01"
@@ -178,7 +178,7 @@ test("normalizeTriwulanPrograms preserves carry-over, lock, lateStatus, and stag
   const normalized = normalizeTriwulanPrograms([
     {
       id: "prog-1",
-      strategicGoal: "SS-04 Transformasi Digital",
+      strategicGoal: "SS06 (6a) Good University Governance",
       program: "Program Uji",
       sasaranList: [
         {
@@ -206,14 +206,14 @@ test("normalizeTriwulanPrograms preserves carry-over, lock, lateStatus, and stag
   ])
 
   const sas = normalized[0].sasaranList[0]
-  assert.equal(sas.strategicGoal, "SS-04 Transformasi Digital")
+  assert.equal(sas.strategicGoal, "SS06 (6a) Good University Governance")
   assert.equal(sas.priorPercentage, 60)
   assert.equal(sas.carryOverFromQuarter, "I")
   assert.equal(sas.lateStatus, "Terlambat")
   assert.equal(sas.stageTargetTime, "Minggu ke-2 Mei 2026")
 
   const items = buildTriwulanItems(normalized)
-  assert.equal(items[0].value, "SS-04 Transformasi Digital")
+  assert.equal(items[0].value, "SS06 (6a) Good University Governance")
   assert.equal(items[4].label, "Tahap Pelaksanaan")
   assert.equal(
     items[4].value,

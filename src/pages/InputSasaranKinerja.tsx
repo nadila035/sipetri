@@ -76,6 +76,7 @@ import {
 import { parseSentAtTimestamp } from "../utils/organizations"
 import {
   areSasaranNotesConflicting,
+  formatStrategicGoalDropdownLabel,
   normalizeOptionalNoteKey,
   normalizeStrategicGoalMatchKey,
 } from "../utils/strategicGoals"
@@ -2202,7 +2203,7 @@ export function InputSasaranKinerja({
                           .filter((goal) => goal.active !== false)
                           .map((goal) => (
                             <option key={goal.id} value={goal.name}>
-                              {goal.code} - {goal.name}
+                              {formatStrategicGoalDropdownLabel(goal)}
                             </option>
                           ))}
                         {modalState.strategicGoal &&

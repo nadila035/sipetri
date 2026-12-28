@@ -1,6 +1,11 @@
 import type { HistoryRecord, MasterStrategicGoal } from "../types/index.ts"
 import { extractAnnualSourcesFromRecord } from "./annualSources.ts"
 import { resolveOrganization } from "./organizations.ts"
+import {
+  formatStrategicGoalCode,
+  formatStrategicGoalCodeDisplay,
+  normalizeStrategicGoalAlias,
+} from "./strategicGoals.ts"
 
 export type RiskIntegrationScope = "approved_only" | "non_draft"
 
@@ -57,7 +62,11 @@ export type RiskWebhookDeliveryLog = {
 export type IntegrationStrategicGoalDto = {
   id: string
   kode: string
+  alias: string
+  kodeLengkap: string
   nama: string
+  sasaranJangkaPanjang: string
+  sasaranJangkaMenengah: string
   deskripsi: string
   aktif: boolean
   updatedAt: string
@@ -84,7 +93,9 @@ export type IntegrationSasaranKinerjaDto = {
   sasaranStrategis: {
     id: string
     kode: string
+    alias: string
     nama: string
+    sasaranJangkaPanjang: string
   }
   programKerja: {
     id: string
@@ -206,14 +217,24 @@ export function buildLocalStrategicGoalsPayload(
       (a, b) =>
         a.code.localeCompare(b.code, "id") || a.name.localeCompare(b.name, "id"),
     )
-    .map((goal) => ({
-      id: goal.id,
-      kode: goal.code,
-      nama: goal.name,
-      deskripsi: goal.description ?? "",
-      aktif: goal.active !== false,
-      updatedAt: goal.updatedAt || goal.createdAt || new Date().toISOString(),
-    }))
+    .map((goal) => {
+      const code = formatStrategicGoalCode(goal.code)
+      const alias = normalizeStrategicGoalAlias(goal.alias)
+      const longTermGoal =
+        (goal.longTermGoal ?? "").trim() || (goal.description ?? "").trim()
+      return {
+        id: goal.id,
+        kode: code,
+        alias,
+        kodeLengkap: formatStrategicGoalCodeDisplay({ code, alias }),
+        nama: goal.name,
+        sasaranJangkaPanjang: longTermGoal,
+        sasaranJangkaMenengah: goal.name,
+        deskripsi: (goal.description ?? "").trim() || longTermGoal,
+        aktif: goal.active !== false,
+        updatedAt: goal.updatedAt || goal.createdAt || new Date().toISOString(),
+      }
+    })
 }
 
 export function buildLocalSasaranKinerjaPayload(
@@ -306,7 +327,12 @@ export function buildLocalSasaranKinerjaPayload(
         sasaranStrategis: {
           id: matchedGoal?.id ?? item.strategicGoalId ?? "",
           kode: matchedGoal?.code ?? "",
+          alias: matchedGoal ? normalizeStrategicGoalAlias(matchedGoal.alias) : "",
           nama: strategicGoalName,
+          sasaranJangkaPanjang: matchedGoal
+            ? (matchedGoal.longTermGoal ?? "").trim() ||
+              (matchedGoal.description ?? "").trim()
+            : "",
         },
         programKerja: {
           id: item.programId,

@@ -13,7 +13,7 @@ Zona Waktu Sistem: **Asia/Jakarta (WIB, UTC+07:00)**
 2. [Bagian I: Panduan User (Unit Pelapor & Pimpinan)](#2-bagian-i-panduan-user-unit-pelapor--pimpinan)
    - [2.1 Masuk Sistem, URL Menu, & Ganti Kata Sandi Mandiri](#21-masuk-sistem-url-menu--ganti-kata-sandi-mandiri)
    - [2.2 Membaca Dashboard & 6 Aturan Status Laporan](#22-membaca-dashboard--6-aturan-status-laporan)
-   - [2.3 Menyusun Sasaran Kinerja Tahunan (RKA / SS01-SS04)](#23-menyusun-sasaran-kinerja-tahunan-rka--ss01-ss04)
+   - [2.3 Menyusun Sasaran Kinerja Tahunan (RKA / SS01-SS08)](#23-menyusun-sasaran-kinerja-tahunan-rka--ss01-ss08)
    - [2.4 Mengisi Laporan Realisasi Triwulan (TW I sampai TW IV) & Eviden](#24-mengisi-laporan-realisasi-triwulan-tw-i-sampai-tw-iv--eviden)
    - [2.5 Menindaklanjuti Revisi, Batal Validasi, & Pengingat Admin](#25-menindaklanjuti-revisi-batal-validasi--pengingat-admin)
    - [2.6 Monitoring Keterlambatan, Arsip Eviden, & Cetak PDF/Excel](#26-monitoring-keterlambatan-arsip-eviden--cetak-pdfexcel)
@@ -85,12 +85,12 @@ Dashboard menampilkan ringkasan kinerja **khusus untuk Tahun aktif** (data dan d
 | 5 | Belum selesai (`< 100%`) hingga akhir Triwulan IV | **Tidak Terselesaikan** |
 | 6 | Unit tidak melapor sampai periode ditutup oleh Admin (termasuk saat pergantian personel) | **Tidak Melaporkan / Tidak Terlaporkan** |
 
-### 2.3 Menyusun Sasaran Kinerja Tahunan (RKA / SS01-SS04)
+### 2.3 Menyusun Sasaran Kinerja Tahunan (RKA / SS01-SS08)
 
 1. Buka menu **Isi Sasaran Kinerja** (`/sasaran-kinerja`).
 2. Pastikan Tahun RKA yang dipilih berstatus **[Dibuka]**. Identitas Unit Pelapor terkunci otomatis sesuai akun yang login.
 3. Klik **+ Tambah Program / Sasaran**.
-4. Pilih **Sasaran Strategis** dari daftar master aktif yang dikelola Admin (`SS01`, `SS02`, `SS03`, `SS04`, dst.). Master yang sudah dihapus Admin tidak lagi tersedia di dropdown.
+4. Pilih **Sasaran Strategis** dari 8 daftar master aktif resmi yang dikelola Admin (`SS01` sampai `SS08`, dengan alias lama `6a`/`6b`/`6c` pada `SS06`-`SS08`). Master yang sudah dihapus Admin tidak lagi tersedia di dropdown.
 5. Lengkapi **Program Kerja**, **Sasaran Kinerja**, **Bulan Mulai**, **Bulan Selesai**, serta **Keterangan** (opsional). Perhatikan penghitung karakter pada kolom teks panjang.
 6. Untuk menambah beberapa Sasaran Kinerja dalam satu Program Kerja yang sama, klik tombol **+ Tambah Sasaran** pada baris program tersebut agar kolom *No*, *Sasaran Strategis*, dan *Program Kerja* otomatis menyatu (*merge cell*).
 7. Klik **Simpan Draf** untuk menyimpan ke server secara bertahap.
@@ -163,8 +163,8 @@ Dashboard menampilkan ringkasan kinerja **khusus untuk Tahun aktif** (data dan d
 
 ### 3.2 Mengelola Master Sasaran Strategis
 
-1. Buka menu **Master Sasaran Strategis** (`/admin/master-sasaran`).
-2. Klik **+ Tambah Sasaran Strategis** untuk menambahkan kode baru (`SS01`, `SS02`, dst.), atau gunakan ikon ubah/nonaktifkan/hapus pada baris yang ada.
+1. Buka menu **Master Sasaran Strategis** (`/admin/master-sasaran`). Secara baku tersedia 8 Sasaran Strategis resmi (`SS01` sampai `SS08`, termasuk alias lama `6a`/`6b`/`6c` pada `SS06`-`SS08`) lengkap dengan judul Jangka Panjang (2026-2040) dan rumusan Jangka Menengah (2026-2030).
+2. Klik **+ Sasaran Strategis** untuk menambahkan kode baru (`SS09`, dst.), atau gunakan ikon ubah/nonaktifkan/hapus pada baris yang ada.
 3. Setiap penghapusan master mencatat *tombstone* di database server sehingga master terhapus tidak akan muncul lagi di dropdown unit maupun hidup kembali setelah muat ulang, sekaligus terekam di Log Audit.
 
 ### 3.3 Mengatur Tahun, Periode, & Tenggat Waktu (Aturan 1 Triwulan Aktif)
