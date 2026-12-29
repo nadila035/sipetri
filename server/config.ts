@@ -9,10 +9,18 @@ if (existsSync(envPath) && typeof process.loadEnvFile === "function") {
 
 const EPHEMERAL_SESSION_SECRET = randomBytes(32).toString("hex")
 
+export class ConfigValidationError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "ConfigValidationError"
+  }
+}
+
 export type ServerConfig = {
   runtime: {
     isVercel: boolean
     isServerless: boolean
+    isProduction: boolean
     environment: string
   }
   db: {
@@ -41,9 +49,26 @@ export type ServerConfig = {
     sessionSecretSource: "env" | "derived" | "ephemeral"
     defaultUserPassword: string
     adminPassword: string
+    hasDefaultUserPassword: boolean
+    hasAdminPassword: boolean
     cookieSecure: boolean
     requireAuthForStateWrite: boolean
   }
+}
+
+export function getMissingInitialPasswordVars(
+  config: ServerConfig,
+  options: { requireAdmin?: boolean; requireDefaultUser?: boolean } = {},
+): Array<"ADMIN_PASSWORD" | "DEFAULT_USER_PASSWORD"> {
+  const { requireAdmin = true, requireDefaultUser = true } = options
+  const missing: Array<"ADMIN_PASSWORD" | "DEFAULT_USER_PASSWORD"> = []
+  if (requireAdmin && !config.auth.hasAdminPassword) {
+    missing.push("ADMIN_PASSWORD")
+  }
+  if (requireDefaultUser && !config.auth.hasDefaultUserPassword) {
+    missing.push("DEFAULT_USER_PASSWORD")
+  }
+  return missing
 }
 
 function normalizeOrigin(raw: string): string {
@@ -109,6 +134,12 @@ export function loadServerConfig(
     env.NODE_ENV ||
     (isVercel ? "production" : "development")
   ).trim()
+  const normalizedEnvironment = environment.toLowerCase()
+  const isProduction =
+    normalizedEnvironment === "production" ||
+    (isVercel &&
+      normalizedEnvironment !== "development" &&
+      normalizedEnvironment !== "test")
 
   const candidateUrls = [
     env.DATABASE_URL_POOLED,
@@ -181,10 +212,8 @@ export function loadServerConfig(
     sessionSecretSource = "derived"
   }
 
-  const defaultUserPassword =
-    (env.DEFAULT_USER_PASSWORD || "").trim() || "sipetri2026"
-  const adminPassword =
-    (env.ADMIN_PASSWORD || "").trim() || defaultUserPassword
+  const defaultUserPassword = (env.DEFAULT_USER_PASSWORD || "").trim()
+  const adminPassword = (env.ADMIN_PASSWORD || "").trim()
 
   const rateLimitPerMin = Number.parseInt(
     env.INTEGRATION_RATE_LIMIT_PER_MIN || "120",
@@ -207,6 +236,7 @@ export function loadServerConfig(
     runtime: {
       isVercel,
       isServerless,
+      isProduction,
       environment,
     },
     db: {
@@ -237,6 +267,8 @@ export function loadServerConfig(
       sessionSecretSource,
       defaultUserPassword,
       adminPassword,
+      hasDefaultUserPassword: Boolean(defaultUserPassword),
+      hasAdminPassword: Boolean(adminPassword),
       cookieSecure,
       requireAuthForStateWrite,
     },

@@ -1530,13 +1530,13 @@ test("3-role login hierarchy (Staff, Pimpinan, Admin) and subordinate read-only 
   assert.ok(listLeaderAccounts().length > 0)
   assert.ok(listStaffUnitAccounts().length > 0)
 
-  const staffAuth = authenticateCredentials("s1-ti", "sipetri2026")
+  const staffAuth = authenticateCredentials("s1-ti", "test-fixture-pw")
   assert.equal(staffAuth.ok, true)
   if (!staffAuth.ok) return
   assert.equal(staffAuth.session.role, "staff")
   assert.equal(staffAuth.session.subUnit, "PRODI S1-TI")
 
-  const leaderAuth = authenticateCredentials("ften", "sipetri2026")
+  const leaderAuth = authenticateCredentials("ften", "test-fixture-pw")
   assert.equal(leaderAuth.ok, true)
   if (!leaderAuth.ok) return
   assert.equal(leaderAuth.session.role, "pimpinan")
@@ -1605,14 +1605,14 @@ test("3-role login hierarchy (Staff, Pimpinan, Admin) and subordinate read-only 
 })
 
 test("Sidebar profile labels, role subtitles, and avatar initials are clean across all roles", () => {
-  const rektorAuth = authenticateCredentials("rektor", "sipetri2026")
-  const wr1Auth = authenticateCredentials("wr1", "sipetri2026")
-  const wr4Auth = authenticateCredentials("wr4", "sipetri2026")
-  const ftenAuth = authenticateCredentials("ften", "sipetri2026")
-  const prpAuth = authenticateCredentials("prp", "sipetri2026")
-  const spiAuth = authenticateCredentials("spi", "sipetri2026")
-  const tiAuth = authenticateCredentials("s1-ti", "sipetri2026")
-  const d3tlAuth = authenticateCredentials("d3-tl", "sipetri2026")
+  const rektorAuth = authenticateCredentials("rektor", "test-fixture-pw")
+  const wr1Auth = authenticateCredentials("wr1", "test-fixture-pw")
+  const wr4Auth = authenticateCredentials("wr4", "test-fixture-pw")
+  const ftenAuth = authenticateCredentials("ften", "test-fixture-pw")
+  const prpAuth = authenticateCredentials("prp", "test-fixture-pw")
+  const spiAuth = authenticateCredentials("spi", "test-fixture-pw")
+  const tiAuth = authenticateCredentials("s1-ti", "test-fixture-pw")
+  const d3tlAuth = authenticateCredentials("d3-tl", "test-fixture-pw")
   const adminAuth = authenticateCredentials("admin", "admin2026")
 
   assert.ok(
@@ -1663,8 +1663,8 @@ test("Sidebar profile labels, role subtitles, and avatar initials are clean acro
   assert.equal(getSessionRoleSubtitle(spiAuth.session), "Pimpinan Unit")
   assert.equal(getUserInitials(spiAuth.session), "SP")
 
-  const pjmAuth = authenticateCredentials("pjm", "sipetri2026")
-  const perpusAuth = authenticateCredentials("perpustakaan", "sipetri2026")
+  const pjmAuth = authenticateCredentials("pjm", "test-fixture-pw")
+  const perpusAuth = authenticateCredentials("perpustakaan", "test-fixture-pw")
   assert.ok(pjmAuth.ok && perpusAuth.ok)
   if (pjmAuth.ok && perpusAuth.ok) {
     assert.equal(pjmAuth.session.role, "pimpinan")
@@ -1688,8 +1688,8 @@ test("Sidebar profile labels, role subtitles, and avatar initials are clean acro
 })
 
 test("Pimpinan late monitoring scopes own and submitted subordinate units without leaking drafts", () => {
-  const rektorAuth = authenticateCredentials("rektor", "sipetri2026")
-  const ftenAuth = authenticateCredentials("ften", "sipetri2026")
+  const rektorAuth = authenticateCredentials("rektor", "test-fixture-pw")
+  const ftenAuth = authenticateCredentials("ften", "test-fixture-pw")
   assert.ok(rektorAuth.ok && ftenAuth.ok)
   if (!rektorAuth.ok || !ftenAuth.ok) return
 
@@ -1872,8 +1872,8 @@ test("Pimpinan late monitoring scopes own and submitted subordinate units withou
 })
 
 test("Dashboard leader monitor row builder, filters, and grouped unit matching work accurately", () => {
-  const rektorAuth = authenticateCredentials("rektor", "sipetri2026")
-  const ftenAuth = authenticateCredentials("ften", "sipetri2026")
+  const rektorAuth = authenticateCredentials("rektor", "test-fixture-pw")
+  const ftenAuth = authenticateCredentials("ften", "test-fixture-pw")
   assert.ok(rektorAuth.ok && ftenAuth.ok)
   if (!rektorAuth.ok || !ftenAuth.ok) return
 

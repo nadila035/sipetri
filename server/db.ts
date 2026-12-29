@@ -36,7 +36,11 @@ import {
   canonicalJson,
   type ReportingStatePatch,
 } from "../src/utils/statePatch.ts"
-import type { ServerConfig } from "./config.ts"
+import {
+  ConfigValidationError,
+  getMissingInitialPasswordVars,
+  type ServerConfig,
+} from "./config.ts"
 import {
   DEFAULT_RISK_INTEGRATION_SETTINGS,
   normalizeAllowedOrigins,
@@ -590,6 +594,22 @@ export async function seedDefaultUsers(
         V3_NEW_LAB_USERNAMES.has(u.username),
       )
       if (labAccounts.length > 0) {
+        const missingLabPasswordVars = getMissingInitialPasswordVars(config, {
+          requireAdmin: false,
+          requireDefaultUser: true,
+        })
+        if (missingLabPasswordVars.length > 0) {
+          const varList = missingLabPasswordVars.join(" dan ")
+          if (config.runtime.isProduction) {
+            throw new ConfigValidationError(
+              `Konfigurasi produksi tidak lengkap: variabel lingkungan ${varList} wajib diatur sebelum membuat akun awal unit baru.`,
+            )
+          }
+          console.warn(
+            `[SIPETRI Auth] Peringatan pengembangan lokal: variabel lingkungan ${varList} belum diatur. Penambahan akun awal laboratorium dilewati tanpa memakai password bawaan; atur ${varList} di file .env lalu jalankan ulang server atau npm run db:init.`,
+          )
+          return
+        }
         const unitHash = hashPassword(config.auth.defaultUserPassword)
         await pool.query(
           `
@@ -707,6 +727,23 @@ export async function seedDefaultUsers(
         ('users_seeded_v4', '{"seeded":true}'::jsonb, NOW())
       ON CONFLICT (key) DO NOTHING
       `,
+    )
+    return
+  }
+
+  const missingInitialPasswordVars = getMissingInitialPasswordVars(config, {
+    requireAdmin: true,
+    requireDefaultUser: true,
+  })
+  if (missingInitialPasswordVars.length > 0) {
+    const varList = missingInitialPasswordVars.join(" dan ")
+    if (config.runtime.isProduction) {
+      throw new ConfigValidationError(
+        `Konfigurasi produksi tidak lengkap: variabel lingkungan ${varList} wajib diatur sebelum membuat akun awal.`,
+      )
+    }
+    console.warn(
+      `[SIPETRI Auth] Peringatan pengembangan lokal: variabel lingkungan ${varList} belum diatur di .env. Pembuatan akun awal dilewati tanpa memakai password bawaan; atur ${varList} lalu jalankan ulang server atau npm run db:init.`,
     )
     return
   }
