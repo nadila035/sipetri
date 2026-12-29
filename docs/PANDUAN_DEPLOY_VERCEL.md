@@ -72,13 +72,13 @@ Pada halaman **New Project** Vercel (saat mengimpor `nadila035/sipetri`):
 ### Langkah 3: Isi Environment Variables
 Buka bagian **Environment Variables** (centang *Production and Preview*), lalu masukkan variabel berikut satu per satu dengan tombol **+ Add More**:
 
-| Key | Contoh Value | Wajib? | Keterangan |
+| Key | Petunjuk Pengisian Value | Wajib? | Keterangan |
 | :--- | :--- | :--- | :--- |
-| `AUTH_SESSION_SECRET` | `sipetri_itpln_2026_kunci_rahasia_panjang_minimal_32_karakter` | **Ya** | Kunci penandatanganan sesi login (buat acak minimal 32 karakter). |
-| `ADMIN_PASSWORD` | `AdminSipetri#2026` | **Ya** | Kata sandi login akun `admin` (jangan pakai password lemah). |
-| `DEFAULT_USER_PASSWORD` | `UnitItpln#2026` | **Ya** | Kata sandi awal untuk 80 akun Pimpinan/Unit/Prodi/Laboratorium. |
+| `AUTH_SESSION_SECRET` | *(isi secret acak minimal 32 karakter)* | **Ya** | Kunci penandatanganan sesi login (buat acak dengan `crypto.randomBytes(32).toString('hex')`). |
+| `ADMIN_PASSWORD` | *(isi password kuat pilihan Anda)* | **Ya** | Kata sandi awal akun `admin`; wajib diisi di produksi sebelum inisialisasi akun awal. |
+| `DEFAULT_USER_PASSWORD` | *(isi password awal kuat pilihan Anda untuk unit)* | **Ya** | Kata sandi awal untuk 80 akun Pimpinan/Unit/Prodi/Laboratorium; wajib diisi di produksi sebelum inisialisasi akun awal. |
 | `COOKIE_SECURE` | `true` | Opsional | Otomatis `true` di Vercel (HTTPS). |
-| `DATABASE_URL` | *(isi jika pakai Supabase; kosongkan dulu jika mau pakai Neon lewat Tab Storage Vercel)* | **Ya (salah satu)** | Connection string PostgreSQL cloud (`postgresql://...`). |
+| `DATABASE_URL` | *(isi connection string PostgreSQL dari Supabase, atau kosongkan bila menghubungkan Neon lewat Tab Storage Vercel)* | **Ya (salah satu)** | Connection string PostgreSQL cloud. |
 
 > **Tips:** Jika ingin memakai **Opsi A (Neon via Vercel Storage)**, Anda boleh klik **Deploy** terlebih dahulu tanpa `DATABASE_URL`, lalu langsung lanjut ke Langkah 4 untuk menghubungkan Neon dan Redeploy.
 
@@ -97,7 +97,7 @@ Buka bagian **Environment Variables** (centang *Production and Preview*), lalu m
 #### Cara B: Menggunakan Supabase (Jika Memilih Supabase)
 1. Masuk ke [supabase.com](https://supabase.com) -> buat proyek baru (region **Singapore**).
 2. Di proyek Supabase, klik tombol **Connect** di bagian atas -> tab **Connection String** -> pilih **Transaction pooler** (port `6543`) atau **Session pooler** (port `5432`).
-3. Salin URI (`postgresql://postgres.xxxx:[YOUR-PASSWORD]@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres`) dan ganti `[YOUR-PASSWORD]` dengan password database Anda.
+3. Salin Connection String URI dari dashboard Supabase lalu ganti placeholder password dengan kata sandi database Anda sendiri.
 4. Di Vercel -> buka proyek `sipetri` -> **Settings** -> **Environment Variables** -> tambahkan `DATABASE_URL` dengan nilai URI tersebut -> **Save**.
 5. Buka tab **Deployments** -> **Redeploy**.
 
@@ -130,7 +130,7 @@ Setelah status deployment **Ready**, lakukan 4 pengecekan cepat berikut:
    - Di menu Admin -> klik tab **Integrasi API** -> klik **Buat / Rotasi API Key** dan simpan kuncinya.
    - Uji endpoint snapshot langsung dari terminal atau Postman:
      ```bash
-     curl -H "X-API-Key: sip_live_KUNCI_ANDA" \
+     curl -H "X-API-Key: <API_KEY_DARI_ADMIN_SIPETRI>" \
        "https://<domain-anda>.vercel.app/api/v1/integration/snapshot?year=2026"
      ```
 4. **Cek Sinkronisasi Antar-Perangkat:**
