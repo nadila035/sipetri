@@ -1,5 +1,6 @@
 import { createServer } from "node:http"
 import { getDefaultApiApp } from "./app.ts"
+import { ConfigValidationError } from "./config.ts"
 
 const app = getDefaultApiApp()
 const { config } = app.ctx
@@ -17,6 +18,11 @@ async function start() {
     await app.ensureReady()
     console.log(`[SIPETRI API] Terhubung ke ${dbLabel}.`)
   } catch (error: unknown) {
+    if (error instanceof ConfigValidationError) {
+      console.error(`[SIPETRI API] ${error.message}`)
+      await app.close()
+      process.exit(1)
+    }
     const message = error instanceof Error ? error.message : String(error)
     console.warn(`[SIPETRI API] Database belum siap saat startup: ${message}`)
     console.warn(

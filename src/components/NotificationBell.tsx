@@ -245,13 +245,18 @@ export function NotificationBell({
   return (
     <>
       <details className="staff-notifications" ref={detailsRef}>
-        <summary aria-label={`Notifikasi, ${unreadCount} belum dibaca`}>
-          <Icon name="bell" size={17} />
-          {unreadCount > 0 && (
-            <span className="staff-notification-count">
-              {unreadCount > 99 ? "99+" : unreadCount}
-            </span>
-          )}
+        <summary
+          aria-label={`Notifikasi, ${unreadCount} belum dibaca`}
+          title={
+            unreadCount > 0
+              ? `${unreadCount} notifikasi belum dibaca`
+              : "Notifikasi"
+          }
+        >
+          <span className="staff-bell-wrap" aria-hidden="true">
+            <Icon name="bell" size={19} />
+            {unreadCount > 0 && <span className="staff-notification-dot" />}
+          </span>
         </summary>
         <section
           className="staff-notification-panel"

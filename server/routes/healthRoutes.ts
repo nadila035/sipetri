@@ -1,13 +1,21 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
+import { ConfigValidationError } from "../config.ts"
 import type { ApiContext } from "./types.ts"
 import { sendJson } from "../middleware/http.ts"
 
 export function classifyDbError(error: unknown): {
-  code: "DB_QUOTA_EXCEEDED" | "DB_TIMEOUT" | "DB_UNAVAILABLE"
+  code: "CONFIG_ERROR" | "DB_QUOTA_EXCEEDED" | "DB_TIMEOUT" | "DB_UNAVAILABLE"
   userMessage: string
   detail: string
 } {
   const detail = error instanceof Error ? error.message : String(error)
+  if (error instanceof ConfigValidationError) {
+    return {
+      code: "CONFIG_ERROR",
+      userMessage: detail,
+      detail,
+    }
+  }
   if (
     /exceeded the quota|compute time quota|data transfer quota|storage quota|project has exceeded|operations limit|plan limit/i.test(
       detail,

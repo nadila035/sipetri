@@ -106,7 +106,7 @@ test("authenticateCredentials supports admin and all 80 locked unit accounts (23
     { username: "lab-svk", subUnit: "LAB SVK", parentUnit: "SVK" },
   ]
   for (const lab of expectedLabs) {
-    const res = authenticateCredentials(lab.username, "sipetri2026")
+    const res = authenticateCredentials(lab.username, "test-fixture-pw")
     assert.equal(res.ok, true)
     if (res.ok) {
       assert.equal(res.session.role, "staff")
@@ -123,7 +123,7 @@ test("authenticateCredentials supports admin and all 80 locked unit accounts (23
     { username: "perpustakaan", subUnit: "Perpustakaan", displayName: "Kepala Perpustakaan" },
   ]
   for (const leader of leafLeaders) {
-    const res = authenticateCredentials(leader.username, "sipetri2026")
+    const res = authenticateCredentials(leader.username, "test-fixture-pw")
     assert.equal(res.ok, true)
     if (res.ok) {
       assert.equal(res.session.role, "pimpinan")

@@ -51,7 +51,7 @@ Seluruh kontrol integrasi kini berada di sidebar Admin -> **Arsip & Pengaturan -
 
 2. **Buat & Serahkan API Key (`X-API-Key`)**
    - Pada kartu **Kunci Akses (X-API-Key)**, klik tombol **Buat API Key** (atau **Rotasi API Key** jika ingin mengganti kunci lama).
-   - Kunci berbentuk `sip_live_<48-karakter-acak>` hanya ditampilkan **satu kali**. Segera salin dan serahkan melalui kanal aman ke tim BPTI / Manajemen Risiko.
+   - Kunci berawalan `sip_live_` yang dibuat acak hanya ditampilkan **satu kali**. Segera salin dan serahkan melalui kanal aman ke tim BPTI / Manajemen Risiko.
    - Server hanya menyimpan hash SHA-256 kunci tersebut di tabel `sipetri_integration_settings`.
 
 3. **Atur Domain Publik & Salin Endpoint / Panduan**
@@ -75,7 +75,8 @@ Salin `.env.example` menjadi `.env` di server produksi BPTI, lalu isi nilai prod
 DB_HOST=127.0.0.1
 DB_PORT=5432
 DB_USER=sipetri_app
-DB_PASSWORD=<PASSWORD_KUAT_POSTGRES>
+# Isi password database PostgreSQL produksi pilihan Anda
+DB_PASSWORD=
 DB_NAME=sipetri_db
 DB_SSL=false
 
@@ -89,10 +90,13 @@ ALLOWED_ORIGINS=https://sipetri.itpln.ac.id,https://manrisk.itpln.ac.id
 RISK_INTEGRATION_API_KEY=
 INTEGRATION_RATE_LIMIT_PER_MIN=120
 
-# Keamanan Sesi Login SIPETRI (WAJIB isi secret acak >= 32 karakter!)
-AUTH_SESSION_SECRET=<GENERATE_64_HEX_RANDOM>
-DEFAULT_USER_PASSWORD=<SANDI_AWAL_UNIT>
-ADMIN_PASSWORD=<SANDI_KUAT_ADMIN_PRP>
+# Keamanan Sesi Login SIPETRI
+# Isi secret acak minimal 32 karakter (mis. dari perintah Node.js di bawah)
+AUTH_SESSION_SECRET=
+# Wajib isi password awal kuat pilihan Anda untuk 80 akun unit/pimpinan
+DEFAULT_USER_PASSWORD=
+# Wajib isi password kuat pilihan Anda untuk akun admin
+ADMIN_PASSWORD=
 COOKIE_SECURE=true
 REQUIRE_AUTH_FOR_STATE_WRITE=true
 ```
@@ -323,7 +327,7 @@ function verifySipetriWebhook(rawBody, timestamp, signature, secret) {
 
 ## 5. Checklist Uji Terima (UAT) Sebelum Go-Live BPTI
 
-1. [ ] File `.env` produksi terisi lengkap (`DB_PASSWORD`, `AUTH_SESSION_SECRET`, `ADMIN_PASSWORD`, `COOKIE_SECURE=true`, `REQUIRE_AUTH_FOR_STATE_WRITE=true`).
+1. [ ] File `.env` produksi terisi lengkap (`DB_PASSWORD`, `AUTH_SESSION_SECRET`, `ADMIN_PASSWORD`, `DEFAULT_USER_PASSWORD`, `COOKIE_SECURE=true`, `REQUIRE_AUTH_FOR_STATE_WRITE=true`).
 2. [ ] `GET /api/health` mengembalikan `{ "ok": true, "connected": true }`.
 3. [ ] Admin SIPETRI berhasil login, membuka menu **Integrasi API**, membuat API Key baru, dan mengaktifkan `Wajibkan Header X-API-Key`.
 4. [ ] Permintaan tanpa `X-API-Key` ke `/api/v1/integration/sasaran-kinerja` ditolak dengan `401`.

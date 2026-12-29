@@ -253,7 +253,7 @@ export function CommandPaletteModal({
         <footer className="command-palette-footer">
           <div className="command-palette-hints">
             <span>
-              <kbd>↑</kbd> <kbd>↓</kbd> Navigasi
+              <kbd>↑</kbd> <kbd>↓</kbd> Pilih
             </span>
             <span>
               <kbd>Enter</kbd> Buka

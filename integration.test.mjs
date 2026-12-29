@@ -21,7 +21,7 @@ import {
   verifyIntegrationAccess,
   verifyWebhookSignature,
 } from "./server/integration.ts"
-import { loadServerConfig } from "./server/config.ts"
+import { ConfigValidationError, loadServerConfig } from "./server/config.ts"
 import {
   HttpRequestError,
   readJsonBody,
@@ -357,15 +357,20 @@ test("loadServerConfig supports Vercel serverless + Neon/Supabase DATABASE_URL a
     DB_HOST: "127.0.0.1",
     DB_PORT: "5432",
     DB_NAME: "sipetri_db",
-    AUTH_SESSION_SECRET: "custom_local_secret_12345678901234567890",
+    AUTH_SESSION_SECRET: "test-only-local-session-secret-0123456789",
   })
   assert.equal(localCfg.runtime.isVercel, false)
   assert.equal(localCfg.runtime.isServerless, false)
+  assert.equal(localCfg.runtime.isProduction, false)
   assert.equal(localCfg.db.isCloudDatabase, false)
   assert.equal(localCfg.db.ssl, false)
   assert.equal(localCfg.db.maxPoolSize, 15)
   assert.equal(localCfg.auth.cookieSecure, false)
   assert.equal(localCfg.auth.sessionSecretSource, "env")
+  assert.equal(localCfg.auth.defaultUserPassword, "")
+  assert.equal(localCfg.auth.adminPassword, "")
+  assert.equal(localCfg.auth.hasDefaultUserPassword, false)
+  assert.equal(localCfg.auth.hasAdminPassword, false)
 })
 
 test("resolveRequestUrl and readJsonBody handle Vercel rewrites, pre-parsed bodies, and streams", async () => {
@@ -435,6 +440,9 @@ test("Modular ApiApp routes handle Vercel rewrite health, meta_only state, serve
             },
           ],
         }
+      }
+      if (normalized.includes("FROM sipetri_app_meta WHERE key IN")) {
+        return { rowCount: 1, rows: [{ key: "users_seeded_v4" }] }
       }
       if (normalized.includes("FROM sipetri_app_meta WHERE key = $1")) {
         return { rowCount: 1, rows: [{ key: STRATEGIC_GOALS_MIGRATION_META_KEY }] }
@@ -904,8 +912,10 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
   }
 
   const config = loadServerConfig({
-    DATABASE_URL: "postgresql://user:pass@localhost:5432/sipetri_test",
+    DATABASE_URL: "postgresql://test_user:test_pass@localhost:5432/sipetri_test",
     AUTH_SESSION_SECRET: "test-session-secret-0123456789abcdef",
+    ADMIN_PASSWORD: "test-e2e-admin-fixture",
+    DEFAULT_USER_PASSWORD: "test-e2e-unit-fixture",
     NODE_ENV: "test",
   })
 
@@ -928,8 +938,8 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
   }
 
   try {
-    // 1. Login as Admin (auto-seeds all 75+ accounts once with default password sipetri2026)
-    const adminLogin = await loginAs("admin", "sipetri2026")
+    // 1. Login as Admin (auto-seeds 81 accounts with explicit test fixture passwords)
+    const adminLogin = await loginAs("admin", "test-e2e-admin-fixture")
     assert.equal(adminLogin.status, 200)
     assert.equal(adminLogin.body.session.role, "admin")
     assert.ok(adminLogin.cookie.includes("sipetri_session="))
@@ -1130,7 +1140,7 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
       assert.equal(delRes.status, 200, `Delete ${t.username} should succeed`)
 
       // Deleted user MUST fail login immediately
-      const failLogin = await loginAs(t.username, "sipetri2026")
+      const failLogin = await loginAs(t.username, "test-e2e-unit-fixture")
       assert.equal(failLogin.status, 401, `Deleted user ${t.username} must not login`)
     }
 
@@ -1155,7 +1165,7 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
       assert.equal(createRes.status, 201, `Recreate ${t.username} should succeed`)
 
       // Old password fails, new password succeeds!
-      const oldPwFail = await loginAs(t.username, "sipetri2026")
+      const oldPwFail = await loginAs(t.username, "test-e2e-unit-fixture")
       assert.equal(oldPwFail.status, 401)
       const newPwOk = await loginAs(t.username, t.newPass)
       assert.equal(newPwOk.status, 200, `Recreated user ${t.username} must login with new password`)
@@ -1725,13 +1735,13 @@ test("End-to-end API: server validation (-5% & deleted master), evidence file up
     })
     assert.equal(mappedUnitRes.status, 201)
 
-    const rektorLogin = await loginAs("rektor", "sipetri2026")
+    const rektorLogin = await loginAs("rektor", "test-e2e-unit-fixture")
     assert.equal(rektorLogin.status, 200)
     assert.ok(
       rektorLogin.body.session.monitoredSubUnits.includes("UNIT-QA-TEST"),
       "Rektor should dynamically monitor newly mapped custom unit",
     )
-    const pmaLogin = await loginAs("pma", "sipetri2026")
+    const pmaLogin = await loginAs("pma", "test-e2e-unit-fixture")
     assert.equal(pmaLogin.status, 200)
     assert.ok(
       pmaLogin.body.session.monitoredSubUnits.includes("UNIT-QA-TEST"),
@@ -2700,6 +2710,108 @@ test("seedDefaultUsers v4 Case 3: DB with users_seeded_v2 or users_seeded_v3 upg
   await seedDefaultUsers(v3Pool, cfg)
   assert.equal(v3Pool.writeQueryCount, 0)
   assert.equal(v3Pool.users.get("renbang").active, false)
+})
+
+test("Initial password security guard: no hardcoded fallback, production rejects missing env vars, local dev warns and skips, existing v4 DB stays untouched", async () => {
+  // 1. Production empty DB without ADMIN_PASSWORD / DEFAULT_USER_PASSWORD MUST throw ConfigValidationError
+  const prodEmptyCfg = loadServerConfig({
+    NODE_ENV: "production",
+    DATABASE_URL: "postgresql://test_user:test_pass@db.example.internal:5432/sipetri",
+  })
+  assert.equal(prodEmptyCfg.runtime.isProduction, true)
+  assert.equal(prodEmptyCfg.auth.adminPassword, "")
+  assert.equal(prodEmptyCfg.auth.defaultUserPassword, "")
+
+  const prodEmptyPool = createSeedTestPool()
+  await assert.rejects(
+    () => seedDefaultUsers(prodEmptyPool, prodEmptyCfg),
+    (err) =>
+      err instanceof ConfigValidationError &&
+      err.message.includes("ADMIN_PASSWORD") &&
+      err.message.includes("DEFAULT_USER_PASSWORD"),
+  )
+  assert.equal(prodEmptyPool.users.size, 0)
+  assert.equal(prodEmptyPool.meta.size, 0)
+
+  // 2. Production legacy DB needing v3 lab creation without DEFAULT_USER_PASSWORD MUST throw ConfigValidationError
+  const prodOnlyAdminCfg = loadServerConfig({
+    NODE_ENV: "production",
+    ADMIN_PASSWORD: "test-prod-admin-only",
+  })
+  const prodLegacyPool = createSeedTestPool()
+  const seedHelperCfg = loadServerConfig({
+    NODE_ENV: "test",
+    ADMIN_PASSWORD: "test-prod-admin-only",
+    DEFAULT_USER_PASSWORD: "test-seed-unit-only",
+  })
+  await seedLegacy77State(prodLegacyPool, seedHelperCfg, ["users_seeded_v1", "users_seeded_v2"])
+  await assert.rejects(
+    () => seedDefaultUsers(prodLegacyPool, prodOnlyAdminCfg),
+    (err) =>
+      err instanceof ConfigValidationError &&
+      err.message.includes("DEFAULT_USER_PASSWORD") &&
+      !err.message.includes("test-prod-admin-only"),
+  )
+  assert.equal(prodLegacyPool.users.has("lab-fket"), false)
+  assert.equal(prodLegacyPool.meta.has("users_seeded_v4"), false)
+
+  // 3. Production already-seeded DB (users_seeded_v4) leaves existing accounts untouched even without env passwords
+  const prodSeededPool = createSeedTestPool()
+  await seedDefaultUsers(prodSeededPool, seedHelperCfg)
+  prodSeededPool.users.get("admin").password_hash = "existing-prod-admin-hash"
+  prodSeededPool.resetWriteCount()
+  await seedDefaultUsers(prodSeededPool, prodEmptyCfg)
+  assert.equal(prodSeededPool.writeQueryCount, 0)
+  assert.equal(prodSeededPool.users.get("admin").password_hash, "existing-prod-admin-hash")
+
+  // 4. Local development without env passwords logs clear warning, does NOT create accounts with fallback password
+  const localEmptyCfg = loadServerConfig({
+    NODE_ENV: "development",
+  })
+  assert.equal(localEmptyCfg.runtime.isProduction, false)
+  const localEmptyPool = createSeedTestPool()
+  const warnings = []
+  const origWarn = console.warn
+  console.warn = (...args) => {
+    warnings.push(args.join(" "))
+  }
+  try {
+    await seedDefaultUsers(localEmptyPool, localEmptyCfg)
+  } finally {
+    console.warn = origWarn
+  }
+  assert.equal(localEmptyPool.users.size, 0)
+  assert.equal(localEmptyPool.meta.size, 0)
+  assert.ok(
+    warnings.some(
+      (msg) =>
+        msg.includes("ADMIN_PASSWORD") && msg.includes("DEFAULT_USER_PASSWORD"),
+    ),
+    "Local dev must warn clearly when initial passwords are unset",
+  )
+
+  // 5. Production /api/health returns 503 CONFIG_ERROR (never leaks secret values) when empty DB lacks env passwords
+  const prodApp = createApiApp({
+    config: prodEmptyCfg,
+    pool: { ...prodEmptyPool, async end() {} },
+  })
+  const prodServer = createServer((req, res) => {
+    void prodApp.handleRequest(req, res)
+  })
+  await new Promise((resolve) => prodServer.listen(0, "127.0.0.1", resolve))
+  const prodBaseUrl = `http://127.0.0.1:${prodServer.address().port}`
+  try {
+    const res = await fetch(`${prodBaseUrl}/api/health`)
+    assert.equal(res.status, 503)
+    const body = await res.json()
+    assert.equal(body.ok, false)
+    assert.equal(body.code, "CONFIG_ERROR")
+    assert.ok(body.error.includes("ADMIN_PASSWORD"))
+    assert.ok(body.error.includes("DEFAULT_USER_PASSWORD"))
+  } finally {
+    await new Promise((resolve) => prodServer.close(resolve))
+    await prodApp.close()
+  }
 })
 
 function createStrategicGoalsMigrationPool(initial = {}) {

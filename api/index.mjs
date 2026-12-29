@@ -7,6 +7,19 @@ import pg from "pg";
 const envPath = resolve(process.cwd(), ".env");
 if (existsSync(envPath) && typeof process.loadEnvFile === "function") process.loadEnvFile(envPath);
 const EPHEMERAL_SESSION_SECRET = randomBytes(32).toString("hex");
+var ConfigValidationError = class extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "ConfigValidationError";
+	}
+};
+function getMissingInitialPasswordVars(config, options = {}) {
+	const { requireAdmin = true, requireDefaultUser = true } = options;
+	const missing = [];
+	if (requireAdmin && !config.auth.hasAdminPassword) missing.push("ADMIN_PASSWORD");
+	if (requireDefaultUser && !config.auth.hasDefaultUserPassword) missing.push("DEFAULT_USER_PASSWORD");
+	return missing;
+}
 function normalizeOrigin(raw) {
 	const trimmed = raw.trim();
 	if (!trimmed) return "";
@@ -44,6 +57,8 @@ function loadServerConfig(env = process.env) {
 	const isVercel = env.VERCEL === "1" || (env.VERCEL || "").trim().toLowerCase() === "true" || Boolean(env.VERCEL_ENV);
 	const isServerless = isVercel || Boolean(env.AWS_LAMBDA_FUNCTION_NAME) || (env.SIPETRI_SERVERLESS || "").trim().toLowerCase() === "true";
 	const environment = (env.VERCEL_ENV || env.NODE_ENV || (isVercel ? "production" : "development")).trim();
+	const normalizedEnvironment = environment.toLowerCase();
+	const isProduction = normalizedEnvironment === "production" || isVercel && normalizedEnvironment !== "development" && normalizedEnvironment !== "test";
 	const candidateUrls = [
 		env.DATABASE_URL_POOLED,
 		env.DATABASE_URL,
@@ -83,8 +98,8 @@ function loadServerConfig(env = process.env) {
 		sessionSecret = createHash("sha256").update(`sipetri-session-fallback:v1:${connectionString}`, "utf8").digest("hex");
 		sessionSecretSource = "derived";
 	}
-	const defaultUserPassword = (env.DEFAULT_USER_PASSWORD || "").trim() || "sipetri2026";
-	const adminPassword = (env.ADMIN_PASSWORD || "").trim() || defaultUserPassword;
+	const defaultUserPassword = (env.DEFAULT_USER_PASSWORD || "").trim();
+	const adminPassword = (env.ADMIN_PASSWORD || "").trim();
 	const rateLimitPerMin = Number.parseInt(env.INTEGRATION_RATE_LIMIT_PER_MIN || "120", 10);
 	const requireAuthForStateWrite = (env.REQUIRE_AUTH_FOR_STATE_WRITE || "true").trim().toLowerCase() !== "false";
 	const rawCookieSecure = (env.COOKIE_SECURE || "").trim().toLowerCase();
@@ -93,6 +108,7 @@ function loadServerConfig(env = process.env) {
 		runtime: {
 			isVercel,
 			isServerless,
+			isProduction,
 			environment
 		},
 		db: {
@@ -121,6 +137,8 @@ function loadServerConfig(env = process.env) {
 			sessionSecretSource,
 			defaultUserPassword,
 			adminPassword,
+			hasDefaultUserPassword: Boolean(defaultUserPassword),
+			hasAdminPassword: Boolean(adminPassword),
 			cookieSecure,
 			requireAuthForStateWrite
 		}
@@ -3168,6 +3186,16 @@ async function seedDefaultUsers(pool, config) {
 		if (!alreadySeededV3) {
 			const labAccounts = seedAccounts.filter((u) => V3_NEW_LAB_USERNAMES.has(u.username));
 			if (labAccounts.length > 0) {
+				const missingLabPasswordVars = getMissingInitialPasswordVars(config, {
+					requireAdmin: false,
+					requireDefaultUser: true
+				});
+				if (missingLabPasswordVars.length > 0) {
+					const varList = missingLabPasswordVars.join(" dan ");
+					if (config.runtime.isProduction) throw new ConfigValidationError(`Konfigurasi produksi tidak lengkap: variabel lingkungan ${varList} wajib diatur sebelum membuat akun awal unit baru.`);
+					console.warn(`[SIPETRI Auth] Peringatan pengembangan lokal: variabel lingkungan ${varList} belum diatur. Penambahan akun awal laboratorium dilewati tanpa memakai password bawaan; atur ${varList} di file .env lalu jalankan ulang server atau npm run db:init.`);
+					return;
+				}
 				const unitHash = hashPassword(config.auth.defaultUserPassword);
 				await pool.query(`
           INSERT INTO sipetri_users (
@@ -3265,6 +3293,16 @@ async function seedDefaultUsers(pool, config) {
         ('users_seeded_v4', '{"seeded":true}'::jsonb, NOW())
       ON CONFLICT (key) DO NOTHING
       `);
+		return;
+	}
+	const missingInitialPasswordVars = getMissingInitialPasswordVars(config, {
+		requireAdmin: true,
+		requireDefaultUser: true
+	});
+	if (missingInitialPasswordVars.length > 0) {
+		const varList = missingInitialPasswordVars.join(" dan ");
+		if (config.runtime.isProduction) throw new ConfigValidationError(`Konfigurasi produksi tidak lengkap: variabel lingkungan ${varList} wajib diatur sebelum membuat akun awal.`);
+		console.warn(`[SIPETRI Auth] Peringatan pengembangan lokal: variabel lingkungan ${varList} belum diatur di .env. Pembuatan akun awal dilewati tanpa memakai password bawaan; atur ${varList} lalu jalankan ulang server atau npm run db:init.`);
 		return;
 	}
 	const adminHash = hashPassword(config.auth.adminPassword);
@@ -6710,6 +6748,11 @@ async function handleEvidenceRoutes(req, res, method, pathname, url, ctx) {
 // server/routes/healthRoutes.ts
 function classifyDbError(error) {
 	const detail = error instanceof Error ? error.message : String(error);
+	if (error instanceof ConfigValidationError) return {
+		code: "CONFIG_ERROR",
+		userMessage: detail,
+		detail
+	};
 	if (/exceeded the quota|compute time quota|data transfer quota|storage quota|project has exceeded|operations limit|plan limit/i.test(detail)) return {
 		code: "DB_QUOTA_EXCEEDED",
 		userMessage: "Kuota paket database PostgreSQL telah terlampaui. Periksa penggunaan di dashboard database Anda atau perbarui DATABASE_URL di server.",
@@ -7622,6 +7665,7 @@ function createApiApp(options) {
 	let readyPromise = null;
 	let cachedExtraOrigins = [];
 	let warnedSessionSecret = false;
+	let warnedInitialPasswords = false;
 	async function ensureReady() {
 		if (schemaReady) return;
 		if (readyPromise) return readyPromise;
@@ -7630,6 +7674,13 @@ function createApiApp(options) {
 			if (!warnedSessionSecret && config.runtime.isServerless && !config.auth.hasCustomSessionSecret) {
 				warnedSessionSecret = true;
 				console.warn("[SIPETRI API] AUTH_SESSION_SECRET belum diatur; menggunakan secret deterministik sementara. Disarankan mengisi AUTH_SESSION_SECRET di Vercel.");
+			}
+			if (!warnedInitialPasswords && !config.runtime.isProduction && config.runtime.environment.toLowerCase() !== "test") {
+				const missingPwVars = getMissingInitialPasswordVars(config);
+				if (missingPwVars.length > 0) {
+					warnedInitialPasswords = true;
+					console.warn(`[SIPETRI API] Peringatan pengembangan lokal: variabel lingkungan ${missingPwVars.join(" dan ")} belum diatur di .env. Tidak ada password bawaan di kode; akun yang sudah tersimpan di database tetap dapat digunakan.`);
+				}
 			}
 			await withTransientDbRetry(async () => {
 				await ensureDatabaseExists(config);

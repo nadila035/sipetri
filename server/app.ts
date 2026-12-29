@@ -1,6 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type pg from "pg"
-import { loadServerConfig, type ServerConfig } from "./config.ts"
+import {
+  getMissingInitialPasswordVars,
+  loadServerConfig,
+  type ServerConfig,
+} from "./config.ts"
 import {
   createDbPool,
   ensureDatabaseExists,
@@ -53,6 +57,7 @@ export function createApiApp(options?: {
   let readyPromise: Promise<void> | null = null
   let cachedExtraOrigins: string[] = []
   let warnedSessionSecret = false
+  let warnedInitialPasswords = false
 
   async function ensureReady(): Promise<void> {
     if (schemaReady) return
@@ -78,6 +83,20 @@ export function createApiApp(options?: {
         console.warn(
           "[SIPETRI API] AUTH_SESSION_SECRET belum diatur; menggunakan secret deterministik sementara. Disarankan mengisi AUTH_SESSION_SECRET di Vercel.",
         )
+      }
+
+      if (
+        !warnedInitialPasswords &&
+        !config.runtime.isProduction &&
+        config.runtime.environment.toLowerCase() !== "test"
+      ) {
+        const missingPwVars = getMissingInitialPasswordVars(config)
+        if (missingPwVars.length > 0) {
+          warnedInitialPasswords = true
+          console.warn(
+            `[SIPETRI API] Peringatan pengembangan lokal: variabel lingkungan ${missingPwVars.join(" dan ")} belum diatur di .env. Tidak ada password bawaan di kode; akun yang sudah tersimpan di database tetap dapat digunakan.`,
+          )
+        }
       }
 
       await withTransientDbRetry(async () => {

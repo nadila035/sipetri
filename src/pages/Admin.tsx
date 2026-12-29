@@ -3623,17 +3623,15 @@ export function Admin({
               <>
                 <section className="welcome admin-welcome">
                   <div className="welcome-copy">
-                    <div className="welcome-meta-line admin-welcome-pill">
-                      RINGKASAN INSTITUSI · {dashboardCoverage.expected} UNIT
-                      PELAPOR
+                    <div className="welcome-eyebrow">
+                      RINGKASAN INSTITUSI
                     </div>
                     <h1 className="welcome-title">
                       Selamat datang, Admin
                     </h1>
                     <p>
-                      Pantau kelengkapan pelaporan, antrean verifikasi, dan
-                      kepatuhan tenggat seluruh unit ITPLN pada Triwulan{" "}
-                      {monitoringQuarter} {monitoringYear}.
+                      Pantau progres pelaporan dan tindak lanjut verifikasi
+                      seluruh unit.
                     </p>
                     <div className="admin-welcome-actions">
                       <button
@@ -3686,6 +3684,7 @@ export function Admin({
                       <i style={{ width: `${deadlineModel.progressPercent}%` }} />
                     </div>
                   </div>
+                  <div className="welcome-pattern" aria-hidden="true" />
                 </section>
 
                 <div className="admin-monitoring-toolbar">

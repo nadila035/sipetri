@@ -91,6 +91,7 @@ export function Dashboard({
   const [monitorStatusFilter, setMonitorStatusFilter] =
     useState<LeaderMonitorStatusFilter>("Semua")
   const [monitorGroupFilter, setMonitorGroupFilter] = useState("Semua")
+  const [selectedBarKey, setSelectedBarKey] = useState("")
 
   useEffect(() => {
     if (!hasLeaderMonitoring) return
@@ -693,27 +694,57 @@ export function Dashboard({
     ? lockedOrg.subUnit || lockedOrg.unitLabel
     : `unit ${lockedOrg.unitLabel}`
 
+  const welcomeDisplayName = (
+    session?.displayName ||
+    lockedOrg.subUnit ||
+    lockedOrg.unitLabel ||
+    "Unit Kerja"
+  ).trim()
+
+  const chartUnitSubtitle =
+    lockedOrg.unit &&
+    lockedOrg.subUnit &&
+    lockedOrg.unit.toLowerCase() !== lockedOrg.subUnit.toLowerCase()
+      ? `${lockedOrg.unit} > ${lockedOrg.subUnit}`
+      : lockedOrg.subUnit || lockedOrg.unitLabel
+
+  const hasTriwulanRevision =
+    activeQuarterSubmitted?.status === "Revisi" ||
+    yearUnitRecords.some(
+      (record) =>
+        record.type === "Laporan Triwulan" &&
+        !record.unsubmittedClosed &&
+        record.status === "Revisi",
+    )
+
   const welcomeStatusNote = !prereq.canAccessTriwulan
     ? prereq.status === "waiting"
-      ? `Sasaran Kinerja Tahun ${year} ${ownTargetPhrase} sedang menunggu verifikasi Admin. Modul Laporan Triwulan akan terbuka otomatis setelah berstatus Sudah Dilaporkan.`
+      ? `Sasaran Kinerja ${year} sedang menunggu verifikasi Admin. Laporan Triwulan terbuka setelah disetujui.`
       : prereq.status === "revision"
-        ? `Sasaran Kinerja Tahun ${year} memerlukan perbaikan revisi. Tuntaskan revisi agar Laporan Triwulan dapat dibuka otomatis.`
-        : prereq.status === "incomplete"
-          ? `Sasaran Kinerja Tahun ${year} belum melengkapi pemilihan Sasaran Strategis dan Program Kerja. Lengkapi dokumen agar Laporan Triwulan terbuka.`
-          : `Langkah wajib tahap pertama: susun dan kirim Sasaran Kinerja Tahun ${year} untuk ${ownTargetPhrase}. Setelah berstatus Sudah Dilaporkan dari Admin, data sasaran otomatis masuk ke Laporan Triwulan.`
-    : periodState.status === "unscheduled"
-      ? `Periode Triwulan ${quarter} Tahun ${year} belum dibuka oleh Admin. Gunakan Riwayat untuk melihat dokumen sebelumnya.`
-      : periodState.status === "upcoming"
-        ? "Pengisian baru belum dimulai. Gunakan Riwayat untuk melihat dokumen sebelumnya."
-        : periodState.status === "expired"
-          ? activeQuarterSubmitted
-            ? "Periode sudah tutup. Laporan yang telah dikirim tetap tersimpan di Riwayat."
-            : "Periode sudah tutup. Laporan periode ini ditetapkan Tidak Terlaporkan."
-          : periodState.status === "closed"
-            ? "Periode sudah tutup untuk pengiriman baru."
-            : periodState.status === "invalid"
-              ? "Rentang tanggal periode belum valid. Hubungi Admin."
-              : `Sasaran Kinerja ${year} telah berstatus Sudah Dilaporkan. Data program kerja siap dilaporkan pada Triwulan ${quarter}.`
+        ? "Ada Sasaran Kinerja yang perlu direvisi. Perbaiki lalu kirim ulang untuk diverifikasi Admin."
+        : isActiveQuarterClosedWithoutSubmission ||
+            periodState.status === "expired" ||
+            periodState.status === "closed"
+          ? `Periode Triwulan ${quarter} ${year} sudah ditutup. Laporan unit Anda tercatat Tidak Terlaporkan.`
+          : `Triwulan ${quarter} ${year} sedang berjalan. Susun Sasaran Kinerja ${year} untuk membuka Laporan Triwulan.`
+    : activeQuarterSubmitted?.status === "Revisi"
+      ? "Ada Laporan Triwulan yang perlu direvisi. Perbaiki lalu kirim ulang sebelum batas pengumpulan."
+      : activeQuarterSubmitted?.status === "Menunggu"
+        ? `Laporan Triwulan ${quarter} ${year} sedang menunggu verifikasi Admin. Pantau statusnya di Riwayat.`
+        : activeQuarterSubmitted?.status === "Disetujui"
+          ? `Laporan Triwulan ${quarter} ${year} sudah dilaporkan. Terima kasih, pantau capaian unit Anda di dashboard.`
+          : isActiveQuarterClosedWithoutSubmission ||
+              periodState.status === "expired" ||
+              periodState.status === "closed"
+            ? `Periode Triwulan ${quarter} ${year} sudah ditutup. Laporan unit Anda tercatat Tidak Terlaporkan.`
+            : hasTriwulanRevision
+              ? "Ada Laporan Triwulan yang perlu direvisi. Perbaiki lalu kirim ulang sebelum batas pengumpulan."
+              : periodState.status === "unscheduled" ||
+                  periodState.status === "upcoming"
+                ? `Sasaran Kinerja sudah disetujui. Pengisian Laporan Triwulan ${quarter} ${year} menunggu jadwal dibuka Admin.`
+                : periodState.status === "invalid"
+                  ? "Rentang tanggal periode belum valid. Hubungi Admin."
+                  : `Sasaran Kinerja sudah disetujui. Lanjutkan pengisian Laporan Triwulan ${quarter} ${year}.`
 
   const revisionRecords = yearUnitRecords.filter(
     (record) => record.status === "Revisi",
@@ -834,54 +865,28 @@ export function Dashboard({
         >
       <section className="welcome">
         <div className="welcome-copy">
-          <div className="welcome-meta-line">
-            <span>
-              {isPimpinan
-                ? `Pimpinan · ${lockedOrg.subUnit || lockedOrg.unitLabel}`
-                : lockedOrg.unit &&
-                    lockedOrg.subUnit &&
-                    lockedOrg.unit.toLowerCase() !== lockedOrg.subUnit.toLowerCase()
-                  ? `${lockedOrg.unit} · ${lockedOrg.subUnit}`
-                  : lockedOrg.subUnit || lockedOrg.unitLabel}
-            </span>
-            <span className="welcome-meta-divider" aria-hidden="true">
-              •
-            </span>
-            <span>
-              Periode Aktif: Triwulan {quarter} {year}
-            </span>
-          </div>
-          <div className="welcome-title">
-            Selamat datang, {session?.displayName ?? "Unit Kerja"}
-          </div>
+          <div className="welcome-eyebrow">SELAMAT DATANG KEMBALI</div>
+          <h1 className="welcome-title">
+            Halo, {welcomeDisplayName}. Mari tuntaskan laporan{" "}
+            {isPimpinan ? "unit" : "bagian"} Anda.
+          </h1>
           <p>{welcomeStatusNote}</p>
           <div className="welcome-cta-row">
             <button
               type="button"
               className="welcome-primary-cta"
+              title={primaryCtaLabel}
               onClick={handlePrimaryCta}
             >
-              {primaryCtaLabel} <Icon name="arrow" size={17} />
-            </button>
-            <button
-              type="button"
-              className="welcome-secondary-cta"
-              onClick={() =>
-                onSelectMenu(
-                  prereq.canAccessTriwulan ? "Isi Sasaran Kinerja" : "Riwayat",
-                )
-              }
-            >
-              {prereq.canAccessTriwulan
-                ? "Kelola Sasaran Kinerja"
-                : "Lihat Riwayat Dokumen"}
+              <span>Lanjutkan pengisian</span>
+              <Icon name="arrow" size={16} />
             </button>
           </div>
         </div>
         <div className="deadline-card">
           <div className="deadline-top">
             <span className="deadline-icon">
-              <Icon name="clock" />
+              <Icon name="clock" size={16} />
             </span>
             <span>{deadlineCard.title}</span>
           </div>
@@ -904,7 +909,7 @@ export function Dashboard({
             <i style={{ width: `${deadlineCard.progressPercent}%` }} />
           </div>
         </div>
-        <div className="welcome-pattern" />
+        <div className="welcome-pattern" aria-hidden="true" />
       </section>
 
       <section className="kpi-grid unit-dash-kpis" aria-label="Ringkasan capaian unit">
@@ -1115,202 +1120,258 @@ export function Dashboard({
               <div className="section-title">
                 Capaian Program Kerja (Triwulan {latestOpenedQuarter} {year})
               </div>
-              <p>
-                Diagram batang capaian riil (%) per program kerja{" "}
-                {lockedOrg.subUnit || lockedOrg.unitLabel}.
-              </p>
+              <p className="capaian-unit-subtitle">{chartUnitSubtitle}</p>
             </div>
           </div>
 
-          <div className="realization-content is-ss-bar-layout">
-            <div
-              className="quarter-chart ss-bar-chart"
-              role="img"
-              aria-label={
-                annualDynamicAchievement.bars.length > 0
-                  ? annualDynamicAchievement.bars
-                    .map(
-                      (bar) =>
-                        `${bar.xLabel} (${bar.programName}): ${formatCapaianPercent(bar.percentage)}`,
-                    )
-                    .join("; ")
-                  : "Belum ada data capaian program kerja"
+          {(() => {
+            const chartBars = annualDynamicAchievement.bars
+            const activeBar =
+              chartBars.find((bar) => bar.key === selectedBarKey) ??
+              chartBars[0] ??
+              null
+            const getBarStatusMeta = (pct: number) => {
+              if (pct >= 100) return { label: "Tuntas", tone: "done" as const }
+              if (pct > 0) return { label: "Berjalan", tone: "progress" as const }
+              return {
+                label: "Belum tercapai / belum diisi",
+                tone: "zero" as const,
               }
-            >
-              {annualDynamicAchievement.bars.length > 0 ? (
-                (() => {
-                  const barCount = annualDynamicAchievement.bars.length
-                  const densityClass =
-                    barCount > 10
-                      ? " is-dense"
-                      : barCount > 5
-                        ? " is-compact"
-                        : ""
-                  return (
-                    <div className="ss-chart-scroll" data-lenis-prevent>
-                      <div className={`ss-chart-stage${densityClass}`}>
-                        <div className="ss-chart-gridlines" aria-hidden="true">
-                          <div className="ss-grid-tick is-top">
-                            <span>100%</span>
-                            <i />
-                          </div>
-                          <div className="ss-grid-tick is-mid">
-                            <span>50%</span>
-                            <i />
-                          </div>
-                          <div className="ss-grid-tick is-base">
-                            <span>0%</span>
-                            <i />
-                          </div>
-                        </div>
-                        <div className="ss-bar-columns">
-                          {annualDynamicAchievement.bars.map((bar) => {
-                            const clampedPct = Math.min(
-                              100,
-                              Math.max(0, bar.percentage),
+            }
+
+            const clampedAnnual = Math.min(
+              100,
+              Math.max(0, annualDynamicAchievement.capaianPercent),
+            )
+            const isAnnualFull = clampedAnnual >= 100
+            const isAnnualZero = clampedAnnual === 0
+            const ringRadius = 60
+            const ringCircumference = 2 * Math.PI * ringRadius
+            const ringOffset = ringCircumference * (1 - clampedAnnual / 100)
+            const barCount = chartBars.length
+            const barLayoutClass =
+              barCount > 5
+                ? " is-scrollable"
+                : barCount >= 4
+                  ? " is-medium"
+                  : ""
+
+            return (
+              <>
+                <div className="realization-content is-ss-bar-layout">
+                  <div
+                    className="quarter-chart ss-bar-chart"
+                    role="region"
+                    aria-label={
+                      chartBars.length > 0
+                        ? `Grafik batang capaian program kerja: ${chartBars
+                            .map(
+                              (bar) =>
+                                `${bar.xLabel} (${bar.programName}) ${formatCapaianPercent(bar.percentage)}`,
                             )
-                            const isFull = clampedPct >= 100
-                            const isZero = clampedPct === 0
-                            const barHeight =
-                              clampedPct > 0
-                                ? Math.max(
-                                  6,
-                                  Math.round((clampedPct / 100) * 148),
+                            .join("; ")}`
+                        : "Belum ada data capaian program kerja"
+                    }
+                  >
+                    {chartBars.length > 0 ? (
+                      <div className="ss-chart-frame">
+                        <div className="ss-y-axis" aria-hidden="true">
+                          <span className="is-top">100%</span>
+                          <span className="is-mid">50%</span>
+                          <span className="is-base">0%</span>
+                        </div>
+                        <div className="ss-chart-scroll" data-lenis-prevent>
+                          <div className={`ss-chart-stage${barLayoutClass}`}>
+                            <div className="ss-chart-gridlines" aria-hidden="true">
+                              <i className="is-top" />
+                              <i className="is-mid" />
+                              <i className="is-base" />
+                            </div>
+                            <div className="ss-bar-columns">
+                              {chartBars.map((bar) => {
+                                const clampedPct = Math.min(
+                                  100,
+                                  Math.max(0, bar.percentage),
                                 )
-                                : 3
-                            return (
-                              <div
-                                className="ss-bar-column"
-                                key={bar.key}
-                                title={`${bar.xLabel} · ${bar.programName} (${bar.strategicGoal}) : ${formatCapaianPercent(bar.percentage)}`}
-                              >
-                                <div className="ss-bar-slot">
-                                  <div className="ss-bar-track">
-                                    <div
-                                      className={`ss-bar-fill${isFull ? " is-full" : ""}${isZero ? " is-zero" : ""}`}
-                                      style={{ height: `${barHeight}px` }}
-                                    >
-                                      <b
-                                        className={
-                                          isFull
-                                            ? "is-full"
-                                            : isZero
-                                              ? "is-zero"
-                                              : undefined
-                                        }
+                                const statusMeta = getBarStatusMeta(clampedPct)
+                                const isSelected = activeBar?.key === bar.key
+                                const barHeight =
+                                  clampedPct > 0
+                                    ? Math.max(
+                                        8,
+                                        Math.round((clampedPct / 100) * 168),
+                                      )
+                                    : 4
+                                return (
+                                  <button
+                                    type="button"
+                                    className={`ss-bar-column is-${statusMeta.tone}${isSelected ? " is-selected" : ""}`}
+                                    key={bar.key}
+                                    aria-pressed={isSelected}
+                                    title={`${bar.xLabel} · ${bar.programName} (${bar.strategicGoal}) : ${formatCapaianPercent(bar.percentage)}`}
+                                    onClick={() => setSelectedBarKey(bar.key)}
+                                    onMouseEnter={() => setSelectedBarKey(bar.key)}
+                                  >
+                                    <span className="ss-bar-slot">
+                                      <span
+                                        className={`ss-bar-fill is-${statusMeta.tone}`}
+                                        style={{ height: `${barHeight}px` }}
                                       >
-                                        {formatCapaianPercent(bar.percentage)}
-                                      </b>
-                                    </div>
-                                  </div>
-                                </div>
-                                <span className="ss-bar-x-label">
-                                  {bar.xLabel}
-                                </span>
-                              </div>
-                            )
-                          })}
+                                        <b className={`ss-bar-pct is-${statusMeta.tone}`}>
+                                          {formatCapaianPercent(bar.percentage)}
+                                        </b>
+                                      </span>
+                                    </span>
+                                    <span className="ss-bar-x-label">
+                                      {bar.xLabel}
+                                    </span>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
                         </div>
+                      </div>
+                    ) : (
+                      <p className="chart-note is-boxed">
+                        Belum ada program kerja Sasaran Kinerja berstatus Sudah
+                        Dilaporkan untuk {lockedOrg.subUnit || lockedOrg.unitLabel}{" "}
+                        pada tahun {year}.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="annual-realization is-figma-donut">
+                    <div
+                      className="annual-donut-visual"
+                      role="img"
+                      aria-label={`Realisasi Tahunan Triwulan ${latestOpenedQuarter} ${year}: ${formatCapaianPercent(annualDynamicAchievement.capaianPercent)}`}
+                    >
+                      <svg
+                        className="annual-donut-svg"
+                        viewBox="0 0 148 148"
+                        aria-hidden="true"
+                      >
+                        <circle
+                          className="annual-donut-track"
+                          cx="74"
+                          cy="74"
+                          r={ringRadius}
+                        />
+                        <circle
+                          className={`annual-donut-arc${isAnnualFull ? " is-full" : ""}${isAnnualZero ? " is-zero" : ""}`}
+                          cx="74"
+                          cy="74"
+                          r={ringRadius}
+                          strokeDasharray={ringCircumference}
+                          strokeDashoffset={ringOffset}
+                        />
+                      </svg>
+                      <div className="annual-donut-center">
+                        <strong
+                          className={`annual-donut-pct${isAnnualFull ? " is-full" : ""}${isAnnualZero ? " is-zero" : ""}`}
+                        >
+                          {formatCapaianPercent(
+                            annualDynamicAchievement.capaianPercent,
+                          )}
+                        </strong>
+                        <span className="annual-donut-inner-label">
+                          Realisasi Tahunan
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {activeBar && (() => {
+                  const detailStatus = getBarStatusMeta(activeBar.percentage)
+                  return (
+                    <div className="ss-selected-detail-strip">
+                      <div className="ss-selected-detail-left">
+                        <strong>
+                          {activeBar.xLabel} · {activeBar.programName}
+                        </strong>
+                        <small title={activeBar.strategicGoal}>
+                          Sasaran Strategis: {activeBar.strategicGoal}
+                        </small>
+                      </div>
+                      <div className="ss-selected-detail-right">
+                        <span className={`ss-detail-status is-${detailStatus.tone}`}>
+                          {formatCapaianPercent(activeBar.percentage)} ·{" "}
+                          {detailStatus.label}
+                        </span>
+                        <small>
+                          {activeBar.completedCount}/{activeBar.sasaranCount}{" "}
+                          sasaran tuntas
+                        </small>
                       </div>
                     </div>
                   )
-                })()
-              ) : (
-                <p className="chart-note is-boxed">
-                  Belum ada program kerja Sasaran Kinerja berstatus Sudah
-                  Dilaporkan untuk {lockedOrg.subUnit || lockedOrg.unitLabel}{" "}
-                  pada tahun {year}.
-                </p>
-              )}
-            </div>
+                })()}
 
-            {(() => {
-              const clampedAnnual = Math.min(
-                100,
-                Math.max(0, annualDynamicAchievement.capaianPercent),
-              )
-              const isAnnualFull = clampedAnnual >= 100
-              const isAnnualZero = clampedAnnual === 0
-              const ringRadius = 50
-              const ringCircumference = 2 * Math.PI * ringRadius
-              const ringOffset =
-                ringCircumference * (1 - clampedAnnual / 100)
-              return (
-                <div className="annual-realization is-donut-card">
-                  <div
-                    className="annual-donut-visual"
-                    role="img"
-                    aria-label={`Realisasi Tahunan Triwulan ${latestOpenedQuarter} ${year}: ${formatCapaianPercent(annualDynamicAchievement.capaianPercent)}`}
+                {chartBars.length > 0 && (
+                  <ul
+                    className="ss-figma-list"
+                    aria-label="Rincian capaian per sasaran dan program kerja"
+                    data-lenis-prevent
                   >
-                    <svg
-                      className="annual-donut-svg"
-                      viewBox="0 0 120 120"
-                      aria-hidden="true"
-                    >
-                      <circle
-                        className="annual-donut-track"
-                        cx="60"
-                        cy="60"
-                        r={ringRadius}
-                      />
-                      <circle
-                        className={`annual-donut-arc${isAnnualFull ? " is-full" : ""}${isAnnualZero ? " is-zero" : ""}`}
-                        cx="60"
-                        cy="60"
-                        r={ringRadius}
-                        strokeDasharray={ringCircumference}
-                        strokeDashoffset={ringOffset}
-                      />
-                    </svg>
-                    <div className="annual-donut-center">
-                      <strong
-                        className={`annual-donut-pct${isAnnualFull ? " is-full" : ""}${isAnnualZero ? " is-zero" : ""}`}
-                      >
-                        {formatCapaianPercent(
-                          annualDynamicAchievement.capaianPercent,
-                        )}
-                      </strong>
-                    </div>
-                  </div>
-                  <div className="annual-donut-caption">
-                    <span className="annual-pure-kicker">
-                      Realisasi Tahunan
-                    </span>
-                    <small>
-                      TW {latestOpenedQuarter} · rata-rata{" "}
-                      {annualDynamicAchievement.totalSasaran} sasaran
-                    </small>
-                  </div>
-                </div>
-              )
-            })()}
-          </div>
+                    {chartBars.map((bar) => {
+                      const rowStatus = getBarStatusMeta(bar.percentage)
+                      const isSelected = activeBar?.key === bar.key
+                      return (
+                        <li
+                          key={`cap-${bar.key}`}
+                          className={isSelected ? "is-selected" : undefined}
+                        >
+                          <button
+                            type="button"
+                            className="ss-figma-list-btn"
+                            title={`${bar.xLabel} · ${bar.programName} (${bar.strategicGoal})`}
+                            onClick={() => setSelectedBarKey(bar.key)}
+                          >
+                            <span
+                              className={`ss-figma-dot is-${rowStatus.tone}`}
+                              aria-hidden="true"
+                            />
+                            <span className="ss-figma-row-copy">
+                              <strong>
+                                {bar.xLabel} · {bar.programName}
+                              </strong>
+                              <small>{rowStatus.label}</small>
+                            </span>
+                            <b className={`ss-figma-row-pct is-${rowStatus.tone}`}>
+                              {formatCapaianPercent(bar.percentage)}
+                            </b>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
 
-          {annualDynamicAchievement.bars.length > 0 && (
-            <ul
-              className="ss-bar-caption-list"
-              aria-label="Keterangan kode Sasaran Strategis dan Program Kerja"
-              data-lenis-prevent
-            >
-              {annualDynamicAchievement.bars.map((bar) => (
-                <li
-                  key={`cap-${bar.key}`}
-                  title={`${bar.xLabel} · ${bar.programName} (${bar.strategicGoal})`}
-                >
-                  <code>{bar.xLabel}</code>
-                  <span>
-                    {bar.programName}{" "}
-                    <small>
-                      ({bar.completedCount}/{bar.sasaranCount} sasaran)
-                    </small>
-                  </span>
-                  <b className={bar.percentage >= 100 ? "is-full" : undefined}>
-                    {formatCapaianPercent(bar.percentage)}
-                  </b>
-                </li>
-              ))}
-            </ul>
-          )}
+                <div className="ss-figma-footer">
+                  <div className="ss-figma-legend" aria-label="Legenda status capaian">
+                    <span>
+                      <i className="is-done" aria-hidden="true" />
+                      Tuntas
+                    </span>
+                    <span>
+                      <i className="is-progress" aria-hidden="true" />
+                      Berjalan
+                    </span>
+                    <span>
+                      <i className="is-zero" aria-hidden="true" />
+                      Belum tercapai / belum diisi
+                    </span>
+                  </div>
+                  <p className="ss-figma-footnote">
+                    Realisasi tahunan memakai nilai terbaru tiap sasaran hingga
+                    triwulan ini. Sasaran yang belum diisi dihitung 0%.
+                  </p>
+                </div>
+              </>
+            )
+          })()}
 
           {activeConditionSummary.perSs.length > 0 && (
             <div className="dash-real-condition-box" aria-label="Kondisi nyata per Sasaran Strategis dan Sasaran">
