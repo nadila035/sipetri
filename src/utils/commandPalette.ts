@@ -65,9 +65,9 @@ const ADMIN_PALETTE_MENUS: Array<{
   },
   {
     label: "Arsip dan Rekapitulasi",
-    subtitle: "Arsip dokumen resmi, arsip eviden, dan ekspor rekap Excel/ZIP",
+    subtitle: "Arsip resmi dokumen & eviden Sudah Dilaporkan serta ekspor rekap",
     icon: "archive",
-    keywords: "arsip rekap excel zip csv dokumen eviden draf",
+    keywords: "arsip rekap excel zip csv dokumen eviden sudah dilaporkan",
   },
   {
     label: "Periode dan Tenggat Waktu",
@@ -121,9 +121,9 @@ const UNIT_PALETTE_MENUS: Array<{
   },
   {
     label: "Riwayat",
-    subtitle: "Arsip dokumen terkirim, draf, revisi, dan eviden",
+    subtitle: "Riwayat dokumen Sasaran Kinerja, Laporan Triwulan, draf, dan revisi",
     icon: "history",
-    keywords: "riwayat arsip dokumen revisi draf eviden",
+    keywords: "riwayat arsip dokumen revisi draf laporan triwulan sasaran kinerja",
   },
 ]
 

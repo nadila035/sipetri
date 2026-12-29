@@ -16,7 +16,7 @@ Zona Waktu Sistem: **Asia/Jakarta (WIB, UTC+07:00)**
    - [2.3 Menyusun Sasaran Kinerja Tahunan (RKA / SS01-SS08)](#23-menyusun-sasaran-kinerja-tahunan-rka--ss01-ss08)
    - [2.4 Mengisi Laporan Realisasi Triwulan (TW I sampai TW IV) & Eviden](#24-mengisi-laporan-realisasi-triwulan-tw-i-sampai-tw-iv--eviden)
    - [2.5 Menindaklanjuti Revisi, Batal Validasi, & Pengingat Admin](#25-menindaklanjuti-revisi-batal-validasi--pengingat-admin)
-   - [2.6 Monitoring Keterlambatan, Arsip Eviden, & Cetak PDF/Excel](#26-monitoring-keterlambatan-arsip-eviden--cetak-pdfexcel)
+   - [2.6 Monitoring Keterlambatan & Cetak PDF/Excel](#26-monitoring-keterlambatan--cetak-pdfexcel)
    - [2.7 Panduan Khusus Akun Pimpinan (Rektor & Wakil Rektor I)](#27-panduan-khusus-akun-pimpinan-rektor--wakil-rektor-i)
 3. [Bagian II: Panduan Admin](#3-bagian-ii-panduan-admin)
    - [3.1 Masuk Panel Admin & Dashboard Monitoring 80 Unit](#31-masuk-panel-admin--dashboard-monitoring-80-unit)
@@ -24,7 +24,7 @@ Zona Waktu Sistem: **Asia/Jakarta (WIB, UTC+07:00)**
    - [3.3 Mengatur Tahun, Periode, & Tenggat Waktu (Aturan 1 Triwulan Aktif)](#33-mengatur-tahun-periode--tenggat-waktu-aturan-1-triwulan-aktif)
    - [3.4 Verifikasi Sasaran Kinerja, Verifikasi Laporan Triwulan, & Batal Validasi](#34-verifikasi-sasaran-kinerja-verifikasi-laporan-triwulan--batal-validasi)
    - [3.5 Siaran Pengingat 80 Unit & Status Baca Per Unit](#35-siaran-pengingat-80-unit--status-baca-per-unit)
-   - [3.6 Arsip Dokumen, Arsip Eviden, Draf Unit, & Unduh Rekap Master](#36-arsip-dokumen-arsip-eviden-draf-unit--unduh-rekap-master)
+   - [3.6 Arsip Dokumen Resmi, Arsip Eviden, & Unduh Rekap Master](#36-arsip-dokumen-resmi-arsip-eviden--unduh-rekap-master)
    - [3.7 Manajemen Akun Pengguna (Tambah, Ubah, Reset Sandi, Hapus) & Log Audit](#37-manajemen-akun-pengguna-tambah-ubah-reset-sandi-hapus--log-audit)
    - [3.8 Integrasi API Realtime untuk Manajemen Risiko & BPTI](#38-integrasi-api-realtime-untuk-manajemen-risiko--bpti)
 4. [Lampiran: Standar Kode Dokumen, 6 Aturan Status, & Pemecahan Kendala](#4-lampiran-standar-kode-dokumen-6-aturan-status--pemecahan-kendala)
@@ -39,7 +39,7 @@ SIPETRI (Sistem Pelaporan Triwulan) adalah aplikasi pelaporan kinerja resmi Inst
 | :--- | :--- |
 | **Unit Pelapor (`staff`)** | Mengelola Sasaran Kinerja Tahunan (RKA) dan Laporan Realisasi Triwulan I-IV untuk unit kerjanya sendiri, mengunggah atau menautkan bukti eviden, memantau Monitoring Keterlambatan, mencetak PDF/Excel, serta mengganti kata sandi secara mandiri. |
 | **Pimpinan (`pimpinan`)** | Memiliki seluruh fitur Unit Pelapor untuk unitnya sendiri sekaligus tab **Pantauan Unit Naungan** (mode baca-saja) bagi pimpinan yang memiliki unit bawahan. **Rektor** melihat seluruh 80 unit pelapor (79 unit bawahan ditambah unit Rektor sendiri); **WR I** melihat 10 unit di bawah koordinasinya (`LPPM`, `PKA`, `Perpustakaan`, `BAA`, `BPAK`, `BPP`, `BPM`, `BPUB`, `BKAN`, `BKAI`). |
-| **Admin (`admin`)** | Mengelola Master Sasaran Strategis, membuka/mengunci Periode & Tenggat Waktu, memverifikasi dokumen unit (baca-saja, tanpa tombol edit data unit), memberi catatan revisi per baris, melakukan Batal Validasi, menyiarkan pengingat ke 80 unit, mengelola Arsip Dokumen/Eviden/Draf, mengelola seluruh akun pengguna (termasuk buat/hapus/reset sandi), memantau Log Audit, dan mengatur Integrasi API. |
+| **Admin (`admin`)** | Mengelola Master Sasaran Strategis, membuka/mengunci Periode & Tenggat Waktu, memverifikasi dokumen unit (baca-saja, tanpa tombol edit data unit), memberi catatan revisi per baris, melakukan Batal Validasi, menyiarkan pengingat ke 80 unit, mengelola Arsip Dokumen & Arsip Eviden resmi (Sudah Dilaporkan), mengelola seluruh akun pengguna (termasuk buat/hapus/reset sandi), memantau Log Audit, dan mengatur Integrasi API. |
 
 ---
 
@@ -124,14 +124,14 @@ Dashboard menampilkan ringkasan kinerja **khusus untuk Tahun aktif** (data dan d
 4. Satu kali pengiriman ulang otomatis memindahkan dokumen ke status **Menunggu** di antrean Admin serta membersihkan draf pendampingnya (tidak pernah tertinggal sebagai Draf).
 5. Bila terdapat banner pengingat **Mendesak** (merah) atau **Penting** (kuning) dari Admin, klik tombol pintas menu atau klik **Tandai dibaca** setelah instruksi selesai dibaca.
 
-### 2.6 Monitoring Keterlambatan, Arsip Eviden, & Cetak PDF/Excel
+### 2.6 Monitoring Keterlambatan & Cetak PDF/Excel
 
 - **Monitoring Keterlambatan (`/monitoring-keterlambatan`):**
-  - Menampilkan 4 kartu KPI: **Tidak Terlaporkan**, **Tidak Terselesaikan**, **Terlambat**, dan **Ketuntasan** (total keseluruhan sasaran dipantau).
+  - Menampilkan 3 kartu KPI: **Tidak Terlaporkan**, **Tidak Terselesaikan**, dan **Terlambat**.
   - Menampilkan narasi tindak lanjut di bawah kartu KPI (contoh: `1 item tidak terselesaikan butuh tindak lanjut.`).
   - Dilengkapi pencarian serta filter Tahun, Triwulan, dan Status (`Tidak Terlaporkan`, `Tidak Terselesaikan`, `Terlambat`). Jika kata kunci tidak ditemukan, sistem menampilkan pesan pencarian kosong beserta tombol **Reset Pencarian & Filter**.
-- **Arsip Eviden (Tab di Menu Riwayat):**
-  - Otomatis menghimpun seluruh tautan cloud dan berkas bukti dari Laporan Triwulan yang sudah berstatus **Sudah Sesuai**, lengkap dengan ringkasan hitungan akurat (`X tautan · Y berkas`) dan tombol pratinjau.
+- **Riwayat Dokumen & Eviden (`/riwayat`):**
+  - Menampilkan tab **Semua**, **Laporan Triwulan**, dan **Sasaran Kinerja**. Seluruh tautan cloud dan berkas bukti eviden tetap melekat pada dokumen Laporan Triwulan dan dapat dibuka melalui tombol **Lihat Detail**.
 - **Cetak PDF & Ekspor Excel:**
   - Klik **Lihat Detail** -> **Pratinjau & Cetak PDF** untuk membuka lembar resmi A4 Landscape berkop ITPLN.
   - Format tanda tangan resmi mencantumkan:
@@ -200,18 +200,17 @@ Dashboard menampilkan ringkasan kinerja **khusus untuk Tahun aktif** (data dan d
 3. Klik **Kirim Pengingat Realtime**.
 4. Pantau progres baca di daftar riwayat siaran (`X/80 unit membaca`). Pelacakan baca disimpan terpisah per unit di server sehingga 1 unit yang menandai dibaca tidak akan mengubah status baca 79 unit lainnya.
 
-### 3.6 Arsip Dokumen, Arsip Eviden, Draf Unit, & Unduh Rekap Master
+### 3.6 Arsip Dokumen Resmi, Arsip Eviden, & Unduh Rekap Master
 
-Buka menu **Arsip dan Rekapitulasi** (`/admin/arsip`):
+Buka menu **Arsip dan Rekapitulasi** (`/admin/arsip`). Halaman ini khusus menampilkan arsip resmi final berstatus **Sudah Dilaporkan** (dokumen dalam proses verifikasi dikelola di menu Verifikasi, sedangkan draf tetap menjadi ruang kerja privat masing-masing unit):
 
-- **Tab Arsip Dokumen:** Menampilkan seluruh dokumen terkirim lintas tahun dengan aksi **Lihat Detail**, **Batal Validasi** (jika `Sudah Sesuai`), **Unduh Excel (.xlsx)**, dan **Pratinjau & Cetak PDF**.
-- **Tab Arsip Eviden:** Menghimpun otomatis seluruh tautan cloud dan berkas bukti dari Laporan Triwulan berstatus `Sudah Sesuai`, menampilkan ringkasan `X tautan · Y berkas`, menyediakan pratinjau/verifikasi berkas, serta tombol **Unduh Daftar Eviden (CSV)**.
-- **Tab Draf Unit:** Memungkinkan Admin melihat dan menghapus draf usang unit secara terkontrol dengan pencatatan Log Audit.
-- **Tombol Unduh Rekap Master:** Menyediakan 4 format ekspor yang nilainya selalu sama persis dengan data terkonfirmasi di layar:
+- **Tab Arsip Dokumen:** Menampilkan dokumen Sasaran Kinerja dan Laporan Triwulan berstatus `Sudah Dilaporkan` lintas tahun dengan filter Pencarian, Tahun, Periode, Unit, dan Jenis Dokumen, serta aksi **Lihat Detail**, **Batal Validasi**, **Unduh Excel (.xlsx)**, dan **Pratinjau & Cetak PDF**.
+- **Tab Arsip Eviden:** Menghimpun otomatis seluruh tautan cloud dan berkas bukti dari Laporan Triwulan berstatus `Sudah Dilaporkan`, menampilkan ringkasan `X tautan · Y berkas`, menyediakan pratinjau/verifikasi berkas, serta tombol **Unduh Daftar Eviden (CSV)**.
+- **Tombol Unduh Rekap Master:** Menyediakan 4 format ekspor khusus data `Sudah Dilaporkan` sesuai filter aktif:
   1. **Rekap Keseluruhan PDF (`.pdf`)**
   2. **Rekap Master Excel multi-sheet (`.xlsx`)**
   3. **Arsip Paket Unit (`.zip`)**
-  4. **Ringkasan Daftar Dokumen (`.csv`)**
+  4. **Ringkasan Daftar Dokumen (`.xlsx`)**
 
 ### 3.7 Manajemen Akun Pengguna (Tambah, Ubah, Reset Sandi, Hapus) & Log Audit
 

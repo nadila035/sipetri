@@ -17,6 +17,7 @@ import {
   resolveOrganization,
 } from "./organizations.ts"
 import { formatStatusLabel, isPeriodClosedForOverdue, type Period } from "./workflow.ts"
+import { isOfficialArchivedRecord } from "./archive.ts"
 
 export type ExcelPeriodOptions = {
   periods?: Record<string, Period>
@@ -749,9 +750,10 @@ export function exportArchiveRecapExcel(
   yearFilter: string,
   quarterFilter: string,
 ): string {
+  const archived = records.filter(isOfficialArchivedRecord)
   const yearLabel = yearFilter || "Semua_Tahun"
   const quarterLabel = quarterFilter ? `_TW_${quarterFilter}` : ""
-  const rows = buildSummaryIndexRows(records, yearFilter, quarterFilter)
+  const rows = buildSummaryIndexRows(archived, yearFilter, quarterFilter)
   const sheet: XlsxSheetSpec = {
     name: "Daftar Dokumen",
     rows,
@@ -768,7 +770,7 @@ export function exportArchiveRecapExcel(
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     }),
   )
-  return `Ringkasan Daftar Dokumen (${records.length} dokumen, .xlsx) berhasil diunduh.`
+  return `Ringkasan Daftar Dokumen Arsip (${archived.length} dokumen Sudah Dilaporkan, .xlsx) berhasil diunduh.`
 }
 
 export function buildMasterWorkbookBytes(
@@ -777,7 +779,7 @@ export function buildMasterWorkbookBytes(
   quarterFilter: string,
   options?: ExcelPeriodOptions,
 ): Uint8Array {
-  const submitted = records.filter((r) => r.status !== "Draf")
+  const submitted = records.filter(isOfficialArchivedRecord)
   const targetYear =
     yearFilter ||
     submitted[0]?.period.match(/\b(\d{4})\b/)?.[1] ||
@@ -1158,10 +1160,11 @@ export function exportArchiveMasterXlsx(
   quarterFilter: string,
   options?: ExcelPeriodOptions,
 ): string {
+  const archived = records.filter(isOfficialArchivedRecord)
   const yearLabel = yearFilter || "Semua_Tahun"
   const quarterLabel = quarterFilter ? `_TW_${quarterFilter}` : ""
   const bytes = buildMasterWorkbookBytes(
-    records,
+    archived,
     yearFilter,
     quarterFilter,
     options,
@@ -1172,7 +1175,7 @@ export function exportArchiveMasterXlsx(
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     }),
   )
-  return `Rekap Master Excel (${records.length} dokumen, 4 sheet .xlsx + Merge Sel) berhasil diunduh.`
+  return `Rekap Master Excel (${archived.length} dokumen Sudah Dilaporkan, 4 sheet .xlsx + Merge Sel) berhasil diunduh.`
 }
 
 function sanitizePathSegment(value: string): string {
@@ -1189,7 +1192,7 @@ export function buildUnitPackageZipBytes(
   quarterFilter: string,
   options?: ExcelPeriodOptions,
 ): Uint8Array {
-  const submitted = records.filter((r) => r.status !== "Draf")
+  const submitted = records.filter(isOfficialArchivedRecord)
   const indexSheet: XlsxSheetSpec = {
     name: "Indeks Arsip",
     rows: buildSummaryIndexRows(submitted, yearFilter, quarterFilter),
@@ -1244,10 +1247,11 @@ export function exportArchiveUnitZip(
   quarterFilter: string,
   options?: ExcelPeriodOptions,
 ): string {
+  const archived = records.filter(isOfficialArchivedRecord)
   const yearLabel = yearFilter || "Semua_Tahun"
   const quarterLabel = quarterFilter ? `_TW_${quarterFilter}` : ""
   const bytes = buildUnitPackageZipBytes(
-    records,
+    archived,
     yearFilter,
     quarterFilter,
     options,
@@ -1256,5 +1260,5 @@ export function exportArchiveUnitZip(
     `Arsip_Paket_Unit_SIPETRI_${yearLabel}${quarterLabel}.zip`,
     new Blob([bytes as BlobPart], { type: "application/zip" }),
   )
-  return `Arsip Paket Unit (${records.length} dokumen .xlsx dalam folder unit .zip) berhasil diunduh.`
+  return `Arsip Paket Unit (${archived.length} dokumen Sudah Dilaporkan dalam folder unit .zip) berhasil diunduh.`
 }

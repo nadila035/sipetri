@@ -67,7 +67,9 @@ import {
 
 import {
   collectEvidenceArchiveByStatus,
+  collectOfficialArchiveRecords,
   collectVerifiedEvidenceArchive,
+  isOfficialArchivedRecord,
   summarizeEvidenceArchiveCounts,
   summarizeEvidenceCountsByStatus,
 } from "./src/utils/archive.ts"
@@ -993,7 +995,7 @@ test("Master Recap .xlsx and Unit Package .zip builders produce valid PKZIP cont
       parentUnit: "PRP",
       subUnit: "BPK",
       sentAt: "05/04/2026, 14.30.00",
-      status: "Menunggu",
+      status: "Disetujui",
       progress: 100,
       items: [],
       triwulanPrograms: [
@@ -1018,6 +1020,47 @@ test("Master Recap .xlsx and Unit Package .zip builders produce valid PKZIP cont
         },
       ],
     },
+    {
+      id: "LTR-2026-I-BPTI-WAIT",
+      type: "Laporan Triwulan",
+      title: "Laporan Realisasi Triwulan I",
+      period: "Triwulan I · 2026",
+      unit: "BPTI",
+      parentUnit: "PMA",
+      subUnit: "BPTI",
+      sentAt: "06/04/2026, 10.00.00",
+      status: "Menunggu",
+      progress: 100,
+      items: [],
+      triwulanPrograms: [],
+    },
+    {
+      id: "LTR-2026-I-BAA-REV",
+      type: "Laporan Triwulan",
+      title: "Laporan Realisasi Triwulan I",
+      period: "Triwulan I · 2026",
+      unit: "BAA",
+      parentUnit: "WR I",
+      subUnit: "BAA",
+      sentAt: "06/04/2026, 11.00.00",
+      status: "Revisi",
+      progress: 80,
+      items: [],
+      triwulanPrograms: [],
+    },
+    {
+      id: "DRAF-SK-2026-BAUM",
+      type: "Sasaran Kinerja",
+      title: "Sasaran Kinerja 2026",
+      period: "Tahun 2026",
+      unit: "BAUM",
+      parentUnit: "REKTORAT",
+      subUnit: "BAUM",
+      sentAt: "Belum dikirim",
+      status: "Draf",
+      progress: 30,
+      items: [],
+    },
   ]
 
   const xlsxBytes = buildMasterWorkbookBytes(sampleRecords, "2026", "")
@@ -1031,6 +1074,9 @@ test("Master Recap .xlsx and Unit Package .zip builders produce valid PKZIP cont
   assert.ok(xlsxText.includes("Rincian Triwulan"))
   assert.ok(xlsxText.includes("Rincian Sasaran RKA"))
   assert.ok(xlsxText.includes("Perpustakaan"))
+  assert.equal(xlsxText.includes("LTR-2026-I-BPTI-WAIT"), false)
+  assert.equal(xlsxText.includes("LTR-2026-I-BAA-REV"), false)
+  assert.equal(xlsxText.includes("DRAF-SK-2026-BAUM"), false)
 
   const zipBytes = buildUnitPackageZipBytes(sampleRecords, "2026", "")
   assert.equal(zipBytes[0], 0x50)
@@ -1039,6 +1085,9 @@ test("Master Recap .xlsx and Unit Package .zip builders produce valid PKZIP cont
   assert.ok(zipText.includes("00_Indeks_Arsip_SIPETRI.xlsx"))
   assert.ok(zipText.includes("FKET/SK-2026-FKET_Sasaran_Kinerja.xlsx"))
   assert.ok(zipText.includes("PRP/BPK/LTR-2026-I-BPK_Laporan_Triwulan.xlsx"))
+  assert.equal(zipText.includes("LTR-2026-I-BPTI-WAIT"), false)
+  assert.equal(zipText.includes("LTR-2026-I-BAA-REV"), false)
+  assert.equal(zipText.includes("DRAF-SK-2026-BAUM"), false)
 })
 
 test("Independent Sasaran Strategis per row, merge spans, and XLSX mergeCells work accurately", () => {
@@ -5201,4 +5250,208 @@ test("Official 8 Sasaran Strategis 2026-2030/2026-2040 verbatim texts, fresh IDs
     DEFAULT_STRATEGIC_GOALS[6].name.toLowerCase(),
   )
 })
+
+test("Official final archive concept: only Sudah Dilaporkan docs & evidence appear in archive and exports; Riwayat drops Arsip Eviden; Admin drops status filter & Draf Unit", () => {
+  const approvedSk = {
+    id: "SK-2026-BPTI",
+    type: "Sasaran Kinerja",
+    title: "Sasaran Kinerja 2026",
+    period: "Tahun 2026",
+    unit: "BPTI",
+    parentUnit: "PMA",
+    subUnit: "BPTI",
+    sentAt: "10/01/2026, 09.00.00",
+    status: "Disetujui",
+    progress: 100,
+    items: [],
+  }
+  const approvedTw = {
+    id: "LTW-I-2026-BPTI-PMA",
+    type: "Laporan Triwulan",
+    title: "Laporan Realisasi Triwulan I",
+    period: "Triwulan I · 2026",
+    unit: "BPTI",
+    parentUnit: "PMA",
+    subUnit: "BPTI",
+    sentAt: "25/03/2026, 10.00.00",
+    status: "Disetujui",
+    progress: 100,
+    items: [],
+    triwulanPrograms: [
+      {
+        id: "p-ok",
+        strategicGoal: DEFAULT_STRATEGIC_GOALS[0].name,
+        program: "Digitalisasi Arsip",
+        sasaranList: [
+          {
+            ...createEmptyTriwulanSasaran("s-ok"),
+            target: "Arsip Final Online",
+            percentage: "100",
+            evidence: "https://drive.google.com/file/d/final-ok/view",
+          },
+        ],
+      },
+    ],
+  }
+  const waitingTw = {
+    ...approvedTw,
+    id: "LTW-I-2026-BAA-WRI",
+    unit: "BAA",
+    parentUnit: "WR I",
+    subUnit: "BAA",
+    status: "Menunggu",
+    triwulanPrograms: [
+      {
+        id: "p-wait",
+        strategicGoal: DEFAULT_STRATEGIC_GOALS[0].name,
+        program: "Program Menunggu",
+        sasaranList: [
+          {
+            ...createEmptyTriwulanSasaran("s-wait"),
+            target: "Sasaran Menunggu",
+            percentage: "80",
+            evidence: "https://drive.google.com/file/d/wait-excluded/view",
+          },
+        ],
+      },
+    ],
+  }
+  const revisionTw = {
+    ...approvedTw,
+    id: "LTW-I-2026-BAUM-REK",
+    unit: "BAUM",
+    parentUnit: "REKTORAT",
+    subUnit: "BAUM",
+    status: "Revisi",
+    triwulanPrograms: [
+      {
+        id: "p-rev",
+        strategicGoal: DEFAULT_STRATEGIC_GOALS[0].name,
+        program: "Program Revisi",
+        sasaranList: [
+          {
+            ...createEmptyTriwulanSasaran("s-rev"),
+            target: "Sasaran Revisi",
+            percentage: "60",
+            evidence: "https://drive.google.com/file/d/rev-excluded/view",
+          },
+        ],
+      },
+    ],
+  }
+  const draftTw = {
+    ...approvedTw,
+    id: "DRAF-LTW-I-2026-BPK-PRP",
+    unit: "BPK",
+    parentUnit: "PRP",
+    subUnit: "BPK",
+    status: "Draf",
+    triwulanPrograms: [
+      {
+        id: "p-draft",
+        strategicGoal: DEFAULT_STRATEGIC_GOALS[0].name,
+        program: "Program Draf",
+        sasaranList: [
+          {
+            ...createEmptyTriwulanSasaran("s-draft"),
+            target: "Sasaran Draf",
+            percentage: "40",
+            evidence: "https://drive.google.com/file/d/draft-excluded/view",
+          },
+        ],
+      },
+    ],
+  }
+  const unsubmittedClosedTw = {
+    ...approvedTw,
+    id: "LTW-I-2026-BHM-REK",
+    unit: "BHM",
+    parentUnit: "REKTORAT",
+    subUnit: "BHM",
+    status: "Disetujui",
+    unsubmittedClosed: true,
+    triwulanPrograms: [],
+  }
+  const mixed = [
+    approvedSk,
+    approvedTw,
+    waitingTw,
+    revisionTw,
+    draftTw,
+    unsubmittedClosedTw,
+  ]
+
+  assert.equal(isOfficialArchivedRecord(approvedSk), true)
+  assert.equal(isOfficialArchivedRecord(approvedTw), true)
+  assert.equal(isOfficialArchivedRecord(waitingTw), false)
+  assert.equal(isOfficialArchivedRecord(revisionTw), false)
+  assert.equal(isOfficialArchivedRecord(draftTw), false)
+  assert.equal(isOfficialArchivedRecord(unsubmittedClosedTw), false)
+
+  const officialDocs = collectOfficialArchiveRecords(mixed, { year: "2026" })
+  assert.deepEqual(
+    officialDocs.map((r) => r.id),
+    ["SK-2026-BPTI", "LTW-I-2026-BPTI-PMA"],
+  )
+  assert.deepEqual(
+    collectOfficialArchiveRecords(mixed, {
+      year: "2026",
+      type: "Laporan Triwulan",
+    }).map((r) => r.id),
+    ["LTW-I-2026-BPTI-PMA"],
+  )
+
+  const officialEvidences = collectVerifiedEvidenceArchive(mixed, {
+    year: "2026",
+  })
+  assert.equal(officialEvidences.length, 1)
+  assert.equal(officialEvidences[0].recordId, "LTW-I-2026-BPTI-PMA")
+  assert.equal(officialEvidences[0].statusLabel, "Sudah Dilaporkan")
+
+  const pdfHtml = buildAdminRecapPdfHtml(mixed, {
+    year: "2026",
+    printedBy: "Admin",
+    printedAtText: "11 Desember 2026, 09.00 WIB",
+  })
+  assert.ok(pdfHtml.includes("2 dokumen resmi Sudah Dilaporkan"))
+  assert.ok(pdfHtml.includes("SK-2026-BPTI"))
+  assert.ok(pdfHtml.includes("LTW-I-2026-BPTI-PMA"))
+  assert.equal(pdfHtml.includes("LTW-I-2026-BAA-WRI"), false)
+  assert.equal(pdfHtml.includes("LTW-I-2026-BAUM-REK"), false)
+  assert.equal(pdfHtml.includes("DRAF-LTW-I-2026-BPK-PRP"), false)
+  assert.equal(pdfHtml.includes("LTW-I-2026-BHM-REK"), false)
+
+  // UI guard: RiwayatLaporan has no Arsip Eviden tab or 4 summary cards, and scopes revision banner to ownRecords
+  const riwayatSrc = fs.readFileSync(
+    path.resolve("src/pages/RiwayatLaporan.tsx"),
+    "utf8",
+  )
+  assert.equal(riwayatSrc.includes("Arsip Eviden"), false)
+  assert.equal(riwayatSrc.includes("history-stats"), false)
+  assert.equal(riwayatSrc.includes("Total Dokumen"), false)
+  assert.ok(riwayatSrc.includes("riwayat-revision-banner"))
+  assert.ok(riwayatSrc.includes("ownRecords.filter("))
+  assert.ok(riwayatSrc.includes('"Laporan Triwulan"'))
+  assert.ok(riwayatSrc.includes('"Sasaran Kinerja"'))
+
+  const adminSrc = fs.readFileSync(path.resolve("src/pages/Admin.tsx"), "utf8")
+  assert.equal(adminSrc.includes("Draf Unit"), false)
+  assert.equal(adminSrc.includes("handleDeleteDraftRecord"), false)
+  assert.equal(adminSrc.includes("evidenceStatusFilter"), false)
+  assert.ok(adminSrc.includes("collectVerifiedEvidenceArchive("))
+  assert.ok(adminSrc.includes("{!isArchivePage && ("))
+
+  // UI guard: LateMonitoringPage shows only 3 overdue cards (no Ketuntasan / Rata-rata Capaian)
+  const latePageSrc = fs.readFileSync(
+    path.resolve("src/components/LateMonitoringPage.tsx"),
+    "utf8",
+  )
+  assert.ok(latePageSrc.includes("is-three-cards"))
+  assert.ok(latePageSrc.includes("Tidak Terlaporkan"))
+  assert.ok(latePageSrc.includes("Tidak Terselesaikan"))
+  assert.ok(latePageSrc.includes("Terlambat"))
+  assert.equal(latePageSrc.includes("Ketuntasan (100%)"), false)
+  assert.equal(latePageSrc.includes("Rata-rata Capaian"), false)
+})
+
 

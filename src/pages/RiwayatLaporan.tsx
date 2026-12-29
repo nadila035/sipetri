@@ -23,17 +23,6 @@ import {
 } from "../components/SubmitSuccessModal"
 import type { HistoryRecord, HistoryStatus, HistoryType, NotifyFn } from "../types"
 import { exportRecordExcel } from "../utils/exportExcel"
-import {
-  collectEvidenceArchiveByStatus,
-  exportVerifiedEvidenceCsv,
-  summarizeEvidenceArchiveCounts,
-  summarizeEvidenceCountsByStatus,
-  type EvidenceStatusFilter,
-} from "../utils/archive"
-import {
-  EvidencePreviewModal,
-  type EvidencePreviewTarget,
-} from "../components/EvidencePreviewModal"
 import { recordMatchesUnitCode } from "../utils/annualSources"
 import { formatDisplayDocumentCode } from "../utils/format"
 import { formatUpdatedAtLabel } from "../utils/drafts"
@@ -128,13 +117,9 @@ export function RiwayatLaporan({
       monitoredGroups[0].label !== canonicalOwnSubUnit)
   const [scope, setScope] = useState<"all" | "own" | "children">(initialScope)
   const [childUnitFilter, setChildUnitFilter] = useState("")
-  const [tab, setTab] = useState<
-    "Semua" | HistoryType | "Arsip Eviden"
-  >("Semua")
+  const [tab, setTab] = useState<"Semua" | HistoryType>("Semua")
   const [status, setStatus] = useState<"Semua" | HistoryStatus>(initialStatus)
   const [yearFilter, setYearFilter] = useState(data.year)
-  const [evidenceStatusFilter, setEvidenceStatusFilter] =
-    useState<EvidenceStatusFilter>("all")
   const [query, setQuery] = useState("")
   const yearOptions = collectReportingYears(data)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -168,8 +153,6 @@ export function RiwayatLaporan({
     }
   }, [initialStateLoaded, isPimpinan, childUnitFilter, canonicalOwnSubUnit, monitoredGroups])
   const [printPreview, setPrintPreview] = useState<HistoryRecord | null>(null)
-  const [evidencePreview, setEvidencePreview] =
-    useState<EvidencePreviewTarget | null>(null)
   const [confirmInfo, setConfirmInfo] = useState<SubmitConfirmInfo | null>(null)
   const [successInfo, setSuccessInfo] = useState<SubmitSuccessInfo | null>(null)
   const [editing, setEditing] = useState(false)
@@ -225,7 +208,7 @@ export function RiwayatLaporan({
 
   const filtered = scopedRecords.filter(
     (record) =>
-      (tab === "Semua" || tab === "Arsip Eviden" || record.type === tab) &&
+      (tab === "Semua" || record.type === tab) &&
       (status === "Semua" || record.status === status) &&
       (!yearFilter || record.period.includes(yearFilter)) &&
       (!childUnitFilter ||
@@ -246,44 +229,6 @@ export function RiwayatLaporan({
         ? scopedRecords.filter((r) => r.period.includes(yearFilter))
         : scopedRecords,
     [scopedRecords, yearFilter],
-  )
-
-  const unitScopedEvidenceRecords = useMemo(
-    () =>
-      scopedRecords.filter(
-        (r) =>
-          !childUnitFilter ||
-          scope === "own" ||
-          matchesScopedUnitFilter(
-            r.subUnit || r.unit,
-            childUnitFilter,
-            r.parentUnit,
-          ),
-      ),
-    [scopedRecords, childUnitFilter, scope],
-  )
-
-  const evidenceStatusCounts = useMemo(
-    () =>
-      summarizeEvidenceCountsByStatus(unitScopedEvidenceRecords, {
-        year: yearFilter,
-        query,
-      }),
-    [unitScopedEvidenceRecords, yearFilter, query],
-  )
-
-  const verifiedEvidenceList = useMemo(
-    () =>
-      collectEvidenceArchiveByStatus(unitScopedEvidenceRecords, {
-        year: yearFilter,
-        query,
-        status: evidenceStatusFilter,
-      }),
-    [unitScopedEvidenceRecords, yearFilter, query, evidenceStatusFilter],
-  )
-  const evidenceCounts = useMemo(
-    () => summarizeEvidenceArchiveCounts(verifiedEvidenceList),
-    [verifiedEvidenceList],
   )
 
   const openDetail = (record: HistoryRecord, revise = false) => {
@@ -650,18 +595,16 @@ export function RiwayatLaporan({
     setPendingConfirmAction({ kind: "deleteDraft", record })
   }
 
-  const counts = {
-    Menunggu: yearScopedRecords.filter(
-      (item) => item.status === "Menunggu" && !item.unsubmittedClosed,
-    ).length,
-    Disetujui: yearScopedRecords.filter(
-      (item) => item.status === "Disetujui" && !item.unsubmittedClosed,
-    ).length,
-    Revisi: yearScopedRecords.filter(
-      (item) => item.status === "Revisi" && !item.unsubmittedClosed,
-    ).length,
-    Draf: yearScopedRecords.filter((item) => item.status === "Draf").length,
-  }
+  const ownRevisionCount = useMemo(
+    () =>
+      ownRecords.filter(
+        (item) =>
+          item.status === "Revisi" &&
+          !item.unsubmittedClosed &&
+          (!yearFilter || item.period.includes(yearFilter)),
+      ).length,
+    [ownRecords, yearFilter],
+  )
   const lockedOrg = getSessionLockedOrganization(session)
   const { primaryUnit, hierarchySubtitle } = formatUnitHierarchyDisplay(
     lockedOrg.unit,
@@ -796,44 +739,15 @@ export function RiwayatLaporan({
         )}
       </header>
 
-      <div className="history-stats is-unit-strip">
-        <div>
-          <p>
-            Total Dokumen
-            <strong>{yearScopedRecords.length}</strong>
-            <small>
-              {counts.Draf > 0
-                ? `Termasuk ${counts.Draf} draf aktif`
-                : "Seluruh dokumen periode"}
-            </small>
-          </p>
+      {ownRevisionCount > 0 && (
+        <div className="riwayat-revision-banner" role="alert">
+          <Icon name="alert" size={16} />
+          <span>
+            Ada {ownRevisionCount} dokumen perlu revisi. Perbaiki lalu kirim
+            ulang untuk diverifikasi Admin.
+          </span>
         </div>
-        <div>
-          <p>
-            Menunggu Verifikasi
-            <strong className="stat-num-blue">{counts.Menunggu}</strong>
-            <small>Antrean Admin</small>
-          </p>
-        </div>
-        <div>
-          <p>
-            Sudah Dilaporkan
-            <strong className="stat-num-green">{counts.Disetujui}</strong>
-            <small className="stat-note-green">Arsip resmi terkunci</small>
-          </p>
-        </div>
-        <div>
-          <p>
-            Perlu Revisi
-            <strong className="stat-num-red">{counts.Revisi}</strong>
-            <small>
-              {counts.Revisi === 0
-                ? "Tidak ada catatan revisi"
-                : `${counts.Revisi} dokumen perlu perbaikan`}
-            </small>
-          </p>
-        </div>
-      </div>
+      )}
 
       <section
         className={`history-panel${hasMonitoredUnits ? " is-pimpinan-history" : ""}`}
@@ -841,41 +755,23 @@ export function RiwayatLaporan({
         <div className="history-toolbar">
           {hasMonitoredUnits ? (
             <span className="late-toolbar-count">
-              {tab === "Arsip Eviden" ? (
-                <>
-                  Menampilkan <strong>{evidenceCounts.summaryLabel}</strong>{" "}
-                  {evidenceStatusFilter === "all"
-                    ? "dari seluruh status"
-                    : `berstatus ${formatStatusLabel(evidenceStatusFilter)}`}
-                </>
-              ) : (
-                <>
-                  Menampilkan <strong>{filtered.length}</strong> dari{" "}
-                  {yearScopedRecords.length} dokumen
-                </>
-              )}
+              Menampilkan <strong>{filtered.length}</strong> dari{" "}
+              {yearScopedRecords.length} dokumen
             </span>
           ) : (
             <div className="history-tabs">
-              {(
-                [
-                  "Semua",
-                  "Laporan Triwulan",
-                  "Sasaran Kinerja",
-                  "Arsip Eviden",
-                ] as const
-              ).map((item) => (
-                <button
-                  type="button"
-                  className={tab === item ? "active" : ""}
-                  key={item}
-                  onClick={() => setTab(item)}
-                >
-                  {item === "Arsip Eviden"
-                    ? `Arsip Eviden (${evidenceStatusCounts.total.summaryLabel})`
-                    : item}
-                </button>
-              ))}
+              {(["Semua", "Laporan Triwulan", "Sasaran Kinerja"] as const).map(
+                (item) => (
+                  <button
+                    type="button"
+                    className={tab === item ? "active" : ""}
+                    key={item}
+                    onClick={() => setTab(item)}
+                  >
+                    {item}
+                  </button>
+                ),
+              )}
             </div>
           )}
           <div className="history-filters">
@@ -901,9 +797,6 @@ export function RiwayatLaporan({
                 <option value="Semua">Semua Jenis</option>
                 <option value="Laporan Triwulan">Laporan Triwulan</option>
                 <option value="Sasaran Kinerja">Sasaran Kinerja</option>
-                <option value="Arsip Eviden">
-                  Arsip Eviden ({evidenceStatusCounts.total.summaryLabel})
-                </option>
               </select>
             )}
             <select
@@ -920,173 +813,22 @@ export function RiwayatLaporan({
                 </option>
               ))}
             </select>
-            {tab !== "Arsip Eviden" && (
-              <select
-                id="riwayat-status"
-                name="statusFilter"
-                aria-label="Filter status"
-                value={status}
-                onChange={(e) => setStatus(e.target.value as typeof status)}
-              >
-                <option value="Semua">Semua Status</option>
-                <option value="Draf">Draf</option>
-                <option value="Menunggu">Menunggu</option>
-                <option value="Disetujui">Sudah Dilaporkan</option>
-                <option value="Revisi">Revisi</option>
-              </select>
-            )}
+            <select
+              id="riwayat-status"
+              name="statusFilter"
+              aria-label="Filter status"
+              value={status}
+              onChange={(e) => setStatus(e.target.value as typeof status)}
+            >
+              <option value="Semua">Semua Status</option>
+              <option value="Draf">Draf</option>
+              <option value="Menunggu">Menunggu</option>
+              <option value="Disetujui">Sudah Dilaporkan</option>
+              <option value="Revisi">Revisi</option>
+            </select>
           </div>
         </div>
 
-        {tab === "Arsip Eviden" ? (
-          <div className="riwayat-evidence-wrap">
-            <div className="riwayat-evidence-bar">
-              <div className="riwayat-evidence-status-summary">
-                <div
-                  className="history-tabs"
-                  role="tablist"
-                  aria-label="Filter status bukti eviden"
-                >
-                  {(
-                    [
-                      {
-                        key: "all" as const,
-                        label: `Semua (${evidenceStatusCounts.total.total})`,
-                      },
-                      {
-                        key: "Disetujui" as const,
-                        label: `Sudah Dilaporkan (${evidenceStatusCounts.approved.total})`,
-                      },
-                      {
-                        key: "Menunggu" as const,
-                        label: `Menunggu (${evidenceStatusCounts.waiting.total})`,
-                      },
-                      {
-                        key: "Revisi" as const,
-                        label: `Revisi (${evidenceStatusCounts.revision.total})`,
-                      },
-                    ] as const
-                  ).map((st) => (
-                    <button
-                      key={st.key}
-                      type="button"
-                      role="tab"
-                      aria-selected={evidenceStatusFilter === st.key}
-                      className={evidenceStatusFilter === st.key ? "active" : ""}
-                      onClick={() => setEvidenceStatusFilter(st.key)}
-                    >
-                      {st.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={verifiedEvidenceList.length === 0}
-                onClick={() =>
-                  notify(
-                    exportVerifiedEvidenceCsv(verifiedEvidenceList, yearFilter),
-                  )
-                }
-              >
-                <Icon name="download" size={14} /> Unduh Eviden (.csv)
-              </button>
-            </div>
-            {verifiedEvidenceList.length > 0 ? (
-              <div className="admin-table-wrap">
-                <table className="admin-evidence-archive-table">
-                  <thead>
-                    <tr>
-                      <th>KODE &amp; PERIODE</th>
-                      {isPimpinan && <th>UNIT</th>}
-                      <th>PROGRAM KERJA &amp; SASARAN</th>
-                      <th>CAPAIAN</th>
-                      <th>BUKTI EVIDEN</th>
-                      <th>STATUS</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {verifiedEvidenceList.map((ev) => (
-                      <tr key={ev.id}>
-                        <td>
-                          <div className="admin-doc-summary">
-                            <strong>{ev.period}</strong>
-                            <span className="admin-doc-id-pill">
-                              {ev.documentCode}
-                            </span>
-                          </div>
-                        </td>
-                        {isPimpinan && (
-                          <td>
-                            <strong className="admin-unit-main">
-                              {ev.subUnit}
-                            </strong>
-                          </td>
-                        )}
-                        <td>
-                          <div className="admin-ev-program-cell">
-                            <strong>{ev.program}</strong>
-                            <span>{ev.target}</span>
-                          </div>
-                        </td>
-                        <td>
-                          <strong className="admin-program-count">
-                            {ev.percentage}
-                          </strong>
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="grid-evidence-link"
-                            onClick={() =>
-                              setEvidencePreview({
-                                title: ev.program,
-                                subtitle: `${ev.subUnit} · ${ev.period} · ${ev.target}`,
-                                url: ev.evidenceUrl,
-                                attachment: ev.evidenceFile,
-                              })
-                            }
-                          >
-                            <Icon
-                              name={ev.evidenceKind === "file" ? "file" : "download"}
-                              size={13}
-                            />
-                            <span>
-                              {ev.evidenceKind === "file" ? "Berkas: " : "Tautan: "}
-                              {ev.providerLabel}
-                            </span>
-                          </button>
-                        </td>
-                        <td>
-                          <span
-                            className={`status-chip ${ev.recordStatus === "Disetujui" ? "disetujui" : ev.recordStatus === "Revisi" ? "revisi" : "menunggu"}`}
-                          >
-                            {ev.statusLabel}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="empty-history" role="status">
-                <strong>
-                  {evidenceStatusFilter === "all"
-                    ? "Belum ada berkas atau tautan eviden pada filter ini"
-                    : `Belum ada eviden berstatus ${formatStatusLabel(evidenceStatusFilter)}`}
-                </strong>
-                <span>
-                  {evidenceStatusFilter === "all"
-                    ? "Tautan dan berkas eviden dari Laporan Triwulan yang dikirim (Menunggu, Revisi, maupun Sudah Dilaporkan) akan muncul di sini."
-                    : `Tidak ditemukan eviden dengan status ${formatStatusLabel(evidenceStatusFilter)} untuk tahun dan kata kunci yang dipilih.`}
-                </span>
-              </div>
-            )}
-          </div>
-        ) : (
-        <>
         <div className="history-table-head">
           <span>DOKUMEN</span>
           {isPimpinan && <span>UNIT</span>}
@@ -1329,8 +1071,6 @@ export function RiwayatLaporan({
             </div>
           )}
         </div>
-        </>
-        )}
       </section>
 
       <DetailModal
@@ -1389,10 +1129,6 @@ export function RiwayatLaporan({
       <SubmitSuccessModal
         info={successInfo}
         onClose={() => setSuccessInfo(null)}
-      />
-      <EvidencePreviewModal
-        target={evidencePreview}
-        onClose={() => setEvidencePreview(null)}
       />
 
       {pendingConfirmAction && (

@@ -21,11 +21,10 @@ import { LateMonitoringPage } from "../components/LateMonitoringPage"
 import { MonitoringOverview } from "../components/MonitoringOverview"
 import { DetailModal } from "../components/DetailModal"
 import {
-  collectEvidenceArchiveByStatus,
+  collectVerifiedEvidenceArchive,
   exportVerifiedEvidenceCsv,
+  isOfficialArchivedRecord,
   summarizeEvidenceArchiveCounts,
-  summarizeEvidenceCountsByStatus,
-  type EvidenceStatusFilter,
 } from "../utils/archive"
 import {
   recordMatchesUnitCode,
@@ -161,8 +160,6 @@ export function Admin({
   } = useReporting()
   const { session, sessionMismatch } = useAuth()
   const [liveUsers, setLiveUsers] = useState<ManagedUserAccount[]>([])
-  const [evidenceStatusFilter, setEvidenceStatusFilter] =
-    useState<EvidenceStatusFilter>("all")
   const handleUsersChanged = useMemo(
     () => (nextUsers: ManagedUserAccount[]) => {
       setLiveUsers(nextUsers)
@@ -235,9 +232,9 @@ export function Admin({
   const [status, setStatus] = useState("")
 
   const [docTypeTab, setDocTypeTab] = useState<"Semua" | HistoryType>("Semua")
-  const [archiveMode, setArchiveMode] = useState<
-    "dokumen" | "eviden" | "draf"
-  >("dokumen")
+  const [archiveMode, setArchiveMode] = useState<"dokumen" | "eviden">(
+    "dokumen",
+  )
   const [evidencePreview, setEvidencePreview] =
     useState<EvidencePreviewTarget | null>(null)
   const [busyAction, setBusyAction] = useState(false)
@@ -312,10 +309,11 @@ export function Admin({
     setSelectedArchiveIds([])
     setEvidencePreview(null)
     setUnit("")
-    setStatus(navFilter?.status ?? "")
+    setStatus(
+      active === "Arsip dan Rekapitulasi" ? "" : (navFilter?.status ?? ""),
+    )
     setQuery("")
     setDocTypeTab("Semua")
-    setEvidenceStatusFilter("all")
     setUndoTarget(null)
     setUndoReason("")
     setConfirmDialog(null)
@@ -662,9 +660,15 @@ export function Admin({
     ".admin-qa-cleanup-overlay",
   )
 
+  const isArchivePage = active === "Arsip dan Rekapitulasi"
+  const isVerifySasaran = active === "Verifikasi Sasaran Kinerja"
+  const isVerifyTriwulan = active === "Verifikasi Laporan Triwulan"
+
   const effectiveQuarter =
-    active === "Verifikasi Sasaran Kinerja" ||
-    (active === "Arsip dan Rekapitulasi" && docTypeTab === "Sasaran Kinerja")
+    isVerifySasaran ||
+    (isArchivePage &&
+      archiveMode === "dokumen" &&
+      docTypeTab === "Sasaran Kinerja")
       ? ""
       : quarter
 
@@ -687,14 +691,25 @@ export function Admin({
   const records = recordsBeforeStatus.filter((r) => !status || r.status === status)
 
   const matchesActiveDocType = (r: HistoryRecord) =>
-    active === "Verifikasi Sasaran Kinerja"
+    isVerifySasaran
       ? r.type === "Sasaran Kinerja"
-      : active === "Verifikasi Laporan Triwulan"
+      : isVerifyTriwulan
         ? r.type === "Laporan Triwulan"
         : docTypeTab === "Semua" || r.type === docTypeTab
 
-  const queueBeforeStatus = recordsBeforeStatus.filter(matchesActiveDocType)
-  const queue = records.filter(matchesActiveDocType)
+  const queueBeforeStatus = isArchivePage
+    ? recordsBeforeStatus.filter(
+        (r) => isOfficialArchivedRecord(r) && matchesActiveDocType(r),
+      )
+    : recordsBeforeStatus.filter(matchesActiveDocType)
+  const queue = isArchivePage
+    ? queueBeforeStatus
+    : records.filter(matchesActiveDocType)
+  const totalOfficialArchiveDocs = isArchivePage
+    ? submittedRecords.filter(
+        (r) => isOfficialArchivedRecord(r) && matchesActiveDocType(r),
+      ).length
+    : queueBeforeStatus.length
 
   const unitFilterBuckets = useMemo(() => {
     void directoryVersion
@@ -713,6 +728,7 @@ export function Admin({
     const activeUnmappedSet = new Set<string>()
     const deletedArchivedSet = new Set<string>()
     for (const r of submittedRecords) {
+      if (isArchivePage && !isOfficialArchivedRecord(r)) continue
       if (year && !r.period.includes(year)) continue
       if (effectiveQuarter && !matchesQuarterPeriod(r.period, effectiveQuarter)) continue
       if (!matchesActiveDocType(r)) continue
@@ -2580,60 +2596,6 @@ export function Admin({
     }
   }
 
-  const handleDeleteDraftRecord = (record: HistoryRecord) => {
-    if (busyRef.current || busyAction || record.status !== "Draf") return
-    const docCode = formatDisplayDocumentCode(record)
-    setConfirmDialog({
-      title: `Hapus Draf ${docCode}?`,
-      message: `Dokumen draf ${record.unit} · ${record.period} akan dihapus permanen dari server dan tercatat di log audit.`,
-      confirmLabel: "Ya, Hapus Draf",
-      danger: true,
-      onConfirm: async () => {
-        if (busyRef.current) return
-        setBusy(true)
-        const deletedAtIso = new Date().toISOString()
-        let deleted = false
-        let saveResult: Awaited<ReturnType<typeof saveStateNow>> = { ok: false }
-        try {
-          saveResult = await saveStateNow(
-            (current) => {
-              deleted = false
-              const live = current.records.find((r) => r.id === record.id)
-              if (!live || live.status !== "Draf") return current
-              deleted = true
-              return {
-                ...current,
-                records: current.records.filter((r) => r.id !== record.id),
-                deletedRecordIds: {
-                  ...(current.deletedRecordIds ?? {}),
-                  [record.id]: deletedAtIso,
-                },
-              }
-            },
-            {
-              action: "draft_deleted",
-              entityType: "record",
-              entityId: record.id,
-              summary: `Menghapus draf ${docCode} (${record.unit} · ${record.period})`,
-            },
-          )
-        } finally {
-          setBusy(false)
-        }
-        if (!saveResult.ok) {
-          notify(saveResult.error || "Gagal menghapus draf di server.", "error")
-          return
-        }
-        if (!deleted) {
-          notify("Draf sudah tidak tersedia atau telah dikirim oleh unit.", "info")
-          void refreshFromServer()
-          return
-        }
-        notify(`Draf ${docCode} berhasil dihapus.`, "info")
-      },
-    })
-  }
-
   const handleEvidenceVerifiedChange = async (
     recordId: string,
     sasaranId: string,
@@ -2994,10 +2956,6 @@ export function Admin({
     )
   }
 
-  const isArchivePage = active === "Arsip dan Rekapitulasi"
-  const isVerifySasaran = active === "Verifikasi Sasaran Kinerja"
-  const isVerifyTriwulan = active === "Verifikasi Laporan Triwulan"
-
   const filters = (
     <div className="history-filters admin-queue-filters-inline">
       <select
@@ -3014,22 +2972,25 @@ export function Admin({
           </option>
         ))}
       </select>
-      {!isVerifySasaran && (!isArchivePage || docTypeTab !== "Sasaran Kinerja") && (
-        <select
-          id="admin-filter-quarter"
-          name="quarter"
-          aria-label="Filter triwulan"
-          value={quarter}
-          onChange={(e) => setQuarter(e.target.value)}
-        >
-          <option value="">Semua Periode</option>
-          {["I", "II", "III", "IV"].map((q) => (
-            <option key={q} value={q}>
-              Triwulan {q}
-            </option>
-          ))}
-        </select>
-      )}
+      {!isVerifySasaran &&
+        (!isArchivePage ||
+          archiveMode === "eviden" ||
+          docTypeTab !== "Sasaran Kinerja") && (
+          <select
+            id="admin-filter-quarter"
+            name="quarter"
+            aria-label="Filter triwulan"
+            value={quarter}
+            onChange={(e) => setQuarter(e.target.value)}
+          >
+            <option value="">Semua Periode</option>
+            {["I", "II", "III", "IV"].map((q) => (
+              <option key={q} value={q}>
+                Triwulan {q}
+              </option>
+            ))}
+          </select>
+        )}
       <select
         id="admin-filter-unit"
         name="unit"
@@ -3073,7 +3034,7 @@ export function Admin({
           )
         })()}
       </select>
-      {!(isArchivePage && (archiveMode === "eviden" || archiveMode === "draf")) && (
+      {!isArchivePage && (
         <select
           id="admin-filter-status"
           name="status"
@@ -3113,8 +3074,8 @@ export function Admin({
     "Arsip dan Rekapitulasi": {
       title: "Arsip & Rekapitulasi Dokumen",
       leftLabel:
-        "Arsip resmi dokumen Sasaran Kinerja & Laporan Triwulan lintas tahun.",
-      rightLabel: `Total ${liveTotalActiveUnits} Unit Pelapor ITPLN`,
+        "Arsip resmi dokumen & eviden berstatus Sudah Dilaporkan lintas tahun.",
+      rightLabel: `Total ${liveTotalActiveUnits} Unit Pelapor ITPLN · Arsip Final`,
     },
     "Periode dan Tenggat Waktu": {
       title: `Periode & Tenggat ${periodYear}`,
@@ -3136,37 +3097,23 @@ export function Admin({
     },
   }
 
-  const archiveEvidenceStatusCounts = useMemo(
-    () =>
-      isArchivePage
-        ? summarizeEvidenceCountsByStatus(data.records, {
-            year,
-            quarter: effectiveQuarter,
-            unit,
-            query,
-          })
-        : null,
-    [isArchivePage, data.records, year, effectiveQuarter, unit, query, directoryVersion],
-  )
   const archiveEvidenceEntries = useMemo(
     () =>
       isArchivePage
-        ? collectEvidenceArchiveByStatus(data.records, {
+        ? collectVerifiedEvidenceArchive(submittedRecords, {
             year,
             quarter: effectiveQuarter,
             unit,
             query,
-            status: evidenceStatusFilter,
           })
         : [],
     [
       isArchivePage,
-      data.records,
+      submittedRecords,
       year,
       effectiveQuarter,
       unit,
       query,
-      evidenceStatusFilter,
       directoryVersion,
     ],
   )
@@ -3174,37 +3121,6 @@ export function Admin({
     () => summarizeEvidenceArchiveCounts(archiveEvidenceEntries),
     [archiveEvidenceEntries],
   )
-  const draftRecords = useMemo(() => {
-    if (!isArchivePage) return []
-    const qLower = query.trim().toLowerCase()
-    return data.records
-      .filter((r) => {
-        if (r.status !== "Draf") return false
-        if (year && !r.period.includes(year)) return false
-        if (
-          effectiveQuarter &&
-          r.type === "Laporan Triwulan" &&
-          !matchesQuarterPeriod(r.period, effectiveQuarter)
-        ) {
-          return false
-        }
-        if (unit && !matchesOrganization(r, unit)) return false
-        if (!qLower) return true
-        const org = resolveOrganization(r)
-        const hay =
-          `${r.title} ${r.id} ${formatDisplayDocumentCode(r)} ${r.unit} ${org?.parentUnit ?? ""} ${org?.subUnit ?? ""}`.toLowerCase()
-        return hay.includes(qLower)
-      })
-      .sort((a, b) => {
-        const aTs =
-          (a.updatedAt ? Date.parse(a.updatedAt) : 0) ||
-          parseSentAtTimestamp(a.sentAt)
-        const bTs =
-          (b.updatedAt ? Date.parse(b.updatedAt) : 0) ||
-          parseSentAtTimestamp(b.sentAt)
-        return bTs - aTs
-      })
-  }, [isArchivePage, data.records, year, effectiveQuarter, unit, query])
 
   const queueCounts = {
     total: queueBeforeStatus.length,
@@ -3216,7 +3132,7 @@ export function Admin({
     unreported: queueBeforeStatus.filter((r) => Boolean(r.unsubmittedClosed)).length,
   }
   const hasActiveQueueFilters = Boolean(
-    year || effectiveQuarter || unit || status || query.trim(),
+    year || effectiveQuarter || unit || (!isArchivePage && status) || query.trim(),
   )
   const resetQueueFilters = () => {
     setYear("")
@@ -3330,8 +3246,8 @@ export function Admin({
                             <span className="sop-ext-pill">.pdf</span>
                           </strong>
                           <small>
-                            Cetak rekap resmi tanpa tanda tangan, lengkap waktu
-                            cetak &amp; nama pencetak
+                            Cetak rekap resmi dokumen Sudah Dilaporkan tanpa
+                            tanda tangan, lengkap waktu cetak &amp; nama pencetak
                           </small>
                         </button>
                         <button
@@ -3355,8 +3271,8 @@ export function Admin({
                             <span className="sop-ext-pill">.xlsx</span>
                           </strong>
                           <small>
-                            Olah data multi-sheet &amp; ringkasan kepatuhan{" "}
-                            {reportingUnits.length} unit
+                            Olah data multi-sheet dokumen Sudah Dilaporkan &amp;
+                            ringkasan kepatuhan {reportingUnits.length} unit
                           </small>
                         </button>
                         <button
@@ -3380,7 +3296,8 @@ export function Admin({
                             <span className="sop-ext-pill">.zip</span>
                           </strong>
                           <small>
-                            Simpan dokumen terpisah dalam folder per unit kerja
+                            Simpan dokumen Sudah Dilaporkan terpisah dalam
+                            folder per unit kerja
                           </small>
                         </button>
                         <button
@@ -3403,8 +3320,8 @@ export function Admin({
                             <span className="sop-ext-pill">.xlsx</span>
                           </strong>
                           <small>
-                            Tabel Excel cepat daftar status, waktu kirim, &amp;
-                            kelengkapan
+                            Tabel Excel cepat daftar dokumen resmi Sudah
+                            Dilaporkan, waktu kirim, &amp; kelengkapan
                           </small>
                         </button>
                       </div>
@@ -4204,20 +4121,7 @@ export function Admin({
                             className={archiveMode === "eviden" ? "active" : ""}
                             onClick={() => setArchiveMode("eviden")}
                           >
-                            Arsip Eviden (
-                            {archiveEvidenceStatusCounts
-                              ? archiveEvidenceStatusCounts.total.summaryLabel
-                              : archiveEvidenceSummary.summaryLabel}
-                            )
-                          </button>
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={archiveMode === "draf"}
-                            className={archiveMode === "draf" ? "active" : ""}
-                            onClick={() => setArchiveMode("draf")}
-                          >
-                            Draf Unit ({draftRecords.length})
+                            Arsip Eviden ({archiveEvidenceSummary.summaryLabel})
                           </button>
                         </div>
                         {archiveMode === "dokumen" && (
@@ -4248,48 +4152,9 @@ export function Admin({
                             ))}
                           </div>
                         )}
-                        {archiveMode === "eviden" && archiveEvidenceStatusCounts && (
-                          <div className="admin-batch-bar admin-evidence-status-bar">
-                            <div
-                              className="history-tabs"
-                              role="tablist"
-                              aria-label="Filter status bukti eviden"
-                            >
-                              {(
-                                [
-                                  {
-                                    key: "all" as const,
-                                    label: `Semua (${archiveEvidenceStatusCounts.total.total})`,
-                                  },
-                                  {
-                                    key: "Disetujui" as const,
-                                    label: `Sudah Dilaporkan (${archiveEvidenceStatusCounts.approved.total})`,
-                                  },
-                                  {
-                                    key: "Menunggu" as const,
-                                    label: `Menunggu (${archiveEvidenceStatusCounts.waiting.total})`,
-                                  },
-                                  {
-                                    key: "Revisi" as const,
-                                    label: `Revisi (${archiveEvidenceStatusCounts.revision.total})`,
-                                  },
-                                ] as const
-                              ).map((st) => (
-                                <button
-                                  key={st.key}
-                                  type="button"
-                                  role="tab"
-                                  aria-selected={evidenceStatusFilter === st.key}
-                                  className={
-                                    evidenceStatusFilter === st.key ? "active" : ""
-                                  }
-                                  onClick={() => setEvidenceStatusFilter(st.key)}
-                                >
-                                  {st.label}
-                                </button>
-                              ))}
-                            </div>
-                            {archiveEvidenceEntries.length > 0 && (
+                        {archiveMode === "eviden" &&
+                          archiveEvidenceEntries.length > 0 && (
+                            <div className="admin-batch-bar">
                               <button
                                 type="button"
                                 className="primary-button admin-batch-csv-btn"
@@ -4305,9 +4170,8 @@ export function Admin({
                               >
                                 Unduh Daftar Eviden (CSV)
                               </button>
-                            )}
-                          </div>
-                        )}
+                            </div>
+                          )}
                         {archiveMode === "dokumen" &&
                           selectedArchiveRecords.length > 0 && (
                             <div className="admin-batch-bar">
@@ -4376,45 +4240,85 @@ export function Admin({
                     </div>
                   )}
 
-                  {(!isArchivePage || archiveMode === "dokumen") && (
-                    <div className="admin-queue-scope-bar" role="status">
-                      <span className="admin-queue-scope-text">
-                        Menampilkan <strong>{queue.length}</strong> dari{" "}
-                        <strong>{queueCounts.total}</strong> dokumen
-                        <span>
-                          ·{" "}
-                          {isVerifySasaran
-                            ? "Sasaran Kinerja"
-                            : active === "Verifikasi Laporan Triwulan"
-                              ? "Laporan Triwulan"
-                              : docTypeTab === "Semua"
-                                ? "SK & TW"
-                                : docTypeTab}
-                        </span>
-                        <span>· {year ? `Tahun ${year}` : "Semua Tahun"}</span>
-                        {effectiveQuarter && (
-                          <span>· Triwulan {effectiveQuarter}</span>
-                        )}
-                        {unit && <span>· Unit: {unit}</span>}
-                        {status && <span>· Status: {formatStatusLabel(status)}</span>}
-                        {query.trim() && <span>· Cari: "{query.trim()}"</span>}
-                        {queueCounts.unreported > 0 && (
+                  <div className="admin-queue-scope-bar" role="status">
+                    <span className="admin-queue-scope-text">
+                      {isArchivePage ? (
+                        archiveMode === "eviden" ? (
+                          <>
+                            Menampilkan{" "}
+                            <strong>{archiveEvidenceSummary.summaryLabel}</strong>{" "}
+                            dari Laporan Triwulan berstatus Sudah Dilaporkan
+                            <span>
+                              · {year ? `Tahun ${year}` : "Semua Tahun"}
+                            </span>
+                            {effectiveQuarter && (
+                              <span>· Triwulan {effectiveQuarter}</span>
+                            )}
+                            {unit && <span>· Unit: {unit}</span>}
+                            {query.trim() && (
+                              <span>· Cari: "{query.trim()}"</span>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            Menampilkan <strong>{queue.length}</strong> dari{" "}
+                            <strong>{totalOfficialArchiveDocs}</strong> dokumen
+                            arsip resmi Sudah Dilaporkan
+                            <span>
+                              ·{" "}
+                              {docTypeTab === "Semua" ? "SK & TW" : docTypeTab}
+                            </span>
+                            <span>
+                              · {year ? `Tahun ${year}` : "Semua Tahun"}
+                            </span>
+                            {effectiveQuarter && (
+                              <span>· Triwulan {effectiveQuarter}</span>
+                            )}
+                            {unit && <span>· Unit: {unit}</span>}
+                            {query.trim() && (
+                              <span>· Cari: "{query.trim()}"</span>
+                            )}
+                          </>
+                        )
+                      ) : (
+                        <>
+                          Menampilkan <strong>{queue.length}</strong> dari{" "}
+                          <strong>{queueCounts.total}</strong> dokumen
                           <span>
-                            · {queueCounts.unreported} tidak terlaporkan
+                            ·{" "}
+                            {isVerifySasaran
+                              ? "Sasaran Kinerja"
+                              : "Laporan Triwulan"}
                           </span>
-                        )}
-                      </span>
-                      {hasActiveQueueFilters && (
-                        <button
-                          type="button"
-                          className="text-button"
-                          onClick={resetQueueFilters}
-                        >
-                          Reset Filter
-                        </button>
+                          <span>· {year ? `Tahun ${year}` : "Semua Tahun"}</span>
+                          {effectiveQuarter && (
+                            <span>· Triwulan {effectiveQuarter}</span>
+                          )}
+                          {unit && <span>· Unit: {unit}</span>}
+                          {status && (
+                            <span>· Status: {formatStatusLabel(status)}</span>
+                          )}
+                          {query.trim() && (
+                            <span>· Cari: "{query.trim()}"</span>
+                          )}
+                          {queueCounts.unreported > 0 && (
+                            <span>
+                              · {queueCounts.unreported} tidak terlaporkan
+                            </span>
+                          )}
+                        </>
                       )}
-                    </div>
-                  )}
+                    </span>
+                    {hasActiveQueueFilters && (
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={resetQueueFilters}
+                      >
+                        Reset Filter
+                      </button>
+                    )}
+                  </div>
 
                   {isArchivePage && archiveMode === "eviden" ? (
                     <div className="admin-table-wrap">
@@ -4524,90 +4428,9 @@ export function Admin({
                                   role="status"
                                 >
                                   <span>
-                                    {evidenceStatusFilter === "all"
-                                      ? "Belum ada bukti eviden dari Laporan Triwulan (Menunggu, Revisi, maupun Sudah Dilaporkan) untuk filter ini."
-                                      : `Belum ada bukti eviden berstatus ${formatStatusLabel(evidenceStatusFilter)} untuk filter ini.`}
-                                  </span>
-                                </div>
-                              </td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  ) : isArchivePage && archiveMode === "draf" ? (
-                    <div className="admin-table-wrap">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>DOKUMEN DRAF</th>
-                            <th>UNIT PELAPOR</th>
-                            <th>PERIODE</th>
-                            <th>DIPERBARUI</th>
-                            <th>AKSI</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {draftRecords.length ? (
-                            draftRecords.map((r) => {
-                              const org = resolveOrganization(r)
-                              const displayDocCode = formatDisplayDocumentCode(r)
-                              return (
-                                <tr key={r.id}>
-                                  <td>
-                                    <div className="admin-doc-summary">
-                                      <strong>{r.title}</strong>
-                                      <span className="admin-doc-id-pill">
-                                        {displayDocCode}
-                                      </span>
-                                    </div>
-                                  </td>
-                                  <td>
-                                    <strong className="admin-unit-main">
-                                      {org ? org.subUnit : r.unit}
-                                    </strong>
-                                    {org && org.parentUnit !== org.subUnit && (
-                                      <small className="admin-unit-parent">
-                                        {org.parentUnit}
-                                      </small>
-                                    )}
-                                  </td>
-                                  <td>{r.period}</td>
-                                  <td>
-                                    {r.updatedAt
-                                      ? new Date(r.updatedAt).toLocaleString(
-                                          "id-ID",
-                                        )
-                                      : r.sentAt}
-                                  </td>
-                                  <td>
-                                    <div className="admin-row-icon-actions">
-                                      <button
-                                        type="button"
-                                        className="admin-row-icon-btn is-danger"
-                                        disabled={busyAction}
-                                        title="Hapus Draf (Tercatat Audit)"
-                                        aria-label={`Hapus draf ${displayDocCode}`}
-                                        onClick={() =>
-                                          void handleDeleteDraftRecord(r)
-                                        }
-                                      >
-                                        <Icon name="trash" size={16} />
-                                      </button>
-                                    </div>
-                                  </td>
-                                </tr>
-                              )
-                            })
-                          ) : (
-                            <tr className="admin-empty-row">
-                              <td colSpan={5} className="admin-empty-cell">
-                                <div
-                                  className="empty-history is-archive-empty"
-                                  role="status"
-                                >
-                                  <span>
-                                    Tidak ada dokumen draf unit sesuai filter.
+                                    {hasActiveQueueFilters
+                                      ? "Belum ada bukti eviden dari Laporan Triwulan berstatus Sudah Dilaporkan sesuai filter aktif."
+                                      : "Belum ada bukti eviden dari Laporan Triwulan berstatus Sudah Dilaporkan."}
                                   </span>
                                 </div>
                               </td>
@@ -4825,7 +4648,9 @@ export function Admin({
                                 >
                                   {isArchivePage ? (
                                     <span>
-                                      Belum ada dokumen arsip sesuai filter.
+                                      {hasActiveQueueFilters
+                                        ? "Belum ada dokumen arsip resmi berstatus Sudah Dilaporkan sesuai filter aktif."
+                                        : "Belum ada dokumen arsip resmi berstatus Sudah Dilaporkan."}
                                     </span>
                                   ) : (
                                     <>
