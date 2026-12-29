@@ -1,4 +1,4 @@
-import type { EvidenceAttachment, HistoryRecord } from "../types/index.ts"
+import type { EvidenceAttachment, HistoryRecord, HistoryType } from "../types/index.ts"
 import {
   formatDisplayDocumentCode,
   getTriwulanDisplayRows,
@@ -11,6 +11,58 @@ import {
 } from "./organizations.ts"
 import { checkEvidenceLink, isUploadedEvidenceUrl } from "./triwulanInput.ts"
 import { formatStatusLabel } from "./workflow.ts"
+
+/**
+ * Menentukan apakah sebuah dokumen termasuk arsip resmi final
+ * (berstatus Sudah Dilaporkan / Disetujui dan bukan catatan kosong tutup periode).
+ */
+export function isOfficialArchivedRecord(record: HistoryRecord): boolean {
+  return record.status === "Disetujui" && !record.unsubmittedClosed
+}
+
+/**
+ * Menyaring dokumen arsip resmi (Sasaran Kinerja & Laporan Triwulan berstatus
+ * Sudah Dilaporkan) sesuai filter tahun, triwulan, unit, jenis dokumen, dan pencarian.
+ */
+export function collectOfficialArchiveRecords(
+  records: HistoryRecord[],
+  filters?: {
+    year?: string
+    quarter?: string
+    unit?: string
+    query?: string
+    type?: "Semua" | HistoryType
+    deletedYears?: string[]
+  },
+): HistoryRecord[] {
+  const yearFilter = filters?.year?.trim() ?? ""
+  const quarterFilter = filters?.quarter?.trim().toUpperCase() ?? ""
+  const unitFilter = filters?.unit?.trim() ?? ""
+  const queryLower = filters?.query?.trim().toLowerCase() ?? ""
+  const typeFilter = filters?.type ?? "Semua"
+  const deletedYearsSet = new Set(filters?.deletedYears ?? [])
+  const effectiveQuarter =
+    typeFilter === "Sasaran Kinerja" ? "" : quarterFilter
+
+  return records.filter((rec) => {
+    if (!isOfficialArchivedRecord(rec)) return false
+    const recYear = rec.period.match(/\b(\d{4})\b/)?.[1]
+    if (recYear && deletedYearsSet.has(recYear)) return false
+    if (typeFilter !== "Semua" && rec.type !== typeFilter) return false
+    if (yearFilter && !rec.period.includes(yearFilter)) return false
+    if (effectiveQuarter && resolveRecordQuarter(rec) !== effectiveQuarter) {
+      return false
+    }
+    if (unitFilter && !matchesOrganization(rec, unitFilter)) return false
+    if (queryLower) {
+      const org = resolveOrganization(rec)
+      const searchable =
+        `${rec.title} ${rec.id} ${formatDisplayDocumentCode(rec)} ${rec.unit} ${org?.parentUnit ?? ""} ${org?.subUnit ?? ""} ${rec.author ?? ""}`.toLowerCase()
+      if (!searchable.includes(queryLower)) return false
+    }
+    return true
+  })
+}
 
 export type VerifiedEvidenceEntry = {
   id: string
@@ -335,5 +387,5 @@ export function exportVerifiedEvidenceCsv(
   }
 
   const summary = summarizeEvidenceArchiveCounts(entries)
-  return `Arsip eviden sesuai filter aktif (${summary.summaryLabel}, .csv) berhasil diunduh.`
+  return `Arsip eviden resmi Sudah Dilaporkan sesuai filter aktif (${summary.summaryLabel}, .csv) berhasil diunduh.`
 }
