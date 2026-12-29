@@ -160,13 +160,13 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
       id: "staf-bab-4-riwayat-revisi-unduh",
       number: "Bab 4",
       menuRef: "Menu: Riwayat & Monitoring Keterlambatan",
-      title: "Perbaikan Revisi, Monitoring Keterlambatan, Arsip Eviden, & Cetak PDF",
+      title: "Perbaikan Revisi, Monitoring Keterlambatan, & Cetak PDF",
       purpose:
         "Menindaklanjuti catatan revisi per baris maupun pembatalan validasi dari Admin, memantau item tidak terselesaikan atau terlambat, serta mencetak laporan PDF resmi dan berkas Excel.",
       steps: [
-        'Buka menu "Riwayat" (otomatis disaring pada Tahun aktif agar dokumen dan lencana draf tahun lain tidak tercampur). Gunakan tab "Semua", "Laporan Triwulan", "Sasaran Kinerja", atau "Arsip Eviden" (menghitung akurat jumlah tautan dan berkas terunggah).',
+        'Buka menu "Riwayat" (otomatis disaring pada Tahun aktif agar dokumen dan lencana draf tahun lain tidak tercampur). Gunakan tab "Semua", "Laporan Triwulan", atau "Sasaran Kinerja". Bukti eviden dapat langsung dibuka melalui tombol "Lihat Detail" pada dokumen Laporan Triwulan terkait.',
         'Untuk memperbaiki dokumen berstatus "Revisi" (baik dari catatan baris maupun hasil "Batal Validasi" Admin): klik tombol "Perbaiki", baca catatan verifikator, ubah isian yang diminta, lalu klik "Kirim Perbaikan". Satu kali kirim ulang langsung mengembalikan dokumen ke antrean Admin berstatus "Menunggu" dan menghapus draf pendamping.',
-        'Buka menu "Monitoring Keterlambatan" untuk melihat 4 kartu ringkasan: "Tidak Terlaporkan", "Tidak Terselesaikan", "Terlambat", dan "Ketuntasan" (total keseluruhan sasaran dipantau) beserta narasi tindak lanjut.',
+        'Buka menu "Monitoring Keterlambatan" untuk melihat 3 kartu ringkasan: "Tidak Terlaporkan", "Tidak Terselesaikan", dan "Terlambat" beserta narasi tindak lanjut.',
         'Untuk mencetak laporan PDF resmi: klik "Lihat Detail" -> "Pratinjau & Cetak PDF" -> klik "Cetak / Simpan PDF". Pastikan orientasi kertas A4 Landscape; blok tanda tangan otomatis menampilkan "Pembuat Laporan", "Mengetahui" (atasan langsung unit), dan catatan kaki "Dicetak melalui Sistem Pelaporan Triwulan ITPLN" lengkap dengan tanggal serta jam cetak WIB.',
         'Untuk mengunduh data tabel spreadsheet, klik tombol "Unduh Excel (.xlsx)" pada detail dokumen.',
       ],
@@ -174,7 +174,7 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
       mandatoryRules: [
         "Dokumen berstatus Menunggu maupun Sudah Dilaporkan bersifat baca-saja, kecuali Admin menjalankan Batal Validasi yang otomatis membuka kembali formulir perbaikan unit.",
         "Pengiriman ulang revisi wajib terkonfirmasi server sebelum menampilkan pesan sukses; status dokumen dan pesan konfirmasi selalu konsisten.",
-        "Arsip Eviden otomatis mengumpulkan seluruh tautan cloud dan berkas bukti dari Laporan Triwulan yang telah disahkan berstatus Sudah Dilaporkan.",
+        "Seluruh tautan cloud dan berkas bukti eviden tetap melekat pada dokumen Laporan Triwulan dan dapat ditinjau melalui jendela Detail Dokumen.",
       ],
       statusTable: [
         {
@@ -202,8 +202,8 @@ export const SOP_STAFF_DOC: SopDocumentSpec = {
           status: "Sudah Dilaporkan",
           badgeTone: "disetujui",
           meaning:
-            "Dokumen telah disahkan Admin dan masuk ke Arsip Eviden resmi.",
-          action: 'Klik "Lihat Detail" untuk mencetak PDF A4 Landscape atau mengunduh Excel.',
+            "Dokumen telah disahkan Admin dan tercatat sebagai arsip resmi final.",
+          action: 'Klik "Lihat Detail" untuk melihat eviden, mencetak PDF A4 Landscape, atau mengunduh Excel.',
         },
       ],
       quickFixes: [
@@ -308,7 +308,7 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
         'Periksa grafik "Status Pelaporan per Induk Unit", panel "Perlu Tindak Lanjut" (tab Belum, Menunggu, Revisi), dan "Matriks Kepatuhan Pelaporan" sepanjang tahun (SK serta TW I sampai TW IV).',
         'Klik tombol "Unduh Ringkasan (CSV)" untuk mengunduh tabel kepatuhan 80 unit secara cepat.',
         'Buka menu "Monitoring Keterlambatan" untuk memantau 2 pemicu resmi: (1) unit tidak melapor hingga periode ditutup (Tidak Terlaporkan) dan (2) program kerja melewati target waktu dengan capaian < 100% (Tidak Terselesaikan) atau selesai 100% melewati batas waktu (Terlambat).',
-        'Amati 4 kartu KPI ("Tidak Terlaporkan", "Tidak Terselesaikan", "Terlambat", dan "Ketuntasan" yang menampilkan total keseluruhan sasaran) serta pita narasi tindak lanjut di bawah kartu KPI.',
+        'Amati 3 kartu KPI ("Tidak Terlaporkan", "Tidak Terselesaikan", dan "Terlambat") serta pita narasi tindak lanjut di bawah kartu KPI.',
       ],
       mandatoryTitle: "Aturan Pemisahan Tahun & Status Matriks",
       mandatoryRules: [
@@ -396,60 +396,59 @@ export const SOP_ADMIN_DOC: SopDocumentSpec = {
       id: "admin-bab-5-arsip-rekap-master",
       number: "Bab 5",
       menuRef: "Menu: Arsip dan Rekapitulasi",
-      title: "Arsip Dokumen, Arsip Eviden, Penghapusan Draf, & Unduh Rekap Master",
+      title: "Arsip Dokumen Resmi, Arsip Eviden, & Unduh Rekap Master",
       purpose:
-        "Mengelola arsip resmi dokumen lintas tahun, meninjau dan memverifikasi seluruh tautan/berkas eviden dari dokumen Sudah Dilaporkan, membersihkan draf unit secara terkontrol, serta mengunduh paket rekap master.",
+        "Mengelola arsip resmi final lintas tahun khusus dokumen dan bukti eviden berstatus Sudah Dilaporkan, serta mengunduh paket rekap master.",
       steps: [
-        'Buka menu "Arsip dan Rekapitulasi". Pilih salah satu dari 3 mode tab: "Arsip Dokumen", "Arsip Eviden", atau "Draf Unit".',
-        'Pada tab "Arsip Dokumen", gunakan filter Tahun, Triwulan, Unit, Status, dan Jenis Dokumen. Setiap baris menyediakan aksi Lihat Detail, Batal Validasi (untuk dokumen Sudah Dilaporkan), Unduh Excel (.xlsx), dan Pratinjau/Cetak PDF.',
-        'Pada tab "Arsip Eviden", lihat ringkasan akurat jumlah tautan cloud dan berkas terunggah (contoh: "14 bukti (10 tautan · 4 berkas)"). Klik ikon mata untuk membuka Pratinjau & Verifikasi Bukti, atau klik "Unduh Daftar Eviden (CSV)".',
-        'Pada tab "Draf Unit", Admin dapat meninjau dan menghapus draf usang unit secara terkontrol melalui ikon hapus; setiap penghapusan dicatat pada Log Audit.',
-        'Klik tombol "Unduh Rekap Master" di kanan atas untuk mengunduh laporan konsolidasi dalam format PDF, Excel multi-sheet (.xlsx), Paket ZIP per unit (.zip), atau Ringkasan Excel (.xlsx) yang nilainya selalu sama persis dengan data terkonfirmasi di layar.',
+        'Buka menu "Arsip dan Rekapitulasi". Pilih salah satu dari 2 mode tab: "Arsip Dokumen" atau "Arsip Eviden". Seluruh isi arsip hanya memuat dokumen dan eviden final berstatus Sudah Dilaporkan.',
+        'Pada tab "Arsip Dokumen", gunakan pencarian serta filter Tahun, Periode (Triwulan), Unit, dan Jenis Dokumen (Semua, Laporan Triwulan, Sasaran Kinerja). Setiap baris menyediakan aksi Lihat Detail, Batal Validasi, Unduh Excel (.xlsx), dan Pratinjau/Cetak PDF.',
+        'Pada tab "Arsip Eviden", lihat ringkasan akurat jumlah tautan cloud dan berkas terunggah dari Laporan Triwulan berstatus Sudah Dilaporkan (contoh: "14 bukti (10 tautan · 4 berkas)"). Klik ikon mata untuk membuka Pratinjau & Verifikasi Bukti, atau klik "Unduh Daftar Eviden (CSV)".',
+        'Klik tombol "Unduh Rekap Master" di kanan atas untuk mengunduh laporan konsolidasi dokumen Sudah Dilaporkan dalam format PDF, Excel multi-sheet (.xlsx), Paket ZIP per unit (.zip), atau Ringkasan Excel (.xlsx).',
       ],
-      mandatoryTitle: "Aturan Konsistensi Ekspor & Arsip Eviden",
+      mandatoryTitle: "Aturan Arsip Resmi Final & Konsistensi Ekspor",
       mandatoryRules: [
-        "Hasil ekspor PDF, Excel, dan ZIP selalu mencerminkan status terkonfirmasi server yang tampil di layar sesuai filter aktif.",
-        "Arsip Eviden otomatis menarik seluruh tautan dan berkas bukti dari Laporan Triwulan berstatus Sudah Dilaporkan tanpa menduplikasi item carry-over yang telah tuntas di triwulan sebelumnya.",
-        "Penghapusan draf melalui tab Draf Unit mencatat tombstone di server sehingga draf terhapus tidak muncul kembali setelah muat ulang.",
+        "Arsip dan Rekapitulasi hanya memuat dokumen dan bukti eviden yang telah disahkan berstatus Sudah Dilaporkan; antrean verifikasi dan revisi dikelola terpisah pada menu Verifikasi.",
+        "Draf pelaporan merupakan wilayah kerja privat masing-masing unit sebelum dikirim dan tidak ditampilkan pada arsip Admin.",
+        "Hasil ekspor PDF, Excel, ZIP, dan CSV eviden selalu konsisten dengan data arsip resmi Sudah Dilaporkan sesuai filter aktif.",
       ],
       exportTable: [
         {
           label: "Rekap Keseluruhan PDF",
           extension: ".pdf",
-          purpose: "Dokumen cetak rekapitulasi keseluruhan Admin",
+          purpose: "Dokumen cetak rekapitulasi resmi Admin",
           contents:
-            "Rekapitulasi A4 Landscape berkop resmi ITPLN tanpa kolom tanda tangan, mencantumkan tanggal/waktu cetak WIB serta nama pencetak.",
+            "Rekapitulasi A4 Landscape berkop resmi ITPLN khusus dokumen Sudah Dilaporkan tanpa kolom tanda tangan, mencantumkan tanggal/waktu cetak WIB serta nama pencetak.",
         },
         {
           label: "Rekap Master Excel",
           extension: ".xlsx",
           purpose: "Olah data komprehensif & evaluasi pimpinan",
           contents:
-            "Workbook Excel multi-sheet berisi Ringkasan Kepatuhan 80 Unit, Daftar Dokumen Terfilter, Rincian Laporan Triwulan (13 kolom), dan Rincian Sasaran Kinerja/RKA (6 kolom).",
+            "Workbook Excel multi-sheet dokumen Sudah Dilaporkan berisi Ringkasan Kepatuhan 80 Unit, Daftar Dokumen Terfilter, Rincian Laporan Triwulan (13 kolom), dan Rincian Sasaran Kinerja/RKA (6 kolom).",
         },
         {
           label: "Arsip Paket Unit",
           extension: ".zip",
           purpose: "Penyimpanan arsip terstruktur per folder unit kerja",
           contents:
-            "Paket ZIP berisi berkas indeks ringkasan arsip serta folder terpisah untuk setiap unit kerja yang memuat rincian tabel masing-masing dokumen.",
+            "Paket ZIP berisi berkas indeks ringkasan arsip serta folder terpisah untuk setiap unit kerja yang memuat dokumen resmi Sudah Dilaporkan.",
         },
         {
           label: "Ringkasan Daftar Dokumen",
           extension: ".xlsx",
-          purpose: "Pengecekan cepat daftar status & waktu pengiriman",
+          purpose: "Pengecekan cepat daftar dokumen resmi & waktu pengiriman",
           contents:
-            "Tabel Excel ringkas 1 lembar (ID Dokumen, Jenis, Judul, Periode, Unit, Pembuat Laporan, Waktu Kirim, Status, dan Kelengkapan).",
+            "Tabel Excel ringkas 1 lembar (ID Dokumen, Jenis, Judul, Periode, Unit, Pembuat Laporan, Waktu Kirim, Status, dan Kelengkapan) untuk dokumen Sudah Dilaporkan.",
         },
       ],
       quickFixes: [
         {
           issue: 'Tombol "Unduh Rekap Master" nonaktif',
-          fix: "Tabel Arsip Dokumen kosong untuk kombinasi filter saat ini. Ubah filter Tahun, Triwulan, Unit, atau Status ke pilihan Semua.",
+          fix: "Belum ada dokumen resmi berstatus Sudah Dilaporkan untuk kombinasi filter saat ini. Ubah filter Tahun, Periode, atau Unit ke pilihan Semua.",
         },
         {
-          issue: "Eviden suatu unit belum muncul pada tab Arsip Eviden",
-          fix: "Pastikan Laporan Triwulan unit tersebut sudah divalidasi menjadi Sudah Dilaporkan oleh Admin; dokumen berstatus Menunggu atau Revisi belum masuk ke Arsip Eviden.",
+          issue: "Dokumen atau eviden suatu unit belum muncul di Arsip dan Rekapitulasi",
+          fix: "Pastikan dokumen unit tersebut sudah divalidasi menjadi Sudah Dilaporkan melalui menu Verifikasi Sasaran Kinerja atau Verifikasi Laporan Triwulan.",
         },
       ],
     },

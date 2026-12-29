@@ -11,11 +11,9 @@ import { getSessionLockedOrganization } from "../utils/auth"
 import {
   collectLateTriwulanItems,
   computeMonitoringSummaryCounts,
-  computeOverallCompletionSummary,
   filterLateMonitoringEntries,
   type LateMonitoringEntry,
 } from "../utils/lateMonitoring"
-import { formatCapaianPercent } from "../utils/dashboardMetrics"
 import { localNotificationTransport } from "../utils/notificationTransport"
 import {
   appendNotifications,
@@ -346,48 +344,6 @@ export function LateMonitoringPage({
       query.trim() ||
       ((isAdminView || (hasMonitoredUnits && scope !== "own")) &&
         unitFilter !== "Semua"),
-  )
-
-  const overallCompletion = useMemo(
-    () =>
-      computeOverallCompletionSummary({
-        records: data.records,
-        year: selectedYear,
-        activeYear: data.year,
-        deletedYears: data.deletedYears,
-        activeQuarter: data.quarter,
-        overdueQuarter,
-        allowedSubUnits: isAdminView
-          ? undefined
-          : hasMonitoredUnits
-            ? scope === "own"
-              ? [canonicalOwnSubUnit]
-              : scope === "children"
-                ? monitoredSubUnits
-                : [canonicalOwnSubUnit, ...monitoredSubUnits]
-            : [canonicalOwnSubUnit],
-        unitFilter:
-          isAdminView || (hasMonitoredUnits && scope !== "own")
-            ? unitFilter
-            : "Semua",
-        excludeDrafts: isAdminView || (hasMonitoredUnits && scope === "children"),
-        extraUnits,
-      }),
-    [
-      data.records,
-      data.year,
-      data.deletedYears,
-      selectedYear,
-      data.quarter,
-      overdueQuarter,
-      isAdminView,
-      hasMonitoredUnits,
-      scope,
-      canonicalOwnSubUnit,
-      monitoredSubUnits,
-      unitFilter,
-      extraUnits,
-    ],
   )
 
   const followUpNarration = useMemo(() => {
@@ -803,7 +759,7 @@ export function LateMonitoringPage({
         </header>
       )}
 
-      <div className="admin-kpis late-kpi-grid is-unit-strip is-five-cards">
+      <div className="admin-kpis late-kpi-grid is-unit-strip is-three-cards">
         <article className="panel kpi-card admin-kpi-card">
           <div className="admin-kpi-copy">
             <span className="kpi-label admin-kpi-label">Tidak Terlaporkan</span>
@@ -830,31 +786,6 @@ export function LateMonitoringPage({
             <strong className="kpi-num-amber">{completedLateCount}</strong>
             <small className="admin-kpi-note-amber">
               Selesai 100% melewati tenggat asli
-            </small>
-          </div>
-        </article>
-        <article className="panel kpi-card admin-kpi-card">
-          <div className="admin-kpi-copy">
-            <span className="kpi-label admin-kpi-label">
-              Ketuntasan (100%)
-            </span>
-            <strong className="kpi-num-green">
-              {overallCompletion.completedSasaran}/{overallCompletion.totalSasaran}
-            </strong>
-            <small className="admin-kpi-note-green">
-              {formatCapaianPercent(overallCompletion.completionPercent)} dari{" "}
-              {overallCompletion.totalSasaran} sasaran tuntas 100%
-            </small>
-          </div>
-        </article>
-        <article className="panel kpi-card admin-kpi-card">
-          <div className="admin-kpi-copy">
-            <span className="kpi-label admin-kpi-label">Rata-rata Capaian</span>
-            <strong className="stat-num-blue">
-              {formatCapaianPercent(overallCompletion.capaianPercent)}
-            </strong>
-            <small>
-              Dari {overallCompletion.totalSasaran} sasaran ({overallCompletion.evaluatedUnits} unit ber-SK disetujui)
             </small>
           </div>
         </article>

@@ -14,6 +14,7 @@ import {
 import { getOrganizationNode, resolveOrganization } from "./organizations.ts"
 import { checkEvidenceLink, isUploadedEvidenceUrl, isValidEvidenceLink } from "./triwulanInput.ts"
 import { deadlineTimezone, formatStatusLabel, type Period } from "./workflow.ts"
+import { isOfficialArchivedRecord } from "./archive.ts"
 
 function joinPositionAndName(titleRaw: string, nameRaw: string): string {
   const title = titleRaw.trim()
@@ -704,16 +705,9 @@ export function buildAdminRecapPdfHtml(
       ? options.docTypeLabel
       : "Sasaran Kinerja & Laporan Triwulan"
 
-  const approvedCount = records.filter(
-    (r) => r.status === "Disetujui" && !r.unsubmittedClosed,
-  ).length
-  const waitingCount = records.filter(
-    (r) => r.status === "Menunggu" && !r.unsubmittedClosed,
-  ).length
-  const revisionCount = records.filter((r) => r.status === "Revisi").length
-  const unsubmittedCount = records.filter((r) => Boolean(r.unsubmittedClosed)).length
+  const archivedRecords = records.filter(isOfficialArchivedRecord)
 
-  const summaryRowsHtml = records
+  const summaryRowsHtml = archivedRecords
     .map((rec, idx) => {
       const code = formatDisplayDocumentCode(rec)
       const org = resolveOrganization(rec)
@@ -723,9 +717,7 @@ export function buildAdminRecapPdfHtml(
         rec.type === "Sasaran Kinerja"
           ? getSasaranKinerjaDisplayRows(rec).length
           : getTriwulanDisplayRows(rec).length
-      const statusText = rec.unsubmittedClosed
-        ? "Tidak Terlaporkan"
-        : formatStatusLabel(rec.status)
+      const statusText = formatStatusLabel(rec.status)
       return `<tr>
         <td class="c-center c-bold">${idx + 1}</td>
         <td>${escapeHtml(code)}</td>
@@ -904,7 +896,7 @@ export function buildAdminRecapPdfHtml(
         <p><b>JENIS DOKUMEN</b><span>:</span><strong>${escapeHtml(docTypeScope)}</strong></p>
       </div>
       <div class="meta-col">
-        <p><b>TOTAL DOKUMEN</b><span>:</span><strong>${records.length} (${approvedCount} Sudah Dilaporkan · ${waitingCount} Menunggu · ${revisionCount} Revisi${unsubmittedCount > 0 ? ` · ${unsubmittedCount} Tidak Terlaporkan` : ""})</strong></p>
+        <p><b>TOTAL DOKUMEN</b><span>:</span><strong>${archivedRecords.length} dokumen resmi Sudah Dilaporkan</strong></p>
         <p><b>DICETAK OLEH</b><span>:</span><strong>${escapeHtml(printedBy)}</strong></p>
         <p><b>WAKTU CETAK</b><span>:</span><strong>${escapeHtml(printedDateTime)}</strong></p>
       </div>
@@ -959,11 +951,12 @@ export function printAdminRecapPdf(
     printedBy?: string
   },
 ): string {
-  const html = buildAdminRecapPdfHtml(records, options)
+  const archived = records.filter(isOfficialArchivedRecord)
+  const html = buildAdminRecapPdfHtml(archived, options)
   const pdfFileTitle = `Rekap_Keseluruhan_SIPETRI_${options?.year || "Semua"}_${options?.quarter ? `TW_${options.quarter}` : "Lengkap"}`.replace(
     /[^\w.-]+/g,
     "_",
   )
   launchPrintHtmlInIframe(html, pdfFileTitle)
-  return `Jendela cetak Rekap Keseluruhan PDF (${records.length} dokumen) siap disimpan.`
+  return `Jendela cetak Rekap Keseluruhan PDF (${archived.length} dokumen Sudah Dilaporkan) siap disimpan.`
 }
